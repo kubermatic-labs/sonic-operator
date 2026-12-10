@@ -105,6 +105,31 @@ test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expect
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
 	@$(KIND) delete cluster --name $(KIND_CLUSTER)
 
+# Virtual lab: SONiC-VS on containerlab, see test/vlab/README.md.
+# Space-separated scenario names; empty runs all.
+VLAB_SCENARIOS ?=
+
+.PHONY: vlab-up
+vlab-up: ## Bring up the SONiC-VS virtual lab on containerlab.
+	test/vlab/up.sh
+
+.PHONY: vlab-test
+vlab-test: ## Run virtual lab scenarios (VLAB_SCENARIOS selects them).
+	test/vlab/run.sh $(VLAB_SCENARIOS)
+
+.PHONY: vlab-collect
+vlab-collect: ## Collect virtual lab logs and object state.
+	test/vlab/collect.sh
+
+.PHONY: vlab-down
+vlab-down: ## Tear down the virtual lab.
+	test/vlab/down.sh
+
+.PHONY: vlab-lint
+vlab-lint: ## Check the virtual lab scripts with bash -n, and shellcheck when installed.
+	@for f in test/vlab/*.sh test/vlab/scenarios/*.sh; do bash -n "$$f" || exit 1; done
+	@if command -v shellcheck >/dev/null 2>&1; then shellcheck -x test/vlab/*.sh test/vlab/scenarios/*.sh; else echo "shellcheck not installed, skipped"; fi
+
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter
 	$(GOLANGCI_LINT) run
