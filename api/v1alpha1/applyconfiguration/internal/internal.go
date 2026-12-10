@@ -330,6 +330,10 @@ var schemaYAML = typed.YAMLObject(`types:
   scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OperationState
   scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OwnershipKey
+  scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OwnershipTable
+  scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSMapEntry
   map:
     fields:
@@ -823,6 +827,811 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: switchRef
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfig
+  map:
+    fields:
+    - name: apiVersion
+      type:
+        scalar: string
+    - name: kind
+      type:
+        scalar: string
+    - name: metadata
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
+    - name: spec
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSpec
+    - name: status
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigACLTable
+  map:
+    fields:
+    - name: defaultAction
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ACLAction
+    - name: family
+      type:
+        scalar: string
+    - name: interfaces
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+    - name: name
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.TrafficPolicyName
+    - name: rules
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ACLRule
+          elementRelationship: associative
+          keys:
+          - name
+    - name: stage
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBGP
+  map:
+    fields:
+    - name: localASN
+      type:
+        scalar: numeric
+    - name: prefixes
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkPrefix
+          elementRelationship: associative
+    - name: routerID
+      type:
+        scalar: string
+    - name: vrf
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkVRFName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBGPPeer
+  map:
+    fields:
+    - name: address
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkIP
+    - name: addressFamilies
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+    - name: adminState
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
+    - name: importPrefixes
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkPrefix
+          elementRelationship: associative
+    - name: localAddress
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkIP
+    - name: maxPrefixes
+      type:
+        scalar: numeric
+    - name: passwordSecretKey
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSecretKey
+    - name: remoteASN
+      type:
+        scalar: numeric
+    - name: vrf
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkVRFName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBreakout
+  map:
+    fields:
+    - name: mode
+      type:
+        scalar: string
+    - name: port
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBufferPool
+  map:
+    fields:
+    - name: mode
+      type:
+        scalar: string
+    - name: name
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
+    - name: size
+      type:
+        scalar: numeric
+    - name: type
+      type:
+        scalar: string
+    - name: xoff
+      type:
+        scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBufferProfile
+  map:
+    fields:
+    - name: dynamicThreshold
+      type:
+        scalar: numeric
+    - name: name
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
+    - name: pool
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
+    - name: size
+      type:
+        scalar: numeric
+    - name: staticThreshold
+      type:
+        scalar: numeric
+    - name: xoff
+      type:
+        scalar: numeric
+    - name: xon
+      type:
+        scalar: numeric
+    - name: xonOffset
+      type:
+        scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBuffers
+  map:
+    fields:
+    - name: pools
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBufferPool
+          elementRelationship: associative
+          keys:
+          - name
+    - name: profiles
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBufferProfile
+          elementRelationship: associative
+          keys:
+          - name
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigDHCPRelay
+  map:
+    fields:
+    - name: ipv4Servers
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+    - name: ipv6Servers
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigDriverStatus
+  map:
+    fields:
+    - name: capabilities
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+    - name: name
+      type:
+        scalar: string
+    - name: version
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigEVPNPeer
+  map:
+    fields:
+    - name: address
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkIP
+    - name: adminState
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
+    - name: exportRouteTargets
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
+          elementRelationship: associative
+    - name: importRouteTargets
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
+          elementRelationship: associative
+    - name: localAddress
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkIP
+    - name: role
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigL2VNI
+  map:
+    fields:
+    - name: advertise
+      type:
+        scalar: boolean
+    - name: exportRouteTargets
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
+          elementRelationship: associative
+    - name: importRouteTargets
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
+          elementRelationship: associative
+    - name: routeDistinguisher
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
+    - name: vni
+      type:
+        scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigL3Interface
+  map:
+    fields:
+    - name: addresses
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkInterfaceAddress
+          elementRelationship: associative
+    - name: name
+      type:
+        scalar: string
+    - name: vrf
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkVRFName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigMLAG
+  map:
+    fields:
+    - name: domainID
+      type:
+        scalar: numeric
+    - name: keepaliveInterval
+      type:
+        scalar: numeric
+    - name: localAddress
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyIPv4
+    - name: members
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.MLAGPortChannel
+          elementRelationship: associative
+    - name: peerAddress
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyIPv4
+    - name: peerLink
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.MLAGPortChannel
+    - name: sessionTimeout
+      type:
+        scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigManagement
+  map:
+    fields:
+    - name: addresses
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ManagementAddress
+          elementRelationship: associative
+          keys:
+          - prefix
+    - name: interface
+      type:
+        scalar: string
+    - name: mac
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigObservedTable
+  map:
+    fields:
+    - name: keys
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OwnershipKey
+          elementRelationship: associative
+    - name: table
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OwnershipTable
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigOwnership
+  map:
+    fields:
+    - name: observed
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigObservedTable
+          elementRelationship: associative
+          keys:
+          - table
+    - name: shared
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSharedKey
+          elementRelationship: associative
+          keys:
+          - table
+          - key
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPort
+  map:
+    fields:
+    - name: adminState
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
+    - name: buffers
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPortBuffers
+    - name: fec
+      type:
+        scalar: string
+    - name: mtu
+      type:
+        scalar: numeric
+    - name: name
+      type:
+        scalar: string
+    - name: qos
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPortQoS
+    - name: speed
+      type:
+        scalar: numeric
+    - name: vlans
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLANMembership
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPortBuffers
+  map:
+    fields:
+    - name: priorityGroups
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPriorityGroupBuffer
+          elementRelationship: associative
+          keys:
+          - range
+    - name: queues
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigQueueBuffer
+          elementRelationship: associative
+          keys:
+          - range
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPortChannel
+  map:
+    fields:
+    - name: adminState
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
+    - name: fastRate
+      type:
+        scalar: boolean
+    - name: lacpMode
+      type:
+        scalar: string
+    - name: members
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+    - name: minLinks
+      type:
+        scalar: numeric
+    - name: mtu
+      type:
+        scalar: numeric
+    - name: name
+      type:
+        scalar: string
+    - name: vlans
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLANMembership
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPortQoS
+  map:
+    fields:
+    - name: dot1pToTC
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
+    - name: dscpToTC
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
+    - name: queues
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSQueueBinding
+          elementRelationship: associative
+          keys:
+          - index
+    - name: tcToPriorityGroup
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
+    - name: tcToQueue
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPriorityGroupBuffer
+  map:
+    fields:
+    - name: profile
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
+    - name: range
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigQoS
+  map:
+    fields:
+    - name: maps
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigQoSMap
+          elementRelationship: associative
+          keys:
+          - name
+    - name: schedulers
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigScheduler
+          elementRelationship: associative
+          keys:
+          - name
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigQoSMap
+  map:
+    fields:
+    - name: entries
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSMapEntry
+          elementRelationship: associative
+          keys:
+          - from
+    - name: name
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
+    - name: type
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigQueueBuffer
+  map:
+    fields:
+    - name: profile
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
+    - name: range
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSNMP
+  map:
+    fields:
+    - name: communitySecretKey
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSecretKey
+    - name: contact
+      type:
+        scalar: string
+    - name: location
+      type:
+        scalar: string
+    - name: users
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSNMPUser
+          elementRelationship: associative
+          keys:
+          - name
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSNMPUser
+  map:
+    fields:
+    - name: authPasswordSecretKey
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSecretKey
+    - name: authProtocol
+      type:
+        scalar: string
+    - name: name
+      type:
+        scalar: string
+    - name: privPasswordSecretKey
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSecretKey
+    - name: privProtocol
+      type:
+        scalar: string
+    - name: securityLevel
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigScheduler
+  map:
+    fields:
+    - name: algorithm
+      type:
+        scalar: string
+    - name: committedBurst
+      type:
+        scalar: numeric
+    - name: committedRate
+      type:
+        scalar: numeric
+    - name: meterType
+      type:
+        scalar: string
+    - name: name
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
+    - name: peakBurst
+      type:
+        scalar: numeric
+    - name: peakRate
+      type:
+        scalar: numeric
+    - name: weight
+      type:
+        scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSharedKey
+  map:
+    fields:
+    - name: fields
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+    - name: key
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OwnershipKey
+    - name: table
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OwnershipTable
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSpec
+  map:
+    fields:
+    - name: aclTables
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigACLTable
+          elementRelationship: associative
+          keys:
+          - name
+    - name: bgp
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBGP
+          elementRelationship: associative
+          keys:
+          - vrf
+    - name: bgpPeers
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBGPPeer
+          elementRelationship: associative
+          keys:
+          - vrf
+          - address
+    - name: breakouts
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBreakout
+          elementRelationship: associative
+          keys:
+          - port
+    - name: buffers
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBuffers
+    - name: evpnPeers
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigEVPNPeer
+          elementRelationship: associative
+          keys:
+          - address
+    - name: l3Interfaces
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigL3Interface
+          elementRelationship: associative
+          keys:
+          - name
+    - name: management
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigManagement
+    - name: mlag
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigMLAG
+    - name: ownership
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigOwnership
+    - name: portChannels
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPortChannel
+          elementRelationship: associative
+          keys:
+          - name
+    - name: ports
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPort
+          elementRelationship: associative
+          keys:
+          - name
+    - name: qos
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigQoS
+    - name: schemaVersion
+      type:
+        scalar: numeric
+    - name: staticRoutes
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigStaticRoute
+          elementRelationship: associative
+          keys:
+          - vrf
+          - prefix
+    - name: system
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSystem
+    - name: vlans
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLAN
+          elementRelationship: associative
+          keys:
+          - id
+    - name: vrfs
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVRF
+          elementRelationship: associative
+          keys:
+          - name
+    - name: vxlan
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVXLAN
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigStaticRoute
+  map:
+    fields:
+    - name: nextHops
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.StaticRouteNextHop
+          elementRelationship: associative
+          keys:
+          - address
+    - name: prefix
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkPrefix
+    - name: vrf
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkVRFName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigStatus
+  map:
+    fields:
+    - name: appliedGeneration
+      type:
+        scalar: numeric
+    - name: attemptedGeneration
+      type:
+        scalar: numeric
+    - name: conditions
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Condition
+          elementRelationship: associative
+          keys:
+          - type
+    - name: driver
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigDriverStatus
+    - name: failedGeneration
+      type:
+        scalar: numeric
+    - name: supportedSchemaVersions
+      type:
+        list:
+          elementType:
+            scalar: numeric
+          elementRelationship: associative
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSystem
+  map:
+    fields:
+    - name: frrMode
+      type:
+        scalar: string
+    - name: hostname
+      type:
+        scalar: string
+    - name: ntp
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemNTP
+    - name: snmp
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSNMP
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLAN
+  map:
+    fields:
+    - name: dhcpRelay
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigDHCPRelay
+    - name: id
+      type:
+        scalar: numeric
+    - name: l2vni
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigL2VNI
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLANMembership
+  map:
+    fields:
+    - name: tagged
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANRange
+          elementRelationship: associative
+    - name: untagged
+      type:
+        scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVRF
+  map:
+    fields:
+    - name: name
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVXLAN
+  map:
+    fields:
+    - name: evpnAdminState
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
+    - name: evpnNVO
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyName
+    - name: sourceAddress
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyIPv4
+    - name: tunnelName
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyName
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchCredentials
   map:
     fields:
@@ -1600,6 +2409,8 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: weight
       type:
         scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSecretKey
+  scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchStaticRoute
   map:
     fields:
@@ -1987,6 +2798,8 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANDeletionPolicy
   scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANManagementPolicy
+  scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANRange
   scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANReconcilePolicy
   scalar: string
