@@ -106,7 +106,7 @@ func main() {
 		"Allow guarded ACL and QoS configuration and recovery. Requires allow-network-config=true, observe-only=false, managementPolicy=Manage and agent traffic/network/write gates.")
 	flag.BoolVar(&allowRedundancy, "allow-redundancy", false,
 		"Allow guarded MLAG and EVPN/VXLAN configuration and recovery. Requires allow-network-config=true, observe-only=false, managementPolicy=Manage and agent redundancy/network/write gates. MLAG requires reciprocal Manage peer preflight.")
-	flag.StringVar(&httpServerAddr, "http-server-address", "0", "The address the HTTP server for ZTP and ONIE binds to.")
+	flag.StringVar(&httpServerAddr, "http-server-address", "0", "The address the HTTP server for ZTP and ONIE binds to, e.g. :8082. Leave as 0 to disable it.")
 	flag.StringVar(&ztpConfigFile, "ztp-config-file", "/etc/ztp.json", "Config file containing the parameters to render ZTP scripts.")
 	flag.StringVar(&ztpMode, "ztp-mode", "templates", "ZTP source: templates, configmap, or generated. Configmap mode serves the referenced script verbatim; generated mode renders from Switch objects.")
 	flag.StringVar(&bootstrapControlKubeconfigFile, "bootstrap-control-kubeconfig-file", "", "Optional kubeconfig file injected into generated containers that set injectControlKubeconfig=true.")
@@ -123,6 +123,12 @@ func main() {
 	if observeOnly {
 		disableProvisionsingServer = true
 		setupLog.Info("observe-only mode disables the ZTP and ONIE provisioning server")
+	}
+	// Like --metrics-bind-address, "0" (the default) disables the server rather
+	// than being handed to ListenAndServe, which would fail and exit the manager.
+	if !disableProvisionsingServer && (httpServerAddr == "0" || httpServerAddr == "") {
+		disableProvisionsingServer = true
+		setupLog.Info("ZTP and ONIE provisioning server disabled; set --http-server-address to enable it")
 	}
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled

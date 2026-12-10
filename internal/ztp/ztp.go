@@ -160,6 +160,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = h.t.ExecuteTemplate(w, "leaf.sh.gotmpl", c)
 	case SwitchTypeSpine:
 		err = h.t.ExecuteTemplate(w, "spine.sh.gotmpl", c)
+	default:
+		// Never answer 200 with an empty script: the switch would treat ZTP as done.
+		err = fmt.Errorf("unsupported switch type %q for %s (supported: %q, %q)", c.Type, ap.Addr(), SwitchTypeLeaf, SwitchTypeSpine)
 	}
 	if err != nil {
 		handleErr(w, err)
@@ -234,9 +237,12 @@ func matchingSwitch(r *http.Request, reader client.Reader) (*networkingv1alpha1.
 		}
 		configuredAddr, err := netip.ParseAddr(switchConfig.SourceAddress)
 		if err != nil {
-			return nil, fmt.Errorf("switch %q has invalid ZTP source address %q: %w", switches.Items[i].Name, switchConfig.SourceAddress, err)
+			// One misconfigured Switch must not block provisioning of all others.
+			slog.Warn("ignoring switch with invalid ZTP source address", "switch", switches.Items[i].Name, "sourceAddress", switchConfig.SourceAddress, "err", err)
+			continue
 		}
-		if configuredAddr != ap.Addr() {
+		// Compare unmapped so an IPv4-mapped IPv6 peer matches its IPv4 form.
+		if configuredAddr.Unmap() != ap.Addr().Unmap() {
 			continue
 		}
 		if matched != nil {

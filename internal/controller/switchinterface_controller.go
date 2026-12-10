@@ -118,7 +118,7 @@ func (r *SwitchInterfaceReconciler) reconcile(ctx context.Context, log logr.Logg
 
 	newAgentClient := r.NewAgentClient
 	if newAgentClient == nil {
-		newAgentClient = switchUtil.NewAgentClientFromSwitchRef
+		newAgentClient = switchUtil.SharedAgentClientFromSwitchRef
 	}
 	switchAgentClient, err := newAgentClient(ctx, r.Client, i.Spec.SwitchRef, i.Namespace)
 	if err != nil {

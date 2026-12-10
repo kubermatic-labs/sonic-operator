@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,8 +25,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	networkingv1alpha1 "github.com/ironcore-dev/sonic-operator/api/v1alpha1"
 )
@@ -70,7 +74,7 @@ func (r *SwitchReconciler) reconileExists(ctx context.Context, log logr.Logger, 
 func (r *SwitchReconciler) delete(ctx context.Context, log logr.Logger, s *networkingv1alpha1.Switch) (ctrl.Result, error) {
 	log.Info("Deleting Switch")
 
-	// TODO: do cleanup
+	switchUtil.ForgetSwitch(s.UID)
 
 	if _, err := clientutils.PatchEnsureNoFinalizer(ctx, r.Client, s, networkingv1alpha1.SwitchFinalizer); err != nil {
 		return ctrl.Result{}, err
@@ -100,15 +104,20 @@ func (r *SwitchReconciler) reconcile(ctx context.Context, log logr.Logger, s *ne
 
 	// A Switch is declaratively ready as soon as it is accepted by the
 	// controller. The SONiC agent enriches status when reachable, but agent
-	// availability must not prevent ZTP/bootstrap workflows.
-	if s.Status.State != networkingv1alpha1.SwitchStateReady {
+	// availability must not prevent ZTP/bootstrap workflows. Only a new Switch
+	// takes this shortcut: a Failed Switch must pass a full agent reconciliation
+	// to become Ready again, or a persistent error would flap Ready/Failed and
+	// reset the error backoff on every pass.
+	if s.Status.State == "" || s.Status.State == networkingv1alpha1.SwitchStatePending {
 		s.Status.State = networkingv1alpha1.SwitchStateReady
-		return ctrl.Result{}, nil
+		// Status patches are filtered from the watch, so requeue explicitly to
+		// run the first agent pass.
+		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
 	newAgentClient := r.NewAgentClient
 	if newAgentClient == nil {
-		newAgentClient = switchUtil.NewAgentClientForSwitch
+		newAgentClient = switchUtil.SharedAgentClientForSwitch
 	}
 	switchAgentClient, err := newAgentClient(ctx, s)
 	if err != nil {
@@ -240,8 +249,16 @@ func closeAgentClient(agentClient agentclient.SwitchAgentClient) error {
 // SetupWithManager sets up the controller with the Manager.
 func (r *SwitchReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&networkingv1alpha1.Switch{}).
-		Owns(&networkingv1alpha1.SwitchInterface{}).
+		// Own status patches must not re-trigger reconciliation; the periodic
+		// requeue and error backoff drive agent polling.
+		For(&networkingv1alpha1.Switch{}, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}, predicate.Funcs{
+			UpdateFunc: func(e event.UpdateEvent) bool {
+				return !e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp()) || !slices.Equal(e.ObjectOld.GetFinalizers(), e.ObjectNew.GetFinalizers())
+			},
+		}))).
+		// Interface status updates do not change the Switch; only adoption-relevant
+		// create, delete and spec changes re-trigger it.
+		Owns(&networkingv1alpha1.SwitchInterface{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Named("switch").
 		Complete(r)
 }

@@ -5,6 +5,8 @@ package switchutil
 
 import (
 	"context"
+	"fmt"
+	"net"
 
 	networkingv1alpha1 "github.com/ironcore-dev/sonic-operator/api/v1alpha1"
 	v1 "k8s.io/api/core/v1"
@@ -14,22 +16,25 @@ import (
 	agentCli "github.com/ironcore-dev/sonic-operator/internal/agent/agent_client/client"
 )
 
-func NewAgentClientForSwitch(ctx context.Context, s *networkingv1alpha1.Switch) (agentCli.SwitchAgentClient, error) {
-	// TODO: construct client from s.spec.Management
-
-	if s.Spec.Management.Host == "" && s.Spec.Management.Port == "" {
-		agentcli, err := agentCli.NewDefaultSwitchAgentClient("", 0)
-		return agentcli, err
+// AgentAddress returns the gRPC target for a Switch. An empty host and port
+// select the client default. net.JoinHostPort brackets IPv6 literals.
+func AgentAddress(s *networkingv1alpha1.Switch) (string, error) {
+	host, port := s.Spec.Management.Host, s.Spec.Management.Port
+	if host == "" && port == "" {
+		return "", nil
 	}
+	if host == "" || port == "" {
+		return "", fmt.Errorf("switch %q management endpoint requires both host and port", s.Name)
+	}
+	return net.JoinHostPort(host, port), nil
+}
 
-	address := s.Spec.Management.Host + ":" + s.Spec.Management.Port
-
-	agentcli, err := agentCli.NewDefaultSwitchAgentClient(address, 0)
+func NewAgentClientForSwitch(ctx context.Context, s *networkingv1alpha1.Switch) (agentCli.SwitchAgentClient, error) {
+	address, err := AgentAddress(s)
 	if err != nil {
 		return nil, err
 	}
-
-	return agentcli, nil
+	return agentCli.NewDefaultSwitchAgentClient(address, 0)
 }
 
 func NewAgentClientFromSwitchRef(ctx context.Context, cli client.Reader, ref *v1.LocalObjectReference, nameSpace string) (agentCli.SwitchAgentClient, error) {
@@ -47,10 +52,5 @@ func NewAgentClientFromSwitchRef(ctx context.Context, cli client.Reader, ref *v1
 		return nil, err
 	}
 
-	agentcli, err := NewAgentClientForSwitch(ctx, ownerSwitch)
-	if err != nil {
-		return nil, err
-	}
-
-	return agentcli, nil
+	return NewAgentClientForSwitch(ctx, ownerSwitch)
 }

@@ -144,34 +144,40 @@ func (m *SonicAgent) ConnectContext(ctx context.Context, dbName string) (*redis.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// The shared agent's pool is long-lived and used concurrently: go-redis
+	// reconnects its connections itself, so never close or replace a shared
+	// client here, or a transient ping failure would become "client is closed"
+	// for requests mid-operation on it. A request-scoped backend (redisContext)
+	// owns a private pool; it still pings cached clients so request cancellation
+	// is observed before it proceeds, and may safely replace a dead client.
+	requestScoped := m.redisContext != nil
 	m.poolMutex.RLock()
-	if client, exists := m.clientPool[dbName]; exists {
-		m.poolMutex.RUnlock()
-
-		// Test if connection is still alive
+	client, exists := m.clientPool[dbName]
+	m.poolMutex.RUnlock()
+	if exists {
+		if !requestScoped {
+			return client, nil
+		}
 		if err := client.Ping(ctx).Err(); err == nil {
 			return client, nil
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-	} else {
-		m.poolMutex.RUnlock()
 	}
 
-	// Need to create new client (write lock)
 	m.poolMutex.Lock()
 	defer m.poolMutex.Unlock()
-
-	// Double-check in case another goroutine created it
 	if client, exists := m.clientPool[dbName]; exists {
+		if !requestScoped {
+			return client, nil
+		}
 		if err := client.Ping(ctx).Err(); err == nil {
 			return client, nil
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		// Close the dead connection
 		if err := client.Close(); err != nil {
 			return nil, fmt.Errorf("failed to close Redis client: %w", err)
 		}
@@ -210,7 +216,7 @@ func (m *SonicAgent) ConnectContext(ctx context.Context, dbName string) (*redis.
 		options.MinIdleConns = 0
 		options.Dialer = requestRedisDialer(m.redisContext)
 	}
-	client := redis.NewClient(options)
+	client = redis.NewClient(options)
 
 	// Test the new connection
 	if err := client.Ping(ctx).Err(); err != nil {
@@ -318,15 +324,13 @@ func (m *SonicAgent) ListInterfaces(ctx context.Context) (*agent.InterfaceList, 
 		operStatus := parseDeviceStatus(applFields["oper_status"])
 		adminStatus := parseDeviceStatus(configFields["admin_status"])
 
-		// Use device MAC as interface MAC (common in SONiC)
-		link, err := m.getLinkByName(name)
-		if err != nil {
-			return nil, agent.NewErrorStatus(errors.NOT_FOUND, fmt.Sprintf("failed to get interface %s: %v", name, err))
-		}
-
-		mac := link.Attrs().HardwareAddr
-		if mac == nil {
-			return nil, agent.NewErrorStatus(errors.NOT_FOUND, fmt.Sprintf("no MAC address found for interface %s", name))
+		// The kernel netdev can lag CONFIG_DB (port init, breakout). One missing
+		// link must not hide every other interface; report it without a MAC.
+		macAddress := ""
+		if link, err := m.getLinkByName(name); err != nil {
+			log.Printf("ListInterfaces: no kernel link for %s, reporting without MAC: %v", name, err)
+		} else if mac := link.Attrs().HardwareAddr; mac != nil {
+			macAddress = mac.String()
 		}
 
 		abstractName, err := agent.NativeNameToAbstractName(name)
@@ -341,7 +345,7 @@ func (m *SonicAgent) ListInterfaces(ctx context.Context) (*agent.InterfaceList, 
 			Name:            abstractName,
 			NativeName:      name,
 			AliasName:       configFields["alias"],
-			MacAddress:      mac.String(),
+			MacAddress:      macAddress,
 			OperationStatus: operStatus,
 			AdminStatus:     adminStatus,
 		}

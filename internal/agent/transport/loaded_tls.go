@@ -100,5 +100,30 @@ func PublishLoadedTLS(filename string, proof *LoadedTLS) error {
 		return err
 	}
 	defer func() { _ = d.Close() }()
-	return d.Sync()
+	if err := d.Sync(); err != nil {
+		return err
+	}
+	removeStaleTLSMaterial(dir, copy.MaterialID)
+	return nil
+}
+
+// removeStaleTLSMaterial deletes key copies from earlier agent processes. Only
+// the material named by the just-published receipt is ever read, so older
+// directories only leave private keys (possibly of rotated certificates) on disk.
+// Cleanup is best-effort and never fails the publication.
+func removeStaleTLSMaterial(dir, current string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == current || !entry.IsDir() || len(name) != 32 {
+			continue
+		}
+		if _, err := hex.DecodeString(name); err != nil {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(dir, name))
+	}
 }
