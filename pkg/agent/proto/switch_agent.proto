@@ -245,8 +245,9 @@ message SwitchConfigEntry {
   NetworkRequest network = 2;
 }
 
-// A whole SwitchConfig generation. Entries are applied in order; the first
-// entry that fails stops the generation and later entries are not attempted.
+// A whole SwitchConfig generation. Entries are dispatched in order and each
+// is applied independently: a failing entry does not stop later ones. Only a
+// cancelled request leaves the remaining entries not attempted.
 message ApplySwitchConfigRequest {
   string switch_config_uid = 1;
   int64 generation = 2;
@@ -257,7 +258,7 @@ message SwitchConfigEntryResult {
   string source = 1;
   Status status = 2;
   NetworkResult network = 3;
-  // False when an earlier entry failed and this one was not dispatched.
+  // False when the request was cancelled before this entry was dispatched.
   bool attempted = 4;
 }
 

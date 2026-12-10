@@ -225,6 +225,9 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		if apierrors.IsNotFound(err) {
 			// The SwitchConfig and Secret are garbage collected with the Switch.
 			switchConfigSizeBytes.DeleteLabelValues(req.Name)
+			if r.Delivery != nil {
+				r.Delivery.forget(req.Name)
+			}
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -298,8 +301,8 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		if err != nil {
 			return ctrl.Result{}, err
 		}
-		if !report.applied && requeue > switchConfigDeliveryRetry {
-			requeue = switchConfigDeliveryRetry
+		if retry := r.Delivery.retryAfter(sw.Name, written.Generation, report.applied); retry > 0 && requeue > retry {
+			requeue = retry
 		}
 	}
 	var errs []error

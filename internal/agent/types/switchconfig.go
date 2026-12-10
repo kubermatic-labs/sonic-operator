@@ -27,7 +27,7 @@ type SwitchConfigEntry struct {
 }
 
 // SwitchConfigEntryResult is the agent's result for one entry. Attempted is
-// false when an earlier entry failed and the entry was not dispatched.
+// false when the request was cancelled before the entry was dispatched.
 type SwitchConfigEntryResult struct {
 	Source    string
 	Attempted bool

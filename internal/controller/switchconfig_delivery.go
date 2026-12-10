@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
@@ -61,7 +62,13 @@ const (
 	switchConfigReasonPending = "Pending"
 	switchConfigReasonFailed  = "Failed"
 
-	switchConfigDeliveryRetry = 15 * time.Second
+	// switchConfigDeliveryRetry is the first retry after a round that left
+	// the generation unapplied. Each further unapplied round of the same
+	// generation doubles it, up to switchConfigDeliveryMaxRetry, so that an
+	// object that stays gated or keeps failing does not keep every object of
+	// the switch on a 15-second observation cycle.
+	switchConfigDeliveryRetry    = 15 * time.Second
+	switchConfigDeliveryMaxRetry = 5 * time.Minute
 )
 
 // SwitchConfigDelivery sends each SwitchConfig generation to the switch's
@@ -78,6 +85,49 @@ type SwitchConfigDelivery struct {
 	// Network carries the manager write gates and the agent client factory
 	// for the per-kind checks. Its Kind is set per object.
 	Network NetworkReconciler
+
+	mu sync.Mutex
+	// unapplied counts consecutive unapplied rounds per switch for the
+	// current generation; it sets the retry backoff.
+	unapplied map[string]unappliedRounds
+}
+
+type unappliedRounds struct {
+	generation int64
+	rounds     int
+}
+
+// retryAfter returns when to run the next round for a switch: zero once the
+// generation is applied, otherwise a backoff that starts at
+// switchConfigDeliveryRetry for each new generation.
+func (d *SwitchConfigDelivery) retryAfter(switchName string, generation int64, applied bool) time.Duration {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if applied {
+		delete(d.unapplied, switchName)
+		return 0
+	}
+	if d.unapplied == nil {
+		d.unapplied = map[string]unappliedRounds{}
+	}
+	u := d.unapplied[switchName]
+	if u.generation != generation {
+		u = unappliedRounds{generation: generation}
+	}
+	u.rounds++
+	d.unapplied[switchName] = u
+	delay := switchConfigDeliveryRetry
+	for i := 1; i < u.rounds && delay < switchConfigDeliveryMaxRetry; i++ {
+		delay *= 2
+	}
+	return min(delay, switchConfigDeliveryMaxRetry)
+}
+
+// forget drops the backoff state of a deleted switch.
+func (d *SwitchConfigDelivery) forget(switchName string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.unapplied, switchName)
 }
 
 // sourceApply is the delivery state of one compiled source object.
@@ -286,7 +336,11 @@ func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, s
 		r := results[i]
 		switch {
 		case !r.Attempted:
-			report.sources[e.id] = pendingApply("Not attempted: an earlier entry of the generation failed")
+			message := "Not attempted"
+			if r.Status != nil && r.Status.Message != "" {
+				message = "Not attempted: " + r.Status.Message
+			}
+			report.sources[e.id] = pendingApply(message)
 		case r.Failed():
 			message := "the agent returned no result"
 			if r.Status != nil && r.Status.Code != 0 {
@@ -390,9 +444,17 @@ func (r *deliveryReport) summarize(generation int64, st *api.SwitchConfigStatus)
 			failed = append(failed, id+": "+s.reason)
 		}
 	}
-	st.AttemptedGeneration = generation
+	// attemptedGeneration is written before a generation is sent (deliver).
+	// A round that sends nothing, because every object is still being
+	// bound, pending, gated or in conflict, attempts nothing and leaves it
+	// unchanged. The one exception is a generation found verified on the
+	// switch without a send: the switch holds it, so it counts as attempted
+	// and attemptedGeneration never trails appliedGeneration.
 	if r.applied {
 		st.AppliedGeneration = generation
+		if st.AttemptedGeneration < generation {
+			st.AttemptedGeneration = generation
+		}
 	}
 	reason, message := switchConfigReasonApplied, fmt.Sprintf("Generation %d: %d objects verified", generation, len(ids))
 	switch {

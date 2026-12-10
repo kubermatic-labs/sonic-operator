@@ -2325,8 +2325,9 @@ func (x *SwitchConfigEntry) GetNetwork() *NetworkRequest {
 	return nil
 }
 
-// A whole SwitchConfig generation. Entries are applied in order; the first
-// entry that fails stops the generation and later entries are not attempted.
+// A whole SwitchConfig generation. Entries are dispatched in order and each
+// is applied independently: a failing entry does not stop later ones. Only a
+// cancelled request leaves the remaining entries not attempted.
 type ApplySwitchConfigRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	SwitchConfigUid string                 `protobuf:"bytes,1,opt,name=switch_config_uid,json=switchConfigUid,proto3" json:"switch_config_uid,omitempty"`
@@ -2392,7 +2393,7 @@ type SwitchConfigEntryResult struct {
 	Source  string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
 	Status  *Status                `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	Network *NetworkResult         `protobuf:"bytes,3,opt,name=network,proto3" json:"network,omitempty"`
-	// False when an earlier entry failed and this one was not dispatched.
+	// False when the request was cancelled before this entry was dispatched.
 	Attempted     bool `protobuf:"varint,4,opt,name=attempted,proto3" json:"attempted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

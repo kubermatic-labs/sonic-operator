@@ -30,8 +30,12 @@ func switchConfigDeliveryFromProto(request *pb.ApplySwitchConfigRequest) *agent.
 // ApplySwitchConfig applies one SwitchConfig generation. Every entry goes
 // through the same handler, backend and journal as EnsureNetworkResource; the
 // write gates of each entry's kind are enforced by the interceptor before
-// this handler runs. Entries are applied in order and the first failure stops
-// the generation: later entries may depend on earlier ones.
+// this handler runs. Entries are dispatched in order, and each is applied
+// independently of the others' results, as on the per-kind write path: one
+// entry that keeps failing does not hold back the rest of the generation. An
+// entry that depends on one that failed fails in its own backend checks.
+// Only a cancelled request stops dispatching; the remaining entries are then
+// reported as not attempted. The response status names the first failure.
 func (s *proxyServer) ApplySwitchConfig(ctx context.Context, request *pb.ApplySwitchConfigRequest) (*pb.ApplySwitchConfigResponse, error) {
 	if request == nil {
 		return nil, status.Error(codes.InvalidArgument, "switch config request required")
@@ -40,17 +44,18 @@ func (s *proxyServer) ApplySwitchConfig(ctx context.Context, request *pb.ApplySw
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	out := &pb.ApplySwitchConfigResponse{Status: &pb.Status{}, Generation: request.GetGeneration()}
-	var failure *pb.Status
+	var failure, interrupted *pb.Status
+	failures := 0
 	for _, entry := range request.GetEntries() {
 		result := &pb.SwitchConfigEntryResult{Source: entry.GetSource()}
 		out.Results = append(out.Results, result)
-		if failure != nil {
-			result.Status = &pb.Status{Code: agenterrors.SERVER_ERROR, Message: "not attempted: an earlier entry of this generation failed"}
-			continue
+		if interrupted == nil {
+			if err := ctx.Err(); err != nil {
+				interrupted = &pb.Status{Code: agenterrors.SERVER_ERROR, Message: fmt.Sprintf("generation interrupted before %s: %v", entry.GetSource(), err)}
+			}
 		}
-		if err := ctx.Err(); err != nil {
-			failure = &pb.Status{Code: agenterrors.SERVER_ERROR, Message: fmt.Sprintf("generation interrupted before %s: %v", entry.GetSource(), err)}
-			result.Status = &pb.Status{Code: agenterrors.SERVER_ERROR, Message: "not attempted: " + failure.Message}
+		if interrupted != nil {
+			result.Status = &pb.Status{Code: agenterrors.SERVER_ERROR, Message: "not attempted: " + interrupted.GetMessage()}
 			continue
 		}
 		result.Attempted = true
@@ -68,11 +73,20 @@ func (s *proxyServer) ApplySwitchConfig(ctx context.Context, request *pb.ApplySw
 			if result.Status.GetCode() == 0 {
 				result.Status = &pb.Status{Code: agenterrors.SERVER_ERROR, Message: "backend returned no network result"}
 			}
-			failure = &pb.Status{Code: result.Status.GetCode(), Message: fmt.Sprintf("%s failed: %s", entry.GetSource(), result.Status.GetMessage())}
+			failures++
+			if failure == nil {
+				failure = &pb.Status{Code: result.Status.GetCode(), Message: fmt.Sprintf("%s failed: %s", entry.GetSource(), result.Status.GetMessage())}
+			}
 		}
 	}
-	if failure != nil {
+	switch {
+	case failure != nil:
+		if failures > 1 {
+			failure.Message = fmt.Sprintf("%s (and %d more entries failed)", failure.GetMessage(), failures-1)
+		}
 		out.Status = failure
+	case interrupted != nil:
+		out.Status = interrupted
 	}
 	return out, nil
 }

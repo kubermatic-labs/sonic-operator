@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -37,8 +38,6 @@ func (a *switchConfigTestAgent) ApplySwitchConfig(_ context.Context, d *agent.Sw
 	failed := false
 	for _, e := range d.Entries {
 		switch {
-		case failed:
-			out = append(out, agent.SwitchConfigEntryResult{Source: e.Source, Status: &agent.Status{Code: agenterrors.SERVER_ERROR, Message: "not attempted"}})
 		case e.Source == a.failSource:
 			failed = true
 			out = append(out, agent.SwitchConfigEntryResult{Source: e.Source, Attempted: true, Status: &agent.Status{Code: agenterrors.ALREADY_EXISTS, Message: "network identity owned by a different UID or kind"}})
@@ -182,7 +181,7 @@ var _ = Describe("SwitchConfig delivery", func() {
 			Expect(applied(vrf)).To(HaveField("Status", metav1.ConditionUnknown))
 		}
 		sc := switchConfig(name)
-		Expect(sc.Status.AttemptedGeneration).To(Equal(sc.Generation))
+		Expect(sc.Status.AttemptedGeneration).To(BeZero(), "nothing was sent, so nothing was attempted")
 		Expect(sc.Status.AppliedGeneration).To(BeZero())
 
 		By("delivering both objects as one generation")
@@ -230,7 +229,7 @@ var _ = Describe("SwitchConfig delivery", func() {
 		Expect(failed.Status).To(Equal(metav1.ConditionFalse))
 		Expect(failed.Reason).To(Equal(appliedReasonFailed))
 		Expect(failed.Message).To(ContainSubstring("owned by a different UID"))
-		Expect(applied(vrfs[1])).To(HaveField("Status", metav1.ConditionUnknown))
+		Expect(applied(vrfs[1])).To(HaveField("Status", metav1.ConditionTrue), "a failing entry does not hold back the others")
 
 		sc := switchConfig(name)
 		Expect(sc.Status.AppliedGeneration).To(BeZero())
@@ -253,7 +252,9 @@ var _ = Describe("SwitchConfig delivery", func() {
 		for _, vrf := range vrfs {
 			Expect(applied(vrf)).To(HaveField("Reason", "WritesDisabled"))
 		}
-		Expect(switchConfig(name).Status.AppliedGeneration).To(BeZero())
+		sc := switchConfig(name)
+		Expect(sc.Status.AppliedGeneration).To(BeZero())
+		Expect(sc.Status.AttemptedGeneration).To(BeZero(), "a gated round attempts nothing")
 	})
 
 	It("does not deliver an object whose claim conflicts", func() {
@@ -326,8 +327,8 @@ func TestDeliveryReportSummarize(t *testing.T) {
 		"VRF/b": pendingApply("waiting"),
 	}}
 	r.summarize(5, st)
-	if r.applied || st.AppliedGeneration != 4 || st.AttemptedGeneration != 5 {
-		t.Fatalf("pending generation reported applied: %+v", st)
+	if r.applied || st.AppliedGeneration != 4 || st.AttemptedGeneration != 0 {
+		t.Fatalf("pending generation reported applied or attempted: %+v", st)
 	}
 	if c := meta.FindStatusCondition(st.Conditions, api.SwitchConfigConditionConfigured); c == nil || c.Reason != switchConfigReasonPending || c.ObservedGeneration != 5 {
 		t.Fatalf("Configured: %+v", c)
@@ -339,7 +340,55 @@ func TestDeliveryReportSummarize(t *testing.T) {
 	}
 	r.sources["VRF/b"] = r.sources["VRF/a"]
 	r.summarize(5, st)
-	if !r.applied || st.AppliedGeneration != 5 || !meta.IsStatusConditionTrue(st.Conditions, api.SwitchConfigConditionPersisted) {
+	if !r.applied || st.AppliedGeneration != 5 || st.AttemptedGeneration != 5 || !meta.IsStatusConditionTrue(st.Conditions, api.SwitchConfigConditionPersisted) {
 		t.Fatalf("applied generation not reported: %+v", st)
+	}
+}
+
+// Unapplied rounds of one generation back off; a new or applied generation
+// starts again at the first retry.
+func TestSwitchConfigDeliveryRetryBackoff(t *testing.T) {
+	t.Parallel()
+	d := &SwitchConfigDelivery{}
+	want := []time.Duration{15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute}
+	for i, w := range want {
+		if got := d.retryAfter("leaf", 3, false); got != w {
+			t.Fatalf("round %d: got %v, want %v", i+1, got, w)
+		}
+	}
+	if got := d.retryAfter("other", 3, false); got != switchConfigDeliveryRetry {
+		t.Fatalf("backoff leaked to another switch: %v", got)
+	}
+	if got := d.retryAfter("leaf", 4, false); got != switchConfigDeliveryRetry {
+		t.Fatalf("new generation must restart the backoff: %v", got)
+	}
+	if got := d.retryAfter("leaf", 4, true); got != 0 {
+		t.Fatalf("applied generation must not retry: %v", got)
+	}
+	if got := d.retryAfter("leaf", 4, false); got != switchConfigDeliveryRetry {
+		t.Fatalf("backoff must restart after an applied round: %v", got)
+	}
+}
+
+// With delivery enabled, an object the compiler left out is reported as not
+// written instead of awaiting a delivery that never comes.
+func TestAwaitSwitchConfigReportsObjectsLeftOut(t *testing.T) {
+	t.Parallel()
+	vrf := &api.SwitchVRF{ObjectMeta: metav1.ObjectMeta{Name: "v", Generation: 2}}
+	run := func() (string, string) { return awaitSwitchConfig.run(vrf, nil, "", nil) }
+	if reason, message := run(); reason != networkReasonAwaitingSwitchConfig || !strings.Contains(message, "compile generation 2") {
+		t.Fatalf("not yet compiled: %s %s", reason, message)
+	}
+	vrf.Status.Conditions = []metav1.Condition{{Type: ConditionCompiled, Status: metav1.ConditionFalse, Reason: compiledReasonTooLarge, Message: "over budget", ObservedGeneration: 1}}
+	if reason, _ := run(); reason != networkReasonAwaitingSwitchConfig {
+		t.Fatalf("Compiled for an older generation must not count: %s", reason)
+	}
+	vrf.Status.Conditions[0].ObservedGeneration = 2
+	if reason, message := run(); reason != networkReasonNotInSwitchConfig || !strings.Contains(message, compiledReasonTooLarge) || !strings.Contains(message, "Not written") {
+		t.Fatalf("left out: %s %s", reason, message)
+	}
+	vrf.Status.Conditions[0].Status, vrf.Status.Conditions[0].Reason = metav1.ConditionTrue, compiledReasonCompiled
+	if reason, message := run(); reason != networkReasonAwaitingSwitchConfig || !strings.Contains(message, "delivered") {
+		t.Fatalf("compiled: %s %s", reason, message)
 	}
 }

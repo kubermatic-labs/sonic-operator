@@ -43,7 +43,9 @@ func switchConfigRequest(entries ...[2]string) *pb.ApplySwitchConfigRequest {
 	return r
 }
 
-func TestApplySwitchConfigDispatchesInOrderAndStopsAtFirstFailure(t *testing.T) {
+// A failing entry does not hold back the entries after it: each is applied
+// independently, as on the per-kind write path.
+func TestApplySwitchConfigDispatchesInOrderAndIsolatesFailures(t *testing.T) {
 	t.Parallel()
 	b := &switchConfigBackend{failOwn: "b"}
 	s := NewProxyServer(b)
@@ -51,10 +53,10 @@ func TestApplySwitchConfigDispatchesInOrderAndStopsAtFirstFailure(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(b.ensured) != 2 || b.ensured[0] != "a" || b.ensured[1] != "b" {
+	if len(b.ensured) != 3 || b.ensured[0] != "a" || b.ensured[1] != "b" || b.ensured[2] != "c" {
 		t.Fatalf("dispatch order: %v", b.ensured)
 	}
-	if out.GetGeneration() != 3 || out.GetStatus().GetCode() == 0 || len(out.GetResults()) != 3 {
+	if out.GetGeneration() != 3 || out.GetStatus().GetCode() != agenterrors.ALREADY_EXISTS || len(out.GetResults()) != 3 {
 		t.Fatalf("response: %+v", out)
 	}
 	if r := out.GetResults()[0]; !r.GetAttempted() || r.GetStatus().GetCode() != 0 || !r.GetNetwork().GetConfigurationVerified() {
@@ -63,8 +65,29 @@ func TestApplySwitchConfigDispatchesInOrderAndStopsAtFirstFailure(t *testing.T) 
 	if r := out.GetResults()[1]; !r.GetAttempted() || r.GetStatus().GetCode() != agenterrors.ALREADY_EXISTS || r.GetNetwork() == nil {
 		t.Fatalf("failed entry must keep its evidence: %+v", r)
 	}
-	if r := out.GetResults()[2]; r.GetAttempted() || r.GetStatus().GetCode() == 0 || r.GetNetwork() != nil {
-		t.Fatalf("entry after a failure must not be attempted: %+v", r)
+	if r := out.GetResults()[2]; !r.GetAttempted() || r.GetStatus().GetCode() != 0 || !r.GetNetwork().GetConfigurationVerified() {
+		t.Fatalf("entry after a failure must still be applied: %+v", r)
+	}
+}
+
+// A cancelled request dispatches nothing more and reports the rest as not
+// attempted.
+func TestApplySwitchConfigStopsWhenCancelled(t *testing.T) {
+	t.Parallel()
+	b := &switchConfigBackend{}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	out, err := NewProxyServer(b).ApplySwitchConfig(ctx, switchConfigRequest([2]string{"VRF", "a"}, [2]string{"VRF", "b"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.ensured) != 0 || out.GetStatus().GetCode() == 0 {
+		t.Fatalf("cancelled request dispatched %v, status %+v", b.ensured, out.GetStatus())
+	}
+	for _, r := range out.GetResults() {
+		if r.GetAttempted() || r.GetStatus().GetCode() == 0 {
+			t.Fatalf("entry of a cancelled request: %+v", r)
+		}
 	}
 }
 

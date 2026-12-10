@@ -81,12 +81,28 @@ type networkOutcome struct {
 	Status  api.NetworkResourceStatus
 }
 
-const networkReasonAwaitingSwitchConfig = "AwaitingSwitchConfig"
+const (
+	networkReasonAwaitingSwitchConfig = "AwaitingSwitchConfig"
+	// networkReasonNotInSwitchConfig means the compiler left the object out
+	// of the switch's SwitchConfig, so nothing writes it.
+	networkReasonNotInSwitchConfig = "NotInSwitchConfig"
+)
 
 // awaitSwitchConfig is the stage of the per-kind reconciler for kinds that
-// SwitchConfig delivers: it leaves binding and write to the delivery.
-var awaitSwitchConfig = &networkStage{run: func(client.Object, *api.Switch, string, *agent.NetworkRequest) (string, string) {
-	return networkReasonAwaitingSwitchConfig, "All checks passed; the write is delivered with the switch's SwitchConfig generation"
+// SwitchConfig delivers: it leaves binding and write to the delivery. The
+// object's Compiled condition, written by the compiler, tells whether a
+// delivery will come at all: an object left out of the SwitchConfig (invalid,
+// over the size budget, or no supported schema version) is not written.
+var awaitSwitchConfig = &networkStage{run: func(obj client.Object, _ *api.Switch, _ string, _ *agent.NetworkRequest) (string, string) {
+	compiled := meta.FindStatusCondition(*compileSourceConditions(obj), ConditionCompiled)
+	switch {
+	case compiled == nil || compiled.ObservedGeneration != obj.GetGeneration():
+		return networkReasonAwaitingSwitchConfig, fmt.Sprintf("All checks passed; waiting for the SwitchConfig compiler to compile generation %d of this object", obj.GetGeneration())
+	case compiled.Status != metav1.ConditionTrue:
+		return networkReasonNotInSwitchConfig, fmt.Sprintf("Not written: the object is not part of the switch's SwitchConfig (Compiled=False, %s: %s). With SwitchConfig delivery only the delivery writes it", compiled.Reason, compiled.Message)
+	default:
+		return networkReasonAwaitingSwitchConfig, "All checks passed; the write is delivered with the switch's SwitchConfig generation"
+	}
 }}
 
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchportchannels;switchvrfs;switchl3interfaces;switchstaticroutes;switchbgps;switchbgppeers;switchdhcprelays;switchfrrmigrations,verbs=get;list;watch;patch
