@@ -86,3 +86,19 @@ Credentials for accessing switches. The schema mirrors `core/v1.Secret`:
 | `SwitchVXLANTunnel` | VXLAN tunnel endpoint | [EVPN/VXLAN](/usage/evpn-vxlan) |
 | `SwitchVLANVNI` | VLAN-to-VNI mapping | [EVPN/VXLAN](/usage/evpn-vxlan) |
 | `SwitchArtifact` (namespaced) | Content-addressed agent and bootstrap artifacts (agent settings, bootstrap baseline, MAC hooks) referenced from ConfigMaps | [API Reference](/api-reference/api) |
+
+## Compiled resources
+
+### SwitchConfig
+
+The manager compiles the feature resources of each `Switch` into one `SwitchConfig` named after the switch in the `sonic-switches` namespace, which must exist. This is step 1 of the [target architecture](/design/target-architecture-revised). In this step the `SwitchConfig` is not yet delivered to switches: the per-kind reconcilers still configure them.
+
+- Objects with `managementPolicy: Manage` are compiled into `spec`. `Observe` objects are listed in `spec.ownership.observed`. A `SwitchInterface` owns only the PORT fields it manages, listed in `spec.ownership.shared`.
+- Each object is validated as its reconciler validates it. An invalid or conflicting object is left out and marked `Compiled=False` with a reason; it does not block other objects. When two objects claim the same target, the older one wins.
+- Every source object gets a `Compiled` and an `Applied` condition. `Applied` is `True` once `status.appliedGeneration` of the `SwitchConfig` reaches its `metadata.generation`.
+- The output is deterministic: unchanged input never produces a new generation.
+- Referenced Secret values (SNMP community and user passphrases) are copied into the Secret `sonic-switches/<switch>`. The `SwitchConfig` refers to keys in it and never contains a value.
+- Above the 512 KiB budget, or when the switch reports no supported schema version, the previous `SwitchConfig` is kept and the `Switch` is marked `Compiled=False`.
+- The metric `sonic_switchconfig_compiled_size_bytes{switch}` reports the compiled size per switch.
+
+Disable the compiler with `--enable-switchconfig-compiler=false`.

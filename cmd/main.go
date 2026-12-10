@@ -63,6 +63,7 @@ func main() {
 	var allowAuthoritativeVLANs bool
 	var allowBreakout bool
 	var allowNetworkConfig bool
+	var enableSwitchConfigCompiler bool
 	var allowHostConfig bool
 	var allowFRRMigration bool
 	var allowTrafficPolicy bool
@@ -97,6 +98,8 @@ func main() {
 		"Allow guarded port breakout. Requires observe-only=false, managementPolicy=Manage and agent breakout/write gates. Deletion never reverses hardware layout.")
 	flag.BoolVar(&allowNetworkConfig, "allow-network-config", false,
 		"Allow additive network configuration. Requires observe-only=false, individual managementPolicy=Manage and agent network/write gates. Resource deletion leaves device configuration intact.")
+	flag.BoolVar(&enableSwitchConfigCompiler, "enable-switchconfig-compiler", true,
+		"Compile the device resources of each Switch into its SwitchConfig and Secret in the sonic-switches namespace, which must exist. The compiler writes no device configuration.")
 	flag.BoolVar(&allowHostConfig, "allow-host-config", false, "Allow typed management and system configuration with switch-local management rollback; requires observe-only=false and per-resource Manage policy.")
 	flag.IntVar(&artifactConcurrency, "artifact-concurrency", 4, "Number of SwitchArtifacts (switches) reconciled in parallel.")
 	flag.BoolVar(&allowArtifacts, "allow-artifacts", false, "Allow immutable declared artifact lifecycle with an independently installed switch-local recovery supervisor.")
@@ -277,6 +280,12 @@ func main() {
 	for _, kind := range []string{"Management", "System"} {
 		if err := (&controller.HostReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Kind: kind, ObserveOnly: observeOnly, AllowHostConfig: allowHostConfig}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create host controller", "controller", "Switch"+kind)
+			os.Exit(1)
+		}
+	}
+	if enableSwitchConfigCompiler {
+		if err := (&controller.SwitchConfigReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader()}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", "SwitchConfig")
 			os.Exit(1)
 		}
 	}
