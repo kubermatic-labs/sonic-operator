@@ -214,6 +214,8 @@ The same watch with a client-chosen `timeoutSeconds=86400`:
 after 242s the watch is open (server min-request-timeout=60); last event received: "hostname":"long-1796943774", 5 s ago
 ```
 
+A second full run (`run-all.sh` on a fresh cluster) reproduced part A exactly. Part B gave 111 s, 74 s and 85 s for the server-bounded watches, and the client-bounded watch was still open and receiving events after 304 s.
+
 Restarting kube-apiserver closes all watches. On the single-node kind control plane it also cost kube-controller-manager and kube-scheduler their leader election: both went into CrashLoopBackOff for several minutes. It is not a revocation tool.
 
 **Against the design: contradicts.** "Deleting the switch's RoleBinding takes effect immediately" and "Credential revocation: Delete the RoleBinding: immediate" hold for writes (status, Lease, command results) and for any new connection. They do not hold for reads on watches that are already open. A revoked or compromised switch keeps receiving every change to its `SwitchConfig`, Secret and `SwitchCommand`, including a new generation written under the same names. The window is up to 60 minutes by default, and unbounded if the switch is malicious.
