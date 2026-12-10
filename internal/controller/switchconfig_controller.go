@@ -165,9 +165,9 @@ func selectSchemaVersion(supported []int32) (int32, bool) {
 
 // SwitchConfigReconciler compiles the device objects of each Switch into the
 // switch's SwitchConfig and Secret in the sonic-switches namespace, and
-// reports Compiled and Applied conditions back onto every source object. It
-// does not talk to switches and does not change what the per-kind
-// reconcilers send to them.
+// reports Compiled and Applied conditions back onto every source object.
+// Without Delivery it does not talk to switches and does not change what the
+// per-kind reconcilers send to them.
 type SwitchConfigReconciler struct {
 	client.Client
 	// APIReader reads Secrets without caching them in the manager.
@@ -178,6 +178,11 @@ type SwitchConfigReconciler struct {
 	// SizeBudget is the largest serialized SwitchConfig the compiler writes.
 	// Defaults to api.SwitchConfigSizeBudget.
 	SizeBudget int
+	// Delivery, when set, sends each generation to the switch's agent and
+	// writes the SwitchConfig status and the Applied conditions from the
+	// result. Set it together with DeliverThroughSwitchConfig on the per-kind
+	// NetworkReconcilers, so that delivered kinds have one writer.
+	Delivery *SwitchConfigDelivery
 }
 
 // The compiler writes SwitchConfigs and Secrets only in sonic-switches. Those
@@ -286,16 +291,43 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err := r.writeSecret(ctx, sw, result.Secret, false); err != nil {
 		return ctrl.Result{}, err
 	}
-	errs := []error{r.setSwitchCompiled(ctx, sw, metav1.ConditionTrue, compiledReasonCompiled,
-		fmt.Sprintf("SwitchConfig %s/%s is %d bytes (budget %d)", written.Namespace, written.Name, size, r.budget()))}
+	requeue := resyncAfter(result)
+	var report *deliveryReport
+	if r.Delivery != nil {
+		report, err = r.Delivery.deliver(ctx, written, sources, result)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if !report.applied && requeue > switchConfigDeliveryRetry {
+			requeue = switchConfigDeliveryRetry
+		}
+	}
+	var errs []error
+	if report != nil {
+		errs = append(errs, r.setSwitchGenerations(ctx, sw, written))
+	}
+	errs = append(errs, r.setSwitchCompiled(ctx, sw, metav1.ConditionTrue, compiledReasonCompiled,
+		fmt.Sprintf("SwitchConfig %s/%s is %d bytes (budget %d)", written.Namespace, written.Name, size, r.budget())))
 	for _, s := range sources {
-		outcome, ok := result.Outcomes[sourceID(s.Kind, s.Obj.GetName())]
+		id := sourceID(s.Kind, s.Obj.GetName())
+		outcome, ok := result.Outcomes[id]
 		if !ok {
 			continue
 		}
-		errs = append(errs, r.setSourceConditions(ctx, s.Obj, compiledCondition(outcome), appliedCondition(outcome, written)))
+		applied := appliedCondition(outcome, written)
+		if state, delivered := report.source(id); delivered {
+			applied = state.condition()
+		}
+		if report != nil {
+			// The delivery may have updated the object since it was listed.
+			if err := r.reader().Get(ctx, client.ObjectKeyFromObject(s.Obj), s.Obj); err != nil {
+				errs = append(errs, client.IgnoreNotFound(err))
+				continue
+			}
+		}
+		errs = append(errs, r.setSourceConditions(ctx, s.Obj, compiledCondition(outcome), applied))
 	}
-	return ctrl.Result{RequeueAfter: resyncAfter(result)}, errors.Join(errs...)
+	return ctrl.Result{RequeueAfter: requeue}, errors.Join(errs...)
 }
 
 // reject keeps the previous SwitchConfig and reports why on the Switch and on
@@ -459,6 +491,20 @@ func (r *SwitchConfigReconciler) writeSecret(ctx context.Context, sw *api.Switch
 	return nil
 }
 
+// setSwitchGenerations mirrors the SwitchConfig generations onto the Switch,
+// so that kubectl get switches shows convergence.
+func (r *SwitchConfigReconciler) setSwitchGenerations(ctx context.Context, sw *api.Switch, sc *api.SwitchConfig) error {
+	if sw.Status.SwitchConfigGeneration == sc.Generation && sw.Status.AppliedSwitchConfigGeneration == sc.Status.AppliedGeneration {
+		return nil
+	}
+	original := sw.DeepCopy()
+	sw.Status.SwitchConfigGeneration, sw.Status.AppliedSwitchConfigGeneration = sc.Generation, sc.Status.AppliedGeneration
+	if err := r.Status().Patch(ctx, sw, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
+		return fmt.Errorf("update Switch SwitchConfig generations: %w", err)
+	}
+	return nil
+}
+
 func (r *SwitchConfigReconciler) setSwitchCompiled(ctx context.Context, sw *api.Switch, status metav1.ConditionStatus, reason, message string) error {
 	original := sw.DeepCopy()
 	meta.SetStatusCondition(&sw.Status.Conditions, metav1.Condition{Type: ConditionCompiled, Status: status, Reason: reason, Message: message, ObservedGeneration: sw.Generation})
@@ -533,6 +579,22 @@ var frrMigrationEvidenceChanged = predicate.Funcs{
 	GenericFunc: func(event.GenericEvent) bool { return false },
 }
 
+// switchConfigCompileInputChanged passes SwitchConfig events that matter to
+// the compiler: creation, deletion, spec, owner and supported schema
+// changes. Status written by the delivery does not retrigger it.
+var switchConfigCompileInputChanged = predicate.Funcs{
+	UpdateFunc: func(e event.UpdateEvent) bool {
+		before, ok1 := e.ObjectOld.(*api.SwitchConfig)
+		after, ok2 := e.ObjectNew.(*api.SwitchConfig)
+		if !ok1 || !ok2 {
+			return true
+		}
+		return before.Generation != after.Generation || !reflect.DeepEqual(before.OwnerReferences, after.OwnerReferences) ||
+			!reflect.DeepEqual(before.Status.SupportedSchemaVersions, after.Status.SupportedSchemaVersions) ||
+			!before.DeletionTimestamp.Equal(after.DeletionTimestamp)
+	},
+}
+
 func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.APIReader == nil {
 		r.APIReader = mgr.GetAPIReader()
@@ -548,6 +610,18 @@ func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			return !e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp())
 		},
 	})
+	var switchConfigPredicates []predicate.Predicate
+	if r.Delivery != nil {
+		if r.Delivery.Network.Client == nil {
+			r.Delivery.Network.Client = r.Client
+		}
+		if r.Delivery.Network.APIReader == nil {
+			r.Delivery.Network.APIReader = mgr.GetAPIReader()
+		}
+		// The delivery writes the SwitchConfig status itself; only changes
+		// that affect compilation retrigger it.
+		switchConfigPredicates = append(switchConfigPredicates, switchConfigCompileInputChanged)
+	}
 	b := ctrl.NewControllerManagedBy(mgr).Named("switchconfig").
 		For(&api.Switch{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&api.SwitchConfig{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
@@ -555,7 +629,7 @@ func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				return nil
 			}
 			return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: obj.GetName()}}}
-		}))
+		}), builder.WithPredicates(switchConfigPredicates...))
 	for _, kind := range compileSourceKinds {
 		obj, _ := compileObjects(kind)
 		if kind == "FRRMigration" {

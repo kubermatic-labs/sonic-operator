@@ -105,6 +105,10 @@ func rpcTimeoutInterceptor(timeout time.Duration) grpc.UnaryClientInterceptor {
 		if method == pb.SwitchAgentService_GetNetworkResource_FullMethodName {
 			callTimeout = 15 * time.Second
 		}
+		if method == pb.SwitchAgentService_ApplySwitchConfig_FullMethodName {
+			// ApplySwitchConfig sets its own deadline from the entry count.
+			callTimeout = switchConfigTimeout(agent.MaxSwitchConfigEntries)
+		}
 		ctx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
 		return invoker(ctx, method, req, reply, cc, opts...)

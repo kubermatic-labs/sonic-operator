@@ -236,6 +236,37 @@ message NetworkResponse {
   NetworkResult result = 2;
 }
 
+// One entry of a SwitchConfig generation. It carries exactly the request the
+// per-kind Ensure RPC accepts, so the agent dispatches it to the same backend,
+// gates and journal.
+message SwitchConfigEntry {
+  // Source object of the entry, "<kind>/<name>", echoed in the result.
+  string source = 1;
+  NetworkRequest network = 2;
+}
+
+// A whole SwitchConfig generation. Entries are applied in order; the first
+// entry that fails stops the generation and later entries are not attempted.
+message ApplySwitchConfigRequest {
+  string switch_config_uid = 1;
+  int64 generation = 2;
+  repeated SwitchConfigEntry entries = 3;
+}
+
+message SwitchConfigEntryResult {
+  string source = 1;
+  Status status = 2;
+  NetworkResult network = 3;
+  // False when an earlier entry failed and this one was not dispatched.
+  bool attempted = 4;
+}
+
+message ApplySwitchConfigResponse {
+  Status status = 1;
+  int64 generation = 2;
+  repeated SwitchConfigEntryResult results = 3;
+}
+
 // The interface service definition.
 service SwitchAgentService {
 
@@ -265,5 +296,8 @@ service SwitchAgentService {
   rpc GetNetworkResource(NetworkRequest) returns (NetworkResponse);
   rpc EnsureNetworkResource(NetworkRequest) returns (NetworkResponse);
   rpc RecoverNetworkResource(NetworkRequest) returns (NetworkResponse);
+
+  // Applies a whole SwitchConfig generation through the per-kind backends.
+  rpc ApplySwitchConfig(ApplySwitchConfigRequest) returns (ApplySwitchConfigResponse);
 
 }

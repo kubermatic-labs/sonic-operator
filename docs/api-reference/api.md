@@ -2907,6 +2907,8 @@ _Appears in:_
 | `macAddress` _string_ | MACAddress is the MAC address assigned to this switch. |  |  |
 | `firmwareVersion` _string_ | FirmwareVersion is the firmware version running on this switch. |  |  |
 | `sku` _string_ | SKU is the stock keeping unit of this switch. |  |  |
+| `switchConfigGeneration` _integer_ | SwitchConfigGeneration is the generation of the switch's SwitchConfig.<br />It is written only while SwitchConfig delivery is enabled. |  |  |
+| `appliedSwitchConfigGeneration` _integer_ | AppliedSwitchConfigGeneration is the last SwitchConfig generation the<br />switch applied completely. It is written only while SwitchConfig<br />delivery is enabled. |  |  |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | The status of each condition is one of True, False, or Unknown. |  |  |
 
 
