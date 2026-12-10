@@ -7,12 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 
-	api "github.com/ironcore-dev/sonic-operator/api/v1alpha1"
+	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
 
 const (
-	interfaceManageAdminAnnotation  = "sonic.networking.metal.ironcore.dev/manage-admin-state"
-	interfaceAdminRequestAnnotation = "sonic.networking.metal.ironcore.dev/admin-state-request"
+	interfaceManageAdminAnnotation  = "sonic.k8c.io/manage-admin-state"
+	interfaceAdminRequestAnnotation = "sonic.k8c.io/admin-state-request"
 )
 
 // The ordered JSON tuple is the external admin-intent digest contract. A request

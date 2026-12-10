@@ -4,31 +4,25 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchbgppeers.sonic.networking.metal.ironcore.dev
+  name: switchstaticroutes.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchBGPPeer
-    listKind: SwitchBGPPeerList
-    plural: switchbgppeers
-    singular: switchbgppeer
+    kind: SwitchStaticRoute
+    listKind: SwitchStaticRouteList
+    plural: switchstaticroutes
+    singular: switchstaticroute
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.address
-      name: Peer
-      type: string
-    - jsonPath: .spec.remoteASN
-      name: RemoteASN
-      type: integer
     - jsonPath: .spec.vrf
       name: VRF
       type: string
-    - jsonPath: .spec.adminState
-      name: Admin
+    - jsonPath: .spec.prefix
+      name: Prefix
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -44,18 +38,10 @@ spec:
       name: Reason
       priority: 1
       type: string
-    - jsonPath: .spec.localAddress
-      name: LocalAddress
+    - jsonPath: .spec.nextHops
+      name: NextHops
       priority: 1
       type: string
-    - jsonPath: .spec.addressFamilies
-      name: Families
-      priority: 1
-      type: string
-    - jsonPath: .spec.maxPrefixes
-      name: MaxPrefixes
-      priority: 1
-      type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -82,56 +68,6 @@ spec:
             type: object
           spec:
             properties:
-              address:
-                description: NetworkIP is an unscoped IPv4 or IPv6 address, never
-                  an IPv4-mapped IPv6 address.
-                maxLength: 45
-                type: string
-                x-kubernetes-validations:
-                - message: address is immutable
-                  rule: self == oldSelf
-                - message: must be an IPv4 or IPv6 address
-                  rule: isIP(self)
-              addressFamilies:
-                items:
-                  enum:
-                  - ipv4Unicast
-                  - ipv6Unicast
-                  type: string
-                maxItems: 2
-                minItems: 1
-                type: array
-                x-kubernetes-list-type: set
-              adminState:
-                default: Down
-                enum:
-                - Up
-                - Down
-                type: string
-              importPrefixes:
-                description: |-
-                  ImportPrefixes is the inbound allowlist: exactly these prefixes are
-                  accepted from the peer. FRR discards every eBGP route without an inbound
-                  policy, so an empty list accepts nothing. Removal is not supported.
-                items:
-                  description: NetworkPrefix is a canonical network prefix, not an
-                    interface address.
-                  maxLength: 49
-                  type: string
-                  x-kubernetes-validations:
-                  - message: must be a canonical IPv4 or IPv6 network prefix
-                    rule: isCIDR(self) && self == string(cidr(self).masked())
-                maxItems: 256
-                type: array
-                x-kubernetes-list-type: set
-              localAddress:
-                description: NetworkIP is an unscoped IPv4 or IPv6 address, never
-                  an IPv4-mapped IPv6 address.
-                maxLength: 45
-                type: string
-                x-kubernetes-validations:
-                - message: must be an IPv4 or IPv6 address
-                  rule: isIP(self)
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only with the
@@ -140,17 +76,50 @@ spec:
                 - Observe
                 - Manage
                 type: string
-              maxPrefixes:
-                default: 1000
-                format: int64
-                maximum: 4294967295
-                minimum: 1
-                type: integer
-              remoteASN:
-                format: int64
-                maximum: 4294967295
-                minimum: 1
-                type: integer
+              nextHops:
+                items:
+                  properties:
+                    address:
+                      description: NetworkIP is an unscoped IPv4 or IPv6 address,
+                        never an IPv4-mapped IPv6 address.
+                      maxLength: 45
+                      type: string
+                      x-kubernetes-validations:
+                      - message: must be an IPv4 or IPv6 address
+                        rule: isIP(self)
+                    distance:
+                      default: 1
+                      format: int32
+                      maximum: 255
+                      minimum: 1
+                      type: integer
+                    interfaceName:
+                      maxLength: 32
+                      pattern: ^(Ethernet(0|[1-9][0-9]*)|PortChannel(0|[1-9][0-9]{0,3})|Vlan[1-9][0-9]{0,3})$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: VLAN interface ID must be 1..4094
+                        rule: '!self.startsWith(''Vlan'') || int(self.substring(4))
+                          <= 4094'
+                  required:
+                  - address
+                  type: object
+                maxItems: 64
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - address
+                x-kubernetes-list-type: map
+              prefix:
+                description: NetworkPrefix is a canonical network prefix, not an interface
+                  address.
+                maxLength: 49
+                type: string
+                x-kubernetes-validations:
+                - message: prefix is immutable
+                  rule: self == oldSelf
+                - message: must be a canonical IPv4 or IPv6 network prefix
+                  rule: isCIDR(self) && self == string(cidr(self).masked())
               switchRef:
                 properties:
                   name:
@@ -175,15 +144,13 @@ spec:
                 - message: vrf is immutable
                   rule: self == oldSelf
             required:
-            - address
-            - addressFamilies
-            - remoteASN
+            - nextHops
+            - prefix
             - switchRef
             type: object
             x-kubernetes-validations:
-            - message: localAddress must match the peer address family
-              rule: '!has(self.localAddress) || ip(self.localAddress).family() ==
-                ip(self.address).family()'
+            - message: next hops must match the prefix address family
+              rule: self.nextHops.all(n, ip(n.address).family() == cidr(self.prefix).ip().family())
           status:
             description: NetworkResourceStatus reports independent proof, not inferred
               forwarding health.

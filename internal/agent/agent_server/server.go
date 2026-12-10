@@ -12,14 +12,14 @@ import (
 	"net"
 	"strconv"
 
-	hp "github.com/ironcore-dev/sonic-operator/internal/agent/hostproto"
-	"github.com/ironcore-dev/sonic-operator/internal/agent/transport"
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
-	"github.com/ironcore-dev/sonic-operator/internal/artifact"
-	pb "github.com/ironcore-dev/sonic-operator/pkg/agent/proto"
+	hp "github.com/kubermatic-labs/sonic-operator/internal/agent/hostproto"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/transport"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
+	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 
-	switchAgent "github.com/ironcore-dev/sonic-operator/internal/agent/interface"
-	"github.com/ironcore-dev/sonic-operator/internal/agent/sonic"
+	switchAgent "github.com/kubermatic-labs/sonic-operator/internal/agent/interface"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"

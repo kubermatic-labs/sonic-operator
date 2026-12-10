@@ -12,7 +12,7 @@ import (
 	"strings"
 	"text/template"
 
-	networkingv1alpha1 "github.com/ironcore-dev/sonic-operator/api/v1alpha1"
+	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
 
 var generatedModeTemplate = template.Must(

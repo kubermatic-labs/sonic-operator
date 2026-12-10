@@ -4,25 +4,28 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchvxlantunnels.sonic.networking.metal.ironcore.dev
+  name: switchbufferqueues.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchVXLANTunnel
-    listKind: SwitchVXLANTunnelList
-    plural: switchvxlantunnels
-    singular: switchvxlantunnel
+    kind: SwitchBufferQueue
+    listKind: SwitchBufferQueueList
+    plural: switchbufferqueues
+    singular: switchbufferqueue
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.name
-      name: Tunnel
+    - jsonPath: .spec.interfaceName
+      name: Interface
       type: string
-    - jsonPath: .spec.sourceAddress
-      name: Source
+    - jsonPath: .spec.range
+      name: Range
+      type: string
+    - jsonPath: .spec.profile
+      name: Profile
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -36,10 +39,6 @@ spec:
       type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].reason
       name: Reason
-      priority: 1
-      type: string
-    - jsonPath: .spec.evpnNVO
-      name: NVO
       priority: 1
       type: string
     - jsonPath: .metadata.creationTimestamp
@@ -67,14 +66,16 @@ spec:
           metadata:
             type: object
           spec:
+            description: SwitchBufferQueueSpec binds an egress profile to an exact
+              native queue selector.
             properties:
-              evpnNVO:
-                description: RedundancyName is a native SONiC identifier, never a
-                  table key or command.
+              interfaceName:
                 maxLength: 32
-                minLength: 1
-                pattern: ^[A-Za-z][A-Za-z0-9_-]*$
+                pattern: ^Ethernet(0|[1-9][0-9]*)$
                 type: string
+                x-kubernetes-validations:
+                - message: interfaceName is immutable
+                  rule: self == oldSelf
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only with the
@@ -83,22 +84,25 @@ spec:
                 - Observe
                 - Manage
                 type: string
-              name:
-                description: RedundancyName is a native SONiC identifier, never a
-                  table key or command.
+              profile:
+                description: BufferName is a literal native buffer name, not a Kubernetes
+                  object reference.
                 maxLength: 32
-                minLength: 1
-                pattern: ^[A-Za-z][A-Za-z0-9_-]*$
+                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
+                type: string
+              range:
+                description: Range preserves the native selector. Actual queue limits
+                  require device evidence.
+                maxLength: 7
+                pattern: ^(0|[1-9][0-9]{0,2})(-(0|[1-9][0-9]{0,2}))?$
                 type: string
                 x-kubernetes-validations:
-                - message: name is immutable
+                - message: queue schema ceiling is 255
+                  rule: self.split('-').all(n, int(n) <= 255)
+                - message: range must be ascending and nonredundant
+                  rule: '!self.contains(''-'') || int(self.split(''-'')[0]) < int(self.split(''-'')[1])'
+                - message: range is immutable
                   rule: self == oldSelf
-              sourceAddress:
-                maxLength: 15
-                type: string
-                x-kubernetes-validations:
-                - message: must be an IPv4 address
-                  rule: isIP(self) && ip(self).family() == 4
               switchRef:
                 properties:
                   name:
@@ -113,9 +117,9 @@ spec:
                 - message: switchRef is immutable
                   rule: self == oldSelf
             required:
-            - evpnNVO
-            - name
-            - sourceAddress
+            - interfaceName
+            - profile
+            - range
             - switchRef
             type: object
           status:

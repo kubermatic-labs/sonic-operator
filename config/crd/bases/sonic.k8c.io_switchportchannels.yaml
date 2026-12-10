@@ -4,14 +4,14 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchaclpolicies.sonic.networking.metal.ironcore.dev
+  name: switchportchannels.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchACLPolicy
-    listKind: SwitchACLPolicyList
-    plural: switchaclpolicies
-    singular: switchaclpolicy
+    kind: SwitchPortChannel
+    listKind: SwitchPortChannelList
+    plural: switchportchannels
+    singular: switchportchannel
   scope: Cluster
   versions:
   - additionalPrinterColumns:
@@ -19,13 +19,10 @@ spec:
       name: Switch
       type: string
     - jsonPath: .spec.name
-      name: ACL
+      name: PortChannel
       type: string
-    - jsonPath: .spec.family
-      name: Family
-      type: string
-    - jsonPath: .spec.defaultAction
-      name: Default
+    - jsonPath: .spec.adminState
+      name: Admin
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -41,12 +38,29 @@ spec:
       name: Reason
       priority: 1
       type: string
+    - jsonPath: .spec.members
+      name: Members
+      priority: 1
+      type: string
+    - jsonPath: .spec.minLinks
+      name: MinLinks
+      priority: 1
+      type: integer
+    - jsonPath: .spec.mtu
+      name: MTU
+      priority: 1
+      type: integer
+    - jsonPath: .spec.fastRate
+      name: FastRate
+      priority: 1
+      type: boolean
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
     name: v1alpha1
     schema:
       openAPIV3Schema:
+        description: SwitchPortChannel leaves device configuration intact on deletion.
         properties:
           apiVersion:
             description: |-
@@ -66,18 +80,21 @@ spec:
           metadata:
             type: object
           spec:
-            description: SwitchACLPolicySpec stages an unbound ingress table with
-              an explicit priority-1 catchall.
+            description: SwitchPortChannelSpec requests an additive LACP port channel.
             properties:
-              defaultAction:
+              adminState:
+                default: Up
                 enum:
-                - Permit
-                - Drop
+                - Up
+                - Down
                 type: string
-              family:
+              fastRate:
+                default: false
+                type: boolean
+              lacpMode:
+                default: active
                 enum:
-                - IPv4
-                - IPv6
+                - active
                 type: string
               managementPolicy:
                 default: Observe
@@ -87,87 +104,34 @@ spec:
                 - Observe
                 - Manage
                 type: string
+              members:
+                items:
+                  maxLength: 32
+                  pattern: ^Ethernet(0|[1-9][0-9]*)$
+                  type: string
+                maxItems: 256
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              minLinks:
+                default: 1
+                format: int32
+                maximum: 256
+                minimum: 1
+                type: integer
+              mtu:
+                default: 9100
+                format: int32
+                maximum: 9216
+                minimum: 1280
+                type: integer
               name:
-                description: TrafficPolicyName is a SONiC policy identifier, never
-                  a CONFIG_DB key.
-                maxLength: 64
-                pattern: ^[A-Za-z][A-Za-z0-9_-]{0,63}$
+                maxLength: 15
+                pattern: ^PortChannel(0|[1-9][0-9]{0,3})$
                 type: string
                 x-kubernetes-validations:
                 - message: name is immutable
                   rule: self == oldSelf
-              rules:
-                items:
-                  description: ACLRule matches one IP family. Ports require an explicit
-                    TCP or UDP protocol.
-                  properties:
-                    action:
-                      enum:
-                      - Permit
-                      - Drop
-                      type: string
-                    destination:
-                      description: NetworkPrefix is a canonical network prefix, not
-                        an interface address.
-                      maxLength: 49
-                      type: string
-                      x-kubernetes-validations:
-                      - message: must be a canonical IPv4 or IPv6 network prefix
-                        rule: isCIDR(self) && self == string(cidr(self).masked())
-                    destinationPort:
-                      format: int32
-                      maximum: 65535
-                      minimum: 0
-                      type: integer
-                    name:
-                      description: TrafficPolicyName is a SONiC policy identifier,
-                        never a CONFIG_DB key.
-                      maxLength: 64
-                      pattern: ^[A-Za-z][A-Za-z0-9_-]{0,63}$
-                      type: string
-                      x-kubernetes-validations:
-                      - message: DEFAULT is reserved for the catchall rule
-                        rule: self != 'DEFAULT'
-                    priority:
-                      format: int32
-                      maximum: 999999
-                      minimum: 2
-                      type: integer
-                    protocol:
-                      format: int32
-                      maximum: 143
-                      minimum: 1
-                      type: integer
-                    source:
-                      description: NetworkPrefix is a canonical network prefix, not
-                        an interface address.
-                      maxLength: 49
-                      type: string
-                      x-kubernetes-validations:
-                      - message: must be a canonical IPv4 or IPv6 network prefix
-                        rule: isCIDR(self) && self == string(cidr(self).masked())
-                    sourcePort:
-                      format: int32
-                      maximum: 65535
-                      minimum: 0
-                      type: integer
-                  required:
-                  - action
-                  - name
-                  - priority
-                  type: object
-                  x-kubernetes-validations:
-                  - message: ports require TCP (6) or UDP (17)
-                    rule: (!has(self.sourcePort) && !has(self.destinationPort)) ||
-                      (has(self.protocol) && self.protocol in [6, 17])
-                maxItems: 256
-                type: array
-                x-kubernetes-list-map-keys:
-                - name
-                x-kubernetes-list-type: map
-                x-kubernetes-validations:
-                - message: rule priorities must be unique
-                  rule: self.all(r, self.exists_one(other, other.priority == r.priority))
               switchRef:
                 properties:
                   name:
@@ -182,20 +146,13 @@ spec:
                 - message: switchRef is immutable
                   rule: self == oldSelf
             required:
-            - defaultAction
-            - family
+            - members
             - name
-            - rules
             - switchRef
             type: object
             x-kubernetes-validations:
-            - message: source must match policy family
-              rule: 'self.rules.all(r, !has(r.source) || (isCIDR(r.source) && cidr(r.source).ip().family()
-                == (self.family == ''IPv4'' ? 4 : 6)))'
-            - message: destination must match policy family
-              rule: 'self.rules.all(r, !has(r.destination) || (isCIDR(r.destination)
-                && cidr(r.destination).ip().family() == (self.family == ''IPv4'' ?
-                4 : 6)))'
+            - message: minLinks must not exceed the member count
+              rule: '!has(self.minLinks) || self.minLinks <= size(self.members)'
           status:
             description: NetworkResourceStatus reports independent proof, not inferred
               forwarding health.

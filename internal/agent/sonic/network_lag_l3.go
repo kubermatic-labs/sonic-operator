@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
 // SONiC 202511: sonic-portchannel.yang, sonic-vrf.yang and sonic-static-route.yang;

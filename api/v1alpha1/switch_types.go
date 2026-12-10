@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	SwitchFinalizer = "sonic.networking.metal.ironcore.dev/sonic-operator"
+	SwitchFinalizer = "sonic.k8c.io/sonic-operator"
 )
 
 type PortSpec struct {

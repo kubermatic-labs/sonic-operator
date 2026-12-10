@@ -12,10 +12,10 @@ import (
 	"sort"
 	"time"
 
-	api "github.com/ironcore-dev/sonic-operator/api/v1alpha1"
-	agentclient "github.com/ironcore-dev/sonic-operator/internal/agent/agent_client/client"
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
-	switchUtil "github.com/ironcore-dev/sonic-operator/internal/switch_util"
+	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	switchUtil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -39,10 +39,10 @@ type SwitchVLANReconciler struct {
 	NewAgentClient          func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error)
 }
 
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchvlans,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchvlans/finalizers,verbs=update
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchvlans/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switches,verbs=get;list;watch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchvlans,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchvlans/finalizers,verbs=update
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchvlans/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches,verbs=get;list;watch
 
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
 func (r *SwitchVLANReconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ctrl.Result, retErr error) {

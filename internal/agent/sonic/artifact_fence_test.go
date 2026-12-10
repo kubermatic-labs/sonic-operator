@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"golang.org/x/sys/unix"
 )
 

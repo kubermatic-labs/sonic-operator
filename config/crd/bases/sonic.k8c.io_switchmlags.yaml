@@ -4,25 +4,28 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchdhcprelays.sonic.networking.metal.ironcore.dev
+  name: switchmlags.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchDHCPRelay
-    listKind: SwitchDHCPRelayList
-    plural: switchdhcprelays
-    singular: switchdhcprelay
+    kind: SwitchMLAG
+    listKind: SwitchMLAGList
+    plural: switchmlags
+    singular: switchmlag
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.vlanID
-      name: VLAN
+    - jsonPath: .spec.peerSwitchRef.name
+      name: Peer
+      type: string
+    - jsonPath: .spec.domainID
+      name: Domain
       type: integer
-    - jsonPath: .spec.vrf
-      name: VRF
+    - jsonPath: .spec.peerLink
+      name: PeerLink
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -38,12 +41,16 @@ spec:
       name: Reason
       priority: 1
       type: string
-    - jsonPath: .spec.ipv4Servers
-      name: IPv4Servers
+    - jsonPath: .spec.localAddress
+      name: LocalAddress
       priority: 1
       type: string
-    - jsonPath: .spec.ipv6Servers
-      name: IPv6Servers
+    - jsonPath: .spec.peerAddress
+      name: PeerAddress
+      priority: 1
+      type: string
+    - jsonPath: .spec.members
+      name: Members
       priority: 1
       type: string
     - jsonPath: .metadata.creationTimestamp
@@ -71,27 +78,30 @@ spec:
           metadata:
             type: object
           spec:
+            description: SwitchMLAGSpec coordinates staged, reciprocal configurations
+              on two switches.
             properties:
-              ipv4Servers:
-                items:
-                  maxLength: 15
-                  type: string
-                maxItems: 16
-                type: array
-                x-kubernetes-list-type: set
+              domainID:
+                format: int32
+                maximum: 4095
+                minimum: 1
+                type: integer
                 x-kubernetes-validations:
-                - message: ipv4Servers must contain IPv4 addresses
-                  rule: self.all(a, isIP(a) && ip(a).family() == 4)
-              ipv6Servers:
-                items:
-                  maxLength: 45
-                  type: string
-                maxItems: 16
-                type: array
-                x-kubernetes-list-type: set
+                - message: domainID is immutable
+                  rule: self == oldSelf
+              keepaliveInterval:
+                default: 1
+                description: KeepaliveInterval is in seconds.
+                format: int32
+                maximum: 60
+                minimum: 1
+                type: integer
+              localAddress:
+                maxLength: 15
+                type: string
                 x-kubernetes-validations:
-                - message: ipv6Servers must contain IPv6 addresses
-                  rule: self.all(a, isIP(a) && ip(a).family() == 6)
+                - message: must be an IPv4 address
+                  rule: isIP(self) && ip(self).family() == 4
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only with the
@@ -100,6 +110,45 @@ spec:
                 - Observe
                 - Manage
                 type: string
+              members:
+                items:
+                  maxLength: 32
+                  pattern: ^PortChannel(0|[1-9][0-9]{0,3})$
+                  type: string
+                maxItems: 256
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              peerAddress:
+                maxLength: 15
+                type: string
+                x-kubernetes-validations:
+                - message: must be an IPv4 address
+                  rule: isIP(self) && ip(self).family() == 4
+              peerLink:
+                maxLength: 32
+                pattern: ^PortChannel(0|[1-9][0-9]{0,3})$
+                type: string
+              peerSwitchRef:
+                properties:
+                  name:
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                    type: string
+                required:
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: peerSwitchRef is immutable
+                  rule: self == oldSelf
+              sessionTimeout:
+                default: 30
+                description: SessionTimeout is in seconds.
+                format: int32
+                maximum: 3600
+                minimum: 2
+                type: integer
               switchRef:
                 properties:
                   name:
@@ -113,33 +162,32 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
-              vlanID:
-                format: int32
-                maximum: 4094
-                minimum: 1
-                type: integer
-                x-kubernetes-validations:
-                - message: vlanID is immutable
-                  rule: self == oldSelf
-              vrf:
-                default: default
-                description: NetworkVRFName excludes management VRFs; default is the
-                  global routing table.
-                maxLength: 15
-                pattern: ^(default|Vrf[A-Za-z0-9_-]{1,12})$
-                type: string
-                x-kubernetes-validations:
-                - message: vrf binding is immutable
-                  rule: self == oldSelf
             required:
+            - domainID
+            - localAddress
+            - members
+            - peerAddress
+            - peerLink
+            - peerSwitchRef
             - switchRef
-            - vlanID
             type: object
             x-kubernetes-validations:
-            - message: at least one relay server is required; discovery and removal
-                are unsupported
-              rule: (has(self.ipv4Servers) && size(self.ipv4Servers) > 0) || (has(self.ipv6Servers)
-                && size(self.ipv6Servers) > 0)
+            - message: peer switch must be distinct
+              rule: self.switchRef.name != self.peerSwitchRef.name
+            - message: peer and local addresses must differ
+              rule: self.localAddress != self.peerAddress
+            - message: peerLink cannot be an MLAG member
+              rule: self.members.all(m, m != self.peerLink)
+            - message: sessionTimeout must be at least three keepalive intervals
+              rule: self.sessionTimeout >= 3 * self.keepaliveInterval
+            - message: localAddress must be unicast IPv4
+              rule: '!ip(self.localAddress).isUnspecified() && !ip(self.localAddress).isLoopback()
+                && !ip(self.localAddress).isLinkLocalUnicast() && !cidr(''224.0.0.0/4'').containsIP(self.localAddress)
+                && self.localAddress != ''255.255.255.255'''
+            - message: peerAddress must be unicast IPv4
+              rule: '!ip(self.peerAddress).isUnspecified() && !ip(self.peerAddress).isLoopback()
+                && !ip(self.peerAddress).isLinkLocalUnicast() && !cidr(''224.0.0.0/4'').containsIP(self.peerAddress)
+                && self.peerAddress != ''255.255.255.255'''
           status:
             description: NetworkResourceStatus reports independent proof, not inferred
               forwarding health.

@@ -4,14 +4,14 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchbufferprofiles.sonic.networking.metal.ironcore.dev
+  name: switchvxlantunnels.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchBufferProfile
-    listKind: SwitchBufferProfileList
-    plural: switchbufferprofiles
-    singular: switchbufferprofile
+    kind: SwitchVXLANTunnel
+    listKind: SwitchVXLANTunnelList
+    plural: switchvxlantunnels
+    singular: switchvxlantunnel
   scope: Cluster
   versions:
   - additionalPrinterColumns:
@@ -19,10 +19,10 @@ spec:
       name: Switch
       type: string
     - jsonPath: .spec.name
-      name: Profile
+      name: Tunnel
       type: string
-    - jsonPath: .spec.pool
-      name: Pool
+    - jsonPath: .spec.sourceAddress
+      name: Source
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -38,18 +38,10 @@ spec:
       name: Reason
       priority: 1
       type: string
-    - jsonPath: .spec.size
-      name: Size
+    - jsonPath: .spec.evpnNVO
+      name: NVO
       priority: 1
-      type: integer
-    - jsonPath: .spec.dynamicThreshold
-      name: DynamicTh
-      priority: 1
-      type: integer
-    - jsonPath: .spec.staticThreshold
-      name: StaticTh
-      priority: 1
-      type: integer
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -75,14 +67,14 @@ spec:
           metadata:
             type: object
           spec:
-            description: SwitchBufferProfileSpec owns BUFFER_PROFILE fields. Threshold
-              mode must match the pool.
             properties:
-              dynamicThreshold:
-                format: int32
-                maximum: 7
-                minimum: -8
-                type: integer
+              evpnNVO:
+                description: RedundancyName is a native SONiC identifier, never a
+                  table key or command.
+                maxLength: 32
+                minLength: 1
+                pattern: ^[A-Za-z][A-Za-z0-9_-]*$
+                type: string
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only with the
@@ -92,36 +84,21 @@ spec:
                 - Manage
                 type: string
               name:
-                description: BufferName is a literal native buffer name, not a Kubernetes
-                  object reference.
+                description: RedundancyName is a native SONiC identifier, never a
+                  table key or command.
                 maxLength: 32
-                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
+                minLength: 1
+                pattern: ^[A-Za-z][A-Za-z0-9_-]*$
                 type: string
                 x-kubernetes-validations:
                 - message: name is immutable
                   rule: self == oldSelf
-              pool:
-                description: BufferName is a literal native buffer name, not a Kubernetes
-                  object reference.
-                maxLength: 32
-                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
+              sourceAddress:
+                maxLength: 15
                 type: string
-              size:
-                description: Size is reserved buffer bytes, including an explicit
-                  zero.
-                format: int64
-                minimum: 0
-                type: integer
                 x-kubernetes-validations:
-                - message: must fit a signed int64
-                  rule: self <= 9223372036854775807
-              staticThreshold:
-                format: int64
-                minimum: 0
-                type: integer
-                x-kubernetes-validations:
-                - message: must fit a signed int64
-                  rule: self <= 9223372036854775807
+                - message: must be an IPv4 address
+                  rule: isIP(self) && ip(self).family() == 4
               switchRef:
                 properties:
                   name:
@@ -135,36 +112,12 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
-              xoff:
-                format: int64
-                minimum: 0
-                type: integer
-                x-kubernetes-validations:
-                - message: must fit a signed int64
-                  rule: self <= 9223372036854775807
-              xon:
-                format: int64
-                minimum: 0
-                type: integer
-                x-kubernetes-validations:
-                - message: must fit a signed int64
-                  rule: self <= 9223372036854775807
-              xonOffset:
-                format: int64
-                minimum: 0
-                type: integer
-                x-kubernetes-validations:
-                - message: must fit a signed int64
-                  rule: self <= 9223372036854775807
             required:
+            - evpnNVO
             - name
-            - pool
-            - size
+            - sourceAddress
             - switchRef
             type: object
-            x-kubernetes-validations:
-            - message: exactly one threshold is required
-              rule: has(self.dynamicThreshold) != has(self.staticThreshold)
           status:
             description: NetworkResourceStatus reports independent proof, not inferred
               forwarding health.

@@ -4,25 +4,22 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchevpns.sonic.networking.metal.ironcore.dev
+  name: switchvrfs.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchEVPN
-    listKind: SwitchEVPNList
-    plural: switchevpns
-    singular: switchevpn
+    kind: SwitchVRF
+    listKind: SwitchVRFList
+    plural: switchvrfs
+    singular: switchvrf
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.tunnel
-      name: Tunnel
-      type: string
-    - jsonPath: .spec.adminState
-      name: Admin
+    - jsonPath: .spec.name
+      name: VRF
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -44,6 +41,7 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
+        description: SwitchVRF manages a non-management VRF without a VNI.
         properties:
           apiVersion:
             description: |-
@@ -63,14 +61,7 @@ spec:
           metadata:
             type: object
           spec:
-            description: SwitchEVPNSpec owns global L2 advertisement on one switch.
             properties:
-              adminState:
-                default: Down
-                enum:
-                - Up
-                - Down
-                type: string
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only with the
@@ -79,22 +70,13 @@ spec:
                 - Observe
                 - Manage
                 type: string
-              mappingRefs:
-                items:
-                  properties:
-                    name:
-                      maxLength: 253
-                      minLength: 1
-                      pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
-                      type: string
-                  required:
-                  - name
-                  type: object
-                maxItems: 64
-                type: array
-                x-kubernetes-list-map-keys:
-                - name
-                x-kubernetes-list-type: map
+              name:
+                maxLength: 15
+                pattern: ^Vrf[A-Za-z0-9_-]{1,12}$
+                type: string
+                x-kubernetes-validations:
+                - message: name is immutable
+                  rule: self == oldSelf
               switchRef:
                 properties:
                   name:
@@ -108,24 +90,10 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
-              tunnel:
-                description: RedundancyName is a native SONiC identifier, never a
-                  table key or command.
-                maxLength: 32
-                minLength: 1
-                pattern: ^[A-Za-z][A-Za-z0-9_-]*$
-                type: string
-                x-kubernetes-validations:
-                - message: tunnel is immutable
-                  rule: self == oldSelf
             required:
+            - name
             - switchRef
-            - tunnel
             type: object
-            x-kubernetes-validations:
-            - message: Up requires explicit mappings
-              rule: self.adminState != 'Up' || (has(self.mappingRefs) && size(self.mappingRefs)
-                > 0)
           status:
             description: NetworkResourceStatus reports independent proof, not inferred
               forwarding health.

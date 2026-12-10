@@ -4,22 +4,25 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchmanagements.sonic.networking.metal.ironcore.dev
+  name: switchportbreakouts.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchManagement
-    listKind: SwitchManagementList
-    plural: switchmanagements
-    singular: switchmanagement
+    kind: SwitchPortBreakout
+    listKind: SwitchPortBreakoutList
+    plural: switchportbreakouts
+    singular: switchportbreakout
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.addresses[0].prefix
-      name: Address
+    - jsonPath: .spec.port
+      name: Port
+      type: string
+    - jsonPath: .status.mode
+      name: Mode
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -31,24 +34,23 @@ spec:
       name: Reason
       priority: 1
       type: string
-    - jsonPath: .spec.addresses
-      name: Addresses
+    - jsonPath: .spec.mode
+      name: Desired
       priority: 1
       type: string
-    - jsonPath: .spec.mac
-      name: MAC
+    - jsonPath: .status.pending
+      name: Pending
       priority: 1
-      type: string
-    - jsonPath: .status.recovery
-      name: Recovery
-      priority: 1
-      type: string
+      type: boolean
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
     name: v1alpha1
     schema:
       openAPIV3Schema:
+        description: |-
+          SwitchPortBreakout manages a parent port layout. Deletion leaves hardware
+          unchanged; this resource deliberately has no device-cleanup finalizer.
         properties:
           apiVersion:
             description: |-
@@ -68,65 +70,45 @@ spec:
           metadata:
             type: object
           spec:
+            description: SwitchPortBreakoutSpec requests an exact platform-supported
+              port layout.
             properties:
-              addresses:
-                items:
-                  properties:
-                    gateway:
-                      description: Gateway is on-link and of the same address family
-                        as Prefix.
-                      maxLength: 45
-                      type: string
-                      x-kubernetes-validations:
-                      - message: must be an IPv4 or IPv6 address
-                        rule: isIP(self)
-                    prefix:
-                      description: NetworkInterfaceAddress deliberately retains host
-                        bits.
-                      maxLength: 49
-                      type: string
-                      x-kubernetes-validations:
-                      - message: must be an IPv4 or IPv6 CIDR address
-                        rule: isCIDR(self)
-                  required:
-                  - prefix
-                  type: object
-                maxItems: 8
-                minItems: 1
-                type: array
-                x-kubernetes-list-map-keys:
-                - prefix
-                x-kubernetes-list-type: map
-              interface:
-                default: eth0
-                enum:
-                - eth0
-                type: string
-              mac:
+              childAdminState:
+                default: Down
                 description: |-
-                  MAC overrides only eth0; device/base/front-panel MACs are never changed.
-                  Omission leaves the active and boot MAC configuration unowned.
-                pattern: ^([0-9a-f]{2}:){5}[0-9a-f]{2}$
+                  ChildAdminState seeds only newly created device children. Existing
+                  SwitchInterface desired state and unaffected device attributes are retained.
+                enum:
+                - Up
+                - Down
                 type: string
               managementPolicy:
                 default: Observe
-                description: NetworkManagementPolicy permits writes only with the
-                  manager and agent gates.
+                description: Manage also requires both manager and agent write gates.
                 enum:
                 - Observe
                 - Manage
                 type: string
-              rollbackSeconds:
-                default: 120
-                maximum: 600
-                minimum: 30
-                type: integer
+              mode:
+                description: Mode must exactly match one of status.supportedModes.
+                maxLength: 128
+                minLength: 1
+                type: string
+              port:
+                description: Port is the immutable canonical native parent, not an
+                  alias or handle.
+                pattern: ^Ethernet(0|[1-9][0-9]*)$
+                type: string
+                x-kubernetes-validations:
+                - message: port is immutable
+                  rule: self == oldSelf
               switchRef:
+                description: SwitchRef is immutable. Target UID and endpoint are bound
+                  before writes.
                 properties:
                   name:
                     maxLength: 253
                     minLength: 1
-                    pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                     type: string
                 required:
                 - name
@@ -135,12 +117,45 @@ spec:
                 - message: switchRef is immutable
                   rule: self == oldSelf
             required:
-            - addresses
+            - mode
+            - port
             - switchRef
             type: object
           status:
+            description: |-
+              SwitchPortBreakoutStatus reports configuration, runtime and save proof, not
+              carrier or forwarding health. Failed mutations never authorize inventory pruning.
             properties:
+              children:
+                items:
+                  description: SwitchPortBreakoutChild is an observed native child,
+                    independent of agent types.
+                  properties:
+                    adminState:
+                      type: string
+                    lanes:
+                      type: string
+                    mtu:
+                      type: string
+                    name:
+                      type: string
+                    speed:
+                      type: string
+                  required:
+                  - adminState
+                  - lanes
+                  - mtu
+                  - name
+                  - speed
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               conditions:
+                description: |-
+                  Ready, ConfigurationReady, RuntimeReady, PersistenceReady and Progressing
+                  describe this generation independently.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -201,17 +216,63 @@ spec:
                 x-kubernetes-list-type: map
               configurationVerified:
                 type: boolean
-              gatewayVerified:
-                type: boolean
+              message:
+                type: string
+              mode:
+                description: Mode is the latest observed CONFIG_DB mode, not necessarily
+                  the desired mode.
+                type: string
               observedGeneration:
                 format: int64
                 type: integer
+              pending:
+                description: Pending indicates an unresolved operation; recovery must
+                  not blindly rerun CLI.
+                type: boolean
               persistenceVerified:
                 type: boolean
-              recovery:
-                type: string
+              previousChildren:
+                description: |-
+                  PreviousChildren retains the pre-operation inventory across interrupted
+                  attempts. Only a subsequent confirmed operation can authorize its cleanup.
+                items:
+                  description: SwitchPortBreakoutChild is an observed native child,
+                    independent of agent types.
+                  properties:
+                    adminState:
+                      type: string
+                    lanes:
+                      type: string
+                    mtu:
+                      type: string
+                    name:
+                      type: string
+                    speed:
+                      type: string
+                  required:
+                  - adminState
+                  - lanes
+                  - mtu
+                  - name
+                  - speed
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               runtimeVerified:
+                description: RuntimeVerified confirms APPL_DB and kernel layout, not
+                  cable/link health.
                 type: boolean
+              supportedModes:
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
+              targetIdentity:
+                description: TargetIdentity mirrors the durable metadata binding;
+                  it is not authority.
+                type: string
             type: object
         required:
         - spec

@@ -4,25 +4,31 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchportbreakouts.sonic.networking.metal.ironcore.dev
+  name: switchbgppeers.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchPortBreakout
-    listKind: SwitchPortBreakoutList
-    plural: switchportbreakouts
-    singular: switchportbreakout
+    kind: SwitchBGPPeer
+    listKind: SwitchBGPPeerList
+    plural: switchbgppeers
+    singular: switchbgppeer
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.port
-      name: Port
+    - jsonPath: .spec.address
+      name: Peer
       type: string
-    - jsonPath: .status.mode
-      name: Mode
+    - jsonPath: .spec.remoteASN
+      name: RemoteASN
+      type: integer
+    - jsonPath: .spec.vrf
+      name: VRF
+      type: string
+    - jsonPath: .spec.adminState
+      name: Admin
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -30,27 +36,32 @@ spec:
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
+    - jsonPath: .status.conditions[?(@.type=="Synced")].status
+      name: Synced
+      priority: 1
+      type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].reason
       name: Reason
       priority: 1
       type: string
-    - jsonPath: .spec.mode
-      name: Desired
+    - jsonPath: .spec.localAddress
+      name: LocalAddress
       priority: 1
       type: string
-    - jsonPath: .status.pending
-      name: Pending
+    - jsonPath: .spec.addressFamilies
+      name: Families
       priority: 1
-      type: boolean
+      type: string
+    - jsonPath: .spec.maxPrefixes
+      name: MaxPrefixes
+      priority: 1
+      type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: |-
-          SwitchPortBreakout manages a parent port layout. Deletion leaves hardware
-          unchanged; this resource deliberately has no device-cleanup finalizer.
         properties:
           apiVersion:
             description: |-
@@ -70,45 +81,82 @@ spec:
           metadata:
             type: object
           spec:
-            description: SwitchPortBreakoutSpec requests an exact platform-supported
-              port layout.
             properties:
-              childAdminState:
+              address:
+                description: NetworkIP is an unscoped IPv4 or IPv6 address, never
+                  an IPv4-mapped IPv6 address.
+                maxLength: 45
+                type: string
+                x-kubernetes-validations:
+                - message: address is immutable
+                  rule: self == oldSelf
+                - message: must be an IPv4 or IPv6 address
+                  rule: isIP(self)
+              addressFamilies:
+                items:
+                  enum:
+                  - ipv4Unicast
+                  - ipv6Unicast
+                  type: string
+                maxItems: 2
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              adminState:
                 default: Down
-                description: |-
-                  ChildAdminState seeds only newly created device children. Existing
-                  SwitchInterface desired state and unaffected device attributes are retained.
                 enum:
                 - Up
                 - Down
                 type: string
+              importPrefixes:
+                description: |-
+                  ImportPrefixes is the inbound allowlist: exactly these prefixes are
+                  accepted from the peer. FRR discards every eBGP route without an inbound
+                  policy, so an empty list accepts nothing. Removal is not supported.
+                items:
+                  description: NetworkPrefix is a canonical network prefix, not an
+                    interface address.
+                  maxLength: 49
+                  type: string
+                  x-kubernetes-validations:
+                  - message: must be a canonical IPv4 or IPv6 network prefix
+                    rule: isCIDR(self) && self == string(cidr(self).masked())
+                maxItems: 256
+                type: array
+                x-kubernetes-list-type: set
+              localAddress:
+                description: NetworkIP is an unscoped IPv4 or IPv6 address, never
+                  an IPv4-mapped IPv6 address.
+                maxLength: 45
+                type: string
+                x-kubernetes-validations:
+                - message: must be an IPv4 or IPv6 address
+                  rule: isIP(self)
               managementPolicy:
                 default: Observe
-                description: Manage also requires both manager and agent write gates.
+                description: NetworkManagementPolicy permits writes only with the
+                  manager and agent gates.
                 enum:
                 - Observe
                 - Manage
                 type: string
-              mode:
-                description: Mode must exactly match one of status.supportedModes.
-                maxLength: 128
-                minLength: 1
-                type: string
-              port:
-                description: Port is the immutable canonical native parent, not an
-                  alias or handle.
-                pattern: ^Ethernet(0|[1-9][0-9]*)$
-                type: string
-                x-kubernetes-validations:
-                - message: port is immutable
-                  rule: self == oldSelf
+              maxPrefixes:
+                default: 1000
+                format: int64
+                maximum: 4294967295
+                minimum: 1
+                type: integer
+              remoteASN:
+                format: int64
+                maximum: 4294967295
+                minimum: 1
+                type: integer
               switchRef:
-                description: SwitchRef is immutable. Target UID and endpoint are bound
-                  before writes.
                 properties:
                   name:
                     maxLength: 253
                     minLength: 1
+                    pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                     type: string
                 required:
                 - name
@@ -116,46 +164,33 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
+              vrf:
+                default: default
+                description: NetworkVRFName excludes management VRFs; default is the
+                  global routing table.
+                maxLength: 15
+                pattern: ^(default|Vrf[A-Za-z0-9_-]{1,12})$
+                type: string
+                x-kubernetes-validations:
+                - message: vrf is immutable
+                  rule: self == oldSelf
             required:
-            - mode
-            - port
+            - address
+            - addressFamilies
+            - remoteASN
             - switchRef
             type: object
+            x-kubernetes-validations:
+            - message: localAddress must match the peer address family
+              rule: '!has(self.localAddress) || ip(self.localAddress).family() ==
+                ip(self.address).family()'
           status:
-            description: |-
-              SwitchPortBreakoutStatus reports configuration, runtime and save proof, not
-              carrier or forwarding health. Failed mutations never authorize inventory pruning.
+            description: NetworkResourceStatus reports independent proof, not inferred
+              forwarding health.
             properties:
-              children:
-                items:
-                  description: SwitchPortBreakoutChild is an observed native child,
-                    independent of agent types.
-                  properties:
-                    adminState:
-                      type: string
-                    lanes:
-                      type: string
-                    mtu:
-                      type: string
-                    name:
-                      type: string
-                    speed:
-                      type: string
-                  required:
-                  - adminState
-                  - lanes
-                  - mtu
-                  - name
-                  - speed
-                  type: object
-                type: array
-                x-kubernetes-list-map-keys:
-                - name
-                x-kubernetes-list-type: map
               conditions:
-                description: |-
-                  Ready, ConfigurationReady, RuntimeReady, PersistenceReady and Progressing
-                  describe this generation independently.
+                description: Ready, Synced, ConfigurationReady, RuntimeReady and PersistenceReady
+                  are independent.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -216,63 +251,20 @@ spec:
                 x-kubernetes-list-type: map
               configurationVerified:
                 type: boolean
-              message:
-                type: string
-              mode:
-                description: Mode is the latest observed CONFIG_DB mode, not necessarily
-                  the desired mode.
-                type: string
+              exists:
+                type: boolean
+              observed:
+                description: Observed preserves the agent's structured observation
+                  without interpreting it.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
               observedGeneration:
                 format: int64
                 type: integer
-              pending:
-                description: Pending indicates an unresolved operation; recovery must
-                  not blindly rerun CLI.
-                type: boolean
               persistenceVerified:
                 type: boolean
-              previousChildren:
-                description: |-
-                  PreviousChildren retains the pre-operation inventory across interrupted
-                  attempts. Only a subsequent confirmed operation can authorize its cleanup.
-                items:
-                  description: SwitchPortBreakoutChild is an observed native child,
-                    independent of agent types.
-                  properties:
-                    adminState:
-                      type: string
-                    lanes:
-                      type: string
-                    mtu:
-                      type: string
-                    name:
-                      type: string
-                    speed:
-                      type: string
-                  required:
-                  - adminState
-                  - lanes
-                  - mtu
-                  - name
-                  - speed
-                  type: object
-                type: array
-                x-kubernetes-list-map-keys:
-                - name
-                x-kubernetes-list-type: map
               runtimeVerified:
-                description: RuntimeVerified confirms APPL_DB and kernel layout, not
-                  cable/link health.
                 type: boolean
-              supportedModes:
-                items:
-                  type: string
-                type: array
-                x-kubernetes-list-type: set
-              targetIdentity:
-                description: TargetIdentity mirrors the durable metadata binding;
-                  it is not authority.
-                type: string
             type: object
         required:
         - spec

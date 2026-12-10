@@ -31,7 +31,7 @@ export default withMermaid({
 
     editLink: {
       // Assumption: repo is published under ironcore-dev on branch main.
-      pattern: 'https://github.com/ironcore-dev/sonic-operator/blob/main/docs/:path',
+      pattern: 'https://github.com/kubermatic-labs/sonic-operator/blob/main/docs/:path',
       text: 'Edit this page on GitHub'
     },
 
@@ -105,7 +105,7 @@ export default withMermaid({
     ],
 
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/ironcore-dev/sonic-operator' }
+      { icon: 'github', link: 'https://github.com/kubermatic-labs/sonic-operator' }
     ],
   }
 })

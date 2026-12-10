@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
 const mlagTestSpec = `{"switchRef":{"name":"local"},"peerSwitchRef":{"name":"peer"},"domainID":1,"localAddress":"192.0.2.1","peerAddress":"192.0.2.2","peerLink":"PortChannel100","members":["PortChannel10"]}`

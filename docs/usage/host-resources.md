@@ -138,7 +138,7 @@ and users that are no longer declared are removed. Omitting the list declares no
 users. Every user is read-only.
 
 ```yaml
-apiVersion: sonic.networking.metal.ironcore.dev/v1alpha1
+apiVersion: sonic.k8c.io/v1alpha1
 kind: SwitchSystem
 metadata:
   name: sw-mgmt-001-system

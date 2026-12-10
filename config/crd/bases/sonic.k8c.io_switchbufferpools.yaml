@@ -4,28 +4,28 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchbufferpgs.sonic.networking.metal.ironcore.dev
+  name: switchbufferpools.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchBufferPG
-    listKind: SwitchBufferPGList
-    plural: switchbufferpgs
-    singular: switchbufferpg
+    kind: SwitchBufferPool
+    listKind: SwitchBufferPoolList
+    plural: switchbufferpools
+    singular: switchbufferpool
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.interfaceName
-      name: Interface
+    - jsonPath: .spec.name
+      name: Pool
       type: string
-    - jsonPath: .spec.range
-      name: Range
+    - jsonPath: .spec.type
+      name: Type
       type: string
-    - jsonPath: .spec.profile
-      name: Profile
+    - jsonPath: .spec.mode
+      name: Mode
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -41,6 +41,14 @@ spec:
       name: Reason
       priority: 1
       type: string
+    - jsonPath: .spec.size
+      name: Size
+      priority: 1
+      type: integer
+    - jsonPath: .spec.xoff
+      name: Xoff
+      priority: 1
+      type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -66,16 +74,9 @@ spec:
           metadata:
             type: object
           spec:
-            description: SwitchBufferPGSpec binds an ingress profile to an exact native
-              PG selector.
+            description: SwitchBufferPoolSpec owns explicitly declared BUFFER_POOL
+              fields.
             properties:
-              interfaceName:
-                maxLength: 32
-                pattern: ^Ethernet(0|[1-9][0-9]*)$
-                type: string
-                x-kubernetes-validations:
-                - message: interfaceName is immutable
-                  rule: self == oldSelf
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only with the
@@ -84,23 +85,30 @@ spec:
                 - Observe
                 - Manage
                 type: string
-              profile:
+              mode:
+                enum:
+                - static
+                - dynamic
+                type: string
+              name:
                 description: BufferName is a literal native buffer name, not a Kubernetes
                   object reference.
                 maxLength: 32
                 pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
                 type: string
-              range:
-                description: Range is one index or an inclusive ascending range, e.g.
-                  3-4.
-                maxLength: 3
-                pattern: ^[0-7](-[0-7])?$
-                type: string
                 x-kubernetes-validations:
-                - message: range must be ascending and nonredundant
-                  rule: '!self.contains(''-'') || int(self.split(''-'')[0]) < int(self.split(''-'')[1])'
-                - message: range is immutable
+                - message: name is immutable
                   rule: self == oldSelf
+              size:
+                description: |-
+                  Size is the pool size in bytes. Actual capacity requires native qualification.
+                  CEL retains the exact integer bound; OpenAPI maximum is float64 and rounds it.
+                format: int64
+                minimum: 1
+                type: integer
+                x-kubernetes-validations:
+                - message: must fit a signed int64
+                  rule: self <= 9223372036854775807
               switchRef:
                 properties:
                   name:
@@ -114,12 +122,30 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
+              type:
+                enum:
+                - ingress
+                - egress
+                type: string
+              xoff:
+                description: Xoff is shared headroom in bytes.
+                format: int64
+                minimum: 0
+                type: integer
+                x-kubernetes-validations:
+                - message: must fit a signed int64
+                  rule: self <= 9223372036854775807
             required:
-            - interfaceName
-            - profile
-            - range
+            - mode
+            - name
+            - size
             - switchRef
+            - type
             type: object
+            x-kubernetes-validations:
+            - message: shared headroom requires ingress pool and cannot exceed size
+              rule: '!has(self.xoff) || (self.type == ''ingress'' && self.xoff <=
+                self.size)'
           status:
             description: NetworkResourceStatus reports independent proof, not inferred
               forwarding health.

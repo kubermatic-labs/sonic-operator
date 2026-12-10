@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ironcore-dev/sonic-operator/internal/agent/artifactstate"
-	"github.com/ironcore-dev/sonic-operator/internal/agent/host"
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/artifactstate"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
 // Legacy dual-pending states are serialized by the complete writer lock set.

@@ -4,28 +4,25 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchmlags.sonic.networking.metal.ironcore.dev
+  name: switchevpns.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchMLAG
-    listKind: SwitchMLAGList
-    plural: switchmlags
-    singular: switchmlag
+    kind: SwitchEVPN
+    listKind: SwitchEVPNList
+    plural: switchevpns
+    singular: switchevpn
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.peerSwitchRef.name
-      name: Peer
+    - jsonPath: .spec.tunnel
+      name: Tunnel
       type: string
-    - jsonPath: .spec.domainID
-      name: Domain
-      type: integer
-    - jsonPath: .spec.peerLink
-      name: PeerLink
+    - jsonPath: .spec.adminState
+      name: Admin
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -39,18 +36,6 @@ spec:
       type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].reason
       name: Reason
-      priority: 1
-      type: string
-    - jsonPath: .spec.localAddress
-      name: LocalAddress
-      priority: 1
-      type: string
-    - jsonPath: .spec.peerAddress
-      name: PeerAddress
-      priority: 1
-      type: string
-    - jsonPath: .spec.members
-      name: Members
       priority: 1
       type: string
     - jsonPath: .metadata.creationTimestamp
@@ -78,30 +63,14 @@ spec:
           metadata:
             type: object
           spec:
-            description: SwitchMLAGSpec coordinates staged, reciprocal configurations
-              on two switches.
+            description: SwitchEVPNSpec owns global L2 advertisement on one switch.
             properties:
-              domainID:
-                format: int32
-                maximum: 4095
-                minimum: 1
-                type: integer
-                x-kubernetes-validations:
-                - message: domainID is immutable
-                  rule: self == oldSelf
-              keepaliveInterval:
-                default: 1
-                description: KeepaliveInterval is in seconds.
-                format: int32
-                maximum: 60
-                minimum: 1
-                type: integer
-              localAddress:
-                maxLength: 15
+              adminState:
+                default: Down
+                enum:
+                - Up
+                - Down
                 type: string
-                x-kubernetes-validations:
-                - message: must be an IPv4 address
-                  rule: isIP(self) && ip(self).family() == 4
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only with the
@@ -110,45 +79,22 @@ spec:
                 - Observe
                 - Manage
                 type: string
-              members:
+              mappingRefs:
                 items:
-                  maxLength: 32
-                  pattern: ^PortChannel(0|[1-9][0-9]{0,3})$
-                  type: string
-                maxItems: 256
-                minItems: 1
+                  properties:
+                    name:
+                      maxLength: 253
+                      minLength: 1
+                      pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                      type: string
+                  required:
+                  - name
+                  type: object
+                maxItems: 64
                 type: array
-                x-kubernetes-list-type: set
-              peerAddress:
-                maxLength: 15
-                type: string
-                x-kubernetes-validations:
-                - message: must be an IPv4 address
-                  rule: isIP(self) && ip(self).family() == 4
-              peerLink:
-                maxLength: 32
-                pattern: ^PortChannel(0|[1-9][0-9]{0,3})$
-                type: string
-              peerSwitchRef:
-                properties:
-                  name:
-                    maxLength: 253
-                    minLength: 1
-                    pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
-                    type: string
-                required:
+                x-kubernetes-list-map-keys:
                 - name
-                type: object
-                x-kubernetes-validations:
-                - message: peerSwitchRef is immutable
-                  rule: self == oldSelf
-              sessionTimeout:
-                default: 30
-                description: SessionTimeout is in seconds.
-                format: int32
-                maximum: 3600
-                minimum: 2
-                type: integer
+                x-kubernetes-list-type: map
               switchRef:
                 properties:
                   name:
@@ -162,32 +108,24 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
+              tunnel:
+                description: RedundancyName is a native SONiC identifier, never a
+                  table key or command.
+                maxLength: 32
+                minLength: 1
+                pattern: ^[A-Za-z][A-Za-z0-9_-]*$
+                type: string
+                x-kubernetes-validations:
+                - message: tunnel is immutable
+                  rule: self == oldSelf
             required:
-            - domainID
-            - localAddress
-            - members
-            - peerAddress
-            - peerLink
-            - peerSwitchRef
             - switchRef
+            - tunnel
             type: object
             x-kubernetes-validations:
-            - message: peer switch must be distinct
-              rule: self.switchRef.name != self.peerSwitchRef.name
-            - message: peer and local addresses must differ
-              rule: self.localAddress != self.peerAddress
-            - message: peerLink cannot be an MLAG member
-              rule: self.members.all(m, m != self.peerLink)
-            - message: sessionTimeout must be at least three keepalive intervals
-              rule: self.sessionTimeout >= 3 * self.keepaliveInterval
-            - message: localAddress must be unicast IPv4
-              rule: '!ip(self.localAddress).isUnspecified() && !ip(self.localAddress).isLoopback()
-                && !ip(self.localAddress).isLinkLocalUnicast() && !cidr(''224.0.0.0/4'').containsIP(self.localAddress)
-                && self.localAddress != ''255.255.255.255'''
-            - message: peerAddress must be unicast IPv4
-              rule: '!ip(self.peerAddress).isUnspecified() && !ip(self.peerAddress).isLoopback()
-                && !ip(self.peerAddress).isLinkLocalUnicast() && !cidr(''224.0.0.0/4'').containsIP(self.peerAddress)
-                && self.peerAddress != ''255.255.255.255'''
+            - message: Up requires explicit mappings
+              rule: self.adminState != 'Up' || (has(self.mappingRefs) && size(self.mappingRefs)
+                > 0)
           status:
             description: NetworkResourceStatus reports independent proof, not inferred
               forwarding health.

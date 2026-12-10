@@ -1,7 +1,7 @@
 # Resources
 
 sonic-operator defines the custom resources below in the API group
-`sonic.networking.metal.ironcore.dev/v1alpha1`. All of them are
+`sonic.k8c.io/v1alpha1`. All of them are
 **cluster-scoped** except `SwitchArtifact`, which is namespaced.
 
 For the full schema of every resource, see the [API Reference](/api-reference/api).

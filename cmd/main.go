@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/ironcore-dev/sonic-operator/internal/agent/releaseinfo"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -28,10 +28,10 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
-	networkingv1alpha1 "github.com/ironcore-dev/sonic-operator/api/v1alpha1"
-	"github.com/ironcore-dev/sonic-operator/internal/controller"
-	"github.com/ironcore-dev/sonic-operator/internal/onie"
-	"github.com/ironcore-dev/sonic-operator/internal/ztp"
+	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	"github.com/kubermatic-labs/sonic-operator/internal/controller"
+	"github.com/kubermatic-labs/sonic-operator/internal/onie"
+	"github.com/kubermatic-labs/sonic-operator/internal/ztp"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -90,7 +90,7 @@ func main() {
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
 	flag.BoolVar(&observeOnly, "observe-only", true,
-		"Observe switches without device writes or ZTP/ONIE provisioning. VLAN writes also require managementPolicy=Manage. Authoritative VLANs require a separate opt-in. Admin-state changes also require the individual interface annotation sonic.networking.metal.ironcore.dev/manage-admin-state=true.")
+		"Observe switches without device writes or ZTP/ONIE provisioning. VLAN writes also require managementPolicy=Manage. Authoritative VLANs require a separate opt-in. Admin-state changes also require the individual interface annotation sonic.k8c.io/manage-admin-state=true.")
 	flag.BoolVar(&allowAuthoritativeVLANs, "allow-authoritative-vlans", false,
 		"Allow automatic entire-VLAN reconciliation and guarded deletion. Requires observe-only=false, managementPolicy=Manage, explicit adoption of existing VLANs, and agent write gates.")
 	flag.BoolVar(&allowBreakout, "allow-breakout", false,
@@ -204,7 +204,7 @@ func main() {
 		WebhookServer:          webhookServer,
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
-		LeaderElectionID:       "7ada019f.sonic.networking.metal.ironcore.dev",
+		LeaderElectionID:       "7ada019f.sonic.k8c.io",
 		// LeaderElectionReleaseOnCancel defines if the leader should step down voluntarily
 		// when the Manager ends. This requires the binary to immediately end when the
 		// Manager is stopped, otherwise, this setting is unsafe. Setting this significantly

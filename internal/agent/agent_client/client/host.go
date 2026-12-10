@@ -5,8 +5,8 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/ironcore-dev/sonic-operator/internal/agent/host"
-	hp "github.com/ironcore-dev/sonic-operator/internal/agent/hostproto"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
+	hp "github.com/kubermatic-labs/sonic-operator/internal/agent/hostproto"
 )
 
 type HostClient interface {
