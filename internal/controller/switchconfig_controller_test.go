@@ -191,6 +191,34 @@ var _ = Describe("SwitchConfig compiler", func() {
 		Expect(condition(sw, ConditionCompiled)).To(HaveField("Reason", compiledReasonNamespaceMissing))
 	})
 
+	It("never takes over a Secret it did not create", func() {
+		const name = "compiler-leaf-foreign-secret"
+		sw := newSwitch(name)
+		foreign := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: api.SwitchConfigNamespace},
+			Data:       map[string][]byte{"unrelated": []byte("keep-me")},
+		}
+		Expect(k8sClient.Create(ctx, foreign)).To(Succeed())
+		vrf := &api.SwitchVRF{ObjectMeta: metav1.ObjectMeta{Name: name + "-vrf"}, Spec: api.SwitchVRFSpec{NetworkResourceSpec: manage(name), Name: "VrfA"}}
+		Expect(k8sClient.Create(ctx, vrf)).To(Succeed())
+
+		compile(newReconciler(), name)
+
+		got := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(foreign), got)).To(Succeed())
+		Expect(got.OwnerReferences).To(BeEmpty())
+		Expect(got.Data).To(Equal(foreign.Data))
+		Expect(condition(sw, ConditionCompiled)).To(HaveField("Reason", compiledReasonSecretConflict))
+		Expect(condition(vrf, ConditionCompiled)).To(HaveField("Status", metav1.ConditionFalse))
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, &api.SwitchConfig{})).NotTo(Succeed())
+	})
+
+	It("polls referenced Secrets at the HostReconciler interval", func() {
+		Expect(resyncAfter(compileResult{})).To(Equal(switchConfigResync))
+		Expect(resyncAfter(compileResult{Secret: map[string][]byte{"snmp-community": []byte("x")}})).To(Equal(switchConfigSecretResync))
+		Expect(resyncAfter(compileResult{Outcomes: map[string]compileOutcome{"System/s": {Reason: compiledReasonSecretUnavailable}}})).To(Equal(switchConfigSecretResync))
+	})
+
 	It("never emits a schema version the switch does not support", func() {
 		const name = "compiler-leaf-schema"
 		sw := newSwitch(name)

@@ -64,6 +64,22 @@ func secretRef(key string) api.HostSecretKeyReference {
 	return api.HostSecretKeyReference{Namespace: "default", Name: "snmp", Key: key}
 }
 
+const fixtureFRRDigest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+// frrPreflight publishes an observed FRR migration preflight for generation 1.
+func frrPreflight(m *api.SwitchFRRMigration, eligible bool, classification string) *api.SwitchFRRMigration {
+	raw, _ := json.Marshal(map[string]any{"mode": m.Spec.Mode, "preflightEligible": eligible, "adoptionDigest": fixtureFRRDigest, "classification": classification})
+	m.Status.ObservedGeneration = 1
+	m.Status.Observed.Raw = raw
+	return m
+}
+
+// approvedFRRMigration approves the published eligible preflight.
+func approvedFRRMigration(m *api.SwitchFRRMigration) *api.SwitchFRRMigration {
+	m.Spec.ApprovedDigest = fixtureFRRDigest
+	return frrPreflight(m, true, "eligible-empty-traditional")
+}
+
 // leafFixture covers every device kind the compiler reads, plus objects that
 // must be excluded without blocking the others.
 //
@@ -76,7 +92,7 @@ func leafFixture() *compileFixture {
 	i32 := func(v int32) *int32 { return &v }
 	swRef := &corev1.LocalObjectReference{Name: f.switchName}
 
-	f.add("FRRMigration", &api.SwitchFRRMigration{ObjectMeta: om("leaf1-frr"), Spec: api.SwitchFRRMigrationSpec{NetworkResourceSpec: manage, Mode: "Unified"}})
+	f.add("FRRMigration", approvedFRRMigration(&api.SwitchFRRMigration{ObjectMeta: om("leaf1-frr"), Spec: api.SwitchFRRMigrationSpec{NetworkResourceSpec: manage, Mode: "Unified"}}))
 	f.add(compileKindSystem, &api.SwitchSystem{ObjectMeta: om("leaf1-system"), Spec: api.SwitchSystemSpec{
 		NetworkResourceSpec: manage,
 		NTP: &api.SystemNTP{AdminState: "enabled", DHCP: "disabled", ServerRole: "disabled", SourceInterface: "eth0",
@@ -379,5 +395,166 @@ func TestSwitchConfigBudgetEstimate(t *testing.T) {
 	}
 	if err := checkSwitchConfigLimits(&sc.Spec); err != nil {
 		t.Fatalf("the configuration is within schema limits: %v", err)
+	}
+}
+
+func TestSwitchConfigCompileManagementRollback(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		seconds  int
+		want     int32
+		compiled bool
+	}{
+		{"default", 0, 120, true},
+		{"explicit", 300, 300, true},
+		{"too short", 10, 0, false},
+		{"too long", 601, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &compileFixture{switchName: "leaf1"}
+			f.add(compileKindManagement, &api.SwitchManagement{ObjectMeta: om("leaf1-mgmt"), Spec: api.SwitchManagementSpec{
+				NetworkResourceSpec: f.common(api.NetworkManagementPolicyManage), Interface: "eth0",
+				Addresses: []api.ManagementAddress{{Prefix: "172.20.0.11/24", Gateway: "172.20.0.1"}}, RollbackSeconds: tc.seconds,
+			}})
+			r := compileSwitchConfig(1, f.sources, nil)
+			o := r.Outcomes["Management/leaf1-mgmt"]
+			if o.Compiled != tc.compiled {
+				t.Fatalf("outcome %+v, want compiled=%v", o, tc.compiled)
+			}
+			if !tc.compiled {
+				if r.Spec.Management != nil || o.Reason != compiledReasonInvalid {
+					t.Fatalf("an invalid rollback deadline must exclude the object: %+v %+v", o, r.Spec.Management)
+				}
+				return
+			}
+			if r.Spec.Management == nil || r.Spec.Management.RollbackSeconds != tc.want {
+				t.Fatalf("management = %+v, want rollbackSeconds %d", r.Spec.Management, tc.want)
+			}
+		})
+	}
+}
+
+func TestSwitchConfigCompileAuthoritativeVLANNotRepresentable(t *testing.T) {
+	f := &compileFixture{switchName: "leaf1"}
+	vlan := func(name string, id uint32, policy api.VLANReconcilePolicy) {
+		f.add(compileKindVLAN, &api.SwitchVLAN{ObjectMeta: om(name), Spec: api.SwitchVLANSpec{
+			SwitchRef: api.SwitchVLANReference{Name: "leaf1"}, VLANID: id, ManagementPolicy: api.VLANManagementPolicyManage, ReconcilePolicy: policy,
+			Members: []api.SwitchVLANMember{{InterfaceName: "Ethernet0", TaggingMode: "tagged"}},
+		}})
+	}
+	vlan("leaf1-vlan10", 10, api.VLANReconcilePolicyAuthoritative)
+	vlan("leaf1-vlan20", 20, api.VLANReconcilePolicyAdditive)
+	r := compileSwitchConfig(1, f.sources, nil)
+	if o := r.Outcomes["VLAN/leaf1-vlan10"]; o.Compiled || o.Reason != compiledReasonNotRepresentable {
+		t.Fatalf("authoritative VLAN: got %+v, want NotRepresentable", o)
+	}
+	if o := r.Outcomes["VLAN/leaf1-vlan20"]; !o.Compiled {
+		t.Fatalf("additive VLAN must still compile: %+v", o)
+	}
+	if len(r.Spec.VLANs) != 1 || r.Spec.VLANs[0].ID != 20 {
+		t.Fatalf("only the additive VLAN may be compiled: %+v", r.Spec.VLANs)
+	}
+	if len(r.Spec.Ports) != 1 || fmt.Sprint(r.Spec.Ports[0].VLANs.Tagged) != "[20]" {
+		t.Fatalf("the authoritative VLAN must not add membership: %+v", r.Spec.Ports)
+	}
+}
+
+func frrModeClaimed(spec api.SwitchConfigSpec) bool {
+	if spec.Ownership == nil {
+		return false
+	}
+	for _, s := range spec.Ownership.Shared {
+		if s.Table == "DEVICE_METADATA" {
+			return true
+		}
+	}
+	return false
+}
+
+func TestSwitchConfigCompileFRRMigrationApproval(t *testing.T) {
+	migration := func() *api.SwitchFRRMigration {
+		return &api.SwitchFRRMigration{ObjectMeta: om("leaf1-frr"), Spec: api.SwitchFRRMigrationSpec{
+			NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: "leaf1"}, ManagementPolicy: api.NetworkManagementPolicyManage}, Mode: "Unified",
+		}}
+	}
+	for _, tc := range []struct {
+		name     string
+		obj      *api.SwitchFRRMigration
+		compiled bool
+	}{
+		{"no preflight", migration(), false},
+		{"unapproved preflight", frrPreflight(migration(), true, "eligible-empty-traditional"), false},
+		{"wrong digest", func() *api.SwitchFRRMigration {
+			m := frrPreflight(migration(), true, "eligible-empty-traditional")
+			m.Spec.ApprovedDigest = strings.Repeat("f", 64)
+			return m
+		}(), false},
+		{"ineligible preflight", func() *api.SwitchFRRMigration {
+			m := frrPreflight(migration(), false, "unsupported-or-nonempty")
+			m.Spec.ApprovedDigest = fixtureFRRDigest
+			return m
+		}(), false},
+		{"stale preflight", func() *api.SwitchFRRMigration {
+			m := approvedFRRMigration(migration())
+			m.Status.ObservedGeneration = 0
+			return m
+		}(), false},
+		{"approved", approvedFRRMigration(migration()), true},
+		{"converged", func() *api.SwitchFRRMigration {
+			m := frrPreflight(migration(), false, "migration-complete")
+			m.Status.Exists, m.Status.ConfigurationVerified, m.Status.RuntimeVerified = true, true, true
+			return m
+		}(), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &compileFixture{switchName: "leaf1"}
+			f.add("FRRMigration", tc.obj)
+			r := compileSwitchConfig(1, f.sources, nil)
+			o := r.Outcomes["FRRMigration/leaf1-frr"]
+			if o.Compiled != tc.compiled {
+				t.Fatalf("outcome %+v, want compiled=%v", o, tc.compiled)
+			}
+			if !tc.compiled {
+				if o.Reason != compiledReasonApprovalRequired || r.Spec.System != nil || frrModeClaimed(r.Spec) {
+					t.Fatalf("an unapproved migration must not set or claim the FRR mode: %+v %+v %+v", o, r.Spec.System, r.Spec.Ownership)
+				}
+				return
+			}
+			if r.Spec.System == nil || r.Spec.System.FRRMode != "Unified" || !frrModeClaimed(r.Spec) {
+				t.Fatalf("an approved migration owns the FRR mode: %+v %+v", r.Spec.System, r.Spec.Ownership)
+			}
+		})
+	}
+}
+
+func TestSwitchConfigCompileTraditionalBGPClaimsNoFRRMode(t *testing.T) {
+	f := &compileFixture{switchName: "leaf1"}
+	f.add("BGP", &api.SwitchBGP{ObjectMeta: om("leaf1-bgp"), Spec: api.SwitchBGPSpec{
+		NetworkResourceSpec: f.common(api.NetworkManagementPolicyManage), Mode: "Traditional", VRF: "default",
+		LocalASN: 65101, RouterID: "10.0.0.11", Prefixes: []api.NetworkPrefix{"10.0.0.11/32"},
+	}})
+	r := compileSwitchConfig(1, f.sources, nil)
+	if o := r.Outcomes["BGP/leaf1-bgp"]; !o.Compiled {
+		t.Fatalf("traditional BGP must compile: %+v", o)
+	}
+	if r.Spec.System != nil || frrModeClaimed(r.Spec) {
+		t.Fatalf("the BGP reconciler never writes the routing mode, so BGP must not claim it: %+v %+v", r.Spec.System, r.Spec.Ownership)
+	}
+}
+
+func TestSwitchConfigCompileExcludedBufferBindingKeepsPort(t *testing.T) {
+	f := &compileFixture{switchName: "leaf1"}
+	manage := f.common(api.NetworkManagementPolicyManage)
+	for i, r := range []string{"0", "1", "2", "3", "4", "5", "6", "7", "3-4"} {
+		f.add("BufferPG", &api.SwitchBufferPG{ObjectMeta: om(fmt.Sprintf("leaf1-pg-%d", i)), Spec: api.SwitchBufferPGSpec{
+			NetworkResourceSpec: manage, InterfaceName: "Ethernet0", Range: r, Profile: "pg_lossless",
+		}})
+	}
+	r := compileSwitchConfig(1, f.sources, nil)
+	if o := r.Outcomes["BufferPG/leaf1-pg-8"]; o.Compiled || o.Reason != compiledReasonNotRepresentable {
+		t.Fatalf("the ninth priority group range: got %+v, want NotRepresentable", o)
+	}
+	if len(r.Spec.Ports) != 1 || len(r.Spec.Ports[0].Buffers.PriorityGroups) != 8 {
+		t.Fatalf("the excluded binding must not change the port: %+v", r.Spec.Ports)
 	}
 }

@@ -31,6 +31,7 @@ const (
 	compiledReasonCompiled          = "Compiled"
 	compiledReasonObserved          = "Observed"
 	compiledReasonInvalid           = "InvalidConfiguration"
+	compiledReasonApprovalRequired  = "ApprovalRequired"
 	compiledReasonConflict          = "ConflictingClaim"
 	compiledReasonDependencyMissing = "DependencyMissing"
 	compiledReasonNotRepresentable  = "NotRepresentable"
@@ -281,28 +282,53 @@ func (c *compiler) ensureSystem() *api.SwitchConfigSystem {
 }
 
 // prepareFRRMode fixes the switch's routing framework before any BGP object is
-// compiled: an FRRMigration decides it; otherwise a Traditional BGP instance
-// does.
+// compiled. Only an approved, managed FRRMigration decides it: the BGP
+// reconciler never writes the routing configuration mode, so a Traditional
+// SwitchBGP alone does not claim it.
 func (c *compiler) prepareFRRMode() {
 	for _, s := range c.sources["FRRMigration"] {
 		m := s.Obj.(*api.SwitchFRRMigration)
 		if m.Spec.ManagementPolicy != api.NetworkManagementPolicyManage {
 			continue
 		}
-		if _, _, err := networkDesired("FRRMigration", m); err == nil {
+		if _, _, err := networkDesired("FRRMigration", m); err != nil {
+			continue
+		}
+		if frrMigrationApproved(m) == nil {
 			c.frrMode = m.Spec.Mode
 			return
 		}
 	}
-	for _, s := range c.sources["BGP"] {
-		b := s.Obj.(*api.SwitchBGP)
-		if b.Spec.ManagementPolicy == api.NetworkManagementPolicyManage && b.Spec.Mode == "Traditional" {
-			if _, _, err := networkDesired("BGP", b); err == nil {
-				c.frrMode = "Traditional"
-				return
-			}
-		}
+}
+
+// frrMigrationApproved applies the approval gate of approveNetworkFRRMigration
+// to the status the FRRMigration reconciler last published for the current
+// generation: the migration has converged, or the user approved exactly the
+// observed eligible preflight with approvedDigest. A managed migration that
+// fails the gate is not compiled, so the compiled routing framework never
+// changes without the approval the per-kind reconciler requires.
+func frrMigrationApproved(m *api.SwitchFRRMigration) error {
+	st := m.Status
+	var observed struct {
+		PreflightEligible bool   `json:"preflightEligible"`
+		AdoptionDigest    string `json:"adoptionDigest"`
+		Mode              string `json:"mode"`
+		Classification    string `json:"classification"`
 	}
+	if st.ObservedGeneration != m.Generation || len(st.Observed.Raw) == 0 ||
+		json.Unmarshal(st.Observed.Raw, &observed) != nil || observed.Mode != m.Spec.Mode {
+		return excluded(compiledReasonApprovalRequired, "FRR migration requires an observed preflight for the current generation")
+	}
+	if st.Exists && st.ConfigurationVerified && (st.PersistenceVerified || (observed.Classification == "migration-complete" && st.RuntimeVerified)) {
+		return nil
+	}
+	if !observed.PreflightEligible {
+		return excluded(compiledReasonApprovalRequired, "FRR migration requires an eligible observed preflight")
+	}
+	if !networkDigest.MatchString(m.Spec.ApprovedDigest) || m.Spec.ApprovedDigest != observed.AdoptionDigest {
+		return excluded(compiledReasonApprovalRequired, "FRR migration approvedDigest must match the current observed adoptionDigest")
+	}
+	return nil
 }
 
 func canonicalIP(s string) string {
@@ -448,6 +474,14 @@ func (c *compiler) compileVLAN(v *api.SwitchVLAN) (compileOutcome, error) {
 		c.observe("VLAN", vlanName)
 		return observedOutcome(), nil
 	}
+	if v.Spec.ReconcilePolicy == api.VLANReconcilePolicyAuthoritative {
+		// The authoritative reconciler removes members it does not declare.
+		// In the SwitchConfig model every key absent from spec and ownership
+		// is foreign and never changed, so compiling the VLAN like an
+		// Additive one would silently drop that removal.
+		return compileOutcome{}, excluded(compiledReasonNotRepresentable,
+			"reconcilePolicy Authoritative removes undeclared members, which schema version 1 cannot express: undeclared keys are foreign and never changed")
+	}
 	for _, m := range v.Spec.Members {
 		if strings.HasPrefix(m.InterfaceName, "PortChannel") && c.portChannels[m.InterfaceName] == nil {
 			return compileOutcome{}, excluded(compiledReasonNotRepresentable, "member %s is not a managed SwitchPortChannel on this switch", m.InterfaceName)
@@ -524,6 +558,15 @@ func (c *compiler) compileManagement(m *api.SwitchManagement) (compileOutcome, e
 	if err := host.ValidateManagement(desired); err != nil {
 		return compileOutcome{}, fmt.Errorf("invalid management configuration")
 	}
+	// The HostReconciler defaults the commit-confirm deadline to 120 seconds
+	// and the agent accepts 30 to 600.
+	rollback := m.Spec.RollbackSeconds
+	if rollback == 0 {
+		rollback = 120
+	}
+	if rollback < 30 || rollback > 600 {
+		return compileOutcome{}, fmt.Errorf("rollbackSeconds must be between 30 and 600")
+	}
 	key := "Management|" + desired.Interface
 	if err := c.claim(key, id); err != nil {
 		return compileOutcome{}, err
@@ -535,7 +578,7 @@ func (c *compiler) compileManagement(m *api.SwitchManagement) (compileOutcome, e
 		}
 		return observedOutcome(), nil
 	}
-	out := &api.SwitchConfigManagement{Interface: desired.Interface, MAC: m.Spec.MAC}
+	out := &api.SwitchConfigManagement{Interface: desired.Interface, MAC: m.Spec.MAC, RollbackSeconds: int32(rollback)}
 	out.Addresses = slices.Clone(m.Spec.Addresses)
 	slices.SortFunc(out.Addresses, func(a, b api.ManagementAddress) int { return strings.Compare(string(a.Prefix), string(b.Prefix)) })
 	c.management = out
@@ -756,6 +799,9 @@ func (c *compiler) compileNetwork(kind string, obj client.Object) (compileOutcom
 func (c *compiler) addNetwork(kind string, obj client.Object, spec any) error {
 	switch s := spec.(type) {
 	case *api.SwitchFRRMigrationSpec:
+		if err := frrMigrationApproved(obj.(*api.SwitchFRRMigration)); err != nil {
+			return err
+		}
 		if c.frrMode != "" && c.frrMode != s.Mode {
 			return excluded(compiledReasonConflict, "FRR mode %s conflicts with %s", s.Mode, c.frrMode)
 		}
@@ -866,21 +912,22 @@ func (c *compiler) addNetwork(kind string, obj client.Object, spec any) error {
 			Xon: toInt64(s.Xon), Xoff: toInt64(s.Xoff), XonOffset: toInt64(s.XonOffset),
 		}
 	case *api.SwitchBufferPGSpec:
+		// Check before c.port, so an excluded binding adds no port entry.
+		if p := c.ports[s.InterfaceName]; p != nil && p.Buffers != nil && len(p.Buffers.PriorityGroups) >= 8 {
+			return excluded(compiledReasonNotRepresentable, "a port binds at most 8 priority group ranges in schema version 1")
+		}
 		p := c.port(s.InterfaceName)
 		if p.Buffers == nil {
 			p.Buffers = &api.SwitchConfigPortBuffers{}
-		}
-		if len(p.Buffers.PriorityGroups) >= 8 {
-			return excluded(compiledReasonNotRepresentable, "a port binds at most 8 priority group ranges in schema version 1")
 		}
 		p.Buffers.PriorityGroups = append(p.Buffers.PriorityGroups, api.SwitchConfigPriorityGroupBuffer{Range: s.Range, Profile: s.Profile})
 	case *api.SwitchBufferQueueSpec:
+		if p := c.ports[s.InterfaceName]; p != nil && p.Buffers != nil && len(p.Buffers.Queues) >= 16 {
+			return excluded(compiledReasonNotRepresentable, "a port binds at most 16 queue ranges in schema version 1")
+		}
 		p := c.port(s.InterfaceName)
 		if p.Buffers == nil {
 			p.Buffers = &api.SwitchConfigPortBuffers{}
-		}
-		if len(p.Buffers.Queues) >= 16 {
-			return excluded(compiledReasonNotRepresentable, "a port binds at most 16 queue ranges in schema version 1")
 		}
 		p.Buffers.Queues = append(p.Buffers.Queues, api.SwitchConfigQueueBuffer{Range: s.Range, Profile: s.Profile})
 	default:

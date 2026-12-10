@@ -1141,6 +1141,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: mac
       type:
         scalar: string
+    - name: rollbackSeconds
+      type:
+        scalar: numeric
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigObservedTable
   map:
     fields:

@@ -1676,6 +1676,7 @@ _Appears in:_
 | `interface` _string_ |  |  | Enum: [eth0] <br /> |
 | `addresses` _[ManagementAddress](#managementaddress) array_ |  |  | MaxItems: 8 <br />MinItems: 1 <br /> |
 | `mac` _string_ | MAC overrides the management interface MAC only. |  | Pattern: `^([0-9a-f]\{2\}:)\{5\}[0-9a-f]\{2\}$` <br /> |
+| `rollbackSeconds` _integer_ | RollbackSeconds is the commit-confirm deadline of a management change:<br />the switch rolls the change back unless it is confirmed in time. |  | Maximum: 600 <br />Minimum: 30 <br /> |
 
 
 #### SwitchConfigObservedTable

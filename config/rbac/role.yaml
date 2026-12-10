@@ -17,10 +17,7 @@ rules:
   resources:
   - secrets
   verbs:
-  - create
   - get
-  - patch
-  - update
 - apiGroups:
   - sonic.k8c.io
   resources:
@@ -137,20 +134,10 @@ rules:
   - sonic.k8c.io
   resources:
   - switchartifacts
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - sonic.k8c.io
-  resources:
   - switchconfigs
   verbs:
-  - create
   - get
   - list
-  - patch
-  - update
   - watch
 - apiGroups:
   - sonic.k8c.io

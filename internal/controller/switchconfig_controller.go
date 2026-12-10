@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -44,9 +45,28 @@ const (
 	appliedReasonNotCompiled = "NotCompiled"
 
 	compiledReasonNamespaceMissing = "NamespaceMissing"
+	compiledReasonSecretConflict   = "SecretConflict"
 
 	switchConfigResync = 10 * time.Minute
+	// switchConfigSecretResync bounds how long a rotated referenced Secret
+	// value takes to reach the per-switch Secret. Secrets are read uncached
+	// with get only, so they are polled, not watched, at the interval of the
+	// HostReconciler that sends the same values to the agent.
+	switchConfigSecretResync = 30 * time.Second
 )
+
+// resyncAfter polls referenced Secrets of switches that use any.
+func resyncAfter(result compileResult) time.Duration {
+	if len(result.Secret) > 0 {
+		return switchConfigSecretResync
+	}
+	for _, o := range result.Outcomes {
+		if o.Reason == compiledReasonSecretUnavailable {
+			return switchConfigSecretResync
+		}
+	}
+	return switchConfigResync
+}
 
 var switchConfigSizeBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 	Name: "sonic_switchconfig_compiled_size_bytes",
@@ -160,10 +180,16 @@ type SwitchConfigReconciler struct {
 	SizeBudget int
 }
 
-// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchconfigs,verbs=get;list;watch;create;update;patch
+// The compiler writes SwitchConfigs and Secrets only in sonic-switches. Those
+// verbs are granted there and nothing wider, by the Role in config/switchconfig.
+// It is not generated from markers because the namespace transformer of
+// config/default would move a generated Role out of sonic-switches.
+// Referenced Secrets are read with the cluster-wide get that the
+// HostReconciler already holds.
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchconfigs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches,verbs=get;list;watch
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update;patch
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchinterfaces;switchvlans;switchportbreakouts;switchmanagements;switchsystems,verbs=get;list;watch
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchinterfaces/status;switchvlans/status;switchportbreakouts/status;switchmanagements/status;switchsystems/status,verbs=get;update;patch
 
@@ -247,6 +273,10 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			res.RequeueAfter = time.Minute
 			return res, rerr
 		}
+		if errors.Is(err, errSwitchSecretForeign) {
+			return r.reject(ctx, sw, sources, result, compiledReasonSecretConflict,
+				fmt.Sprintf("Secret %s/%s exists and is not controlled by Switch %s; the compiler does not take it over", r.namespace(), sw.Name, sw.Name))
+		}
 		return ctrl.Result{}, err
 	}
 	written, err := r.writeSwitchConfig(ctx, current, exists, desired)
@@ -265,7 +295,7 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		}
 		errs = append(errs, r.setSourceConditions(ctx, s.Obj, compiledCondition(outcome), appliedCondition(outcome, written)))
 	}
-	return ctrl.Result{RequeueAfter: switchConfigResync}, errors.Join(errs...)
+	return ctrl.Result{RequeueAfter: resyncAfter(result)}, errors.Join(errs...)
 }
 
 // reject keeps the previous SwitchConfig and reports why on the Switch and on
@@ -282,7 +312,7 @@ func (r *SwitchConfigReconciler) reject(ctx context.Context, sw *api.Switch, sou
 		}
 		errs = append(errs, r.setSourceConditions(ctx, s.Obj, compiledCondition(outcome), nil))
 	}
-	return ctrl.Result{RequeueAfter: switchConfigResync}, errors.Join(errs...)
+	return ctrl.Result{RequeueAfter: resyncAfter(result)}, errors.Join(errs...)
 }
 
 func (r *SwitchConfigReconciler) listSources(ctx context.Context, switchName string) ([]compileSource, error) {
@@ -372,8 +402,26 @@ func (r *SwitchConfigReconciler) writeSwitchConfig(ctx context.Context, current 
 	return updated, nil
 }
 
+// errSwitchSecretForeign reports a Secret of the switch's name that the
+// compiler did not create.
+var errSwitchSecretForeign = errors.New("switch Secret is not controlled by the Switch")
+
+// switchSecretOwned reports whether an existing Secret was created by the
+// compiler for this switch: its controller is a Switch of the same name. The
+// UID may differ when the Switch was recreated before garbage collection, and
+// writeSecret then moves the reference to the current Switch.
+func switchSecretOwned(secret *corev1.Secret, sw *api.Switch) bool {
+	ref := metav1.GetControllerOf(secret)
+	if ref == nil || ref.Kind != "Switch" || ref.Name != sw.Name {
+		return false
+	}
+	gv, err := schema.ParseGroupVersion(ref.APIVersion)
+	return err == nil && gv.Group == api.GroupVersion.Group
+}
+
 // writeSecret maintains the switch's own Secret. With merge, keys that the
-// current SwitchConfig may still reference are kept.
+// current SwitchConfig may still reference are kept. It never takes over a
+// Secret that the compiler did not create.
 func (r *SwitchConfigReconciler) writeSecret(ctx context.Context, sw *api.Switch, values map[string][]byte, merge bool) error {
 	current := &corev1.Secret{}
 	key := client.ObjectKey{Namespace: r.namespace(), Name: sw.Name}
@@ -390,6 +438,9 @@ func (r *SwitchConfigReconciler) writeSecret(ctx context.Context, sw *api.Switch
 			return fmt.Errorf("create switch Secret: %w", err)
 		}
 		return nil
+	}
+	if !switchSecretOwned(current, sw) {
+		return errSwitchSecretForeign
 	}
 	data := map[string][]byte{}
 	if merge {
@@ -463,6 +514,25 @@ func (r *SwitchConfigReconciler) setSourceConditions(ctx context.Context, obj cl
 	return nil
 }
 
+// frrMigrationEvidenceChanged fires when the evidence frrMigrationApproved
+// reads changes. Condition updates, including the compiler's own, do not.
+var frrMigrationEvidenceChanged = predicate.Funcs{
+	UpdateFunc: func(e event.UpdateEvent) bool {
+		before, ok1 := e.ObjectOld.(*api.SwitchFRRMigration)
+		after, ok2 := e.ObjectNew.(*api.SwitchFRRMigration)
+		if !ok1 || !ok2 {
+			return false
+		}
+		a, b := before.Status, after.Status
+		return a.ObservedGeneration != b.ObservedGeneration || a.Exists != b.Exists ||
+			a.ConfigurationVerified != b.ConfigurationVerified || a.RuntimeVerified != b.RuntimeVerified ||
+			a.PersistenceVerified != b.PersistenceVerified || !bytes.Equal(a.Observed.Raw, b.Observed.Raw)
+	},
+	CreateFunc:  func(event.CreateEvent) bool { return false },
+	DeleteFunc:  func(event.DeleteEvent) bool { return false },
+	GenericFunc: func(event.GenericEvent) bool { return false },
+}
+
 func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.APIReader == nil {
 		r.APIReader = mgr.GetAPIReader()
@@ -473,11 +543,11 @@ func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		}
 		return nil
 	})
-	sourceChanged := builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}, predicate.Funcs{
+	sourceChangedPredicate := predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}, predicate.Funcs{
 		UpdateFunc: func(e event.UpdateEvent) bool {
 			return !e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp())
 		},
-	}))
+	})
 	b := ctrl.NewControllerManagedBy(mgr).Named("switchconfig").
 		For(&api.Switch{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&api.SwitchConfig{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
@@ -488,7 +558,13 @@ func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		}))
 	for _, kind := range compileSourceKinds {
 		obj, _ := compileObjects(kind)
-		b = b.Watches(obj, toSwitch, sourceChanged)
+		if kind == "FRRMigration" {
+			// The approval gate reads the published preflight, so status
+			// changes of a migration recompile its switch as well.
+			b = b.Watches(obj, toSwitch, builder.WithPredicates(predicate.Or(sourceChangedPredicate, frrMigrationEvidenceChanged)))
+			continue
+		}
+		b = b.Watches(obj, toSwitch, builder.WithPredicates(sourceChangedPredicate))
 	}
 	return b.Complete(r)
 }

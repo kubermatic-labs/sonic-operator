@@ -14,6 +14,9 @@ type SwitchConfigManagementApplyConfiguration struct {
 	Addresses []ManagementAddressApplyConfiguration `json:"addresses,omitempty"`
 	// MAC overrides the management interface MAC only.
 	MAC *string `json:"mac,omitempty"`
+	// RollbackSeconds is the commit-confirm deadline of a management change:
+	// the switch rolls the change back unless it is confirmed in time.
+	RollbackSeconds *int32 `json:"rollbackSeconds,omitempty"`
 }
 
 // SwitchConfigManagementApplyConfiguration constructs a declarative configuration of the SwitchConfigManagement type for use with
@@ -48,5 +51,13 @@ func (b *SwitchConfigManagementApplyConfiguration) WithAddresses(values ...*Mana
 // If called multiple times, the MAC field is set to the value of the last call.
 func (b *SwitchConfigManagementApplyConfiguration) WithMAC(value string) *SwitchConfigManagementApplyConfiguration {
 	b.MAC = &value
+	return b
+}
+
+// WithRollbackSeconds sets the RollbackSeconds field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the RollbackSeconds field is set to the value of the last call.
+func (b *SwitchConfigManagementApplyConfiguration) WithRollbackSeconds(value int32) *SwitchConfigManagementApplyConfiguration {
+	b.RollbackSeconds = &value
 	return b
 }
