@@ -4,16 +4,16 @@ topology:
   nodes:
     sonic-spine1:
       kind: sonic-vm
-      image: dberes/sonic-vs:latest
+      image: vrnetlab/sonic_sonic-vs:202511
     sonic-spine2:
       kind: sonic-vm
-      image: dberes/sonic-vs:latest 
+      image: vrnetlab/sonic_sonic-vs:202511
     sonic-leaf1:
       kind: sonic-vm
-      image: dberes/sonic-vs:latest 
+      image: vrnetlab/sonic_sonic-vs:202511
     sonic-leaf2:
       kind: sonic-vm
-      image: dberes/sonic-vs:latest 
+      image: vrnetlab/sonic_sonic-vs:202511
     client1:
       kind: linux
       image: ghcr.io/hellt/network-multitool:latest
