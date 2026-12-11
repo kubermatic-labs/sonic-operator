@@ -584,7 +584,8 @@ var frrMigrationEvidenceChanged = predicate.Funcs{
 
 // switchConfigCompileInputChanged passes SwitchConfig events that matter to
 // the compiler: creation, deletion, spec, owner and supported schema
-// changes. Status written by the delivery does not retrigger it.
+// changes, and an operator's ownership confirmation, which the delivery
+// sends. Status written by the delivery does not retrigger it.
 var switchConfigCompileInputChanged = predicate.Funcs{
 	UpdateFunc: func(e event.UpdateEvent) bool {
 		before, ok1 := e.ObjectOld.(*api.SwitchConfig)
@@ -594,7 +595,8 @@ var switchConfigCompileInputChanged = predicate.Funcs{
 		}
 		return before.Generation != after.Generation || !reflect.DeepEqual(before.OwnerReferences, after.OwnerReferences) ||
 			!reflect.DeepEqual(before.Status.SupportedSchemaVersions, after.Status.SupportedSchemaVersions) ||
-			!before.DeletionTimestamp.Equal(after.DeletionTimestamp)
+			!before.DeletionTimestamp.Equal(after.DeletionTimestamp) ||
+			before.Annotations[switchConfigConfirmOwnershipAnnotation] != after.Annotations[switchConfigConfirmOwnershipAnnotation]
 	},
 }
 

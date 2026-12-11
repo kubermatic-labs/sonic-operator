@@ -23,6 +23,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 )
 
 // switchConfigTestAgent applies deliveries in memory. It records every
@@ -614,5 +615,28 @@ func TestAwaitSwitchConfigReportsObjectsLeftOut(t *testing.T) {
 	vrf.Status.Conditions[0].Status, vrf.Status.Conditions[0].Reason = metav1.ConditionTrue, compiledReasonCompiled
 	if reason, message := run(); reason != networkReasonAwaitingSwitchConfig || !strings.Contains(message, "delivered") {
 		t.Fatalf("compiled: %s %s", reason, message)
+	}
+}
+
+// An operator's ownership confirmation changes only an annotation; it must
+// retrigger the delivery, which sends it. Other annotations and status do
+// not.
+func TestSwitchConfigConfirmOwnershipRetriggers(t *testing.T) {
+	old := &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Name: "s", Generation: 3}}
+	update := func(mutate func(*api.SwitchConfig)) bool {
+		n := old.DeepCopy()
+		mutate(n)
+		return switchConfigCompileInputChanged.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: n})
+	}
+	if !update(func(n *api.SwitchConfig) {
+		n.Annotations = map[string]string{switchConfigConfirmOwnershipAnnotation: "3"}
+	}) {
+		t.Fatal("a confirmation does not retrigger the delivery")
+	}
+	if update(func(n *api.SwitchConfig) { n.Annotations = map[string]string{"other": "x"} }) {
+		t.Fatal("another annotation retriggers the delivery")
+	}
+	if update(func(n *api.SwitchConfig) { n.Status.AppliedGeneration = 3 }) {
+		t.Fatal("status retriggers the delivery")
 	}
 }
