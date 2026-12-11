@@ -33,21 +33,25 @@ state.
 | `--tls-cert-file` | | Required PEM server certificate file. |
 | `--tls-key-file` | | Required PEM server private key file. |
 | `--tls-client-ca-file` | | Required PEM CA bundle trusted to issue client certificates. |
-| `--read-only` | `true` | Serve only read RPCs; writes, streaming and unknown RPCs are rejected. Every write feature also needs `--read-only=false` plus its own `--allow-*` flag. |
-| `--allow-authoritative-vlans` | `false` | Allow authoritative VLAN reconciliation and ownership release. |
+| `--write-ceiling` | unset | Local write ceiling, fixed on the switch: `observe-only`, or a comma-separated list of table groups (see [Local write ceiling](#local-write-ceiling)). Unset: the deprecated flags below apply, which default to observe-only. |
+| `--read-only` | `true` | Deprecated; use `--write-ceiling`. Serve only read RPCs; writes, streaming and unknown RPCs are rejected. |
+| `--allow-authoritative-vlans` | `false` | Deprecated; ceiling group `authoritative-vlans`. |
 | `--vlan-authority-journal-dir` | | Persistent, root-only VLAN authority journal directory. Required for authoritative writes. |
-| `--allow-breakout` | `false` | Allow port breakout reconciliation. |
+| `--allow-breakout` | `false` | Deprecated; ceiling group `breakout`. |
 | `--breakout-journal-dir` | | Private, persistent, absolute breakout journal directory. Required for breakout writes. |
-| `--allow-network-config` | `false` | Allow network configuration. |
-| `--allow-frr-migration` | `false` | Allow FRR migration. Requires network configuration. |
-| `--allow-traffic-policy` | `false` | Allow ACL and QoS configuration. Requires network configuration. |
-| `--allow-redundancy` | `false` | Allow MLAG and EVPN/VXLAN configuration. Requires network configuration. |
+| `--allow-network-config` | `false` | Deprecated; ceiling group `network`. |
+| `--allow-frr-migration` | `false` | Deprecated; ceiling group `frr-migration`. |
+| `--allow-traffic-policy` | `false` | Deprecated; ceiling group `traffic-policy`. |
+| `--allow-redundancy` | `false` | Deprecated; ceiling group `redundancy`. |
+| `--allow-host-config` | `false` | Deprecated; ceiling group `host`. |
+| `--allow-artifacts` | `false` | Deprecated; ceiling group `artifacts`. |
 | `--network-journal-dir` | | Private, persistent, absolute network journal directory. Required for network writes and for all cooperating writers after first use. |
 | `--switchconfig-transactions` | `false` | Apply SwitchConfig generations through the transaction engine (see below). Requires `--transaction-journal-dir` and `--network-journal-dir`. |
 | `--transaction-journal-dir` | | Private (0700), persistent, absolute transaction journal directory, separate from the other journals. Required with `--switchconfig-transactions`. |
 | `--transaction-deadline` | `60s` | Commit-confirm deadline of a SwitchConfig generation, on the boot-relative clock. |
 | `--allow-transactions-without-watchdog` | `false` | Apply SwitchConfig generations although the independent rollback watchdog is not running. Lab use only: a crashed or hung agent then cannot roll back. |
 | `--transaction-confirm-settle` | `5s` | How long after verification a confirmation is refused as too early. Capped at half the confirm window (a quarter of the deadline). |
+| `--switchconfig-ownership-file` | | Private, absolute path of the local ownership record (see [Ownership and deletes](#ownership-and-deletes)). Requires `--switchconfig-transactions`. Unset: the agent never deletes. |
 
 The agent requires mTLS. The controller connects using the
 `SONIC_AGENT_TLS_CERT_FILE`, `SONIC_AGENT_TLS_KEY_FILE`,
@@ -56,6 +60,72 @@ The agent requires mTLS. The controller connects using the
 Keep journal directories across agent restarts. They are used to recover
 interrupted operations and to track ownership; never delete them to force
 recovery.
+
+## Local write ceiling
+
+The ceiling bounds what the agent writes, whatever the controller asks. It
+is a switch-local setting: the controller cannot raise it. The manager's own
+write gates and observe-only mode can be stricter; they never widen it.
+
+| Group | Covers | Former flag |
+| --- | --- | --- |
+| `base` | Interface admin state and alias, plain VLANs, config save | `--read-only=false` |
+| `network` | Network kinds and SwitchConfig generations | `--allow-network-config` |
+| `traffic-policy` | ACL, QoS and buffer kinds; requires `network` | `--allow-traffic-policy` |
+| `redundancy` | MLAG and EVPN/VXLAN kinds; requires `network` | `--allow-redundancy` |
+| `frr-migration` | FRR migration; requires `network` | `--allow-frr-migration` |
+| `authoritative-vlans` | Authoritative VLAN reconciliation and release | `--allow-authoritative-vlans` |
+| `breakout` | Port breakout | `--allow-breakout` |
+| `host` | Management and system configuration | `--allow-host-config` |
+| `artifacts` | Declared site artifacts | `--allow-artifacts` |
+
+`observe-only` serves read RPCs only, exactly as `--read-only=true` did.
+
+The deprecated flags keep working and map onto a ceiling that permits
+exactly what they permitted; the agent logs the equivalent
+`--write-ceiling` value. If `--write-ceiling` is given together with any
+deprecated flag, only the groups both permit are allowed, so adding the
+ceiling to an existing unit can never widen it. For example,
+`--read-only=false --allow-network-config --allow-traffic-policy` is
+`--write-ceiling=base,network,traffic-policy`.
+
+## Ownership and deletes
+
+With `--switchconfig-ownership-file` and a manager running with
+`--switchconfig-ownership`, every SwitchConfig generation carries its
+ownership: the claims (`<kind>/<object UID>`) of every existing object of a
+delivered kind, the observed and shared keys of `spec.ownership`, and an
+operator's confirmation.
+
+- **Owned, observed, foreign.** The agent writes only the fields its
+  network journal records for an object. An entry that would write an
+  observed key, or a field of a shared key that is not owned, is refused
+  with reason `Observed` or `SharedField` and nothing is written. An entry
+  whose field holds a foreign value is refused with reason
+  `ForeignConflict`; the foreign value stays.
+- **Deletes.** The agent keeps the claims of the last applied generation in
+  the ownership file. A claim of that generation that a new generation drops
+  is deleted inside the new generation's transaction, dependents first, so a
+  rollback restores it. A claim that was never recorded is never deleted.
+  A delete removes only the fields the object's records created; fields
+  that existed before (adopted) and foreign fields stay. It is blocked,
+  writes nothing and stays claimed when the kind is outside the write
+  ceiling or behind a closed manager write gate, an owned field drifted, or
+  a key it would remove is still referenced by other configuration. Port,
+  BGP, DHCPRelay, buffer, MLAG, EVPN, EVPNPeer and FRRMigration
+  configuration is never deleted by the agent.
+- **OwnershipUnknown.** A switch that starts without an ownership file and
+  holds no network records starts with an empty record. If the file is
+  missing or unusable on a switch that holds network records, the agent
+  reports `OwnershipUnknown`, applies generations without deleting anything,
+  and does not write the file. An operator confirms the claims of the
+  current generation by annotating the SwitchConfig with
+  `sonic.k8c.io/confirm-ownership=<generation>`; once that generation is
+  applied, its claims become the record. Configuration of objects dropped
+  before the confirmation stays on the switch.
+
+The SwitchConfig `Configured` condition reports `OwnershipUnknown` and
+blocked deletes (`DeleteBlocked`).
 
 ## Transactions
 

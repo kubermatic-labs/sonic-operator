@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -92,7 +94,7 @@ const (
 // repeated after an interval, over a new connection each time. A non-empty
 // problem means the confirmation could not be sent; results and err are
 // always those of the last send.
-func (d *SwitchConfigDelivery) confirm(ctx context.Context, connect func() (agentclient.SwitchConfigClient, string), delivery *agent.SwitchConfigDelivery, results []agent.SwitchConfigEntryResult, err error) ([]agent.SwitchConfigEntryResult, string, error) {
+func (d *SwitchConfigDelivery) confirm(ctx context.Context, connect func() (agentclient.SwitchConfigClient, string), delivery *agent.SwitchConfigDelivery, results []agent.SwitchConfigEntryResult, report *agent.SwitchConfigReport, err error) ([]agent.SwitchConfigEntryResult, *agent.SwitchConfigReport, string, error) {
 	interval, timeout := d.ConfirmInterval, d.ConfirmTimeout
 	if interval <= 0 {
 		interval = switchConfigConfirmInterval
@@ -103,16 +105,34 @@ func (d *SwitchConfigDelivery) confirm(ctx context.Context, connect func() (agen
 	for stop := time.Now().Add(timeout); results != nil && agentclient.SwitchConfigStatusCode(err) == agenterrors.CONFIRMATION_REQUIRED && time.Now().Before(stop); {
 		select {
 		case <-ctx.Done():
-			return results, fmt.Sprintf("the round ended (%v)", ctx.Err()), err
+			return results, report, fmt.Sprintf("the round ended (%v)", ctx.Err()), err
 		case <-time.After(interval):
 		}
 		deliverer, problem := connect()
 		if deliverer == nil {
-			return results, fmt.Sprintf("a new connection failed (%s)", problem), err
+			return results, report, fmt.Sprintf("a new connection failed (%s)", problem), err
 		}
-		results, err = deliverer.ApplySwitchConfig(ctx, delivery)
+		var confirmed *agent.SwitchConfigReport
+		results, confirmed, err = applySwitchConfig(ctx, deliverer, delivery)
+		if confirmed != nil {
+			// The confirmation does not apply again; keep what the apply
+			// deleted, and take the ownership state of the confirmation.
+			confirmed.Deleted = append(confirmed.Deleted, report.GetDeleted()...)
+			confirmed.DeleteBlocked = append(confirmed.DeleteBlocked, report.GetDeleteBlocked()...)
+			report = confirmed
+		}
 	}
-	return results, "", err
+	return results, report, "", err
+}
+
+// applySwitchConfig sends one delivery and returns the agent's
+// generation-level report when the client provides it.
+func applySwitchConfig(ctx context.Context, deliverer agentclient.SwitchConfigClient, delivery *agent.SwitchConfigDelivery) ([]agent.SwitchConfigEntryResult, *agent.SwitchConfigReport, error) {
+	if reporter, ok := deliverer.(agentclient.SwitchConfigReportClient); ok {
+		return reporter.ApplySwitchConfigReport(ctx, delivery)
+	}
+	results, err := deliverer.ApplySwitchConfig(ctx, delivery)
+	return results, nil, err
 }
 
 // SwitchConfigDelivery sends each SwitchConfig generation to the switch's
@@ -135,10 +155,182 @@ type SwitchConfigDelivery struct {
 	ConfirmInterval time.Duration
 	ConfirmTimeout  time.Duration
 
+	// Ownership sends the generation's ownership with every delivery: the
+	// claims of every existing object of a delivered kind, the observed
+	// and shared keys of spec.ownership and an operator's confirmation
+	// (annotation sonic.k8c.io/confirm-ownership). An agent with
+	// --switchconfig-ownership-file then deletes the claims a generation
+	// drops. A generation with no entry to send is still sent once, for
+	// its deletes.
+	Ownership bool
+
 	mu sync.Mutex
 	// unapplied counts consecutive unapplied rounds per switch for the
 	// current generation; it sets the retry backoff.
 	unapplied map[string]unappliedRounds
+	// ownershipSent is the last ownership per switch that the agent
+	// accepted in a delivery.
+	ownershipSent map[string]ownershipSent
+	// switchReports keeps the agent's last ownership report per switch, so
+	// that rounds that send nothing still report it.
+	switchReports map[string]generationReport
+}
+
+// ownershipSent is the generation and confirmation an agent accepted.
+type ownershipSent struct {
+	generation, confirmed int64
+}
+
+type generationReport struct {
+	generation int64
+	report     *agent.SwitchConfigReport
+}
+
+func (d *SwitchConfigDelivery) rememberReport(switchName string, generation int64, report *agent.SwitchConfigReport) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.switchReports == nil {
+		d.switchReports = map[string]generationReport{}
+	}
+	d.switchReports[switchName] = generationReport{generation: generation, report: report}
+}
+
+func (d *SwitchConfigDelivery) lastReport(switchName string, generation int64) *agent.SwitchConfigReport {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if r, ok := d.switchReports[switchName]; ok && r.generation == generation {
+		return r.report
+	}
+	return nil
+}
+
+// switchConfigConfirmOwnershipAnnotation on a SwitchConfig confirms the
+// claims of the named generation after the switch reported
+// OwnershipUnknown. Its value is the generation number.
+const switchConfigConfirmOwnershipAnnotation = "sonic.k8c.io/confirm-ownership"
+
+// Reasons of the Configured condition for the switch's ownership report.
+const (
+	switchConfigReasonOwnershipUnknown = api.SwitchConfigReasonOwnershipUnknown
+	switchConfigReasonDeleteBlocked    = "DeleteBlocked"
+)
+
+// ownership builds the ownership section of a delivery. Claims are taken
+// from the uncached reader as well as from the compiled sources, so that an
+// object the cache has not seen yet is never dropped. Only objects that are
+// not being deleted are claimed. It returns nil when the claims cannot be
+// listed: the delivery then carries no ownership and nothing is deleted.
+func (d *SwitchConfigDelivery) ownership(ctx context.Context, sc *api.SwitchConfig, sources []compileSource) *agent.SwitchConfigOwnership {
+	claims := map[string]bool{}
+	add := func(kind string, obj client.Object) {
+		if switchConfigDelivers(kind) && obj.GetDeletionTimestamp().IsZero() && obj.GetUID() != "" {
+			claims[agent.ClaimID(kind, string(obj.GetUID()))] = true
+		}
+	}
+	for _, s := range sources {
+		add(s.Kind, s.Obj)
+	}
+	reader := d.Network.APIReader
+	if reader == nil {
+		return nil
+	}
+	for _, kind := range compileOrder {
+		if !switchConfigDelivers(kind) {
+			continue
+		}
+		_, list := compileObjects(kind)
+		if list == nil {
+			return nil
+		}
+		if err := reader.List(ctx, list); err != nil {
+			ctrl.LoggerFrom(ctx).Error(err, "list claims; delivering without ownership", "kind", kind)
+			return nil
+		}
+		if err := meta.EachListItem(list, func(item runtime.Object) error {
+			obj := item.(client.Object)
+			if compileSourceSwitch(obj) == sc.Name {
+				add(kind, obj)
+			}
+			return nil
+		}); err != nil {
+			return nil
+		}
+	}
+	// The manager may not write a kind whose write gates are closed, so it
+	// asks for none of its deletes either: the kind claim keeps them all.
+	for _, kind := range compileOrder {
+		if switchConfigDelivers(kind) && d.network(kind).networkWritesDisabled(&api.NetworkResourceSpec{ManagementPolicy: api.NetworkManagementPolicyManage}) {
+			claims[agent.KindClaim(kind)] = true
+		}
+	}
+	out := &agent.SwitchConfigOwnership{Claims: make([]string, 0, len(claims))}
+	for c := range claims {
+		out.Claims = append(out.Claims, c)
+	}
+	sort.Strings(out.Claims)
+	if o := sc.Spec.Ownership; o != nil {
+		for _, t := range o.Observed {
+			if ownershipFieldShared[string(t.Table)] {
+				continue
+			}
+			table := agent.SwitchConfigObservedTable{Table: string(t.Table)}
+			for _, k := range t.Keys {
+				table.Keys = append(table.Keys, string(k))
+			}
+			out.Observed = append(out.Observed, table)
+		}
+		for _, k := range o.Shared {
+			out.Shared = append(out.Shared, agent.SwitchConfigSharedKey{Table: string(k.Table), Key: string(k.Key), Fields: append([]string(nil), k.Fields...)})
+		}
+	}
+	out.ConfirmedGeneration = confirmedOwnership(sc)
+	return out
+}
+
+// confirmedOwnership returns the generation an operator confirmed with the
+// confirm-ownership annotation, or 0.
+func confirmedOwnership(sc *api.SwitchConfig) int64 {
+	if value, ok := sc.Annotations[switchConfigConfirmOwnershipAnnotation]; ok {
+		if generation, err := strconv.ParseInt(value, 10, 64); err == nil && generation > 0 {
+			return generation
+		}
+	}
+	return 0
+}
+
+// ownershipFieldShared are tables whose keys the compiler marks observed for
+// one kind while a delivered kind owns other fields of the same key: VLAN
+// (observed VLANs, DHCPRelay owns dhcp_servers@) and ACL_TABLE (ACLPolicy
+// and ACLBinding own disjoint fields). The compiler does not list these as
+// shared keys yet, so their observation is not sent; the agent's field
+// ownership in the network journal still keeps foreign fields untouched.
+var ownershipFieldShared = map[string]bool{"VLAN": true, "ACL_TABLE": true}
+
+// sendOwnershipOnly reports whether a generation without entries to send
+// must still be sent for its deletes.
+func (d *SwitchConfigDelivery) sendOwnershipOnly(sc *api.SwitchConfig) bool {
+	if !d.Ownership || sc.Status.FailedGeneration == sc.Generation || d.Network.ObserveOnly || !d.Network.AllowNetworkConfig {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	sent := d.ownershipSent[sc.Name]
+	if sent.generation != sc.Generation {
+		return true
+	}
+	// An operator's confirmation of this generation is sent once more,
+	// also when the generation is already applied.
+	confirmed := confirmedOwnership(sc)
+	return confirmed == sc.Generation && sent.confirmed != confirmed
+}
+
+func (d *SwitchConfigDelivery) ownershipDelivered(switchName string, o *agent.SwitchConfigOwnership, generation int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ownershipSent == nil {
+		d.ownershipSent = map[string]ownershipSent{}
+	}
+	d.ownershipSent[switchName] = ownershipSent{generation: generation, confirmed: o.ConfirmedGeneration}
 }
 
 type unappliedRounds struct {
@@ -177,6 +369,8 @@ func (d *SwitchConfigDelivery) forget(switchName string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.unapplied, switchName)
+	delete(d.ownershipSent, switchName)
+	delete(d.switchReports, switchName)
 }
 
 // sourceApply is the delivery state of one compiled source object.
@@ -218,6 +412,8 @@ type deliveryReport struct {
 	applied bool
 	// rolledBack: the switch rolled the generation back and latched it.
 	rolledBack bool
+	// switchReport is the agent's ownership report of the last send.
+	switchReport *agent.SwitchConfigReport
 }
 
 // stagedEntry is one checked request waiting to be sent.
@@ -270,11 +466,21 @@ func (d *SwitchConfigDelivery) deliver(ctx context.Context, sc *api.SwitchConfig
 		}
 		staged = nil
 	}
-	if len(staged) > 0 {
+	var ownership *agent.SwitchConfigOwnership
+	if d.Ownership && (len(staged) > 0 || (!report.pending() && d.sendOwnershipOnly(sc))) {
+		ownership = d.ownership(ctx, sc, sources)
+	}
+	if len(staged) > 0 || ownership != nil {
 		if err := d.writeStatus(ctx, sc, func(st *api.SwitchConfigStatus) { st.AttemptedGeneration = sc.Generation }); err != nil {
 			return nil, err
 		}
-		d.send(ctx, sc, staged, report)
+		d.send(ctx, sc, staged, ownership, report)
+		if ownership != nil && report.switchReport != nil {
+			d.rememberReport(sc.Name, sc.Generation, report.switchReport)
+		}
+	}
+	if report.switchReport == nil && d.Ownership {
+		report.switchReport = d.lastReport(sc.Name, sc.Generation)
 	}
 	return report, d.writeStatus(ctx, sc, func(st *api.SwitchConfigStatus) { report.summarize(sc.Generation, st) })
 }
@@ -348,13 +554,23 @@ func sameSwitchTarget(a, b *api.Switch) bool {
 }
 
 // send delivers the staged entries as one generation and records each result.
-func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, staged []*stagedEntry, report *deliveryReport) {
+func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, staged []*stagedEntry, ownership *agent.SwitchConfigOwnership, report *deliveryReport) {
 	fail := func(reason, message string) {
 		for _, e := range staged {
 			report.sources[e.id] = failedApply(reason, message)
 		}
 	}
-	sw := staged[0].sw
+	var sw *api.Switch
+	if len(staged) > 0 {
+		sw = staged[0].sw
+	} else {
+		// A delivery without entries, for the generation's deletes.
+		sw = &api.Switch{}
+		if err := d.Network.APIReader.Get(ctx, client.ObjectKey{Name: sc.Name}, sw); err != nil {
+			ctrl.LoggerFrom(ctx).Error(err, "get the switch for an ownership-only delivery")
+			return
+		}
+	}
 	factory := d.Network.NewAgentClient
 	if factory == nil {
 		factory = switchutil.NewAgentClientFromSwitchRef
@@ -395,12 +611,18 @@ func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, s
 		fail(appliedReasonFailed, problem)
 		return
 	}
-	delivery := &agent.SwitchConfigDelivery{SwitchConfigUID: string(sc.UID), Generation: sc.Generation}
+	delivery := &agent.SwitchConfigDelivery{SwitchConfigUID: string(sc.UID), Generation: sc.Generation, Ownership: ownership}
 	for _, e := range staged {
 		delivery.Entries = append(delivery.Entries, agent.SwitchConfigEntry{Source: e.id, Network: e.request})
 	}
-	results, err := deliverer.ApplySwitchConfig(ctx, delivery)
-	results, problem, err = d.confirm(ctx, connect, delivery, results, err)
+	results, switchReport, err := applySwitchConfig(ctx, deliverer, delivery)
+	results, switchReport, problem, err = d.confirm(ctx, connect, delivery, results, switchReport, err)
+	if ownership != nil {
+		report.switchReport = switchReport
+		if err == nil && problem == "" {
+			d.ownershipDelivered(sc.Name, ownership, sc.Generation)
+		}
+	}
 	if problem != "" {
 		fail(appliedReasonOutcomeUnknown, fmt.Sprintf("generation %d awaits confirmation, but %s; the switch rolls it back at the deadline", sc.Generation, problem))
 		return
@@ -438,7 +660,12 @@ func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, s
 			if r.Status != nil && r.Status.Code != 0 {
 				message = r.Status.String()
 			}
-			state := failedApply(appliedReasonFailed, message)
+			reason := appliedReasonFailed
+			if r.Reason != "" {
+				// Observed, SharedField or ForeignConflict.
+				reason = r.Reason
+			}
+			state := failedApply(reason, message)
 			if r.Network != nil {
 				state.configured, state.running, state.persisted = r.Network.ConfigurationVerified, r.Network.RuntimeVerified, r.Network.PersistenceVerified
 			}
@@ -572,6 +799,30 @@ func (r *deliveryReport) summarize(generation int64, st *api.SwitchConfigStatus)
 		}
 		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: c.name, Status: status, Reason: condReason, Message: truncateMessage(message), ObservedGeneration: generation})
 	}
+	r.summarizeOwnership(generation, st)
+}
+
+// summarizeOwnership reports the switch's ownership state on the Configured
+// condition: a lost ownership record, or deletes the switch refused.
+func (r *deliveryReport) summarizeOwnership(generation int64, st *api.SwitchConfigStatus) {
+	sr := r.switchReport
+	if sr == nil {
+		return
+	}
+	c := meta.FindStatusCondition(st.Conditions, api.SwitchConfigConditionConfigured)
+	if c == nil {
+		return
+	}
+	switch {
+	case len(sr.DeleteBlocked) > 0:
+		c.Status, c.Reason = metav1.ConditionFalse, switchConfigReasonDeleteBlocked
+		c.Message = truncateMessage(fmt.Sprintf("Generation %d: the switch kept the configuration of dropped objects: %s", generation, summarizeIDs(sr.DeleteBlocked)))
+	case sr.Ownership == agent.OwnershipUnknown:
+		// The generation's own configuration may be in place; what is
+		// unknown is whether configuration of dropped objects remains.
+		c.Reason = switchConfigReasonOwnershipUnknown
+		c.Message = truncateMessage(fmt.Sprintf("Generation %d: the switch lost its record of owned configuration and deletes nothing until an operator confirms the claims: annotate this SwitchConfig with %s=%d. %s", generation, switchConfigConfirmOwnershipAnnotation, generation, c.Message))
+	}
 }
 
 func summarizeIDs(ids []string) string {
@@ -592,6 +843,18 @@ func (d *SwitchConfigDelivery) writeStatus(ctx context.Context, sc *api.SwitchCo
 		return fmt.Errorf("update SwitchConfig status: %w", err)
 	}
 	return nil
+}
+
+// pending reports whether a source still waits for binding, a check or the
+// switch. A delivery without entries is sent only when none does: the
+// claims then ride along with the entries once they are staged.
+func (r *deliveryReport) pending() bool {
+	for _, s := range r.sources {
+		if !s.applied && s.status == metav1.ConditionUnknown {
+			return true
+		}
+	}
+	return false
 }
 
 // source returns the delivery state of one source; a nil report has none.

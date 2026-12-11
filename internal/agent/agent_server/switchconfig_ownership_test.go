@@ -171,6 +171,19 @@ func TestSwitchConfigOwnershipDeletesWithinTheCeiling(t *testing.T) {
 	}
 }
 
+// A kind claim keeps every claim of its kind.
+func TestSwitchConfigOwnershipKindClaimKeepsTheKind(t *testing.T) {
+	s, b, _, path := ownServer(t)
+	apply(t, s, ownedRequest(1, []string{"VRF/a", "VRF/b"}, "a", "b"))
+	first, _ := apply(t, s, ownedRequest(2, []string{"VRF/a", agent.KindClaim("VRF")}, "a"))
+	if len(b.deletes) != 0 || len(first.GetDeleted()) != 0 || !b.applied["b"] {
+		t.Fatalf("deleted under a kind claim: %v", b.deletes)
+	}
+	if got := recordedClaims(t, path); !slices.Equal(got, []string{"VRF/a", "VRF/b"}) {
+		t.Fatalf("recorded claims %v", got)
+	}
+}
+
 // A rolled back generation restores what it deleted and keeps the record.
 func TestSwitchConfigOwnershipRollbackRestoresDeletes(t *testing.T) {
 	s, b, clock, path := ownServer(t)

@@ -212,7 +212,8 @@ func (s *proxyServer) prepareOwnership(ctx context.Context, request *pb.ApplySwi
 		keep[c] = true
 	}
 	for _, c := range round.previous {
-		if !keep[c] {
+		kind, _, _ := strings.Cut(c, "/")
+		if !keep[c] && !keep[agent.KindClaim(kind)] {
 			round.removed = append(round.removed, c)
 		}
 	}
@@ -258,7 +259,9 @@ func (s *proxyServer) deleteClaims(ctx context.Context, round *ownershipRound) e
 func (s *proxyServer) recordOwnership(ctx context.Context, request *pb.ApplySwitchConfigRequest, round *ownershipRound) error {
 	claims := map[string]bool{}
 	for _, c := range request.GetOwnership().GetClaims() {
-		claims[c] = true
+		if _, owner, _ := strings.Cut(c, "/"); owner != "*" {
+			claims[c] = true
+		}
 	}
 	if round.known {
 		present, err := s.SwitchAgent.(networkOwnershipBackend).NetworkClaims(ctx)

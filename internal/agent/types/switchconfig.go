@@ -28,6 +28,8 @@ type SwitchConfigOwnership struct {
 	// Claims are ClaimID(kind, ownerID) of every object the generation
 	// owns, whether or not its entry is sent. A claim of the last applied
 	// generation that is missing is deleted on the switch.
+	// KindClaim(kind) keeps every claim of the kind: the controller may not
+	// write the kind and therefore asks for none of its deletes.
 	Claims []string
 	// Observed tables and keys; an empty key list means the whole table.
 	Observed []SwitchConfigObservedTable
@@ -84,8 +86,27 @@ type SwitchConfigReport struct {
 	DeleteBlocked []string
 }
 
+// GetDeleted returns Deleted; nil-safe.
+func (r *SwitchConfigReport) GetDeleted() []string {
+	if r == nil {
+		return nil
+	}
+	return r.Deleted
+}
+
+// GetDeleteBlocked returns DeleteBlocked; nil-safe.
+func (r *SwitchConfigReport) GetDeleteBlocked() []string {
+	if r == nil {
+		return nil
+	}
+	return r.DeleteBlocked
+}
+
 // ClaimID is the claim of one object: "<kind>/<ownerID>".
 func ClaimID(kind, ownerID string) string { return kind + "/" + ownerID }
+
+// KindClaim claims every object of a kind: "<kind>/*".
+func KindClaim(kind string) string { return kind + "/*" }
 
 // MaxSwitchConfigClaims bounds the claims of one delivery.
 const MaxSwitchConfigClaims = 4 * MaxSwitchConfigEntries

@@ -65,6 +65,7 @@ func main() {
 	var allowNetworkConfig bool
 	var enableSwitchConfigCompiler bool
 	var deliverSwitchConfig bool
+	var switchConfigOwnership bool
 	var allowHostConfig bool
 	var allowFRRMigration bool
 	var allowTrafficPolicy bool
@@ -103,6 +104,8 @@ func main() {
 		"Compile the device resources of each Switch into its SwitchConfig and Secret in the sonic-switches namespace, which must exist (config/switchconfig creates it). Adds Compiled and Applied conditions to source objects and a Compiled condition to each Switch. The compiler writes no device configuration.")
 	flag.BoolVar(&deliverSwitchConfig, "deliver-switchconfig", false,
 		"Deliver each SwitchConfig generation to the switch agent over the existing mTLS channel and report appliedGeneration, attemptedGeneration, conditions and per-object Applied conditions. Requires enable-switchconfig-compiler=true. Delivered network kinds are then no longer written by their per-kind reconcilers; every per-kind check, manager and agent write gate still applies. Port, MLAG, EVPN, EVPNPeer, FRRMigration, VLAN, breakout, management and system keep their per-kind write path.")
+	flag.BoolVar(&switchConfigOwnership, "switchconfig-ownership", false,
+		"Send each SwitchConfig generation with its ownership: the claims of every existing object of a delivered kind, spec.ownership and an operator's confirmation (annotation sonic.k8c.io/confirm-ownership=<generation>). An agent with --switchconfig-ownership-file then deletes the configuration of objects a generation drops, and refuses observed keys. Kinds whose write gates are closed are never deleted. Requires deliver-switchconfig=true.")
 	flag.BoolVar(&allowHostConfig, "allow-host-config", false, "Allow typed management and system configuration with switch-local management rollback; requires observe-only=false and per-resource Manage policy.")
 	flag.IntVar(&artifactConcurrency, "artifact-concurrency", 4, "Number of SwitchArtifacts (switches) reconciled in parallel.")
 	flag.BoolVar(&allowArtifacts, "allow-artifacts", false, "Allow immutable declared artifact lifecycle with an independently installed switch-local recovery supervisor.")
@@ -128,6 +131,10 @@ func main() {
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 	if deliverSwitchConfig && !enableSwitchConfigCompiler {
 		setupLog.Error(nil, "--deliver-switchconfig requires --enable-switchconfig-compiler")
+		os.Exit(1)
+	}
+	if switchConfigOwnership && !deliverSwitchConfig {
+		setupLog.Error(nil, "--switchconfig-ownership requires --deliver-switchconfig")
 		os.Exit(1)
 	}
 	if observeOnly {
@@ -301,7 +308,7 @@ func main() {
 				AllowFRRMigration:  allowFRRMigration,
 				AllowTrafficPolicy: allowTrafficPolicy,
 				AllowRedundancy:    allowRedundancy,
-			}}
+			}, Ownership: switchConfigOwnership}
 		}
 		if err := (&controller.SwitchConfigReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Delivery: delivery}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "SwitchConfig")
