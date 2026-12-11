@@ -41,7 +41,7 @@ type transactionOptions struct {
 
 // switchConfigDigest binds a generation to its exact entries.
 func switchConfigDigest(request *pb.ApplySwitchConfigRequest) (string, error) {
-	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(&pb.ApplySwitchConfigRequest{SwitchConfigUid: request.GetSwitchConfigUid(), Generation: request.GetGeneration(), Entries: request.GetEntries()})
+	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(&pb.ApplySwitchConfigRequest{SwitchConfigUid: request.GetSwitchConfigUid(), Generation: request.GetGeneration(), Entries: request.GetEntries(), Ownership: request.GetOwnership()})
 	if err != nil {
 		return "", err
 	}
@@ -98,11 +98,22 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 	if err != nil {
 		return notAttempted(agenterrors.SERVER_ERROR, err.Error())
 	}
+	round, err := s.prepareOwnership(ctx, request)
+	if err != nil {
+		return notAttempted(agenterrors.SERVER_ERROR, "ownership: "+err.Error())
+	}
 	var applied, verified *pb.ApplySwitchConfigResponse
 	plan := txn.Plan{
 		Generation: txn.Generation{UID: request.GetSwitchConfigUid(), Number: request.GetGeneration(), Digest: digest},
 		Groups:     []string{sonic.NetworkTableGroup},
 		Apply: func(ctx context.Context) error {
+			// Dropped claims are deleted first, so that their fields are
+			// free for the entries of this generation.
+			if round != nil {
+				if err := s.deleteClaims(ctx, round); err != nil {
+					return err
+				}
+			}
 			applied = s.dispatchSwitchConfig(ctx, request)
 			if applied.GetStatus().GetCode() != 0 {
 				return errors.New(applied.GetStatus().GetMessage())
@@ -127,9 +138,18 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 		// A repeated call that ran neither apply nor verify.
 		out, _ = s.verifySwitchConfig(ctx, request)
 	}
+	if round != nil {
+		out.Ownership = round.state()
+		out.Deleted, out.DeleteBlocked = round.deleted, round.blocked
+	}
 	switch report.Outcome {
 	case txn.OutcomeApplied:
 		out.Status = &pb.Status{}
+		if round != nil && (round.known || round.confirmed) {
+			if err := s.recordOwnership(ctx, request, round); err != nil {
+				out.Status = &pb.Status{Code: agenterrors.SERVER_ERROR, Message: fmt.Sprintf("generation %d applied, but the ownership record was not saved: %v", request.GetGeneration(), err)}
+			}
+		}
 	case txn.OutcomeAwaitingConfirmation:
 		message := fmt.Sprintf("generation %d applied and verified in transaction %s; confirm by sending it again over a new connection within %s, or it is rolled back", request.GetGeneration(), report.Transaction, report.Remaining.Round(time.Second))
 		if report.Reason != "" {

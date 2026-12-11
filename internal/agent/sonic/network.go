@@ -693,7 +693,7 @@ func (m *SonicAgent) networkResource(ctx context.Context, r *agent.NetworkReques
 			for key, fields := range p.Desired {
 				for field := range fields {
 					if _, ok := other.Fields[key][field]; ok {
-						return fail("network field already tracked by another identity")
+						return fail(TrackedFieldMessage)
 					}
 				}
 			}
@@ -757,7 +757,7 @@ func (m *SonicAgent) networkResource(ctx context.Context, r *agent.NetworkReques
 				relayServers := r.Kind == "DHCPRelay" && routingRelayMutableField(key, field)
 				modeUpdate := migrationUpdate && frrMigrationModeUpdate(key, field, old, value) && (record == nil || (ours && previous == old))
 				if !portRepair && !traditionalRepair && !modeUpdate && !(bufferRepair && ours && previous == value) && (!ours || previous != old || (!peerAdmin && !evpnAdmin && !globalEVPNAdmin && !relayServers && !bgpDefaultShutdown)) {
-					return fail("conflicting network field; only qualified owned-field updates, approved mode changes, recorded Port/Traditional BGP repairs or qualified buffer restoration are allowed")
+					return fail(ConflictingFieldMessage + "; only qualified owned-field updates, approved mode changes, recorded Port/Traditional BGP repairs or qualified buffer restoration are allowed")
 				}
 			}
 			if !exists || (exists && old != value) {

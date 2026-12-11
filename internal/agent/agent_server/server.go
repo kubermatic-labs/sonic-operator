@@ -109,6 +109,11 @@ type proxyServer struct {
 	// transactions, when set, applies SwitchConfig generations through the
 	// transaction engine (--switchconfig-transactions).
 	transactions *txn.Engine
+	// ownership, when set, keeps the claims of the last applied generation
+	// and deletes dropped claims (--switchconfig-ownership-file).
+	ownership *ownershipStore
+	// writes is the local write ceiling; it bounds deletes as well.
+	writes ceiling.Ceiling
 }
 
 func (s *proxyServer) GetDeviceInfo(ctx context.Context, request *pb.GetDeviceInfoRequest) (*pb.GetDeviceInfoResponse, error) {
@@ -547,9 +552,12 @@ func StartServer() {
 		log.Fatalf("invalid network journal configuration: %v", err)
 	}
 
-	server := &proxyServer{SwitchAgent: swAgent}
+	server := &proxyServer{SwitchAgent: swAgent, writes: writes}
 	if err := configureTransactions(context.Background(), swAgent, server, transactionOptions{Enabled: *switchConfigTransactions, Dir: *transactionJournalDir, Deadline: *transactionDeadline, ConfirmSettle: *transactionConfirmSettle, AllowWithoutWatchdog: *allowTransactionsWithoutWatchdog}); err != nil {
 		log.Fatalf("invalid transaction engine configuration: %v", err)
+	}
+	if err := configureOwnership(context.Background(), server, *switchConfigOwnershipFile, *switchConfigTransactions); err != nil {
+		log.Fatalf("invalid ownership configuration: %v", err)
 	}
 	pb.RegisterSwitchAgentServiceServer(s, server)
 	if err := registerHost(s, swAgent, writes.Allows(ceiling.Host)); err != nil {

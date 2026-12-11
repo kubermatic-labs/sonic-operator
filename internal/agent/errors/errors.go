@@ -26,6 +26,9 @@ const (
 	// ROLLED_BACK: the generation was rolled back and is latched as failed
 	// until the generation changes.
 	ROLLED_BACK = 302
+	// OWNERSHIP_REFUSED: the switch's ownership rules refused the entry: it
+	// writes an observed key or a field of a shared key that is not owned.
+	OWNERSHIP_REFUSED = 303
 )
 
 func NewErrorStatus(code uint32, message string) *agent.Status {
