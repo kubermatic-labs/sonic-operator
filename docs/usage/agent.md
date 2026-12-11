@@ -46,6 +46,7 @@ state.
 | `--switchconfig-transactions` | `false` | Apply SwitchConfig generations through the transaction engine (see below). Requires `--transaction-journal-dir` and `--network-journal-dir`. |
 | `--transaction-journal-dir` | | Private (0700), persistent, absolute transaction journal directory, separate from the other journals. Required with `--switchconfig-transactions`. |
 | `--transaction-deadline` | `60s` | Commit-confirm deadline of a SwitchConfig generation, on the boot-relative clock. |
+| `--allow-transactions-without-watchdog` | `false` | Apply SwitchConfig generations although the independent rollback watchdog is not running. Lab use only: a crashed or hung agent then cannot roll back. |
 | `--transaction-confirm-settle` | `5s` | How long after verification a confirmation is refused as too early. Capped at half the confirm window (a quarter of the deadline). |
 
 The agent requires mTLS. The controller connects using the
@@ -98,5 +99,39 @@ Apply and verify must finish within the deadline minus the confirm window
   controller records it in `status.failedGeneration` and neither side tries
   it again until the generation changes.
 
-The deadline timer runs inside the agent. The independent rollback watchdog
-that also covers a hung agent is separate work.
+### Independent rollback watchdog
+
+The deadline timer inside the agent is backed by an independent watchdog: the
+`sonic-operator-host-recovery` binary, run every 5 seconds by its own systemd
+timer on the host. It is a separate artifact from the agent and is installed
+and upgraded separately. When its recovery configuration
+(`/etc/sonic/sonic-operator-host-recovery.json`) sets `transactionJournalDir`
+(and `networkJournalDir`, the same directories the agent uses), every run is
+also one pass over the transaction journal, with the same journal code and
+table group drivers as the agent:
+
+- A generation that passed its deadline on this boot without confirmation is
+  restored from its snapshot and latched as failed. The watchdog waits 3
+  seconds past the deadline, so a running agent rolls back first.
+- An incomplete rollback is resumed.
+- An entry from an earlier boot is rolled back and counted as a crash, as the
+  agent does on start.
+- A generation inside its deadline is left alone, also when the agent is not
+  running.
+
+After every successful pass the watchdog writes a heartbeat
+(`watchdog.json`) into the transaction journal directory. The agent refuses
+to apply a generation unless the heartbeat is from this boot, at most 20
+seconds old and covers every table group it writes; with the watchdog's
+timer stopped, apply is refused within 20 seconds.
+
+The watchdog takes the journal lock. The agent holds it while it applies and
+verifies a generation, not while the generation waits for confirmation, so a
+generation that cuts the management path is rolled back also when the agent
+was killed or hangs during the confirm window. An agent that hangs while it
+holds the lock (inside apply or verify) blocks the watchdog until it is
+killed.
+
+The fleet recovery layout (`FleetRecoveryConfig`) does not set
+`transactionJournalDir` yet; the lab installs the watchdog with
+`test/emulation/clos/install_watchdog.sh`.

@@ -482,7 +482,7 @@ func StartServer() {
 	}
 
 	server := &proxyServer{SwitchAgent: swAgent}
-	if err := configureTransactions(context.Background(), swAgent, server, transactionOptions{Enabled: *switchConfigTransactions, Dir: *transactionJournalDir, Deadline: *transactionDeadline, ConfirmSettle: *transactionConfirmSettle}); err != nil {
+	if err := configureTransactions(context.Background(), swAgent, server, transactionOptions{Enabled: *switchConfigTransactions, Dir: *transactionJournalDir, Deadline: *transactionDeadline, ConfirmSettle: *transactionConfirmSettle, AllowWithoutWatchdog: *allowTransactionsWithoutWatchdog}); err != nil {
 		log.Fatalf("invalid transaction engine configuration: %v", err)
 	}
 	pb.RegisterSwitchAgentServiceServer(s, server)
