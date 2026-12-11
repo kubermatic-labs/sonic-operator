@@ -1,0 +1,544 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package enrollment
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	certificatesv1 "k8s.io/api/certificates/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/retry"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
+
+	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+)
+
+// The provisioning server issues and redeems join tokens and creates
+// CertificateSigningRequests. It needs create and get on
+// certificatesigningrequests and nothing on their approval subresource or on
+// signers; enrollment_rbac_test.go guards that.
+// +kubebuilder:rbac:groups=certificates.k8s.io,resources=certificatesigningrequests,verbs=get;create
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches,verbs=get;list;watch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
+
+// Paths of the enrollment endpoint on the provisioning server.
+const (
+	EnrollPath      = "/enroll"
+	CertificatePath = "/enroll/certificate/"
+)
+
+const maxRequestBytes = 64 << 10
+
+// Rejection reasons, used as the metric label and in events.
+const (
+	ReasonUnknownSwitch   = "UnknownSwitch"
+	ReasonNotEnrolling    = "NotEnrolling"
+	ReasonWindowClosed    = "WindowClosed"
+	ReasonNoToken         = "NoToken"
+	ReasonInvalidToken    = "InvalidToken"
+	ReasonBindingMismatch = "BindingMismatch"
+	ReasonInvalidRequest  = "InvalidRequest"
+	ReasonConflict        = "EnrollmentConflict"
+	ReasonAlreadyRedeemed = "AlreadyRedeemed"
+	ReasonMissingIdentity = "MissingIdentity"
+)
+
+var (
+	enrollmentConflicts = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sonic_enrollment_conflicts_total",
+		Help: "Join token redemption attempts after the token had already been redeemed, per switch.",
+	}, []string{"switch"})
+	enrollmentRejections = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sonic_enrollment_rejections_total",
+		Help: "Join token issue and redemption requests the provisioning server refused, by reason.",
+	}, []string{"reason"})
+	enrollmentRequests = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "sonic_enrollment_csrs_created_total",
+		Help: "CertificateSigningRequests created for redeemed join tokens.",
+	})
+)
+
+func init() {
+	metrics.Registry.MustRegister(enrollmentConflicts, enrollmentRejections, enrollmentRequests)
+}
+
+// Error is an enrollment failure with the HTTP status it is answered with.
+type Error struct {
+	Status int
+	Reason string
+	Msg    string
+}
+
+func (e *Error) Error() string { return e.Msg }
+
+// HTTPStatus returns the HTTP status code for the error.
+func (e *Error) HTTPStatus() int { return e.Status }
+
+func refuse(status int, reason, format string, args ...any) *Error {
+	enrollmentRejections.WithLabelValues(reason).Inc()
+	return &Error{Status: status, Reason: reason, Msg: fmt.Sprintf(format, args...)}
+}
+
+// CSRCreator is all the access the enrollment endpoint has to
+// CertificateSigningRequests. It deliberately has no way to update a request
+// or its approval.
+type CSRCreator interface {
+	Create(ctx context.Context, csr *certificatesv1.CertificateSigningRequest) error
+	Get(ctx context.Context, name string) (*certificatesv1.CertificateSigningRequest, error)
+}
+
+type csrCreator struct{ c client.Client }
+
+func (c csrCreator) Create(ctx context.Context, csr *certificatesv1.CertificateSigningRequest) error {
+	return c.c.Create(ctx, csr)
+}
+
+func (c csrCreator) Get(ctx context.Context, name string) (*certificatesv1.CertificateSigningRequest, error) {
+	csr := &certificatesv1.CertificateSigningRequest{}
+	return csr, c.c.Get(ctx, client.ObjectKey{Name: name}, csr)
+}
+
+// secretWriter writes join token Secrets in one namespace only.
+type secretWriter struct {
+	c         client.Client
+	namespace string
+}
+
+func (w secretWriter) Create(ctx context.Context, s *corev1.Secret) error {
+	if s.Namespace != w.namespace {
+		return fmt.Errorf("refusing to write Secret outside %s", w.namespace)
+	}
+	return w.c.Create(ctx, s)
+}
+
+func (w secretWriter) Update(ctx context.Context, s *corev1.Secret) error {
+	if s.Namespace != w.namespace {
+		return fmt.Errorf("refusing to write Secret outside %s", w.namespace)
+	}
+	return w.c.Update(ctx, s)
+}
+
+// Server issues join tokens for generated ZTP scripts and redeems them at
+// the enrollment endpoint.
+type Server struct {
+	reader    client.Reader
+	secrets   secretWriter
+	status    client.SubResourceWriter
+	csrs      CSRCreator
+	recorder  events.EventRecorder
+	namespace string
+	now       func() time.Time
+}
+
+// Options configures a Server.
+type Options struct {
+	// Namespace holds the join token Secrets. Defaults to DefaultNamespace.
+	Namespace string
+	// Recorder emits events on Switches. Optional.
+	Recorder events.EventRecorder
+	// Now overrides the clock in tests.
+	Now func() time.Time
+}
+
+// NewServer returns a Server. Reads go through reader, which should be
+// uncached; writes go through c, but only through the narrow wrappers above.
+func NewServer(c client.Client, reader client.Reader, o Options) *Server {
+	ns := o.Namespace
+	if ns == "" {
+		ns = DefaultNamespace
+	}
+	now := o.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &Server{
+		reader: reader, secrets: secretWriter{c: c, namespace: ns}, status: c.Status(),
+		csrs: csrCreator{c: c}, recorder: o.Recorder, namespace: ns, now: now,
+	}
+}
+
+// Register adds the enrollment endpoint to the provisioning server's mux.
+func (s *Server) Register(mux *http.ServeMux) {
+	mux.HandleFunc("POST "+EnrollPath, s.serveEnroll)
+	mux.HandleFunc("GET "+CertificatePath+"{name}", s.serveCertificate)
+}
+
+func (s *Server) event(sw *api.Switch, eventType, reason, action, note string, args ...any) {
+	if s.recorder != nil {
+		s.recorder.Eventf(sw, nil, eventType, reason, action, note, args...)
+	}
+}
+
+// identityBinding returns the normalized serial and MAC a switch's tokens
+// are bound to.
+func identityBinding(sw *api.Switch) (serial, mac string, err error) {
+	serial = strings.TrimSpace(sw.Spec.SerialNumber)
+	if serial == "" {
+		return "", "", fmt.Errorf("switch %q has no spec.serialNumber", sw.Name)
+	}
+	mac, err = NormalizeMAC(sw.Spec.MacAddress)
+	if err != nil {
+		return "", "", fmt.Errorf("switch %q has no valid spec.macAddress: %w", sw.Name, err)
+	}
+	return serial, mac, nil
+}
+
+func (s *Server) getTokenSecret(ctx context.Context, sw *api.Switch) (*corev1.Secret, error) {
+	secret := &corev1.Secret{}
+	if err := s.reader.Get(ctx, client.ObjectKey{Namespace: s.namespace, Name: sw.Name}, secret); err != nil {
+		return nil, err
+	}
+	if !IsTokenSecret(secret, sw) {
+		return nil, fmt.Errorf("secret %s/%s exists but is not this switch's join token; refusing to use it", s.namespace, sw.Name)
+	}
+	return secret, nil
+}
+
+// IssueToken mints a join token for a switch whose provisioning window is
+// open, stores its hash and returns the token. Each call replaces a token
+// that was not redeemed yet, so that a ZTP retry works; the reissue is
+// reported as an event. Once the window's token is redeemed, no further
+// token is issued until a new window opens.
+func (s *Server) IssueToken(ctx context.Context, sw *api.Switch) (string, error) {
+	if sw.Spec.ProvisioningGeneration <= 0 {
+		return "", refuse(http.StatusForbidden, ReasonNotEnrolling, "switch %q does not enroll (spec.provisioningGeneration is 0)", sw.Name)
+	}
+	now := s.now()
+	if !WindowCurrent(sw) {
+		return "", refuse(http.StatusForbidden, ReasonWindowClosed, "provisioning window of switch %q is not open yet", sw.Name)
+	}
+	if !WindowOpen(sw, now) {
+		return "", refuse(http.StatusForbidden, ReasonWindowClosed, "provisioning window of switch %q has closed; bump spec.provisioningGeneration or set spec.enrollment.reopenWindow to open a new one", sw.Name)
+	}
+	serial, mac, err := identityBinding(sw)
+	if err != nil {
+		return "", refuse(http.StatusForbidden, ReasonMissingIdentity, "%s", err)
+	}
+
+	token, hash, err := newToken()
+	if err != nil {
+		return "", err
+	}
+	window := WindowKey(sw)
+	record := &tokenRecord{
+		TokenHash: hash, SerialNumber: serial, MACAddress: mac,
+		ProvisioningGeneration: sw.Spec.ProvisioningGeneration, Window: window,
+		ExpiresAt: sw.Status.Enrollment.WindowExpiresAt.Time, IssuedAt: now,
+	}
+
+	reissue := false
+	existing, err := s.getTokenSecret(ctx, sw)
+	switch {
+	case apierrors.IsNotFound(err):
+		secret := newTokenSecret(s.namespace, sw)
+		encodeTokenSecret(secret, record)
+		if err := s.secrets.Create(ctx, secret); err != nil {
+			return "", fmt.Errorf("storing join token of switch %q: %w", sw.Name, err)
+		}
+	case err != nil:
+		return "", err
+	default:
+		if TokenSecretWindow(existing) == window {
+			old, err := decodeTokenSecret(existing)
+			if err != nil {
+				return "", err
+			}
+			if old.redeemed() {
+				s.event(sw, corev1.EventTypeWarning, "JoinTokenRefused", "IssueJoinToken",
+					"Refused to serve another join token: this provisioning window's token was already redeemed")
+				return "", refuse(http.StatusConflict, ReasonAlreadyRedeemed, "the join token of switch %q was already redeemed in this provisioning window", sw.Name)
+			}
+			reissue = true
+		}
+		encodeTokenSecret(existing, record)
+		// The resourceVersion read above makes this fail if a redemption
+		// raced with us, so a redeemed token is never overwritten.
+		if err := s.secrets.Update(ctx, existing); err != nil {
+			return "", fmt.Errorf("storing join token of switch %q: %w", sw.Name, err)
+		}
+	}
+
+	if reissue {
+		s.event(sw, corev1.EventTypeWarning, "JoinTokenReissued", "IssueJoinToken",
+			"A new join token replaced the unredeemed one of this provisioning window; the earlier ZTP response can no longer enroll")
+	} else {
+		s.event(sw, corev1.EventTypeNormal, "JoinTokenIssued", "IssueJoinToken", "Issued a join token for provisioning generation %d", sw.Spec.ProvisioningGeneration)
+	}
+	s.updateStatus(ctx, sw.Name, window, func(st *api.SwitchStatus) {
+		st.Enrollment.TokenIssuedAt = &metav1.Time{Time: now}
+	})
+	return token, nil
+}
+
+// EnrollRequest is the body of POST /enroll.
+type EnrollRequest struct {
+	// Switch is the name of the Switch object.
+	Switch string `json:"switch"`
+	// Token is the join token from the bootstrap.
+	Token string `json:"token"`
+	// SerialNumber and MACAddress are read from the switch hardware.
+	SerialNumber string `json:"serialNumber"`
+	MACAddress   string `json:"macAddress"`
+	// CertificateSigningRequest is a PEM PKCS#10 request for
+	// CN=switch:<name>:<provisioningGeneration>, O=sonic-operator:switches.
+	CertificateSigningRequest string `json:"certificateSigningRequest"`
+}
+
+// EnrollResponse is the answer to a successful POST /enroll.
+type EnrollResponse struct {
+	// CertificateSigningRequestName names the created request. The signed
+	// certificate is served at GET /enroll/certificate/<name>.
+	CertificateSigningRequestName string `json:"certificateSigningRequestName"`
+	// Username is the identity the certificate will carry.
+	Username string `json:"username"`
+	// Approval is Automatic or Manual.
+	Approval api.EnrollmentApproval `json:"approval"`
+}
+
+// CertificateResponse is the answer to GET /enroll/certificate/<name>.
+type CertificateResponse struct {
+	// Status is Pending, Issued, Denied or Failed.
+	Status string `json:"status"`
+	// Certificate is the PEM certificate chain once issued.
+	Certificate string `json:"certificate,omitempty"`
+	// Message explains Denied and Failed.
+	Message string `json:"message,omitempty"`
+}
+
+func (s *Server) serveEnroll(w http.ResponseWriter, r *http.Request) {
+	var req EnrollRequest
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxRequestBytes+1))
+	if err != nil || len(body) > maxRequestBytes {
+		writeError(w, refuse(http.StatusBadRequest, ReasonInvalidRequest, "request body is unreadable or too large"))
+		return
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeError(w, refuse(http.StatusBadRequest, ReasonInvalidRequest, "request body is not valid JSON"))
+		return
+	}
+	resp, status, err := s.Redeem(r.Context(), &req)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, status, resp)
+}
+
+// Redeem validates a join token and creates the switch's
+// CertificateSigningRequest. Every token can be redeemed once. Presenting a
+// redeemed token again with a different request is refused and reported as
+// EnrollmentConflict on the Switch, with an event and a metric. Retrying the
+// identical request returns the same CertificateSigningRequest.
+func (s *Server) Redeem(ctx context.Context, req *EnrollRequest) (*EnrollResponse, int, error) {
+	// Never tell an unauthenticated caller more than "refused" about which
+	// part failed; details go to the events and logs.
+	const refused = "enrollment refused"
+	if req.Switch == "" || req.Token == "" {
+		return nil, 0, refuse(http.StatusBadRequest, ReasonInvalidRequest, "switch and token are required")
+	}
+	sw := &api.Switch{}
+	if err := s.reader.Get(ctx, client.ObjectKey{Name: req.Switch}, sw); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, 0, refuse(http.StatusForbidden, ReasonUnknownSwitch, refused)
+		}
+		return nil, 0, err
+	}
+	if sw.Spec.ProvisioningGeneration <= 0 || !WindowCurrent(sw) {
+		return nil, 0, refuse(http.StatusForbidden, ReasonNotEnrolling, refused)
+	}
+	secret, err := s.getTokenSecret(ctx, sw)
+	if apierrors.IsNotFound(err) {
+		return nil, 0, refuse(http.StatusForbidden, ReasonNoToken, refused)
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	record, err := decodeTokenSecret(secret)
+	if err != nil {
+		return nil, 0, err
+	}
+	window := WindowKey(sw)
+	if record.Window != window || record.ProvisioningGeneration != sw.Spec.ProvisioningGeneration {
+		return nil, 0, refuse(http.StatusForbidden, ReasonNoToken, refused)
+	}
+	if !tokenMatches(req.Token, record.TokenHash) {
+		s.event(sw, corev1.EventTypeWarning, "EnrollmentRejected", "RedeemJoinToken", "Refused an enrollment request with an invalid join token")
+		return nil, 0, refuse(http.StatusForbidden, ReasonInvalidToken, refused)
+	}
+
+	// The token is genuine from here on.
+	der, csrErr := parseSwitchCSR(req.CertificateSigningRequest, sw.Name, sw.Spec.ProvisioningGeneration)
+	if record.redeemed() {
+		if csrErr == nil && csrHash(der) == record.CSRHash {
+			return s.ensureCSR(ctx, sw, record.CSRName, der)
+		}
+		s.reportConflict(ctx, sw, window)
+		return nil, 0, refuse(http.StatusConflict, ReasonConflict, "the join token of switch %q was already redeemed", sw.Name)
+	}
+	if !WindowOpen(sw, s.now()) || !s.now().Before(record.ExpiresAt) {
+		return nil, 0, refuse(http.StatusForbidden, ReasonWindowClosed, refused)
+	}
+	mac, macErr := NormalizeMAC(req.MACAddress)
+	if macErr != nil || mac != record.MACAddress || strings.TrimSpace(req.SerialNumber) != record.SerialNumber {
+		s.event(sw, corev1.EventTypeWarning, "EnrollmentRejected", "RedeemJoinToken",
+			"Refused an enrollment request whose serial number or MAC address does not match the switch")
+		return nil, 0, refuse(http.StatusForbidden, ReasonBindingMismatch, refused)
+	}
+	if csrErr != nil {
+		// The token is not consumed, so the switch can retry with a correct request.
+		return nil, 0, refuse(http.StatusBadRequest, ReasonInvalidRequest, "%s", csrErr)
+	}
+
+	// Consume the token. The update carries the resourceVersion of the read
+	// above, so of two concurrent redemptions exactly one succeeds.
+	now := s.now()
+	hash := csrHash(der)
+	name := csrName(sw.Name, sw.Spec.ProvisioningGeneration, window, hash)
+	record.RedeemedAt, record.CSRHash, record.CSRName = now, hash, name
+	encodeTokenSecret(secret, record)
+	if err := s.secrets.Update(ctx, secret); err != nil {
+		if apierrors.IsConflict(err) {
+			// Someone else redeemed or reissued the token in between.
+			s.reportConflict(ctx, sw, window)
+			return nil, 0, refuse(http.StatusConflict, ReasonConflict, "the join token of switch %q was redeemed concurrently", sw.Name)
+		}
+		return nil, 0, fmt.Errorf("consuming join token of switch %q: %w", sw.Name, err)
+	}
+	s.updateStatus(ctx, sw.Name, window, func(st *api.SwitchStatus) {
+		st.Enrollment.RedeemedAt = &metav1.Time{Time: now}
+		st.Enrollment.CertificateSigningRequest = name
+	})
+	resp, status, err := s.ensureCSR(ctx, sw, name, der)
+	if err != nil {
+		return nil, 0, err
+	}
+	enrollmentRequests.Inc()
+	if Approval(sw) == api.EnrollmentApprovalManual {
+		s.event(sw, corev1.EventTypeNormal, "EnrollmentRequested", "RedeemJoinToken",
+			"Join token redeemed; CertificateSigningRequest %s waits for manual approval (spec.enrollment.approval: Manual)", name)
+	} else {
+		s.event(sw, corev1.EventTypeNormal, "EnrollmentRequested", "RedeemJoinToken", "Join token redeemed; created CertificateSigningRequest %s", name)
+	}
+	return resp, status, nil
+}
+
+// ensureCSR creates the CertificateSigningRequest for a redeemed token, or
+// finds the one created by an earlier attempt of the same request.
+func (s *Server) ensureCSR(ctx context.Context, sw *api.Switch, name string, der []byte) (*EnrollResponse, int, error) {
+	resp := &EnrollResponse{
+		CertificateSigningRequestName: name,
+		Username:                      api.SwitchIdentityUsername(sw.Name, sw.Spec.ProvisioningGeneration),
+		Approval:                      Approval(sw),
+	}
+	err := s.csrs.Create(ctx, newCSR(sw, name, der, *sw.Status.Enrollment.WindowExpiresAt))
+	switch {
+	case err == nil:
+		return resp, http.StatusCreated, nil
+	case apierrors.IsAlreadyExists(err):
+		existing, err := s.csrs.Get(ctx, name)
+		if err != nil {
+			return nil, 0, err
+		}
+		if existing.Annotations[CSRAnnotationSwitch] != sw.Name || existing.Labels[CSRLabelEnrollment] != labelTrue {
+			return nil, 0, fmt.Errorf("CertificateSigningRequest %s exists but was not created for switch %q", name, sw.Name)
+		}
+		return resp, http.StatusOK, nil
+	default:
+		return nil, 0, fmt.Errorf("creating CertificateSigningRequest for switch %q: %w", sw.Name, err)
+	}
+}
+
+func (s *Server) reportConflict(ctx context.Context, sw *api.Switch, window string) {
+	enrollmentConflicts.WithLabelValues(sw.Name).Inc()
+	s.event(sw, corev1.EventTypeWarning, ReasonConflict, "RedeemJoinToken",
+		"The join token of provisioning generation %d was presented again after it had been redeemed; either the switch lost its key or someone else enrolled in its place", sw.Spec.ProvisioningGeneration)
+	slog.Warn("join token redeemed twice", "switch", sw.Name, "provisioningGeneration", sw.Spec.ProvisioningGeneration)
+	s.updateStatus(ctx, sw.Name, window, func(st *api.SwitchStatus) {
+		meta.SetStatusCondition(&st.Conditions, metav1.Condition{
+			Type: api.SwitchConditionEnrollmentConflict, Status: metav1.ConditionTrue, Reason: ReasonConflict,
+			ObservedGeneration: sw.Generation,
+			Message:            "A join token of this provisioning window was presented again after it had been redeemed. Check which device holds the enrolled identity; bump spec.provisioningGeneration to replace it.",
+		})
+	})
+}
+
+// updateStatus patches the Switch status if its window is still the given one.
+// Status is informational; the token Secret is authoritative, so a failed
+// status write is logged and not returned.
+func (s *Server) updateStatus(ctx context.Context, name, window string, mutate func(*api.SwitchStatus)) {
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		sw := &api.Switch{}
+		if err := s.reader.Get(ctx, client.ObjectKey{Name: name}, sw); err != nil {
+			return err
+		}
+		if WindowKey(sw) != window || sw.Status.Enrollment == nil {
+			return nil
+		}
+		original := sw.DeepCopy()
+		mutate(&sw.Status)
+		return s.status.Patch(ctx, sw, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{}))
+	})
+	if err != nil {
+		slog.Error("updating Switch enrollment status", "switch", name, "err", err)
+	}
+}
+
+func (s *Server) serveCertificate(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	csr, err := s.csrs.Get(r.Context(), name)
+	if apierrors.IsNotFound(err) || (err == nil && csr.Labels[CSRLabelEnrollment] != labelTrue) {
+		writeError(w, &Error{Status: http.StatusNotFound, Msg: "no such enrollment request"})
+		return
+	}
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	resp := CertificateResponse{Status: "Pending"}
+	status := http.StatusAccepted
+	for _, c := range csr.Status.Conditions {
+		switch c.Type {
+		case certificatesv1.CertificateDenied:
+			resp, status = CertificateResponse{Status: "Denied", Message: c.Message}, http.StatusForbidden
+		case certificatesv1.CertificateFailed:
+			resp, status = CertificateResponse{Status: "Failed", Message: c.Message}, http.StatusForbidden
+		}
+	}
+	if status == http.StatusAccepted && len(csr.Status.Certificate) > 0 {
+		resp, status = CertificateResponse{Status: "Issued", Certificate: string(csr.Status.Certificate)}, http.StatusOK
+	}
+	writeJSON(w, status, resp)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		slog.Error("writing enrollment response", "err", err)
+	}
+}
+
+func writeError(w http.ResponseWriter, err error) {
+	var e *Error
+	if !errors.As(err, &e) {
+		slog.Error("enrollment request failed", "err", err)
+		e = &Error{Status: http.StatusInternalServerError, Msg: "internal error"}
+	}
+	writeJSON(w, e.Status, map[string]string{"error": e.Msg})
+}

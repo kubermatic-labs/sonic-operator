@@ -48,6 +48,10 @@ spec:
     - jsonPath: .status.appliedSwitchConfigGeneration
       name: Applied
       type: integer
+    - jsonPath: .spec.provisioningGeneration
+      name: ProvGen
+      priority: 1
+      type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -168,6 +172,29 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              enrollment:
+                description: Enrollment configures how the switch enrolls.
+                properties:
+                  approval:
+                    default: Automatic
+                    description: |-
+                      Approval selects how the switch's enrollment certificate request is
+                      approved. Automatic (the default) approves only inside an open
+                      provisioning window; Manual holds every request for an operator.
+                    enum:
+                    - Automatic
+                    - Manual
+                    type: string
+                  reopenWindow:
+                    description: |-
+                      ReopenWindow reopens the provisioning window for the current
+                      provisioningGeneration when it is set to a new value, for example a
+                      timestamp. The switch can then re-enroll with its existing key, without
+                      an ONIE reinstall, after its certificate has expired. The identity
+                      stays the same; bump provisioningGeneration to replace it.
+                    maxLength: 63
+                    type: string
+                type: object
               hostname:
                 description: |-
                   Hostname is configured on the switch by --ztp-mode=generated. If omitted,
@@ -251,6 +278,24 @@ spec:
                   - name
                   type: object
                 type: array
+              provisioningGeneration:
+                description: |-
+                  ProvisioningGeneration identifies the switch's current enrolled
+                  identity. Setting it to a positive value, or increasing it, opens a
+                  provisioning window in which the switch can redeem a single-use join
+                  token for a client certificate named switch:<name>:<generation>. Zero,
+                  the default, leaves the switch out of enrollment. It must not decrease.
+                  Enrollment is active only when the manager runs with --enable-enrollment.
+                format: int64
+                minimum: 0
+                type: integer
+              serialNumber:
+                description: |-
+                  SerialNumber is the hardware serial number of the switch. Enrollment
+                  binds the join token to it and to MacAddress, so both are required
+                  once provisioningGeneration is set.
+                maxLength: 128
+                type: string
               volumes:
                 description: |-
                   Volumes are named storage sources available to containers. Generated ZTP
@@ -317,6 +362,10 @@ spec:
             required:
             - macAddress
             type: object
+            x-kubernetes-validations:
+            - message: provisioningGeneration must not decrease
+              rule: '!has(oldSelf.provisioningGeneration) || (has(self.provisioningGeneration)
+                && self.provisioningGeneration >= oldSelf.provisioningGeneration)'
           status:
             description: status defines the observed state of Switch
             properties:
@@ -388,6 +437,50 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              enrollment:
+                description: |-
+                  Enrollment reports the provisioning window and enrollment of the
+                  current provisioning generation. It is written only while enrollment
+                  is enabled.
+                properties:
+                  certificateSigningRequest:
+                    description: |-
+                      CertificateSigningRequest is the name of the CertificateSigningRequest
+                      created when the join token was redeemed.
+                    type: string
+                  provisioningGeneration:
+                    description: ProvisioningGeneration is the generation the current
+                      window was opened for.
+                    format: int64
+                    type: integer
+                  redeemedAt:
+                    description: RedeemedAt is when the join token of this window
+                      was redeemed.
+                    format: date-time
+                    type: string
+                  reopenWindow:
+                    description: |-
+                      ReopenWindow is the spec.enrollment.reopenWindow value the current
+                      window was opened for.
+                    type: string
+                  tokenIssuedAt:
+                    description: |-
+                      TokenIssuedAt is when the provisioning server last issued a join token
+                      in this window.
+                    format: date-time
+                    type: string
+                  windowExpiresAt:
+                    description: |-
+                      WindowExpiresAt is when the current provisioning window closes. No join
+                      token is issued or redeemed after it.
+                    format: date-time
+                    type: string
+                  windowOpenedAt:
+                    description: WindowOpenedAt is when the current provisioning window
+                      opened.
+                    format: date-time
+                    type: string
+                type: object
               firmwareVersion:
                 description: FirmwareVersion is the firmware version running on this
                   switch.

@@ -25,7 +25,14 @@ type generatedModeTemplateData struct {
 	SwitchName    string
 	Hostname      string
 	ConfigureONIE bool
+	Enrollment    *generatedModeEnrollmentData
 	Containers    []generatedModeContainerData
+}
+
+type generatedModeEnrollmentData struct {
+	Dir              string
+	Path             string
+	EncodedBootstrap string
 }
 
 type generatedModeContainerData struct {
@@ -49,7 +56,10 @@ func renderGeneratedScript(switchObject *networkingv1alpha1.Switch, controlKubec
 	if err != nil {
 		return "", err
 	}
+	return executeGeneratedScript(data)
+}
 
+func executeGeneratedScript(data *generatedModeTemplateData) (string, error) {
 	var output bytes.Buffer
 	if err := generatedModeTemplate.ExecuteTemplate(&output, "generated-mode.sh.gotmpl", data); err != nil {
 		return "", fmt.Errorf("executing generated mode template: %w", err)

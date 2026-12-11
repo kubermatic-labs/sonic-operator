@@ -1,0 +1,473 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package controller
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	certificatesv1 "k8s.io/api/certificates/v1"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/yaml"
+
+	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
+	"github.com/kubermatic-labs/sonic-operator/internal/ztp"
+)
+
+// recordedEvents is an events.EventRecorder that keeps every event.
+type recordedEvents struct {
+	mu     sync.Mutex
+	events []string
+}
+
+var _ events.EventRecorder = &recordedEvents{}
+
+func (r *recordedEvents) Eventf(regarding runtime.Object, _ runtime.Object, eventtype, reason, _, note string, args ...interface{}) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	name := ""
+	if o, ok := regarding.(client.Object); ok {
+		name = o.GetName()
+	}
+	r.events = append(r.events, fmt.Sprintf("%s %s %s: %s", name, eventtype, reason, fmt.Sprintf(note, args...)))
+}
+
+func (r *recordedEvents) has(switchName, reason string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, e := range r.events {
+		if strings.HasPrefix(e, switchName+" ") && strings.Contains(e, " "+reason+":") {
+			return true
+		}
+	}
+	return false
+}
+
+// fakeSwitch plays a switch: it fetches its generated ZTP script from its
+// ZTP source address, generates a key on the device, and redeems the join
+// token at the enrollment endpoint.
+type fakeSwitch struct {
+	handler http.Handler
+	name    string
+	remote  string
+	serial  string
+	mac     string
+}
+
+func (s *fakeSwitch) do(method, target string, body []byte) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "http://provisioning.example"+target, bytes.NewReader(body))
+	req.RemoteAddr = s.remote + ":40000"
+	rec := httptest.NewRecorder()
+	s.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+var bootstrapLine = regexp.MustCompile(`printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d >'` + regexp.QuoteMeta(enrollment.BootstrapPath) + `'`)
+
+// fetchBootstrap runs GET /ztp and extracts the enrollment bootstrap.
+func (s *fakeSwitch) fetchBootstrap() (string, *enrollment.Bootstrap) {
+	GinkgoHelper()
+	rec := s.do(http.MethodGet, "/ztp", nil)
+	Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
+	script := rec.Body.String()
+	m := bootstrapLine.FindStringSubmatch(script)
+	Expect(m).To(HaveLen(2), "script carries no enrollment bootstrap:\n%s", script)
+	raw, err := base64.StdEncoding.DecodeString(m[1])
+	Expect(err).NotTo(HaveOccurred())
+	b := &enrollment.Bootstrap{}
+	Expect(json.Unmarshal(raw, b)).To(Succeed())
+	return script, b
+}
+
+func newSwitchKey() *ecdsa.PrivateKey {
+	GinkgoHelper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	Expect(err).NotTo(HaveOccurred())
+	return key
+}
+
+func switchCSR(key *ecdsa.PrivateKey, cn string, orgs ...string) string {
+	GinkgoHelper()
+	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject: pkix.Name{CommonName: cn, Organization: orgs},
+	}, key)
+	Expect(err).NotTo(HaveOccurred())
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))
+}
+
+func (s *fakeSwitch) enroll(b *enrollment.Bootstrap, token string, key *ecdsa.PrivateKey) *httptest.ResponseRecorder {
+	GinkgoHelper()
+	Expect(b.EnrollURL).To(Equal("http://provisioning.example" + enrollment.EnrollPath))
+	body, err := json.Marshal(enrollment.EnrollRequest{
+		Switch: b.Switch, Token: token, SerialNumber: s.serial, MACAddress: s.mac,
+		CertificateSigningRequest: switchCSR(key, b.Username, b.Group),
+	})
+	Expect(err).NotTo(HaveOccurred())
+	return s.do(http.MethodPost, enrollment.EnrollPath, body)
+}
+
+func enrolledCSRName(rec *httptest.ResponseRecorder) string {
+	GinkgoHelper()
+	resp := enrollment.EnrollResponse{}
+	Expect(json.Unmarshal(rec.Body.Bytes(), &resp)).To(Succeed(), rec.Body.String())
+	Expect(resp.CertificateSigningRequestName).NotTo(BeEmpty())
+	return resp.CertificateSigningRequestName
+}
+
+// loadManifest reads one object from a generated or hand-written manifest.
+func loadManifest(path string, obj client.Object) {
+	GinkgoHelper()
+	data, err := os.ReadFile(path)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(yaml.Unmarshal(data, obj)).To(Succeed())
+}
+
+var _ = Describe("Switch enrollment", Ordered, func() {
+	const managerUser = "enrollment-test-manager"
+	var (
+		managerClient client.Client
+		recorder      *recordedEvents
+		now           time.Time
+		clock         = func() time.Time { return now }
+		handler       http.Handler
+		reconciler    *EnrollmentReconciler
+		caBundle      []byte
+	)
+
+	BeforeAll(func() {
+		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: enrollment.DefaultNamespace}}
+		Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, ns))).To(Succeed())
+
+		// Run the provisioning server and the controller with exactly the
+		// generated manager ClusterRole and the config/enrollment Role.
+		clusterRole := &rbacv1.ClusterRole{}
+		loadManifest(filepath.Join("..", "..", "config", "rbac", "role.yaml"), clusterRole)
+		clusterRole.Name = managerUser
+		Expect(k8sClient.Create(ctx, clusterRole)).To(Succeed())
+		Expect(k8sClient.Create(ctx, &rbacv1.ClusterRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: managerUser},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: managerUser},
+			Subjects:   []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: managerUser}},
+		})).To(Succeed())
+		role := &rbacv1.Role{}
+		loadManifest(filepath.Join("..", "..", "config", "enrollment", "role.yaml"), role)
+		Expect(role.Namespace).To(Equal(enrollment.DefaultNamespace))
+		Expect(k8sClient.Create(ctx, role)).To(Succeed())
+		Expect(k8sClient.Create(ctx, &rbacv1.RoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: managerUser, Namespace: enrollment.DefaultNamespace},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: role.Name},
+			Subjects:   []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: managerUser}},
+		})).To(Succeed())
+
+		user, err := testEnv.AddUser(envtest.User{Name: managerUser}, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		managerClient, err = client.New(user.Config(), client.Options{Scheme: scheme.Scheme})
+		Expect(err).NotTo(HaveOccurred())
+		caBundle = cfg.CAData
+	})
+
+	BeforeEach(func() {
+		now = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+		recorder = &recordedEvents{}
+		reconciler = &EnrollmentReconciler{Client: managerClient, APIReader: managerClient, Recorder: recorder, Now: clock}
+		server := enrollment.NewServer(managerClient, managerClient, enrollment.Options{Recorder: recorder, Now: clock})
+		mux := http.NewServeMux()
+		ztp.RegisterGenerated(mux, managerClient, ztp.GeneratedOptions{Enrollment: &ztp.EnrollmentOptions{
+			Issuer:            server,
+			APIServer:         "https://api.fabric.example:6443",
+			APIServerCABundle: caBundle,
+			Switchlet:         &enrollment.SwitchletArtifact{URL: "https://artifacts.example/switchlet", Digest: "sha256:" + strings.Repeat("ab", 32)},
+		}})
+		server.Register(mux)
+		handler = mux
+	})
+
+	reconcile := func(name string) ctrl.Result {
+		GinkgoHelper()
+		res, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
+		Expect(err).NotTo(HaveOccurred())
+		return res
+	}
+	getSwitch := func(name string) *api.Switch {
+		GinkgoHelper()
+		sw := &api.Switch{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, sw)).To(Succeed())
+		return sw
+	}
+	newEnrollingSwitch := func(name, addr string, approval api.EnrollmentApproval) *fakeSwitch {
+		GinkgoHelper()
+		sw := &api.Switch{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec: api.SwitchSpec{
+				MacAddress: "AA:BB:CC:00:00:" + addr[len(addr)-2:], SerialNumber: "SN-" + name,
+				ZTP:                    &api.ZTP{SourceAddress: addr},
+				ProvisioningGeneration: 1,
+			},
+		}
+		if approval != "" {
+			sw.Spec.Enrollment = &api.SwitchEnrollment{Approval: approval}
+		}
+		Expect(k8sClient.Create(ctx, sw)).To(Succeed())
+		return &fakeSwitch{handler: handler, name: name, remote: addr, serial: "SN-" + name, mac: "aa-bb-cc-00-00-" + addr[len(addr)-2:]}
+	}
+	bump := func(name string, mutate func(*api.Switch)) {
+		GinkgoHelper()
+		sw := getSwitch(name)
+		mutate(sw)
+		Expect(k8sClient.Update(ctx, sw)).To(Succeed())
+	}
+
+	It("enrolls a switch from first boot with no credential in the ZTP script, and refuses and reports a second redemption", func() {
+		s := newEnrollingSwitch("enroll-leaf-1", "192.0.2.11", "")
+
+		// Before the controller opened the window, no token is served.
+		rec := s.do(http.MethodGet, "/ztp", nil)
+		Expect(rec.Code).To(Equal(http.StatusForbidden), rec.Body.String())
+
+		res := reconcile(s.name)
+		Expect(res.RequeueAfter).To(BeNumerically("~", enrollment.DefaultWindow, 2*time.Second))
+		sw := getSwitch(s.name)
+		Expect(sw.Status.Enrollment).NotTo(BeNil())
+		Expect(sw.Status.Enrollment.WindowExpiresAt.Time).To(BeTemporally("==", now.Add(enrollment.DefaultWindow)))
+		Expect(meta.IsStatusConditionTrue(sw.Status.Conditions, api.SwitchConditionProvisioningWindowOpen)).To(BeTrue())
+		Expect(recorder.has(s.name, "ProvisioningWindowOpened")).To(BeTrue())
+
+		script, b := s.fetchBootstrap()
+		Expect(b.Switch).To(Equal(s.name))
+		Expect(b.Username).To(Equal("switch:enroll-leaf-1:1"))
+		Expect(b.Group).To(Equal(api.SwitchIdentityGroup))
+		Expect(b.APIServer).To(Equal("https://api.fabric.example:6443"))
+		Expect(b.APIServerCABundle).To(Equal(string(caBundle)))
+		Expect(b.Switchlet.Digest).To(HavePrefix("sha256:"))
+		Expect(b.JoinToken).NotTo(BeEmpty())
+		// No Kubernetes credential: no kubeconfig, no private key, no client
+		// certificate, no bearer token.
+		for _, forbidden := range []string{"kubeconfig", "KUBECONFIG", "PRIVATE KEY", "client-certificate", "Bearer"} {
+			Expect(script).NotTo(ContainSubstring(forbidden))
+			Expect(fmt.Sprintf("%+v", *b)).NotTo(ContainSubstring(forbidden))
+		}
+
+		// The token is stored hashed and bound to serial and MAC.
+		secret := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: enrollment.DefaultNamespace, Name: s.name}, secret)).To(Succeed())
+		for k, v := range secret.Data {
+			Expect(string(v)).NotTo(ContainSubstring(b.JoinToken), "key %s", k)
+		}
+		Expect(string(secret.Data["serialNumber"])).To(Equal("SN-enroll-leaf-1"))
+		Expect(string(secret.Data["macAddress"])).To(Equal("aa:bb:cc:00:00:11"))
+
+		// A wrong serial number is refused without consuming the token.
+		key := newSwitchKey()
+		wrong := *s
+		wrong.serial = "SN-other"
+		rec = wrong.enroll(b, b.JoinToken, key)
+		Expect(rec.Code).To(Equal(http.StatusForbidden), rec.Body.String())
+		Expect(rec.Body.String()).NotTo(ContainSubstring("serial"))
+		// A wrong token is refused.
+		rec = s.enroll(b, "not-the-token", key)
+		Expect(rec.Code).To(Equal(http.StatusForbidden))
+		// A request for another identity is refused, again without consuming the token.
+		body, _ := json.Marshal(enrollment.EnrollRequest{Switch: s.name, Token: b.JoinToken, SerialNumber: s.serial, MACAddress: s.mac,
+			CertificateSigningRequest: switchCSR(key, "system:admin", "system:masters")})
+		rec = s.do(http.MethodPost, enrollment.EnrollPath, body)
+		Expect(rec.Code).To(Equal(http.StatusBadRequest), rec.Body.String())
+
+		rec = s.enroll(b, b.JoinToken, key)
+		Expect(rec.Code).To(Equal(http.StatusCreated), rec.Body.String())
+		name := enrolledCSRName(rec)
+
+		csr := &certificatesv1.CertificateSigningRequest{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, csr)).To(Succeed())
+		Expect(csr.Spec.SignerName).To(Equal(certificatesv1.KubeAPIServerClientSignerName))
+		Expect(csr.Spec.Usages).To(ConsistOf(certificatesv1.UsageClientAuth))
+		Expect(*csr.Spec.ExpirationSeconds).To(BeEquivalentTo(30 * 24 * 3600))
+		Expect(csr.Spec.Username).To(Equal(managerUser))
+		Expect(csr.Annotations).To(HaveKeyWithValue(enrollment.CSRAnnotationSwitch, s.name))
+		Expect(csr.Annotations).To(HaveKeyWithValue(enrollment.CSRAnnotationProvisioningGeneration, "1"))
+		Expect(csr.Annotations).To(HaveKeyWithValue(enrollment.CSRAnnotationApproval, "Automatic"))
+		Expect(csr.Status.Conditions).To(BeEmpty(), "the provisioning server must not approve")
+
+		// The provisioning server's identity cannot approve.
+		csr.Status.Conditions = []certificatesv1.CertificateSigningRequestCondition{{
+			Type: certificatesv1.CertificateApproved, Status: corev1.ConditionTrue, Reason: "Test", LastUpdateTime: metav1.Now(),
+		}}
+		err := managerClient.SubResource("approval").Update(ctx, csr)
+		Expect(apierrors.IsForbidden(err)).To(BeTrue(), "got %v", err)
+
+		sw = getSwitch(s.name)
+		Expect(sw.Status.Enrollment.RedeemedAt).NotTo(BeNil())
+		Expect(sw.Status.Enrollment.CertificateSigningRequest).To(Equal(name))
+		Expect(recorder.has(s.name, "EnrollmentRequested")).To(BeTrue())
+
+		// Retrying the identical request is not a second redemption.
+		// (ECDSA signatures differ per call, so replay the exact bytes.)
+		rec = s.do(http.MethodPost, enrollment.EnrollPath, mustRequestBody(s, b, csr.Spec.Request))
+		Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
+		Expect(enrolledCSRName(rec)).To(Equal(name))
+		Expect(meta.IsStatusConditionTrue(getSwitch(s.name).Status.Conditions, api.SwitchConditionEnrollmentConflict)).To(BeFalse())
+
+		// The certificate is pending until approved and signed.
+		rec = s.do(http.MethodGet, enrollment.CertificatePath+name, nil)
+		Expect(rec.Code).To(Equal(http.StatusAccepted))
+
+		// A captured ZTP script is useless: no new token is served, and its
+		// token cannot be redeemed again. The attempt is refused and reported.
+		rec = s.do(http.MethodGet, "/ztp", nil)
+		Expect(rec.Code).To(Equal(http.StatusConflict), rec.Body.String())
+		attacker := newSwitchKey()
+		rec = s.enroll(b, b.JoinToken, attacker)
+		Expect(rec.Code).To(Equal(http.StatusConflict), rec.Body.String())
+		sw = getSwitch(s.name)
+		conflict := meta.FindStatusCondition(sw.Status.Conditions, api.SwitchConditionEnrollmentConflict)
+		Expect(conflict).NotTo(BeNil())
+		Expect(conflict.Status).To(Equal(metav1.ConditionTrue))
+		Expect(recorder.has(s.name, enrollment.ReasonConflict)).To(BeTrue())
+
+		// An operator (not the provisioning server) approves; the signer
+		// issues. envtest has no signer, so the test writes the certificate.
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, csr)).To(Succeed())
+		csr.Status.Conditions = []certificatesv1.CertificateSigningRequestCondition{{
+			Type: certificatesv1.CertificateApproved, Status: corev1.ConditionTrue, Reason: "Test", LastUpdateTime: metav1.Now(),
+		}}
+		Expect(k8sClient.SubResource("approval").Update(ctx, csr)).To(Succeed())
+		csr.Status.Certificate = caBundle
+		Expect(k8sClient.Status().Update(ctx, csr)).To(Succeed())
+		rec = s.do(http.MethodGet, enrollment.CertificatePath+name, nil)
+		Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
+		cert := enrollment.CertificateResponse{}
+		Expect(json.Unmarshal(rec.Body.Bytes(), &cert)).To(Succeed())
+		Expect(cert.Status).To(Equal("Issued"))
+		Expect(cert.Certificate).To(Equal(string(caBundle)))
+	})
+
+	It("marks manual approval on the request", func() {
+		s := newEnrollingSwitch("enroll-leaf-manual", "192.0.2.12", api.EnrollmentApprovalManual)
+		reconcile(s.name)
+		_, b := s.fetchBootstrap()
+		rec := s.enroll(b, b.JoinToken, newSwitchKey())
+		Expect(rec.Code).To(Equal(http.StatusCreated), rec.Body.String())
+		csr := &certificatesv1.CertificateSigningRequest{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: enrolledCSRName(rec)}, csr)).To(Succeed())
+		Expect(csr.Annotations).To(HaveKeyWithValue(enrollment.CSRAnnotationApproval, "Manual"))
+		Expect(csr.Status.Conditions).To(BeEmpty())
+	})
+
+	It("closes the window, re-enrolls with the existing key after reopening, and invalidates tokens on a generation bump", func() {
+		s := newEnrollingSwitch("enroll-leaf-2", "192.0.2.13", "")
+		reconcile(s.name)
+		_, b := s.fetchBootstrap()
+		key := newSwitchKey()
+
+		// A refetch before redemption replaces the token and reports it.
+		_, b2 := s.fetchBootstrap()
+		Expect(b2.JoinToken).NotTo(Equal(b.JoinToken))
+		Expect(recorder.has(s.name, "JoinTokenReissued")).To(BeTrue())
+		Expect(s.enroll(b, b.JoinToken, key).Code).To(Equal(http.StatusForbidden))
+		rec := s.enroll(b2, b2.JoinToken, key)
+		Expect(rec.Code).To(Equal(http.StatusCreated), rec.Body.String())
+		first := enrolledCSRName(rec)
+
+		// The window closes.
+		now = now.Add(enrollment.DefaultWindow + time.Second)
+		Expect(reconcile(s.name).RequeueAfter).To(BeZero())
+		sw := getSwitch(s.name)
+		Expect(meta.FindStatusCondition(sw.Status.Conditions, api.SwitchConditionProvisioningWindowOpen).Reason).To(Equal("Expired"))
+		Expect(s.do(http.MethodGet, "/ztp", nil).Code).To(Equal(http.StatusForbidden))
+
+		// Reopening the window lets the switch re-enroll with its existing
+		// key and the same identity, without an ONIE reinstall.
+		bump(s.name, func(sw *api.Switch) {
+			sw.Spec.Enrollment = &api.SwitchEnrollment{ReopenWindow: "2026-12-01T10:31:00Z"}
+		})
+		reconcile(s.name)
+		_, b3 := s.fetchBootstrap()
+		Expect(b3.Username).To(Equal("switch:enroll-leaf-2:1"))
+		rec = s.enroll(b3, b3.JoinToken, key)
+		Expect(rec.Code).To(Equal(http.StatusCreated), rec.Body.String())
+		second := enrolledCSRName(rec)
+		Expect(second).NotTo(Equal(first))
+		csr := &certificatesv1.CertificateSigningRequest{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: second}, csr)).To(Succeed())
+		req, _ := pem.Decode(csr.Spec.Request)
+		parsed, err := x509.ParseCertificateRequest(req.Bytes)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(parsed.PublicKey.(*ecdsa.PublicKey).Equal(&key.PublicKey)).To(BeTrue())
+
+		// Bumping the generation opens a new window for a new identity; the
+		// previous window's token Secret is gone.
+		bump(s.name, func(sw *api.Switch) { sw.Spec.ProvisioningGeneration = 2 })
+		reconcile(s.name)
+		secret := &corev1.Secret{}
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Namespace: enrollment.DefaultNamespace, Name: s.name}, secret))).To(BeTrue())
+		rec = s.enroll(b3, b3.JoinToken, key)
+		Expect(rec.Code).To(Equal(http.StatusForbidden), rec.Body.String())
+		Expect(meta.IsStatusConditionTrue(getSwitch(s.name).Status.Conditions, api.SwitchConditionEnrollmentConflict)).To(BeFalse())
+		_, b4 := s.fetchBootstrap()
+		Expect(b4.Username).To(Equal("switch:enroll-leaf-2:2"))
+
+		// The generation must not decrease.
+		sw = getSwitch(s.name)
+		sw.Spec.ProvisioningGeneration = 1
+		Expect(apierrors.IsInvalid(k8sClient.Update(ctx, sw))).To(BeTrue())
+	})
+
+	It("does not open a window without serial number and MAC address, and leaves non-enrolling switches alone", func() {
+		sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "enroll-leaf-noserial"}, Spec: api.SwitchSpec{
+			MacAddress: "aa:bb:cc:00:00:14", ZTP: &api.ZTP{SourceAddress: "192.0.2.14"}, ProvisioningGeneration: 1,
+		}}
+		Expect(k8sClient.Create(ctx, sw)).To(Succeed())
+		reconcile(sw.Name)
+		got := getSwitch(sw.Name)
+		Expect(got.Status.Enrollment).To(BeNil())
+		Expect(meta.FindStatusCondition(got.Status.Conditions, api.SwitchConditionProvisioningWindowOpen).Reason).To(Equal(enrollment.ReasonMissingIdentity))
+
+		legacy := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "enroll-leaf-legacy"}, Spec: api.SwitchSpec{
+			MacAddress: "aa:bb:cc:00:00:15", ZTP: &api.ZTP{SourceAddress: "192.0.2.15"},
+		}}
+		Expect(k8sClient.Create(ctx, legacy)).To(Succeed())
+		reconcile(legacy.Name)
+		Expect(getSwitch(legacy.Name).Status.Conditions).To(BeEmpty())
+		// Generated ZTP still works for it, without enrollment.
+		rec := (&fakeSwitch{handler: handler, remote: "192.0.2.15"}).do(http.MethodGet, "/ztp", nil)
+		Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
+		Expect(rec.Body.String()).NotTo(ContainSubstring(enrollment.BootstrapPath))
+	})
+})
+
+func mustRequestBody(s *fakeSwitch, b *enrollment.Bootstrap, csrPEM []byte) []byte {
+	GinkgoHelper()
+	body, err := json.Marshal(enrollment.EnrollRequest{Switch: b.Switch, Token: b.JoinToken, SerialNumber: s.serial, MACAddress: s.mac,
+		CertificateSigningRequest: string(csrPEM)})
+	Expect(err).NotTo(HaveOccurred())
+	return body
+}

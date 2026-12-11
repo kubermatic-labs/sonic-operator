@@ -11,6 +11,8 @@ When embedded in the manager, provisioning is not served while the manager runs 
 - `--ztp-mode`: ZTP source: `templates` (default), `configmap`, or `generated`.
 - `--bootstrap-control-kubeconfig-file`: optional control kubeconfig mounted into the operator and made available to opted-in generated containers.
 - `--onie-installer-dir`: directory containing ONIE installer files (default `/var/lib/sonic-operator/onie`).
+- `--http-server-tls-cert-file`, `--http-server-tls-key-file`: serve ZTP, ONIE and enrollment over HTTPS, for switches whose ONIE supports it.
+- Enrollment flags: see [Enrollment](#enrollment).
 
 ## ZTP
 - `templates` renders the static scripts in `internal/ztp/templates` from the JSON ZTP configuration.
@@ -165,6 +167,95 @@ This is a shared bootstrap credential. Use a restricted identity only; do not
 mount an administrator kubeconfig. The current ZTP endpoint is HTTP, so this
 mechanism is appropriate for controlled lab networks only until credential
 delivery is protected by HTTPS and a short-lived bootstrap flow.
+
+## Enrollment
+
+With `--enable-enrollment` (off by default) a switch proves who it is once,
+with a single-use join token, and gets a client certificate for a key it
+generated itself. The ZTP script carries the token but no Kubernetes
+credential. This is the cluster side of the switchlet design
+(`docs/design/target-architecture-revised.md`, "Enrollment and switch
+identity"). The approver and the per-switch RBAC are not part of it yet, so
+every enrollment request currently waits for an operator.
+
+```yaml
+apiVersion: sonic.k8c.io/v1alpha1
+kind: Switch
+metadata:
+  name: leaf-01
+spec:
+  macAddress: "aa:bb:cc:00:00:01"
+  serialNumber: "ABC1234567"
+  provisioningGeneration: 1
+  enrollment:
+    approval: Manual   # default Automatic
+  ztp:
+    sourceAddress: "2001:db8:100::11"
+```
+
+1. Setting `spec.provisioningGeneration` to a positive value, or increasing
+   it, opens a provisioning window (`--provisioning-window`, default 30
+   minutes). The Switch reports it in `status.enrollment` and the
+   `ProvisioningWindowOpen` condition. Zero leaves the switch out of
+   enrollment. The generation cannot decrease.
+2. While the window is open, `GET /ztp` in generated mode issues a random join
+   token, stores its SHA-256 in a Secret named after the switch in
+   `sonic-enrollment` (bound to `spec.serialNumber`, `spec.macAddress` and the
+   window), and writes `/etc/sonic-operator/enrollment/bootstrap.json` on the
+   switch (mode `0600`). The bootstrap holds the token, the kube-apiserver URL
+   and CA bundle, the enrollment URLs and, if configured, the switchlet
+   artifact URL, digest and signing key. Fetching the script again before the
+   token is redeemed replaces the token and raises a `JoinTokenReissued`
+   event.
+3. The switch posts its serial number, MAC address, join token and a PKCS#10
+   request for `CN=switch:<name>:<provisioningGeneration>,
+   O=sonic-operator:switches` to `POST /enroll`. The provisioning server checks
+   the token, the binding and the request, consumes the token and creates a
+   `CertificateSigningRequest` for the `kubernetes.io/kube-apiserver-client`
+   signer with a 30-day lifetime. It can create requests but not approve
+   them. The `sonic.k8c.io/enrollment-approval` annotation carries
+   `spec.enrollment.approval`.
+4. The switch polls `GET /enroll/certificate/<name>` until the certificate is
+   issued (`202` pending, `200` issued, `403` denied or failed).
+
+A token can be redeemed once. Presenting it again with a different request
+is refused with `409`, sets the `EnrollmentConflict` condition on the Switch,
+raises an event and increments `sonic_enrollment_conflicts_total`. Either
+the switch lost its key or someone else enrolled in its place; check which
+device holds the identity and bump `spec.provisioningGeneration` to replace
+it. Once redeemed, the window serves no further token, so a captured ZTP
+script is useless. Refused requests are counted in
+`sonic_enrollment_rejections_total` by reason.
+
+To re-enroll after the certificate expired, without an ONIE reinstall, set
+`spec.enrollment.reopenWindow` to a new value (for example a timestamp). This
+opens a new window for the same generation and identity; the switch fetches a
+new token and enrolls with its existing key.
+
+Enrollment flags:
+
+- `--enable-enrollment`: run the provisioning window controller and the
+  enrollment endpoint. Requires `--ztp-mode=generated`.
+- `--enrollment-namespace`: namespace of the join token Secrets (default
+  `sonic-enrollment`). `kubectl apply -k config/enrollment` creates it and the
+  manager's Role there.
+- `--provisioning-window`: window length (default `30m`).
+- `--enrollment-apiserver-url` (required): kube-apiserver `https` URL as
+  switches reach it.
+- `--enrollment-apiserver-ca-file`: CA bundle for that URL; defaults to the CA
+  of the manager's own connection.
+- `--enrollment-server-url`: provisioning server URL as switches reach it;
+  defaults to the scheme and host of the ZTP request.
+- `--switchlet-artifact-url`, `--switchlet-artifact-digest`,
+  `--switchlet-artifact-signing-key-file`: the switchlet artifact written into
+  the bootstrap. A digest (`sha256:<hex>`) is required when any of them is set.
+
+The provisioning network is still trusted on first use: an attacker on it
+during an open window can race the switch. Keep windows short, use
+`approval: Manual` where the network is not trusted, and serve over HTTPS
+where ONIE supports it. Generated mode and `injectControlKubeconfig` keep
+working unchanged; a switch that also injects the control kubeconfig still
+receives that credential.
 
 ## ONIE
 - Files are served from the installer directory at HTTP root (`/`).
