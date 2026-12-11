@@ -17,7 +17,7 @@ func TestParse(t *testing.T) {
 		{in: "base,network,traffic-policy,redundancy,frr-migration,authoritative-vlans,breakout,host,artifacts", want: "base,network,traffic-policy,redundancy,frr-migration,authoritative-vlans,breakout,host,artifacts"},
 		{in: "", err: "empty"},
 		{in: "network,observe-only", err: "cannot be combined"},
-		{in: "netwrok", err: "unknown"},
+		{in: "networks", err: "unknown"},
 		{in: "network,network", err: "duplicate"},
 		{in: "traffic-policy", err: "requires"},
 		{in: "redundancy,base", err: "requires"},

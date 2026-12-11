@@ -647,32 +647,37 @@ func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, s
 		return
 	}
 	for i, e := range staged {
-		r := results[i]
-		switch {
-		case !r.Attempted:
-			message := "Not attempted"
-			if r.Status != nil && r.Status.Message != "" {
-				message = "Not attempted: " + r.Status.Message
-			}
-			report.sources[e.id] = pendingApply(message)
-		case r.Failed():
-			message := "the agent returned no result"
-			if r.Status != nil && r.Status.Code != 0 {
-				message = r.Status.String()
-			}
-			reason := appliedReasonFailed
-			if r.Reason != "" {
-				// Observed, SharedField or ForeignConflict.
-				reason = r.Reason
-			}
-			state := failedApply(reason, message)
-			if r.Network != nil {
-				state.configured, state.running, state.persisted = r.Network.ConfigurationVerified, r.Network.RuntimeVerified, r.Network.PersistenceVerified
-			}
-			report.sources[e.id] = state
-		default:
-			report.sources[e.id] = networkApply(api.NetworkResourceStatus{Exists: r.Network.Exists, ConfigurationVerified: r.Network.ConfigurationVerified, RuntimeVerified: r.Network.RuntimeVerified, PersistenceVerified: r.Network.PersistenceVerified}, networkRuntimeManaged(e.obj))
+		report.sources[e.id] = entryApply(results[i], e.obj)
+	}
+}
+
+// entryApply is the delivery state of one entry of a generation that the
+// agent answered.
+func entryApply(r agent.SwitchConfigEntryResult, obj client.Object) sourceApply {
+	switch {
+	case !r.Attempted:
+		message := "Not attempted"
+		if r.Status != nil && r.Status.Message != "" {
+			message = "Not attempted: " + r.Status.Message
 		}
+		return pendingApply(message)
+	case r.Failed():
+		message := "the agent returned no result"
+		if r.Status != nil && r.Status.Code != 0 {
+			message = r.Status.String()
+		}
+		reason := appliedReasonFailed
+		if r.Reason != "" {
+			// Observed, SharedField or ForeignConflict.
+			reason = r.Reason
+		}
+		state := failedApply(reason, message)
+		if r.Network != nil {
+			state.configured, state.running, state.persisted = r.Network.ConfigurationVerified, r.Network.RuntimeVerified, r.Network.PersistenceVerified
+		}
+		return state
+	default:
+		return networkApply(api.NetworkResourceStatus{Exists: r.Network.Exists, ConfigurationVerified: r.Network.ConfigurationVerified, RuntimeVerified: r.Network.RuntimeVerified, PersistenceVerified: r.Network.PersistenceVerified}, networkRuntimeManaged(obj))
 	}
 }
 

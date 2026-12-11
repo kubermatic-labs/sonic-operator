@@ -478,10 +478,6 @@ func writeGateInterceptor(readOnly, allowAuthoritative, allowBreakout, allowNetw
 	}
 }
 
-func newGRPCServerWithTLSProof(certFile, keyFile, clientCAFile string, readOnly, allowAuthoritative, allowBreakout, allowNetwork, allowMigration, allowTraffic, allowRedundancy bool) (*grpc.Server, *transport.LoadedTLS, error) {
-	return newGRPCServerWithCeiling(certFile, keyFile, clientCAFile, ceiling.FromLegacy(ceiling.Legacy{ReadOnly: readOnly, AuthoritativeVLANs: allowAuthoritative, Breakout: allowBreakout, Network: allowNetwork, FRRMigration: allowMigration, TrafficPolicy: allowTraffic, Redundancy: allowRedundancy}))
-}
-
 // newGRPCServerWithCeiling builds the server whose write gates enforce the
 // local write ceiling c. An observe-only ceiling serves only read RPCs.
 func newGRPCServerWithCeiling(certFile, keyFile, clientCAFile string, c ceiling.Ceiling) (*grpc.Server, *transport.LoadedTLS, error) {

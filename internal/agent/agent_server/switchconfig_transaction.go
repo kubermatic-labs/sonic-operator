@@ -172,7 +172,7 @@ func (s *proxyServer) switchConfigPlan(request *pb.ApplySwitchConfigRequest, dig
 func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request *pb.ApplySwitchConfigRequest) *pb.ApplySwitchConfigResponse {
 	digest, err := switchConfigDigest(request)
 	if err != nil {
-		return switchConfigNotAttempted(request, agenterrors.SERVER_ERROR, err.Error())
+		return switchConfigNotAttempted(request, err.Error())
 	}
 	conn := hostConnection(ctx)
 	if prior, priorDigest := s.inflight.containedIn(request, digest); prior != nil {
@@ -180,14 +180,11 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 			return out
 		}
 	}
-	round, err := s.prepareOwnership(ctx, request)
-	if err != nil {
-		return switchConfigNotAttempted(request, agenterrors.SERVER_ERROR, "ownership: "+err.Error())
-	}
+	round := s.prepareOwnership(request)
 	var applied, verified *pb.ApplySwitchConfigResponse
 	report, err := s.transactions.Apply(ctx, s.switchConfigPlan(request, digest, round, &applied, &verified), conn)
 	if err != nil && report.Outcome == "" {
-		return switchConfigNotAttempted(request, agenterrors.SERVER_ERROR, "transaction: "+err.Error())
+		return switchConfigNotAttempted(request, "transaction: "+err.Error())
 	}
 	switch report.Outcome {
 	case txn.OutcomeAwaitingConfirmation:
@@ -223,10 +220,7 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 // itself: prior was confirmed now, or is no longer in flight. Otherwise it
 // returns the answer to request.
 func (s *proxyServer) confirmContained(ctx context.Context, request, prior *pb.ApplySwitchConfigRequest, priorDigest, conn string) *pb.ApplySwitchConfigResponse {
-	round, err := s.prepareOwnership(ctx, prior)
-	if err != nil {
-		return switchConfigNotAttempted(request, agenterrors.SERVER_ERROR, "ownership: "+err.Error())
-	}
+	round := s.prepareOwnership(prior)
 	var applied, verified *pb.ApplySwitchConfigResponse
 	report, err := s.transactions.Confirm(ctx, s.switchConfigPlan(prior, priorDigest, round, &applied, &verified), conn)
 	if report.Outcome != "" && report.Outcome != txn.OutcomeAwaitingConfirmation {
@@ -236,7 +230,7 @@ func (s *proxyServer) confirmContained(ctx context.Context, request, prior *pb.A
 	case errors.Is(err, txn.ErrNotInFlight):
 		return nil
 	case err != nil && report.Outcome == "":
-		return switchConfigNotAttempted(request, agenterrors.SERVER_ERROR, "transaction: "+err.Error())
+		return switchConfigNotAttempted(request, "transaction: "+err.Error())
 	case report.Outcome == txn.OutcomeApplied:
 		if err := s.recordAppliedOwnership(ctx, prior, round); err != nil {
 			out, _ := s.verifySwitchConfig(ctx, request)
@@ -267,11 +261,11 @@ func (s *proxyServer) recordAppliedOwnership(ctx context.Context, request *pb.Ap
 }
 
 // switchConfigNotAttempted answers a request none of whose entries was
-// attempted.
-func switchConfigNotAttempted(request *pb.ApplySwitchConfigRequest, code uint32, message string) *pb.ApplySwitchConfigResponse {
-	out := &pb.ApplySwitchConfigResponse{Status: &pb.Status{Code: code, Message: message}, Generation: request.GetGeneration()}
+// attempted, with SERVER_ERROR.
+func switchConfigNotAttempted(request *pb.ApplySwitchConfigRequest, message string) *pb.ApplySwitchConfigResponse {
+	out := &pb.ApplySwitchConfigResponse{Status: &pb.Status{Code: agenterrors.SERVER_ERROR, Message: message}, Generation: request.GetGeneration()}
 	for _, entry := range request.GetEntries() {
-		out.Results = append(out.Results, &pb.SwitchConfigEntryResult{Source: entry.GetSource(), Status: &pb.Status{Code: code, Message: "not attempted: " + message}})
+		out.Results = append(out.Results, &pb.SwitchConfigEntryResult{Source: entry.GetSource(), Status: &pb.Status{Code: agenterrors.SERVER_ERROR, Message: "not attempted: " + message}})
 	}
 	return out
 }
