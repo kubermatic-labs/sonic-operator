@@ -1,0 +1,57 @@
+# What the per-switch RBAC controller needs in sonic-switches, and nothing
+# wider. RBAC lets the manager grant only permissions it holds, so this Role
+# holds every verb the per-switch Role grants (without resourceNames), plus
+# the writes of the per-switch Role, RoleBinding and Lease. The switch can
+# never create its Lease, because create cannot be restricted by
+# resourceNames; the manager creates it before the RoleBinding.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/name: sonic-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: sonic-operator-switch-access
+  namespace: sonic-switches
+rules:
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - roles
+  - rolebindings
+  verbs:
+  - get
+  - create
+  - update
+  - delete
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - get
+  - create
+  - update
+- apiGroups:
+  - sonic.k8c.io
+  resources:
+  - switchconfigs
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - sonic.k8c.io
+  resources:
+  - switchconfigs/status
+  verbs:
+  - get
+  - update
+  - patch
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - list
+  - watch

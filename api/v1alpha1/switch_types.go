@@ -359,6 +359,16 @@ type SwitchStatus struct {
 	// +optional
 	Enrollment *SwitchEnrollmentStatus `json:"enrollment,omitempty"`
 
+	// EnrolledProvisioningGeneration is the provisioning generation whose
+	// enrollment certificate request was approved, by the manager's approver
+	// or by an operator. While it equals spec.provisioningGeneration, the
+	// manager grants the identity switch:<name>:<generation> access to the
+	// switch's own objects in sonic-switches. Bumping
+	// spec.provisioningGeneration or deleting the Switch removes that access.
+	// It is written only while the CSR approver is enabled.
+	// +optional
+	EnrolledProvisioningGeneration int64 `json:"enrolledProvisioningGeneration,omitempty"`
+
 	// The status of each condition is one of True, False, or Unknown.
 	// +listType=map
 	// +listMapKey=type

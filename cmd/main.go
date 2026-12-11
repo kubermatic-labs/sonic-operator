@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"flag"
@@ -17,9 +18,11 @@ import (
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
+	authenticationv1 "k8s.io/api/authentication/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
@@ -149,6 +152,10 @@ func main() {
 	if !disableProvisionsingServer && (httpServerAddr == "0" || httpServerAddr == "") {
 		disableProvisionsingServer = true
 		setupLog.Info("ZTP and ONIE provisioning server disabled; set --http-server-address to enable it")
+	}
+	if err := enrollmentOpts.validateApprover(); err != nil {
+		setupLog.Error(err, "invalid enrollment configuration")
+		os.Exit(1)
 	}
 	if enrollmentOpts.enabled && !disableProvisionsingServer && ztpMode != "generated" {
 		setupLog.Error(nil, "--enable-enrollment requires --ztp-mode=generated: only generated scripts can carry a join token")
@@ -332,6 +339,12 @@ func main() {
 			setupLog.Error(err, "unable to create controller", "controller", "Enrollment")
 			os.Exit(1)
 		}
+		if enrollmentOpts.csrApprover {
+			if err := setupCSRApprover(mgr, &enrollmentOpts); err != nil {
+				setupLog.Error(err, "unable to create controller", "controller", "CSRApprover")
+				os.Exit(1)
+			}
+		}
 		if !disableProvisionsingServer {
 			enrollmentServer = enrollment.NewServer(mgr.GetClient(), mgr.GetAPIReader(), enrollment.Options{
 				Namespace: enrollmentOpts.namespace,
@@ -385,6 +398,44 @@ func main() {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)
 	}
+}
+
+// setupCSRApprover registers the per-switch RBAC controller and the CSR
+// approver.
+func setupCSRApprover(mgr ctrl.Manager, f *enrollmentFlags) error {
+	requester := f.enrollmentRequester
+	if requester == "" {
+		var err error
+		if requester, err = selfUsername(mgr.GetConfig()); err != nil {
+			return fmt.Errorf("determining the provisioning server's user name (set --csr-approver-enrollment-requester): %w", err)
+		}
+	}
+	setupLog.Info("CSR approver accepts enrollment requests from the provisioning server", "user", requester)
+	access := &controller.SwitchAccessReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader()}
+	if err := access.SetupWithManager(mgr); err != nil {
+		return err
+	}
+	return (&controller.CSRApproverReconciler{
+		Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
+		EnrollmentRequester: requester, EnrollmentNamespace: f.namespace,
+		Access: access, Recorder: mgr.GetEventRecorder("sonic-csr-approver"),
+	}).SetupWithManager(mgr)
+}
+
+// selfUsername returns the user name the manager authenticates as.
+func selfUsername(cfg *rest.Config) (string, error) {
+	c, err := client.New(cfg, client.Options{Scheme: scheme})
+	if err != nil {
+		return "", err
+	}
+	review := &authenticationv1.SelfSubjectReview{}
+	if err := c.Create(context.Background(), review); err != nil {
+		return "", err
+	}
+	if review.Status.UserInfo.Username == "" {
+		return "", fmt.Errorf("kube-apiserver returned no user name")
+	}
+	return review.Status.UserInfo.Username, nil
 }
 
 func setupProvisioningServer(addr string, onieImagesDir string, onieConfigPath string, ztpConfigPath string, ztpMode string, bootstrapControlKubeconfigFile string, reader client.Reader, ztpEnrollment *ztp.EnrollmentOptions, enrollmentServer *enrollment.Server) (*http.Server, error) {

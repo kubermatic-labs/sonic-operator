@@ -78,3 +78,29 @@ func TestEnrollmentFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestCSRApproverFlags(t *testing.T) {
+	parse := func(args ...string) *enrollmentFlags {
+		t.Helper()
+		f := &enrollmentFlags{}
+		fs := flag.NewFlagSet("test", flag.ContinueOnError)
+		f.bind(fs)
+		if err := fs.Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	if f := parse(); f.csrApprover || f.validateApprover() != nil {
+		t.Fatalf("the approver must be off by default and valid when off")
+	}
+	if err := parse("--enable-csr-approver").validateApprover(); err == nil || !strings.Contains(err.Error(), "--enable-enrollment") {
+		t.Fatalf("approver without enrollment: got %v", err)
+	}
+	f := parse("--enable-enrollment", "--enable-csr-approver", "--csr-approver-enrollment-requester=system:serviceaccount:ns:prov")
+	if err := f.validateApprover(); err != nil {
+		t.Fatal(err)
+	}
+	if f.enrollmentRequester != "system:serviceaccount:ns:prov" {
+		t.Fatalf("requester %q", f.enrollmentRequester)
+	}
+}

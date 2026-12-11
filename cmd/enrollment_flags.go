@@ -24,6 +24,9 @@ type enrollmentFlags struct {
 	switchletDigest  string
 	switchletKeyFile string
 	readFile         func(string) ([]byte, error)
+
+	csrApprover         bool
+	enrollmentRequester string
 }
 
 func (f *enrollmentFlags) bind(fs *flag.FlagSet) {
@@ -39,6 +42,21 @@ func (f *enrollmentFlags) bind(fs *flag.FlagSet) {
 	fs.StringVar(&f.switchletURL, "switchlet-artifact-url", "", "Download URL of the switchlet artifact, written into the enrollment bootstrap.")
 	fs.StringVar(&f.switchletDigest, "switchlet-artifact-digest", "", "Digest (sha256:<hex>) of the switchlet artifact, written into the enrollment bootstrap.")
 	fs.StringVar(&f.switchletKeyFile, "switchlet-artifact-signing-key-file", "", "PEM public key that verifies the switchlet artifact signature, written into the enrollment bootstrap.")
+	fs.BoolVar(&f.csrApprover, "enable-csr-approver", false,
+		"Approve switch client certificates and write per-switch RBAC in the sonic-switches namespace. Enrollment requests are approved only inside an open "+
+			"provisioning window (or by an operator with spec.enrollment.approval: Manual), renewals only for the requester's own identity while its RoleBinding exists. "+
+			"Bumping spec.provisioningGeneration or deleting the Switch removes the RoleBinding. Requires --enable-enrollment and the RBAC from config/switch-access.")
+	fs.StringVar(&f.enrollmentRequester, "csr-approver-enrollment-requester", "",
+		"User name of the provisioning server, the only creator of enrollment requests the approver accepts. Defaults to the manager's own user name, "+
+			"which is right when the provisioning server runs in the manager.")
+}
+
+// validateApprover checks the CSR approver flags.
+func (f *enrollmentFlags) validateApprover() error {
+	if f.csrApprover && !f.enabled {
+		return fmt.Errorf("--enable-csr-approver requires --enable-enrollment")
+	}
+	return nil
 }
 
 // ztpOptions validates the flags and returns the generated-ZTP enrollment options.

@@ -175,8 +175,9 @@ with a single-use join token, and gets a client certificate for a key it
 generated itself. The ZTP script carries the token but no Kubernetes
 credential. This is the cluster side of the switchlet design
 (`docs/design/target-architecture-revised.md`, "Enrollment and switch
-identity"). The approver and the per-switch RBAC are not part of it yet, so
-every enrollment request currently waits for an operator.
+identity"). Without `--enable-csr-approver` (see
+[Approval and switch API access](#approval-and-switch-api-access)) every
+enrollment request waits for an operator.
 
 ```yaml
 apiVersion: sonic.k8c.io/v1alpha1
@@ -249,6 +250,11 @@ Enrollment flags:
 - `--switchlet-artifact-url`, `--switchlet-artifact-digest`,
   `--switchlet-artifact-signing-key-file`: the switchlet artifact written into
   the bootstrap. A digest (`sha256:<hex>`) is required when any of them is set.
+- `--enable-csr-approver`: approve switch certificates and write per-switch
+  RBAC; see below. Requires `--enable-enrollment` and `config/switch-access`.
+- `--csr-approver-enrollment-requester`: user name of the provisioning
+  server, the only accepted creator of enrollment requests. Defaults to the
+  manager's own user name.
 
 The provisioning network is still trusted on first use: an attacker on it
 during an open window can race the switch. Keep windows short, use
@@ -256,6 +262,76 @@ during an open window can race the switch. Keep windows short, use
 where ONIE supports it. Generated mode and `injectControlKubeconfig` keep
 working unchanged; a switch that also injects the control kubeconfig still
 receives that credential.
+
+### Approval and switch API access
+
+With `--enable-csr-approver` (off by default, requires `--enable-enrollment`)
+the manager approves switch certificates and writes the RBAC that scopes
+each switch to its own objects. Apply `config/switch-access` after
+`config/switchconfig`:
+
+```sh
+kubectl apply -k config/switch-access
+```
+
+It holds the manager's Role in `sonic-switches`, the approver's
+ClusterRole, the switch group's `create` on CSRs for renewal, and the flow
+schema and priority level for switches. The approver's permissions are kept
+out of the generated ClusterRole, which can create CSRs but not approve them.
+
+**Enrollment requests** are approved when all of these hold; otherwise they
+are denied (and kept, so `GET /enroll/certificate/<name>` reports `Denied`):
+
+- the requester is the provisioning server (`--csr-approver-enrollment-requester`,
+  default the manager's own user name);
+- the request is exactly the one the current window's join token was
+  redeemed for, and was created while that window was open;
+- the subject is `CN=switch:<name>:<provisioningGeneration>,
+  O=sonic-operator:switches` for the Switch's current generation, with no
+  SANs or extensions, client authentication only, and at most 30 days.
+
+With `spec.enrollment.approval: Manual` a request that passes these checks
+waits for an operator (`kubectl certificate approve <name>`). Before
+approving, the manager sets `status.enrolledProvisioningGeneration` and
+writes the switch's Lease, Role and RoleBinding in `sonic-switches`, so the
+new certificate works at once. An operator's approval is followed by the
+same RBAC only if the request passes the same checks.
+
+**Per-switch RBAC.** The Role and RoleBinding are named after the switch and
+bind the user `switch:<name>:<provisioningGeneration>`. Every rule is
+restricted by `resourceNames` to the switch's name:
+
+| Resource | Verbs |
+| --- | --- |
+| `switchconfigs` | get, list, watch |
+| `switchconfigs/status` | get, update, patch |
+| `secrets` | get, list, watch |
+| `leases` | get, update |
+
+`list` and `watch` work only with the field selector `metadata.name=<name>`.
+The manager creates the Lease, because `create` cannot be restricted by name.
+`SwitchCommand` rules follow when that kind exists.
+
+**Renewals.** Every request from the group `sonic-operator:switches` is a
+renewal. It is approved only if the requester asks for its own identity
+(CN equal to its user name, O exactly `sonic-operator:switches`), the
+Switch is still at that generation and enrolled, and the RoleBinding still
+binds that identity. Anything else is denied and deleted at once.
+
+**Revocation.** Bumping `spec.provisioningGeneration` or deleting the Switch
+deletes the RoleBinding. Every new request of the old identity, and every
+write, is denied from then on, and an identity of an earlier generation never
+regains access. Watches the switch opened before stay open until they end
+(30 to 60 minutes with kube-apiserver defaults, longer if the client asks
+for it), so a revoked switch can still see changes to its objects for that
+time; see `docs/design/spikes/k8s-mechanics.md`, Q4. Deleting the RoleBinding
+by hand does not revoke: the manager restores it while the switch is
+enrolled.
+
+**Flow schema.** All requests from `sonic-operator:switches`, including
+revoked switches, go to the `sonic-operator-switches` priority level
+(`ByUser`, queued, no lending or borrowing). Size
+`nominalConcurrencyShares` for your switch count on the target cluster.
 
 ## ONIE
 - Files are served from the installer directory at HTTP root (`/`).
