@@ -148,6 +148,17 @@ func (s *hostServer) Confirm(ctx context.Context, q *hp.HostConfirmation) (*hp.H
 	}
 	return hostResponse(out), nil
 }
+
+// watchdogTransactionJournalDir is the transaction journal the installed
+// rollback watchdog must watch: the agent's own, when it applies through the
+// transaction engine.
+func watchdogTransactionJournalDir() string {
+	if !*switchConfigTransactions {
+		return ""
+	}
+	return *transactionJournalDir
+}
+
 func registerHost(s *grpc.Server, backend *sonic.SonicAgent) error {
 	server := &hostServer{writes: *allowHostConfig && !*readOnly}
 	if _, err := os.Lstat(host.RecoveryBootstrapDir); err == nil {
@@ -161,7 +172,7 @@ func registerHost(s *grpc.Server, backend *sonic.SonicAgent) error {
 		}
 		server.loadEngine = func(ctx context.Context) (*host.Engine, error) {
 			cfg, err := host.ReadRecoveryConfig()
-			if err != nil || cfg != host.FleetRecoveryConfig() || cfg != (host.RecoveryConfig{JournalDir: *hostJournalDir, RedisAddress: *redisAddr, VLANJournalDir: *vlanAuthorityJournalDir, BreakoutJournalDir: *breakoutJournalDir, NetworkJournalDir: *networkJournalDir}) {
+			if err != nil || cfg != host.FleetRecoveryConfig() || cfg != (host.RecoveryConfig{JournalDir: *hostJournalDir, RedisAddress: *redisAddr, VLANJournalDir: *vlanAuthorityJournalDir, BreakoutJournalDir: *breakoutJournalDir, NetworkJournalDir: *networkJournalDir, TransactionJournalDir: watchdogTransactionJournalDir()}) {
 				return nil, host.ErrStorage
 			}
 			if _, err := (&host.Native{}).InstallationReceipt(true); err != nil {
@@ -191,7 +202,7 @@ func registerHost(s *grpc.Server, backend *sonic.SonicAgent) error {
 	}
 	if server.writes || configErr == nil {
 		installed, err := host.ReadRecoveryConfig()
-		if err != nil || installed != (host.RecoveryConfig{JournalDir: *hostJournalDir, RedisAddress: *redisAddr, VLANJournalDir: *vlanAuthorityJournalDir, BreakoutJournalDir: *breakoutJournalDir, NetworkJournalDir: *networkJournalDir}) {
+		if err != nil || installed != (host.RecoveryConfig{JournalDir: *hostJournalDir, RedisAddress: *redisAddr, VLANJournalDir: *vlanAuthorityJournalDir, BreakoutJournalDir: *breakoutJournalDir, NetworkJournalDir: *networkJournalDir, TransactionJournalDir: watchdogTransactionJournalDir()}) {
 			return host.ErrStorage
 		}
 		cfg = &installed

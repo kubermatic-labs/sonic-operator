@@ -23,7 +23,8 @@
 #
 #   AGENT_ARGS="-read-only=false -allow-network-config \
 #     -network-journal-dir /var/lib/sonic-operator-network \
-#     -switchconfig-transactions -transaction-journal-dir /var/lib/sonic-operator-txn"
+#     -switchconfig-transactions -transaction-journal-dir /var/lib/sonic-operator-txn \
+#     -host-journal-dir /var/lib/sonic-operator-host-journal"
 #   VLAB_MANAGER_ARGS="--observe-only=false --allow-network-config \
 #     --enable-switchconfig-compiler --deliver-switchconfig"
 
@@ -73,6 +74,8 @@ cleanup() {
 trap cleanup EXIT
 
 kubectl get namespace "${SC_NAMESPACE}" >/dev/null 2>&1 || kubectl create namespace "${SC_NAMESPACE}" >/dev/null
+# A previous run's object may still be finishing its deletion.
+kubectl wait --for=delete "switchl3interface/${OBJECT}" --timeout=300s >/dev/null 2>&1 || true
 
 peer="$(vlab::ssh "${ip}" 'echo "${SSH_CLIENT%% *}"' | tr -d '\r')"
 [[ "${peer}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || vlab::die "${sw}: cannot tell the lab host's address (${peer})"

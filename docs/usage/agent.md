@@ -132,6 +132,11 @@ was killed or hangs during the confirm window. An agent that hangs while it
 holds the lock (inside apply or verify) blocks the watchdog until it is
 killed.
 
+An agent started while a recovery configuration is installed refuses to
+start unless that configuration names exactly its own journals, including
+`transactionJournalDir` when it runs with `--switchconfig-transactions`
+(and therefore `--host-journal-dir` as well).
+
 The fleet recovery layout (`FleetRecoveryConfig`) does not set
 `transactionJournalDir` yet; the lab installs the watchdog with
 `test/emulation/clos/install_watchdog.sh`.
