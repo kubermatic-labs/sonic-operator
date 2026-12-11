@@ -319,7 +319,7 @@ None of the following was tested here; each needs a run against a KKP user clust
 
 ## Proposed changes to target-architecture-revised.md
 
-These are proposals only; the design doc is not changed in this PR.
+These were proposals when the spike was written. They have since been applied to the design doc; its section "Changed after the spike" lists each edit.
 
 1. **Revocation (Enrollment and switch identity → Revocation; comparison table row "Credential revocation"; Security list).** Replace "takes effect immediately" with: deleting the RoleBinding denies every new request and every write at once. Watches that are already open keep delivering changes until they end, which takes up to 2 × `--min-request-timeout` (60 min by default), or longer if the client chooses. Add the mitigations:
    - per-switch objects are named per provisioning generation and deleted on revocation;
