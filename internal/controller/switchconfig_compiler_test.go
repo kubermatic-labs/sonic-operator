@@ -26,8 +26,7 @@ import (
 var updateGolden = flag.Bool("update-golden", false, "rewrite the SwitchConfig compiler golden files")
 
 // compileFixture builds device objects for one switch. Every object gets a
-// UID and a creation time in declaration order, so the oldest claim of a
-// conflict is the one declared first.
+// UID and a creation time in declaration order.
 type compileFixture struct {
 	switchName string
 	sources    []compileSource
@@ -104,7 +103,7 @@ func leafFixture() *compileFixture {
 		NetworkResourceSpec: observe, Interface: "eth0", Addresses: []api.ManagementAddress{{Prefix: "172.20.0.11/24", Gateway: "172.20.0.1"}},
 	}})
 	f.add(compileKindBreakout, &api.SwitchPortBreakout{ObjectMeta: om("leaf1-ethernet12"), Spec: api.SwitchPortBreakoutSpec{
-		SwitchRef: api.SwitchPortBreakoutReference{Name: f.switchName}, Port: "Ethernet12", Mode: "4x25G", ManagementPolicy: api.BreakoutManagementPolicyManage,
+		SwitchRef: api.SwitchPortBreakoutReference{Name: f.switchName}, Port: "Ethernet12", Mode: "4x25G", ManagementPolicy: api.BreakoutManagementPolicyManage, ChildAdminState: api.AdminStateUp,
 	}})
 	admin := &api.SwitchInterface{ObjectMeta: om("leaf1-ethernet0"), Spec: api.SwitchInterfaceSpec{
 		Handle: "eth0", NativeName: "Ethernet0", SwitchRef: swRef, AdminState: api.AdminStateUp, ManagementPolicy: api.NetworkManagementPolicyManage, MTU: u32(9100),
@@ -209,9 +208,11 @@ func leafFixture() *compileFixture {
 	f.add("BufferQueue", &api.SwitchBufferQueue{ObjectMeta: om("leaf1-ethernet0-queue"), Spec: api.SwitchBufferQueueSpec{
 		NetworkResourceSpec: observe, InterfaceName: "Ethernet0", Range: "0-2", Profile: "pg_lossless",
 	}})
-	// Conflicts: the newer claim of an existing target is excluded.
-	vlan("leaf1-vlan10-duplicate", 10, api.VLANManagementPolicyManage, api.SwitchVLANMember{InterfaceName: "Ethernet4", TaggingMode: "tagged"})
-	f.add("VRF", &api.SwitchVRF{ObjectMeta: om("leaf1-vrf-tenant-duplicate"), Spec: api.SwitchVRFSpec{NetworkResourceSpec: manage, Name: "VrfTenant"}})
+	// Conflicts: a target claimed by two objects is written by neither.
+	vlan("leaf1-vlan999-duplicate-a", 999, api.VLANManagementPolicyManage, api.SwitchVLANMember{InterfaceName: "Ethernet4", TaggingMode: "tagged"})
+	vlan("leaf1-vlan999-duplicate-b", 999, api.VLANManagementPolicyManage)
+	f.add("VRF", &api.SwitchVRF{ObjectMeta: om("leaf1-vrf-duplicate-a"), Spec: api.SwitchVRFSpec{NetworkResourceSpec: manage, Name: "VrfDuplicate"}})
+	f.add("VRF", &api.SwitchVRF{ObjectMeta: om("leaf1-vrf-duplicate-b"), Spec: api.SwitchVRFSpec{NetworkResourceSpec: manage, Name: "VrfDuplicate"}})
 	return f
 }
 
@@ -281,8 +282,10 @@ func TestSwitchConfigCompileExcludesInvalidWithoutBlocking(t *testing.T) {
 		"BGPPeer/leaf1-invalid-peer":           compiledReasonInvalid,
 		"VLANVNI/leaf1-vni20-wrong-tunnel":     compiledReasonDependencyMissing,
 		"ACLBinding/leaf1-acl-missing-binding": compiledReasonDependencyMissing,
-		"VLAN/leaf1-vlan10-duplicate":          compiledReasonConflict,
-		"VRF/leaf1-vrf-tenant-duplicate":       compiledReasonConflict,
+		"VLAN/leaf1-vlan999-duplicate-a":       compiledReasonConflict,
+		"VLAN/leaf1-vlan999-duplicate-b":       compiledReasonConflict,
+		"VRF/leaf1-vrf-duplicate-a":            compiledReasonConflict,
+		"VRF/leaf1-vrf-duplicate-b":            compiledReasonConflict,
 	} {
 		o, ok := r.Outcomes[id]
 		if !ok || o.Compiled || o.Reason != reason || o.Message == "" {
@@ -556,5 +559,40 @@ func TestSwitchConfigCompileExcludedBufferBindingKeepsPort(t *testing.T) {
 	}
 	if len(r.Spec.Ports) != 1 || len(r.Spec.Ports[0].Buffers.PriorityGroups) != 8 {
 		t.Fatalf("the excluded binding must not change the port: %+v", r.Spec.Ports)
+	}
+}
+
+func TestSwitchConfigCompileDeletingClaimStillBlocks(t *testing.T) {
+	f := &compileFixture{switchName: "leaf1"}
+	manage := f.common(api.NetworkManagementPolicyManage)
+	deleting := &api.SwitchVRF{ObjectMeta: om("vrf-old"), Spec: api.SwitchVRFSpec{NetworkResourceSpec: manage, Name: "VrfA"}}
+	now := metav1.Now()
+	deleting.DeletionTimestamp = &now
+	f.add("VRF", deleting)
+	f.add("VRF", &api.SwitchVRF{ObjectMeta: om("vrf-new"), Spec: api.SwitchVRFSpec{NetworkResourceSpec: manage, Name: "VrfA"}})
+	f.add("VRF", &api.SwitchVRF{ObjectMeta: om("vrf-other"), Spec: api.SwitchVRFSpec{NetworkResourceSpec: manage, Name: "VrfB"}})
+
+	r := compileSwitchConfig(1, f.sources, fixtureResolver)
+	if o := r.Outcomes["VRF/vrf-new"]; o.Compiled || o.Reason != compiledReasonConflict {
+		t.Errorf("vrf-new: got %+v, want a conflict with the deleting claim", o)
+	}
+	if _, ok := r.Outcomes["VRF/vrf-old"]; ok {
+		t.Errorf("a deleting object must not get an outcome")
+	}
+	if len(r.Spec.VRFs) != 1 || r.Spec.VRFs[0].Name != "VrfB" {
+		t.Errorf("got VRFs %+v, want only VrfB", r.Spec.VRFs)
+	}
+}
+
+func TestSwitchConfigCompileBreakoutChildAdminState(t *testing.T) {
+	for _, tc := range []struct{ in, want api.AdminState }{{"", api.AdminStateDown}, {api.AdminStateDown, api.AdminStateDown}, {api.AdminStateUp, api.AdminStateUp}} {
+		f := &compileFixture{switchName: "leaf1"}
+		f.add(compileKindBreakout, &api.SwitchPortBreakout{ObjectMeta: om("b"), Spec: api.SwitchPortBreakoutSpec{
+			SwitchRef: api.SwitchPortBreakoutReference{Name: "leaf1"}, Port: "Ethernet12", Mode: "4x25G", ManagementPolicy: api.BreakoutManagementPolicyManage, ChildAdminState: tc.in,
+		}})
+		r := compileSwitchConfig(1, f.sources, fixtureResolver)
+		if len(r.Spec.Breakouts) != 1 || r.Spec.Breakouts[0].ChildAdminState != tc.want {
+			t.Errorf("childAdminState %q: got %+v, want %s", tc.in, r.Spec.Breakouts, tc.want)
+		}
 	}
 }

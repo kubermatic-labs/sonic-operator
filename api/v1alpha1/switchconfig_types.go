@@ -297,6 +297,11 @@ type SwitchConfigBreakout struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	Mode string `json:"mode"`
+	// ChildAdminState is the admin state given to child ports this breakout
+	// creates. Child ports that already exist keep their state.
+	// +required
+	// +kubebuilder:validation:Enum=Up;Down
+	ChildAdminState AdminState `json:"childAdminState"`
 }
 
 // SwitchConfigVLANMembership is the VLAN membership of one port or port
