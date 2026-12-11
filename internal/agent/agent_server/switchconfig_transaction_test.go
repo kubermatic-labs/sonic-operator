@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package agent_server
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
+	switchAgent "github.com/kubermatic-labs/sonic-operator/internal/agent/interface"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+)
+
+// txBackend is a network backend whose state the in-memory group can
+// snapshot and restore.
+type txBackend struct {
+	switchAgent.SwitchAgent
+	mu      sync.Mutex
+	applied map[string]bool
+	ensured []string
+	failOwn string
+	guard   func(context.Context) error
+}
+
+func (b *txBackend) GetNetworkResource(_ context.Context, r *agent.NetworkRequest) (*agent.NetworkResult, *agent.Status) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	ok := b.applied[r.OwnerID]
+	return &agent.NetworkResult{Exists: ok, ConfigurationVerified: ok, PersistenceVerified: ok, Observed: json.RawMessage(`{}`)}, nil
+}
+
+func (b *txBackend) EnsureNetworkResource(ctx context.Context, r *agent.NetworkRequest) (*agent.NetworkResult, *agent.Status) {
+	if b.guard != nil {
+		if err := b.guard(ctx); err != nil {
+			return nil, agenterrors.NewErrorStatus(agenterrors.SERVER_ERROR, err.Error())
+		}
+	}
+	b.mu.Lock()
+	b.ensured = append(b.ensured, r.OwnerID)
+	if r.OwnerID == b.failOwn {
+		b.mu.Unlock()
+		return &agent.NetworkResult{Message: "conflict"}, agenterrors.NewErrorStatus(agenterrors.ALREADY_EXISTS, "conflict")
+	}
+	b.applied[r.OwnerID] = true
+	b.mu.Unlock()
+	return b.GetNetworkResource(ctx, r)
+}
+
+type txGroup struct{ b *txBackend }
+
+func (g txGroup) Name() string            { return sonic.NetworkTableGroup }
+func (g txGroup) Deadline() time.Duration { return 0 }
+func (g txGroup) Persist(context.Context) error {
+	return nil
+}
+func (g txGroup) Snapshot(context.Context) ([]byte, error) {
+	g.b.mu.Lock()
+	defer g.b.mu.Unlock()
+	return json.Marshal(g.b.applied)
+}
+func (g txGroup) Restore(_ context.Context, data []byte) error {
+	var applied map[string]bool
+	if err := json.Unmarshal(data, &applied); err != nil {
+		return err
+	}
+	g.b.mu.Lock()
+	defer g.b.mu.Unlock()
+	g.b.applied = maps.Clone(applied)
+	if g.b.applied == nil {
+		g.b.applied = map[string]bool{}
+	}
+	return nil
+}
+
+type txClock struct {
+	mu  sync.Mutex
+	sec float64
+}
+
+func (c *txClock) Now() (txn.BootTime, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return txn.BootTime{ID: "boot", Seconds: c.sec}, nil
+}
+
+func txServer(t *testing.T) (*proxyServer, *txBackend, *txClock) {
+	t.Helper()
+	b := &txBackend{applied: map[string]bool{}}
+	dir := filepath.Join(t.TempDir(), "txn")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	clock := &txClock{sec: 10}
+	e, err := txn.Open(dir, []txn.Group{txGroup{b}}, txn.Options{Clock: clock, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	b.guard = e.Guard
+	return &proxyServer{SwitchAgent: b, transactions: e}, b, clock
+}
+
+func onConnection(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, hostConnectionKey{}, id)
+}
+
+func TestSwitchConfigTransactionConfirmsOverANewConnection(t *testing.T) {
+	s, b, _ := txServer(t)
+	request := switchConfigRequest([2]string{"VRF", "a"}, [2]string{"VRF", "b"})
+	out, err := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
+	if err != nil || out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED || len(out.GetResults()) != 2 {
+		t.Fatalf("apply: %+v %v", out, err)
+	}
+	for _, r := range out.GetResults() {
+		if !r.GetAttempted() || r.GetStatus().GetCode() != 0 || !r.GetNetwork().GetConfigurationVerified() {
+			t.Fatalf("entry: %+v", r)
+		}
+	}
+	// A per-kind write outside the transaction is frozen meanwhile.
+	if _, st := b.EnsureNetworkResource(t.Context(), &agent.NetworkRequest{Kind: "VRF", OwnerID: "x"}); st == nil {
+		t.Fatal("write outside the transaction must be refused while it is in flight")
+	}
+	// The connection that applied it cannot confirm it.
+	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
+	if out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED || len(b.ensured) != 2 {
+		t.Fatalf("same connection: %+v ensured=%v", out.GetStatus(), b.ensured)
+	}
+	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c2"), request)
+	if out.GetStatus().GetCode() != 0 || len(out.GetResults()) != 2 || !out.GetResults()[1].GetNetwork().GetConfigurationVerified() {
+		t.Fatalf("confirm: %+v", out)
+	}
+	if len(b.ensured) != 2 {
+		t.Fatalf("confirmation must not apply again: %v", b.ensured)
+	}
+	st, err := s.transactions.Status(t.Context())
+	if err != nil || st.Applied == nil || st.Applied.Number != 3 || st.Entry != nil {
+		t.Fatalf("status: %+v %v", st, err)
+	}
+}
+
+func TestSwitchConfigTransactionRollsBackAFailedGenerationAndLatchesIt(t *testing.T) {
+	s, b, _ := txServer(t)
+	b.failOwn = "b"
+	request := switchConfigRequest([2]string{"VRF", "a"}, [2]string{"VRF", "b"})
+	out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
+	if out.GetStatus().GetCode() != agenterrors.ROLLED_BACK || !strings.Contains(out.GetStatus().GetMessage(), "not attempted again") {
+		t.Fatalf("status: %+v", out.GetStatus())
+	}
+	if r := out.GetResults()[0]; r.GetStatus().GetCode() != agenterrors.ROLLED_BACK {
+		t.Fatalf("applied entry of a rolled back generation: %+v", r)
+	}
+	if r := out.GetResults()[1]; r.GetStatus().GetCode() != agenterrors.ALREADY_EXISTS {
+		t.Fatalf("failing entry keeps its cause: %+v", r)
+	}
+	if b.applied["a"] {
+		t.Fatal("entry a not rolled back")
+	}
+	b.failOwn = ""
+	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c2"), request)
+	if out.GetStatus().GetCode() != agenterrors.ROLLED_BACK || len(b.ensured) != 2 {
+		t.Fatalf("latched generation retried: %+v ensured=%v", out.GetStatus(), b.ensured)
+	}
+	request.Generation = 4
+	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c2"), request)
+	if out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED {
+		t.Fatalf("next generation: %+v", out.GetStatus())
+	}
+}
+
+func TestSwitchConfigTransactionRollsBackWithoutConfirmation(t *testing.T) {
+	s, b, clock := txServer(t)
+	request := switchConfigRequest([2]string{"VRF", "a"})
+	if out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request); out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED {
+		t.Fatal(out.GetStatus())
+	}
+	other := switchConfigRequest([2]string{"VRF", "z"})
+	other.Generation = 9
+	out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c2"), other)
+	if out.GetStatus().GetCode() != agenterrors.SERVER_ERROR || out.GetResults()[0].GetAttempted() {
+		t.Fatalf("other generation while one is in flight: %+v", out)
+	}
+	clock.mu.Lock()
+	clock.sec += txn.DefaultDeadline.Seconds()
+	clock.mu.Unlock()
+	if done, err := s.transactions.Expire(t.Context()); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	if b.applied["a"] {
+		t.Fatal("not rolled back")
+	}
+	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c2"), request)
+	if out.GetStatus().GetCode() != agenterrors.ROLLED_BACK || !strings.Contains(out.GetStatus().GetMessage(), "deadline") {
+		t.Fatalf("late confirmation: %+v", out.GetStatus())
+	}
+}
+
+func TestConfigureTransactionsFlags(t *testing.T) {
+	s := &proxyServer{}
+	if err := configureTransactions(t.Context(), &txBackend{}, s, false, "", time.Minute); err != nil || s.transactions != nil {
+		t.Fatalf("disabled: %v", err)
+	}
+	if err := configureTransactions(t.Context(), &txBackend{}, s, false, "/var/lib/x", time.Minute); err == nil {
+		t.Fatal("journal directory without the flag accepted")
+	}
+	if err := configureTransactions(t.Context(), &txBackend{}, s, true, "", time.Minute); err == nil {
+		t.Fatal("flag without a journal directory accepted")
+	}
+	if err := configureTransactions(t.Context(), &txBackend{}, s, true, "/var/lib/x", time.Minute); err == nil {
+		t.Fatal("backend without transaction support accepted")
+	}
+}

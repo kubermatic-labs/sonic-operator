@@ -581,6 +581,9 @@ func (m *SonicAgent) networkResource(ctx context.Context, r *agent.NetworkReques
 	}
 	record := state.Records[identity]
 	if write {
+		if err := m.checkTransactionGuard(ctx); err != nil {
+			return failure(err)
+		}
 		if record != nil && record.Pending != nil {
 			ctx = context.WithValue(ctx, artifactRecoveryKey{}, true)
 		}

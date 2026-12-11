@@ -18,6 +18,14 @@ const (
 	REDIS_HSET_FAIL      = 203
 	REDIS_HGET_FAIL      = 204
 	REDIS_KEY_CHECK_FAIL = 205
+
+	// Transaction outcomes of a SwitchConfig generation.
+	// CONFIRMATION_REQUIRED: applied and verified; send the same generation
+	// again over a new connection before the deadline to confirm it.
+	CONFIRMATION_REQUIRED = 301
+	// ROLLED_BACK: the generation was rolled back and is latched as failed
+	// until the generation changes.
+	ROLLED_BACK = 302
 )
 
 func NewErrorStatus(code uint32, message string) *agent.Status {

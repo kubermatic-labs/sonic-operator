@@ -22,6 +22,9 @@ TLS_DIR="${SCRIPT_DIR}/.lab-tls"
 TLS_SERVER_NAME="sonic-agent"
 REMOTE_TLS_DIR="/etc/sonic-operator-agent-lab"
 REMOTE_JOURNAL_DIR="/var/lib/sonic-operator-network"
+# Transaction journal, used with -switchconfig-transactions
+# -transaction-journal-dir ${REMOTE_TXN_DIR}. It is created and mounted always.
+REMOTE_TXN_DIR="/var/lib/sonic-operator-txn"
 
 # Extra agent flags. The default lets the operator write network configuration;
 # set AGENT_ARGS="" for a read-only agent.
@@ -87,11 +90,11 @@ for h in "${SWITCH_IPS[@]}"; do
   # Install the TLS material root-only; the agent rejects anything laxer.
   tar -C "${TLS_DIR}" -cf - ca.crt server.crt server.key |
     sshpass -p 'admin' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "admin@${h}" \
-      "sudo install -d -m 0700 -o root -g root ${REMOTE_TLS_DIR} ${REMOTE_JOURNAL_DIR} && sudo tar -C ${REMOTE_TLS_DIR} --no-same-owner -xf - && sudo sh -c 'chown root:root ${REMOTE_TLS_DIR}/* && chmod 0600 ${REMOTE_TLS_DIR}/*'"
+      "sudo install -d -m 0700 -o root -g root ${REMOTE_TLS_DIR} ${REMOTE_JOURNAL_DIR} ${REMOTE_TXN_DIR} && sudo tar -C ${REMOTE_TLS_DIR} --no-same-owner -xf - && sudo sh -c 'chown root:root ${REMOTE_TLS_DIR}/* && chmod 0600 ${REMOTE_TLS_DIR}/*'"
 
   # Execute remote commands to load image and restart container.
   # Pass variables as arguments to the remote script for safety and clarity.
-  sshpass -p 'admin' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "admin@${h}" bash -s -- "${CONTAINER_NAME}" "${IMAGE_SPEC}" "${REMOTE_TLS_DIR}" "${REMOTE_JOURNAL_DIR}" "${AGENT_ARGS}" <<'EOF'
+  sshpass -p 'admin' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "admin@${h}" bash -s -- "${CONTAINER_NAME}" "${IMAGE_SPEC}" "${REMOTE_TLS_DIR}" "${REMOTE_JOURNAL_DIR}" "${AGENT_ARGS}" "${REMOTE_TXN_DIR}" <<'EOF'
     set -eux
 
     REMOTE_CONTAINER_NAME="$1"
@@ -99,6 +102,7 @@ for h in "${SWITCH_IPS[@]}"; do
     TLS_DIR="$3"
     JOURNAL_DIR="$4"
     AGENT_ARGS="$5"
+    TXN_DIR="$6"
 
     echo "Loading docker image on remote host..."
     docker load < /tmp/image.tar
@@ -120,6 +124,7 @@ for h in "${SWITCH_IPS[@]}"; do
       -v /etc/sonic:/etc/sonic:ro \
       -v "${TLS_DIR}:${TLS_DIR}:ro" \
       -v "${JOURNAL_DIR}:${JOURNAL_DIR}:rw" \
+      -v "${TXN_DIR}:${TXN_DIR}:rw" \
       "${REMOTE_IMAGE_SPEC}" \
       -port 57400 \
       -bind-address 0.0.0.0 \

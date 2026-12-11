@@ -43,6 +43,9 @@ state.
 | `--allow-traffic-policy` | `false` | Allow ACL and QoS configuration. Requires network configuration. |
 | `--allow-redundancy` | `false` | Allow MLAG and EVPN/VXLAN configuration. Requires network configuration. |
 | `--network-journal-dir` | | Private, persistent, absolute network journal directory. Required for network writes and for all cooperating writers after first use. |
+| `--switchconfig-transactions` | `false` | Apply SwitchConfig generations through the transaction engine (see below). Requires `--transaction-journal-dir` and `--network-journal-dir`. |
+| `--transaction-journal-dir` | | Private (0700), persistent, absolute transaction journal directory, separate from the other journals. Required with `--switchconfig-transactions`. |
+| `--transaction-deadline` | `60s` | Commit-confirm deadline of a SwitchConfig generation, on the boot-relative clock. |
 
 The agent requires mTLS. The controller connects using the
 `SONIC_AGENT_TLS_CERT_FILE`, `SONIC_AGENT_TLS_KEY_FILE`,
@@ -51,3 +54,29 @@ The agent requires mTLS. The controller connects using the
 Keep journal directories across agent restarts. They are used to recover
 interrupted operations and to track ownership; never delete them to force
 recovery.
+
+## Transactions
+
+With `--switchconfig-transactions`, every SwitchConfig generation runs
+through one sequence: snapshot of the table groups it writes (CONFIG_DB and
+the network journal), an fsynced journal entry, apply, verify, confirm,
+persist and report.
+
+- **Commit-confirm.** The agent answers the first delivery of a generation
+  with status `CONFIRMATION_REQUIRED` (301). The controller confirms it by
+  sending the same generation again over a new connection. Without that
+  confirmation before the deadline, the agent restores the snapshot. A change
+  that cuts the management path is therefore rolled back.
+- **Writes are frozen** while a generation is in flight: network, VLAN and
+  breakout writes outside it are refused until it is confirmed or rolled
+  back.
+- **Crash recovery.** On start, a journal entry that never reached persist
+  is rolled back and counted as an attempt. Writes are refused until this
+  recovery has completed.
+- **Failed-generation latch.** A generation that is rolled back, or that the
+  agent restarted on twice, is answered with `ROLLED_BACK` (302). The
+  controller records it in `status.failedGeneration` and neither side tries
+  it again until the generation changes.
+
+The deadline timer runs inside the agent. The independent rollback watchdog
+that also covers a hung agent is separate work.

@@ -43,6 +43,14 @@ func (s *proxyServer) ApplySwitchConfig(ctx context.Context, request *pb.ApplySw
 	if err := agent.ValidateSwitchConfigDelivery(switchConfigDeliveryFromProto(request)); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
+	if s.transactions != nil {
+		return s.applySwitchConfigTransaction(ctx, request), nil
+	}
+	return s.dispatchSwitchConfig(ctx, request), nil
+}
+
+// dispatchSwitchConfig dispatches every entry of a validated request.
+func (s *proxyServer) dispatchSwitchConfig(ctx context.Context, request *pb.ApplySwitchConfigRequest) *pb.ApplySwitchConfigResponse {
 	out := &pb.ApplySwitchConfigResponse{Status: &pb.Status{}, Generation: request.GetGeneration()}
 	var failure, interrupted *pb.Status
 	failures := 0
@@ -88,5 +96,5 @@ func (s *proxyServer) ApplySwitchConfig(ctx context.Context, request *pb.ApplySw
 	case interrupted != nil:
 		out.Status = interrupted
 	}
-	return out, nil
+	return out
 }

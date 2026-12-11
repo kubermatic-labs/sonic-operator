@@ -13,6 +13,7 @@ import (
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
+	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	corev1 "k8s.io/api/core/v1"
@@ -167,6 +168,8 @@ func truncateMessage(m string) string {
 type deliveryReport struct {
 	sources map[string]sourceApply
 	applied bool
+	// rolledBack: the switch rolled the generation back and latched it.
+	rolledBack bool
 }
 
 // stagedEntry is one checked request waiting to be sent.
@@ -211,6 +214,14 @@ func (d *SwitchConfigDelivery) deliver(ctx context.Context, sc *api.SwitchConfig
 		}
 	}
 	staged = d.recheck(ctx, staged, report)
+	if len(staged) > 0 && sc.Status.FailedGeneration == sc.Generation {
+		// The switch latched this generation; it is not sent again until
+		// the generation changes.
+		for _, e := range staged {
+			report.sources[e.id] = failedApply(appliedReasonRolledBack, fmt.Sprintf("The switch rolled back generation %d; it is not attempted again until the SwitchConfig changes", sc.Generation))
+		}
+		staged = nil
+	}
 	if len(staged) > 0 {
 		if err := d.writeStatus(ctx, sc, func(st *api.SwitchConfigStatus) { st.AttemptedGeneration = sc.Generation }); err != nil {
 			return nil, err
@@ -300,23 +311,40 @@ func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, s
 	if factory == nil {
 		factory = switchutil.NewAgentClientFromSwitchRef
 	}
-	a, err := factory(ctx, networkBoundReader{Reader: d.Network.APIReader, target: sw}, &corev1.LocalObjectReference{Name: sw.Name}, "")
-	if err != nil {
-		fail(appliedReasonFailed, fmt.Sprintf("connect to the agent: %v", err))
-		return
-	}
-	if a == nil || (reflect.ValueOf(a).Kind() == reflect.Pointer && reflect.ValueOf(a).IsNil()) {
-		fail(appliedReasonFailed, "agent client is nil")
-		return
-	}
+	// connect opens a new connection; each call is a new transport, which
+	// is what makes a repeated send a confirmation.
+	var current agentclient.SwitchAgentClient
 	defer func() {
-		if err := closeAgentClient(a); err != nil {
-			ctrl.LoggerFrom(ctx).Error(err, "close agent client")
+		if current != nil {
+			if err := closeAgentClient(current); err != nil {
+				ctrl.LoggerFrom(ctx).Error(err, "close agent client")
+			}
 		}
 	}()
-	deliverer, ok := a.(agentclient.SwitchConfigClient)
-	if !ok {
-		fail(appliedReasonFailed, "agent client does not support SwitchConfig delivery")
+	connect := func() (agentclient.SwitchConfigClient, string) {
+		if current != nil {
+			if err := closeAgentClient(current); err != nil {
+				ctrl.LoggerFrom(ctx).Error(err, "close agent client")
+			}
+			current = nil
+		}
+		a, err := factory(ctx, networkBoundReader{Reader: d.Network.APIReader, target: sw}, &corev1.LocalObjectReference{Name: sw.Name}, "")
+		if err != nil {
+			return nil, fmt.Sprintf("connect to the agent: %v", err)
+		}
+		if a == nil || (reflect.ValueOf(a).Kind() == reflect.Pointer && reflect.ValueOf(a).IsNil()) {
+			return nil, "agent client is nil"
+		}
+		current = a
+		deliverer, ok := a.(agentclient.SwitchConfigClient)
+		if !ok {
+			return nil, "agent client does not support SwitchConfig delivery"
+		}
+		return deliverer, ""
+	}
+	deliverer, problem := connect()
+	if deliverer == nil {
+		fail(appliedReasonFailed, problem)
 		return
 	}
 	delivery := &agent.SwitchConfigDelivery{SwitchConfigUID: string(sc.UID), Generation: sc.Generation}
@@ -324,12 +352,35 @@ func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, s
 		delivery.Entries = append(delivery.Entries, agent.SwitchConfigEntry{Source: e.id, Network: e.request})
 	}
 	results, err := deliverer.ApplySwitchConfig(ctx, delivery)
+	if results != nil && agentclient.SwitchConfigStatusCode(err) == agenterrors.CONFIRMATION_REQUIRED {
+		// The agent's transaction engine applied and verified the
+		// generation and rolls it back unless the same generation arrives
+		// again over a new connection before its deadline. Reaching the
+		// agent again is the proof that the change kept the management path.
+		deliverer, problem = connect()
+		if deliverer == nil {
+			fail(appliedReasonOutcomeUnknown, fmt.Sprintf("generation %d awaits confirmation, but a new connection failed (%s); the switch rolls it back at the deadline", sc.Generation, problem))
+			return
+		}
+		results, err = deliverer.ApplySwitchConfig(ctx, delivery)
+	}
 	if results == nil {
 		message := "no result"
 		if err != nil {
 			message = err.Error()
 		}
 		fail(appliedReasonOutcomeUnknown, fmt.Sprintf("deliver SwitchConfig generation %d (outcome may be pending): %s", sc.Generation, message))
+		return
+	}
+	switch agentclient.SwitchConfigStatusCode(err) {
+	case agenterrors.CONFIRMATION_REQUIRED:
+		for _, e := range staged {
+			report.sources[e.id] = pendingApply(fmt.Sprintf("Applied by the switch, not confirmed: %v", err))
+		}
+		return
+	case agenterrors.ROLLED_BACK:
+		report.rolledBack = true
+		fail(appliedReasonRolledBack, err.Error())
 		return
 	}
 	for i, e := range staged {
@@ -450,6 +501,9 @@ func (r *deliveryReport) summarize(generation int64, st *api.SwitchConfigStatus)
 	// unchanged. The one exception is a generation found verified on the
 	// switch without a send: the switch holds it, so it counts as attempted
 	// and attemptedGeneration never trails appliedGeneration.
+	if r.rolledBack {
+		st.FailedGeneration = generation
+	}
 	if r.applied {
 		st.AppliedGeneration = generation
 		if st.AttemptedGeneration < generation {

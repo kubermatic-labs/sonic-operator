@@ -30,6 +30,7 @@ type switchConfigTestAgent struct {
 	*networkTestAgent
 	deliveries []agent.SwitchConfigDelivery
 	failSource string
+	txn        *txnAgent
 }
 
 func (a *switchConfigTestAgent) ApplySwitchConfig(_ context.Context, d *agent.SwitchConfigDelivery) ([]agent.SwitchConfigEntryResult, error) {
@@ -49,6 +50,45 @@ func (a *switchConfigTestAgent) ApplySwitchConfig(_ context.Context, d *agent.Sw
 	}
 	a.current = &agent.NetworkResult{Exists: true, ConfigurationVerified: true, RuntimeVerified: true, PersistenceVerified: true, Observed: json.RawMessage(`{}`)}
 	return out, nil
+}
+
+// switchConfigTxnConn is one connection to a switchConfigTestAgent that
+// behaves like the agent's transaction engine.
+type switchConfigTxnConn struct {
+	*switchConfigTestAgent
+	id int
+}
+
+// txnAgent holds the transaction state of switchConfigTestAgent.
+type txnAgent struct {
+	connections int
+	pendingConn int
+	rollBack    bool
+	connsSeen   []int
+}
+
+func (c *switchConfigTxnConn) ApplySwitchConfig(ctx context.Context, d *agent.SwitchConfigDelivery) ([]agent.SwitchConfigEntryResult, error) {
+	t := c.txn
+	t.connsSeen = append(t.connsSeen, c.id)
+	if t.rollBack {
+		c.deliveries = append(c.deliveries, *d)
+		var out []agent.SwitchConfigEntryResult
+		for _, e := range d.Entries {
+			out = append(out, agent.SwitchConfigEntryResult{Source: e.Source, Attempted: true, Status: &agent.Status{Code: agenterrors.ROLLED_BACK, Message: "rolled back"}})
+		}
+		return out, &agentclient.SwitchConfigStatusError{Code: agenterrors.ROLLED_BACK, Message: "generation rolled back: deadline expired before confirmation"}
+	}
+	if t.pendingConn != 0 && t.pendingConn != c.id {
+		t.pendingConn = 0
+		return c.switchConfigTestAgent.ApplySwitchConfig(ctx, d)
+	}
+	out, err := c.switchConfigTestAgent.ApplySwitchConfig(ctx, d)
+	if err != nil {
+		return out, err
+	}
+	c.current = &agent.NetworkResult{Observed: json.RawMessage(`{"present":false}`)}
+	t.pendingConn = c.id
+	return out, &agentclient.SwitchConfigStatusError{Code: agenterrors.CONFIRMATION_REQUIRED, Message: "confirm over a new connection"}
 }
 
 // The per-kind reconciler of a delivered kind runs its checks but neither
@@ -238,6 +278,52 @@ var _ = Describe("SwitchConfig delivery", func() {
 		Expect(c.Status).To(Equal(metav1.ConditionFalse))
 		Expect(c.Reason).To(Equal(switchConfigReasonFailed))
 		Expect(c.Message).To(ContainSubstring(vrfs[0].Name))
+	})
+
+	transactional := func(a *switchConfigTestAgent, r *SwitchConfigReconciler) {
+		a.txn = &txnAgent{}
+		r.Delivery.Network.NewAgentClient = func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error) {
+			a.txn.connections++
+			return &switchConfigTxnConn{switchConfigTestAgent: a, id: a.txn.connections}, nil
+		}
+	}
+
+	It("confirms a transactional generation by sending it again over a new connection", func() {
+		const name = "delivery-leaf-txn-a"
+		_, vrfs, a, r := setup(name, "192.0.2.205")
+		transactional(a, r)
+		reconcile(r, name)
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(2), "apply, then the confirmation")
+		Expect(a.txn.connsSeen).To(HaveLen(2))
+		Expect(a.txn.connsSeen[0]).NotTo(Equal(a.txn.connsSeen[1]), "the confirmation must use a new connection")
+		Expect(a.deliveries[1]).To(Equal(a.deliveries[0]), "the confirmation repeats the same generation")
+		sc := switchConfig(name)
+		Expect(sc.Status.AppliedGeneration).To(Equal(sc.Generation))
+		Expect(sc.Status.FailedGeneration).To(BeZero())
+		for _, vrf := range vrfs {
+			Expect(applied(vrf)).To(HaveField("Status", metav1.ConditionTrue))
+		}
+	})
+
+	It("reports a rolled back generation as failed and does not send it again", func() {
+		const name = "delivery-leaf-txn-b"
+		_, vrfs, a, r := setup(name, "192.0.2.206")
+		transactional(a, r)
+		a.txn.rollBack = true
+		reconcile(r, name)
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1))
+		sc := switchConfig(name)
+		Expect(sc.Status.FailedGeneration).To(Equal(sc.Generation))
+		Expect(sc.Status.AppliedGeneration).To(BeZero())
+		for _, vrf := range vrfs {
+			c := applied(vrf)
+			Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			Expect(c.Reason).To(Equal(appliedReasonRolledBack))
+		}
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1), "a latched generation is not sent again")
 	})
 
 	It("keeps the manager write gates: nothing is sent while writes are disabled", func() {
