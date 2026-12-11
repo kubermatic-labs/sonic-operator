@@ -69,7 +69,14 @@ Apply and verify must finish within the deadline minus the confirm window
 - **Persist after confirm.** Writes inside a transaction do not save the
   configuration. It is saved once, after confirmation, so an unconfirmed
   generation does not reach `config_db.json` and does not come back after a
-  reboot during the confirm window.
+  reboot during the confirm window. Until then the agent reports
+  `persistenceVerified=false` for every network resource, so the controller
+  neither skips an unconfirmed entry as in sync nor records the generation
+  as applied.
+- **Snapshots hold the full CONFIG_DB.** A transaction snapshot contains the
+  whole CONFIG_DB and the saved `config_db.json`, which may include secrets.
+  The files are written with mode 0600 in the 0700 journal directory and
+  removed when the transaction is confirmed or rolled back.
 
 - **Commit-confirm.** The agent answers the first delivery of a generation
   with status `CONFIRMATION_REQUIRED` (301). The controller confirms it by
@@ -79,7 +86,12 @@ Apply and verify must finish within the deadline minus the confirm window
   that arrives less than `--transaction-confirm-settle` after verification
   is refused as too early, and the controller sends it again over a new
   connection, so a cut that shows a few seconds late is not confirmed. A
-  cut that shows later than that is not detected.
+  cut that shows later than that is not detected. The controller sends only
+  the entries that are not in sync, so after a controller restart during the
+  confirm window it may send the same generation with more entries: a
+  request that contains every entry of the in-flight transaction unchanged
+  confirms it, and its additional entries are then applied as a new
+  transaction that needs its own confirmation.
 - **Rollback restores the saved configuration.** Restore puts back the
   CONFIG_DB fields the generation wrote and leaves `config_db.json` alone
   when it is unchanged since the snapshot. Only when it changed (the
@@ -97,7 +109,10 @@ Apply and verify must finish within the deadline minus the confirm window
 - **Failed-generation latch.** A generation that is rolled back, or that the
   agent restarted on twice, is answered with `ROLLED_BACK` (302). The
   controller records it in `status.failedGeneration` and neither side tries
-  it again until the generation changes.
+  it again until the generation changes. The agent's latch and its crash
+  counter apply to the generation with its exact entry set (the request
+  digest), the same identity a confirmation must match; a request of the
+  same generation number with a different entry set is applied on its own.
 
 ### Independent rollback watchdog
 

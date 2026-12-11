@@ -324,3 +324,88 @@ func TestNetworkTransactionWatchdogRollbackWithoutAgent(t *testing.T) {
 		t.Fatalf("not latched: %+v %v", st, err)
 	}
 }
+
+// While a transaction is in flight nothing is saved, so no network resource
+// is reported as persisted: neither the entry it wrote nor one that was
+// saved before. Persist after confirmation makes both persisted again.
+func TestNetworkTransactionReportsPersistenceOnlyAfterPersist(t *testing.T) {
+	m, _, _, saves := networkEngineFixture(t)
+	withSavedFile(m, saves)
+	ctx := t.Context()
+	m.planNetwork = func(_ vlanChangeDB, r *agent.NetworkRequest) (*networkPlan, error) {
+		var spec struct{ Name string }
+		if err := json.Unmarshal(r.Spec, &spec); err != nil {
+			return nil, err
+		}
+		key := "VRF|" + spec.Name
+		return &networkPlan{Identity: key, Desired: vlanChangeDB{key: {"NULL": "NULL"}}}, nil
+	}
+	saved := &agent.NetworkRequest{Kind: "VRF", OwnerID: "uid-a", Spec: json.RawMessage(`{"name":"VrfA"}`)}
+	unconfirmed := &agent.NetworkRequest{Kind: "VRF", OwnerID: "uid-b", Spec: json.RawMessage(`{"name":"VrfB"}`)}
+	if out, st := m.EnsureNetworkResource(ctx, saved); st != nil || !out.PersistenceVerified {
+		t.Fatalf("write outside a transaction: %+v %+v", out, st)
+	}
+	group, err := m.NetworkTransactionGroup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "txn")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	clock := &transactionClock{seconds: 100}
+	engine, err := txn.Open(dir, []txn.Group{group}, txn.Options{Clock: clock, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	m.SetTransactionGuard(engine.Guard)
+	persisted := func(ctx context.Context, r *agent.NetworkRequest) bool {
+		t.Helper()
+		out, st := m.GetNetworkResource(ctx, r)
+		if st != nil || !out.ConfigurationVerified {
+			t.Fatalf("read %s: %+v %+v", r.OwnerID, out, st)
+		}
+		return out.PersistenceVerified
+	}
+	var inside []bool
+	plan := txn.Plan{
+		Generation: txn.Generation{UID: "sc", Number: 1, Digest: hex.EncodeToString(make([]byte, 32))},
+		Groups:     []string{NetworkTableGroup},
+		Apply: func(ctx context.Context) error {
+			out, st := m.EnsureNetworkResource(ctx, unconfirmed)
+			if st != nil {
+				return errors.New(st.Message)
+			}
+			inside = append(inside, out.PersistenceVerified)
+			return nil
+		},
+		Verify: func(ctx context.Context) error {
+			inside = append(inside, persisted(ctx, unconfirmed), persisted(ctx, saved))
+			return nil
+		},
+	}
+	if r, err := engine.Apply(ctx, plan, "c1"); err != nil || r.Outcome != txn.OutcomeAwaitingConfirmation {
+		t.Fatalf("%+v %v", r, err)
+	}
+	for i, p := range inside {
+		if p {
+			t.Fatalf("observation %d inside the transaction reported persisted", i)
+		}
+	}
+	if persisted(ctx, unconfirmed) || persisted(ctx, saved) {
+		t.Fatal("a resource reported persisted while an unsaved transaction is in flight")
+	}
+	clock.seconds += txn.DefaultConfirmSettle.Seconds()
+	if r, err := engine.Apply(ctx, plan, "c2"); err != nil || r.Outcome != txn.OutcomeApplied {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if *saves != 2 {
+		t.Fatalf("want the save of the first write and the one at persist, got %d", *saves)
+	}
+	if !persisted(ctx, unconfirmed) || !persisted(ctx, saved) {
+		t.Fatal("not reported persisted after persist")
+	}
+}

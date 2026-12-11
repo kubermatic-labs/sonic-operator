@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
@@ -79,54 +80,147 @@ func (s *proxyServer) verifySwitchConfig(ctx context.Context, request *pb.ApplyS
 	return out, failed
 }
 
+// inflightSwitchConfig is the request of the transaction that awaits
+// confirmation. It is kept in memory only: an agent restart rolls the
+// transaction back.
+type inflightSwitchConfig struct {
+	mu      sync.Mutex
+	digest  string
+	request *pb.ApplySwitchConfigRequest
+}
+
+func (f *inflightSwitchConfig) set(digest string, request *pb.ApplySwitchConfigRequest) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.digest, f.request = digest, proto.Clone(request).(*pb.ApplySwitchConfigRequest)
+}
+
+func (f *inflightSwitchConfig) clear(digest string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.digest == digest {
+		f.digest, f.request = "", nil
+	}
+}
+
+// containedIn returns the in-flight request when request is a different
+// request of the same generation that contains every in-flight entry
+// unchanged, and its digest.
+func (f *inflightSwitchConfig) containedIn(request *pb.ApplySwitchConfigRequest, digest string) (*pb.ApplySwitchConfigRequest, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	prior := f.request
+	if prior == nil || f.digest == digest || prior.GetSwitchConfigUid() != request.GetSwitchConfigUid() || prior.GetGeneration() != request.GetGeneration() {
+		return nil, ""
+	}
+	entries := map[string]*pb.SwitchConfigEntry{}
+	for _, e := range request.GetEntries() {
+		entries[e.GetSource()] = e
+	}
+	for _, e := range prior.GetEntries() {
+		if !proto.Equal(e, entries[e.GetSource()]) {
+			return nil, ""
+		}
+	}
+	return proto.Clone(prior).(*pb.ApplySwitchConfigRequest), f.digest
+}
+
+// switchConfigPlan is the transaction plan of a validated request. The
+// responses of its apply and verify are stored in applied and verified.
+func (s *proxyServer) switchConfigPlan(request *pb.ApplySwitchConfigRequest, digest string, applied, verified **pb.ApplySwitchConfigResponse) txn.Plan {
+	return txn.Plan{
+		Generation: txn.Generation{UID: request.GetSwitchConfigUid(), Number: request.GetGeneration(), Digest: digest},
+		Groups:     []string{sonic.NetworkTableGroup},
+		Apply: func(ctx context.Context) error {
+			*applied = s.dispatchSwitchConfig(ctx, request)
+			if (*applied).GetStatus().GetCode() != 0 {
+				return errors.New((*applied).GetStatus().GetMessage())
+			}
+			return nil
+		},
+		Verify: func(ctx context.Context) error {
+			var err error
+			*verified, err = s.verifySwitchConfig(ctx, request)
+			return err
+		},
+	}
+}
+
 // applySwitchConfigTransaction applies a validated generation through the
 // transaction engine. The first call applies and verifies it and answers
 // CONFIRMATION_REQUIRED. The same generation sent again over a different
 // connection before the deadline is the confirmation: it is verified again,
 // persisted and answered with status 0. Otherwise the engine rolls the
 // generation back at the deadline and latches it: it is answered with
-// ROLLED_BACK and not attempted again until the generation changes.
+// ROLLED_BACK and not attempted again until the generation or its entries
+// change.
+//
+// The controller sends only the entries that are not in sync yet, so after
+// it restarts during the confirm window it can send the same generation
+// with more entries than the transaction in flight. Such a request confirms
+// the transaction in flight when it contains every one of its entries
+// unchanged; it is then applied as a new transaction.
 func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request *pb.ApplySwitchConfigRequest) *pb.ApplySwitchConfigResponse {
-	notAttempted := func(code uint32, message string) *pb.ApplySwitchConfigResponse {
-		out := &pb.ApplySwitchConfigResponse{Status: &pb.Status{Code: code, Message: message}, Generation: request.GetGeneration()}
-		for _, entry := range request.GetEntries() {
-			out.Results = append(out.Results, &pb.SwitchConfigEntryResult{Source: entry.GetSource(), Status: &pb.Status{Code: code, Message: "not attempted: " + message}})
-		}
-		return out
-	}
 	digest, err := switchConfigDigest(request)
 	if err != nil {
-		return notAttempted(agenterrors.SERVER_ERROR, err.Error())
+		return switchConfigNotAttempted(request, agenterrors.SERVER_ERROR, err.Error())
+	}
+	conn := hostConnection(ctx)
+	if prior, priorDigest := s.inflight.containedIn(request, digest); prior != nil {
+		var applied, verified *pb.ApplySwitchConfigResponse
+		report, err := s.transactions.Confirm(ctx, s.switchConfigPlan(prior, priorDigest, &applied, &verified), conn)
+		if report.Outcome != "" && report.Outcome != txn.OutcomeAwaitingConfirmation {
+			s.inflight.clear(priorDigest)
+		}
+		switch {
+		case errors.Is(err, txn.ErrNotInFlight), report.Outcome == txn.OutcomeApplied:
+			// Apply the request itself below.
+		case err != nil && report.Outcome == "":
+			return switchConfigNotAttempted(request, agenterrors.SERVER_ERROR, "transaction: "+err.Error())
+		default:
+			// Report the in-flight transaction's outcome on this request's
+			// entries; nothing of this request beyond it was applied.
+			out, _ := s.verifySwitchConfig(ctx, request)
+			return switchConfigTransactionResponse(out, request, report, err)
+		}
 	}
 	var applied, verified *pb.ApplySwitchConfigResponse
-	plan := txn.Plan{
-		Generation: txn.Generation{UID: request.GetSwitchConfigUid(), Number: request.GetGeneration(), Digest: digest},
-		Groups:     []string{sonic.NetworkTableGroup},
-		Apply: func(ctx context.Context) error {
-			applied = s.dispatchSwitchConfig(ctx, request)
-			if applied.GetStatus().GetCode() != 0 {
-				return errors.New(applied.GetStatus().GetMessage())
-			}
-			return nil
-		},
-		Verify: func(ctx context.Context) error {
-			var err error
-			verified, err = s.verifySwitchConfig(ctx, request)
-			return err
-		},
-	}
-	report, err := s.transactions.Apply(ctx, plan, hostConnection(ctx))
+	report, err := s.transactions.Apply(ctx, s.switchConfigPlan(request, digest, &applied, &verified), conn)
 	if err != nil && report.Outcome == "" {
-		return notAttempted(agenterrors.SERVER_ERROR, "transaction: "+err.Error())
+		return switchConfigNotAttempted(request, agenterrors.SERVER_ERROR, "transaction: "+err.Error())
+	}
+	switch report.Outcome {
+	case txn.OutcomeAwaitingConfirmation:
+		s.inflight.set(digest, request)
+	default:
+		s.inflight.clear(digest)
 	}
 	out := verified
 	if out == nil {
 		out = applied
 	}
-	if out == nil {
-		// A repeated call that ran neither apply nor verify.
+	if out == nil || report.Outcome == txn.OutcomeApplied {
+		// A repeated call that ran neither apply nor verify, or a
+		// confirmation: its verify ran before persist, so read every entry
+		// back again to report the persisted state.
 		out, _ = s.verifySwitchConfig(ctx, request)
 	}
+	return switchConfigTransactionResponse(out, request, report, err)
+}
+
+// switchConfigNotAttempted answers a request none of whose entries was
+// attempted.
+func switchConfigNotAttempted(request *pb.ApplySwitchConfigRequest, code uint32, message string) *pb.ApplySwitchConfigResponse {
+	out := &pb.ApplySwitchConfigResponse{Status: &pb.Status{Code: code, Message: message}, Generation: request.GetGeneration()}
+	for _, entry := range request.GetEntries() {
+		out.Results = append(out.Results, &pb.SwitchConfigEntryResult{Source: entry.GetSource(), Status: &pb.Status{Code: code, Message: "not attempted: " + message}})
+	}
+	return out
+}
+
+// switchConfigTransactionResponse sets the generation status of out from
+// the transaction report.
+func switchConfigTransactionResponse(out *pb.ApplySwitchConfigResponse, request *pb.ApplySwitchConfigRequest, report txn.Report, err error) *pb.ApplySwitchConfigResponse {
 	switch report.Outcome {
 	case txn.OutcomeApplied:
 		out.Status = &pb.Status{}
@@ -137,7 +231,7 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 		}
 		out.Status = &pb.Status{Code: agenterrors.CONFIRMATION_REQUIRED, Message: message}
 	case txn.OutcomeRolledBack:
-		message := fmt.Sprintf("generation %d rolled back: %s; not attempted again until the generation changes", request.GetGeneration(), report.Reason)
+		message := fmt.Sprintf("generation %d rolled back: %s; not attempted again until the generation or its entries change", request.GetGeneration(), report.Reason)
 		if err != nil {
 			message += fmt.Sprintf(" (rollback incomplete, retrying; writes stay frozen: %v)", err)
 		}

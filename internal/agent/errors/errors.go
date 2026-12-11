@@ -24,7 +24,7 @@ const (
 	// again over a new connection before the deadline to confirm it.
 	CONFIRMATION_REQUIRED = 301
 	// ROLLED_BACK: the generation was rolled back and is latched as failed
-	// until the generation changes.
+	// until the generation or its entries change.
 	ROLLED_BACK = 302
 )
 
