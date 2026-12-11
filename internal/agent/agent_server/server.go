@@ -55,6 +55,8 @@ type proxyServer struct {
 	// transactions, when set, applies SwitchConfig generations through the
 	// transaction engine (--switchconfig-transactions).
 	transactions *txn.Engine
+	// inflight is the request of the transaction awaiting confirmation.
+	inflight inflightSwitchConfig
 }
 
 func (s *proxyServer) GetDeviceInfo(ctx context.Context, request *pb.GetDeviceInfoRequest) (*pb.GetDeviceInfoResponse, error) {

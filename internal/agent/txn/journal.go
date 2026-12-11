@@ -48,18 +48,24 @@ const (
 	PhaseRollingBack Phase = "RollingBack"
 )
 
-// Generation identifies one generation of desired configuration. UID and
-// Number identify it for the failed-generation latch; Digest binds the exact
-// content that was journaled, so a confirmation can only confirm what was
-// applied.
+// Generation identifies one generation of desired configuration: UID and
+// Number name the generation, Digest binds the exact content that was
+// journaled. All three are the identity of a transaction, of the
+// failed-generation latch and of the crash counter: a caller may send one
+// generation number with different entry sets (the controller sends only
+// the entries that are not in sync yet), and a confirmation can only confirm
+// what was applied.
 type Generation struct {
 	UID    string `json:"uid"`
 	Number int64  `json:"number"`
 	Digest string `json:"digest"`
 }
 
-// Same reports whether g and o are the same generation of the same object.
-func (g Generation) Same(o Generation) bool { return g.UID == o.UID && g.Number == o.Number }
+// Same reports whether g and o are the same generation of the same object
+// with the same content.
+func (g Generation) Same(o Generation) bool {
+	return g.UID == o.UID && g.Number == o.Number && g.Digest == o.Digest
+}
 
 func (g Generation) String() string { return fmt.Sprintf("%s/%d", g.UID, g.Number) }
 
