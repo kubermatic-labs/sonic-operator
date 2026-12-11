@@ -32,6 +32,7 @@ resources:
 - bases/sonic.k8c.io_switchvxlantunnels.yaml
 - bases/sonic.k8c.io_switchvlanvnis.yaml
 - bases/sonic.k8c.io_switchevpnpeers.yaml
+- bases/sonic.k8c.io_switchconfigs.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:
