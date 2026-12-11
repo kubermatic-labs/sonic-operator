@@ -94,7 +94,9 @@ for h in "${SWITCH_IPS[@]}"; do
 
   # Execute remote commands to load image and restart container.
   # Pass variables as arguments to the remote script for safety and clarity.
-  sshpass -p 'admin' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "admin@${h}" bash -s -- "${CONTAINER_NAME}" "${IMAGE_SPEC}" "${REMOTE_TLS_DIR}" "${REMOTE_JOURNAL_DIR}" "${AGENT_ARGS}" "${REMOTE_TXN_DIR}" <<'EOF'
+  # ssh joins its arguments into one remote command line, so each argument is
+  # quoted; otherwise AGENT_ARGS would be split into separate arguments.
+  sshpass -p 'admin' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "admin@${h}" "bash -s -- $(printf '%q ' "${CONTAINER_NAME}" "${IMAGE_SPEC}" "${REMOTE_TLS_DIR}" "${REMOTE_JOURNAL_DIR}" "${AGENT_ARGS}" "${REMOTE_TXN_DIR}")" <<'EOF'
     set -eux
 
     REMOTE_CONTAINER_NAME="$1"
