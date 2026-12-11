@@ -97,6 +97,10 @@ func (s *ownershipStore) load() (*ownershipRecord, error) {
 
 // save replaces the record atomically and durably.
 func (s *ownershipStore) save(r *ownershipRecord) error {
+	if r.Claims == nil {
+		// An empty record is an empty list; null is refused on load.
+		r.Claims = []string{}
+	}
 	data, err := json.Marshal(r)
 	if err != nil {
 		return err

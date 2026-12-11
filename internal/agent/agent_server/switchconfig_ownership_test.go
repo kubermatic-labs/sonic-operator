@@ -137,6 +137,24 @@ func TestSwitchConfigOwnershipDeletesDroppedClaimsOnly(t *testing.T) {
 	}
 }
 
+// Dropping every claim leaves an empty record that stays usable: the next
+// generation still knows its ownership.
+func TestSwitchConfigOwnershipDropsEveryClaim(t *testing.T) {
+	s, b, _, path := ownServer(t)
+	apply(t, s, ownedRequest(1, []string{"VRF/a"}, "a"))
+	first, _ := apply(t, s, ownedRequest(2, []string{}))
+	if !slices.Equal(first.GetDeleted(), []string{"VRF/a"}) || b.applied["a"] {
+		t.Fatalf("deleted %v, state %v", first.GetDeleted(), b.applied)
+	}
+	if got := recordedClaims(t, path); got == nil || len(got) != 0 {
+		t.Fatalf("recorded claims %#v, want an empty list", got)
+	}
+	_, confirmed := apply(t, s, ownedRequest(3, []string{"VRF/a"}, "a"))
+	if confirmed.GetOwnership() != agent.OwnershipKnown {
+		t.Fatalf("after an empty record: ownership %q", confirmed.GetOwnership())
+	}
+}
+
 // A blocked delete writes nothing and keeps the claim, so it is tried again.
 func TestSwitchConfigOwnershipKeepsBlockedClaims(t *testing.T) {
 	s, b, _, path := ownServer(t)
