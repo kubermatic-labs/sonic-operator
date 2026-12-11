@@ -4,23 +4,29 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchfrrmigrations.sonic.networking.metal.ironcore.dev
+  name: switchschedulers.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchFRRMigration
-    listKind: SwitchFRRMigrationList
-    plural: switchfrrmigrations
-    singular: switchfrrmigration
+    kind: SwitchScheduler
+    listKind: SwitchSchedulerList
+    plural: switchschedulers
+    singular: switchscheduler
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.mode
-      name: Mode
+    - jsonPath: .spec.name
+      name: Scheduler
       type: string
+    - jsonPath: .spec.algorithm
+      name: Algorithm
+      type: string
+    - jsonPath: .spec.weight
+      name: Weight
+      type: integer
     - jsonPath: .spec.managementPolicy
       name: Policy
       type: string
@@ -35,15 +41,24 @@ spec:
       name: Reason
       priority: 1
       type: string
+    - jsonPath: .spec.meterType
+      name: Meter
+      priority: 1
+      type: string
+    - jsonPath: .spec.committedRate
+      name: CIR
+      priority: 1
+      type: integer
+    - jsonPath: .spec.peakRate
+      name: PIR
+      priority: 1
+      type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: |-
-          SwitchFRRMigration migrates empty routing between traditional bgpcfgd and unified frrcfgd.
-          Deletion orphans the framework after any pending journal operation is recovered.
         properties:
           apiVersion:
             description: |-
@@ -63,14 +78,32 @@ spec:
           metadata:
             type: object
           spec:
+            description: |-
+              SwitchSchedulerSpec configures scheduling and optional shaping, not policing.
+              Rates are bytes/second or packets/second according to meterType; bursts use the same unit.
             properties:
-              approvedDigest:
-                description: |-
-                  ApprovedDigest approves exactly the snapshot published as observed.adoptionDigest.
-                  Omit it for read-only preflight. A new Ensure requires a matching digest.
-                maxLength: 64
-                pattern: ^[a-f0-9]{64}$
+              algorithm:
+                enum:
+                - STRICT
+                - WRR
+                - DWRR
                 type: string
+              committedBurst:
+                format: int64
+                minimum: 1
+                type: integer
+                x-kubernetes-validations:
+                - message: must fit a signed int64
+                  rule: self <= 9223372036854775807
+              committedRate:
+                description: CEL retains the exact integer bound; OpenAPI maximum
+                  is float64 and rounds it.
+                format: int64
+                minimum: 1
+                type: integer
+                x-kubernetes-validations:
+                - message: must fit a signed int64
+                  rule: self <= 9223372036854775807
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only with the
@@ -79,15 +112,34 @@ spec:
                 - Observe
                 - Manage
                 type: string
-              mode:
-                description: |-
-                  Mode selects the target framework for an empty-routing switch. Change mode
-                  on the same resource; each transition requires a fresh approved preflight.
-                  Traditional explicitly sets false/separated metadata, rather than restoring absent fields.
+              meterType:
+                default: Bytes
                 enum:
-                - Traditional
-                - Unified
+                - Bytes
+                - Packets
                 type: string
+              name:
+                description: QoSPolicyName is the native map or scheduler identifier.
+                maxLength: 32
+                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
+                type: string
+                x-kubernetes-validations:
+                - message: name is immutable
+                  rule: self == oldSelf
+              peakBurst:
+                format: int64
+                minimum: 1
+                type: integer
+                x-kubernetes-validations:
+                - message: must fit a signed int64
+                  rule: self <= 9223372036854775807
+              peakRate:
+                format: int64
+                minimum: 1
+                type: integer
+                x-kubernetes-validations:
+                - message: must fit a signed int64
+                  rule: self <= 9223372036854775807
               switchRef:
                 properties:
                   name:
@@ -101,10 +153,29 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
+              weight:
+                format: int32
+                maximum: 100
+                minimum: 1
+                type: integer
             required:
-            - mode
+            - algorithm
+            - name
             - switchRef
             type: object
+            x-kubernetes-validations:
+            - message: STRICT forbids weight; WRR and DWRR require weight
+              rule: 'self.algorithm == ''STRICT'' ? !has(self.weight) : has(self.weight)'
+            - message: peakRate requires committedRate and must be >= committedRate
+              rule: '!has(self.peakRate) || (has(self.committedRate) && self.peakRate
+                >= self.committedRate)'
+            - message: committedBurst requires committedRate
+              rule: '!has(self.committedBurst) || has(self.committedRate)'
+            - message: peakBurst requires peakRate
+              rule: '!has(self.peakBurst) || has(self.peakRate)'
+            - message: peakBurst must be >= committedBurst
+              rule: '!has(self.committedBurst) || !has(self.peakBurst) || self.peakBurst
+                >= self.committedBurst'
           status:
             description: NetworkResourceStatus reports independent proof, not inferred
               forwarding health.

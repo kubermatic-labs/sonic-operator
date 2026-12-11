@@ -4,23 +4,23 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchvlans.sonic.networking.metal.ironcore.dev
+  name: switchaclbindings.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchVLAN
-    listKind: SwitchVLANList
-    plural: switchvlans
-    singular: switchvlan
+    kind: SwitchACLBinding
+    listKind: SwitchACLBindingList
+    plural: switchaclbindings
+    singular: switchaclbinding
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.vlanID
-      name: VLAN
-      type: integer
+    - jsonPath: .spec.policy
+      name: ACL
+      type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
       type: string
@@ -29,17 +29,14 @@ spec:
       type: string
     - jsonPath: .status.conditions[?(@.type=="Synced")].status
       name: Synced
+      priority: 1
       type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].reason
       name: Reason
       priority: 1
       type: string
-    - jsonPath: .spec.reconcilePolicy
-      name: Reconcile
-      priority: 1
-      type: string
-    - jsonPath: .spec.deletionPolicy
-      name: Deletion
+    - jsonPath: .spec.interfaces
+      name: Interfaces
       priority: 1
       type: string
     - jsonPath: .metadata.creationTimestamp
@@ -48,9 +45,6 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: |-
-          SwitchVLAN manages Layer-2 VLAN configuration. Additive is the safe default;
-          authoritative ownership requires explicit gates and a cleanup finalizer.
         properties:
           apiVersion:
             description: |-
@@ -70,76 +64,41 @@ spec:
           metadata:
             type: object
           spec:
-            description: SwitchVLANSpec declares a VLAN and the members that must
-              exist.
+            description: SwitchACLBindingSpec attaches a complete, applied ingress
+              policy to data ports.
             properties:
-              adoptionDigest:
-                description: |-
-                  AdoptionDigest approves the exact agent snapshot for first takeover of an
-                  existing VLAN. Review status.adoptionDigest; newly created VLANs need none.
-                pattern: ^[a-f0-9]{64}$
-                type: string
-              deletionPolicy:
-                default: Orphan
-                description: |-
-                  DeletionPolicy defaults to Orphan. Delete applies only to agent-confirmed
-                  ownership by this CR UID, with all authoritative write gates enabled.
-                enum:
-                - Orphan
-                - Delete
-                type: string
+              interfaces:
+                items:
+                  maxLength: 32
+                  pattern: ^(Ethernet(0|[1-9][0-9]*)|PortChannel(0|[1-9][0-9]{0,3}))$
+                  type: string
+                maxItems: 256
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
               managementPolicy:
                 default: Observe
-                description: |-
-                  ManagementPolicy defaults to observation. Manage also requires both the
-                  controller's observe-only gate and the agent's read-only gate to be disabled.
+                description: NetworkManagementPolicy permits writes only with the
+                  manager and agent gates.
                 enum:
                 - Observe
                 - Manage
                 type: string
-              members:
-                description: Members are additive by default, or the complete set
-                  under Authoritative.
-                items:
-                  description: SwitchVLANMember declares a Layer-2 membership.
-                  properties:
-                    interfaceName:
-                      description: InterfaceName is the canonical SONiC Ethernet or
-                        PortChannel name, not an alias.
-                      pattern: ^(Ethernet(0|[1-9][0-9]*)|PortChannel(0|[1-9][0-9]{0,3}))$
-                      type: string
-                    taggingMode:
-                      description: TaggingMode can replace an existing mode only under
-                        Authoritative policy.
-                      enum:
-                      - tagged
-                      - untagged
-                      type: string
-                  required:
-                  - interfaceName
-                  - taggingMode
-                  type: object
-                type: array
-                x-kubernetes-list-map-keys:
-                - interfaceName
-                x-kubernetes-list-type: map
-              reconcilePolicy:
-                default: Additive
-                description: |-
-                  ReconcilePolicy defaults to Additive. Authoritative owns the entire VLAN
-                  membership, pruning omitted members and replacing tagging modes.
-                enum:
-                - Additive
-                - Authoritative
+              policy:
+                description: TrafficPolicyName is a SONiC policy identifier, never
+                  a CONFIG_DB key.
+                maxLength: 64
+                pattern: ^[A-Za-z][A-Za-z0-9_-]{0,63}$
                 type: string
+                x-kubernetes-validations:
+                - message: policy is immutable
+                  rule: self == oldSelf
               switchRef:
-                description: SwitchRef is immutable. Only one CR may claim a switch/VLAN
-                  pair.
                 properties:
                   name:
-                    description: Name is the name of an existing Switch.
                     maxLength: 253
                     minLength: 1
+                    pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                     type: string
                 required:
                 - name
@@ -147,30 +106,18 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
-              vlanID:
-                description: VLANID is immutable and excludes reserved VLAN IDs.
-                format: int32
-                maximum: 4094
-                minimum: 1
-                type: integer
-                x-kubernetes-validations:
-                - message: vlanID is immutable
-                  rule: self == oldSelf
             required:
+            - interfaces
+            - policy
             - switchRef
-            - vlanID
             type: object
           status:
-            description: SwitchVLANStatus reports configuration, not dataplane or
+            description: NetworkResourceStatus reports independent proof, not inferred
               forwarding health.
             properties:
-              adoptionDigest:
-                description: AdoptionDigest is the latest agent snapshot digest for
-                  explicit review.
-                type: string
               conditions:
-                description: Ready and Synced are true only after confirming the requested
-                  configuration.
+                description: Ready, Synced, ConfigurationReady, RuntimeReady and PersistenceReady
+                  are independent.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -229,51 +176,22 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
-              exists:
-                description: Exists is unset when existence could not be determined
-                  in this attempt.
+              configurationVerified:
                 type: boolean
-              members:
-                description: Members is the latest successful observation, including
-                  unmanaged members.
-                items:
-                  description: |-
-                    SwitchVLANObservedMember includes unmanaged members, which may use interface
-                    names outside the Ethernet/PortChannel scope allowed in spec.
-                  properties:
-                    interfaceName:
-                      type: string
-                    taggingMode:
-                      type: string
-                  required:
-                  - interfaceName
-                  - taggingMode
-                  type: object
-                type: array
-                x-kubernetes-list-map-keys:
-                - interfaceName
-                x-kubernetes-list-type: map
+              exists:
+                type: boolean
+              observed:
+                description: Observed preserves the agent's structured observation
+                  without interpreting it.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
               observedGeneration:
-                description: ObservedGeneration is the generation last attempted by
-                  the controller.
                 format: int64
                 type: integer
-              ownerID:
-                description: OwnerID is the last confirmed agent owner UID, never
-                  a grant of ownership.
-                type: string
               persistenceVerified:
-                description: PersistenceVerified confirms the agent's durable configuration
-                  save.
                 type: boolean
               runtimeVerified:
-                description: RuntimeVerified confirms CONFIG_DB only, not ASIC state
-                  or forwarding.
                 type: boolean
-              targetIdentity:
-                description: TargetIdentity binds ownership to the Switch UID and
-                  explicit endpoint.
-                type: string
             type: object
         required:
         - spec

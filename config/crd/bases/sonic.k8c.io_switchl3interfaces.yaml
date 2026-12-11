@@ -4,22 +4,25 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchqosbindings.sonic.networking.metal.ironcore.dev
+  name: switchl3interfaces.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchQoSBinding
-    listKind: SwitchQoSBindingList
-    plural: switchqosbindings
-    singular: switchqosbinding
+    kind: SwitchL3Interface
+    listKind: SwitchL3InterfaceList
+    plural: switchl3interfaces
+    singular: switchl3interface
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.interfaceName
+    - jsonPath: .spec.name
       name: Interface
+      type: string
+    - jsonPath: .spec.vrf
+      name: VRF
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -35,20 +38,8 @@ spec:
       name: Reason
       priority: 1
       type: string
-    - jsonPath: .spec.dscpToTC
-      name: DSCPToTC
-      priority: 1
-      type: string
-    - jsonPath: .spec.dot1pToTC
-      name: Dot1pToTC
-      priority: 1
-      type: string
-    - jsonPath: .spec.tcToQueue
-      name: TCToQueue
-      priority: 1
-      type: string
-    - jsonPath: .spec.tcToPriorityGroup
-      name: TCToPG
+    - jsonPath: .spec.addresses
+      name: Addresses
       priority: 1
       type: string
     - jsonPath: .metadata.creationTimestamp
@@ -76,26 +67,20 @@ spec:
           metadata:
             type: object
           spec:
-            description: SwitchQoSBindingSpec references existing, applied maps and
-              schedulers on one data port.
             properties:
-              dot1pToTC:
-                description: QoSPolicyName is the native map or scheduler identifier.
-                maxLength: 32
-                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
-                type: string
-              dscpToTC:
-                description: QoSPolicyName is the native map or scheduler identifier.
-                maxLength: 32
-                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
-                type: string
-              interfaceName:
-                maxLength: 32
-                pattern: ^Ethernet(0|[1-9][0-9]*)$
-                type: string
-                x-kubernetes-validations:
-                - message: interfaceName is immutable
-                  rule: self == oldSelf
+              addresses:
+                description: Addresses retain host bits; removals are not supported.
+                items:
+                  description: NetworkInterfaceAddress deliberately retains host bits.
+                  maxLength: 49
+                  type: string
+                  x-kubernetes-validations:
+                  - message: must be an IPv4 or IPv6 CIDR address
+                    rule: isCIDR(self)
+                maxItems: 64
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only with the
@@ -104,28 +89,18 @@ spec:
                 - Observe
                 - Manage
                 type: string
-              queues:
-                items:
-                  properties:
-                    index:
-                      format: int64
-                      maximum: 4294967295
-                      minimum: 0
-                      type: integer
-                    scheduler:
-                      description: QoSPolicyName is the native map or scheduler identifier.
-                      maxLength: 32
-                      pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
-                      type: string
-                  required:
-                  - index
-                  - scheduler
-                  type: object
-                maxItems: 256
-                type: array
-                x-kubernetes-list-map-keys:
-                - index
-                x-kubernetes-list-type: map
+              name:
+                maxLength: 32
+                pattern: ^(Ethernet(0|[1-9][0-9]*)|PortChannel(0|[1-9][0-9]{0,3})|Vlan[1-9][0-9]{0,3}|Loopback(0|[1-9][0-9]{0,3}))$
+                type: string
+                x-kubernetes-validations:
+                - message: VLAN interface ID must be 1..4094
+                  rule: '!self.startsWith(''Vlan'') || int(self.substring(4)) <= 4094'
+                - message: Loopback interface ID must be 0..4095
+                  rule: '!self.startsWith(''Loopback'') || int(self.substring(8))
+                    <= 4095'
+                - message: name is immutable
+                  rule: self == oldSelf
               switchRef:
                 properties:
                   name:
@@ -139,26 +114,21 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
-              tcToPriorityGroup:
-                description: TCToPriorityGroup references TC_TO_PRIORITY_GROUP_MAP
-                  through PORT_QOS_MAP.tc_to_pg_map.
-                maxLength: 32
-                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
+              vrf:
+                default: default
+                description: NetworkVRFName excludes management VRFs; default is the
+                  global routing table.
+                maxLength: 15
+                pattern: ^(default|Vrf[A-Za-z0-9_-]{1,12})$
                 type: string
-              tcToQueue:
-                description: QoSPolicyName is the native map or scheduler identifier.
-                maxLength: 32
-                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
-                type: string
+                x-kubernetes-validations:
+                - message: vrf binding is immutable
+                  rule: self == oldSelf
             required:
-            - interfaceName
+            - addresses
+            - name
             - switchRef
             type: object
-            x-kubernetes-validations:
-            - message: at least one map or queue binding is required
-              rule: has(self.dscpToTC) || has(self.dot1pToTC) || has(self.tcToQueue)
-                || has(self.tcToPriorityGroup) || (has(self.queues) && size(self.queues)
-                > 0)
           status:
             description: NetworkResourceStatus reports independent proof, not inferred
               forwarding health.

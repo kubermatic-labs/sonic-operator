@@ -11,14 +11,14 @@ import (
 	"strings"
 	"time"
 
-	agentclient "github.com/ironcore-dev/sonic-operator/internal/agent/agent_client/client"
+	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
 
 	"github.com/go-logr/logr"
 	"github.com/ironcore-dev/controller-utils/clientutils"
 
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 
-	switchUtil "github.com/ironcore-dev/sonic-operator/internal/switch_util"
+	switchUtil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -31,7 +31,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
-	networkingv1alpha1 "github.com/ironcore-dev/sonic-operator/api/v1alpha1"
+	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
 
 var (
@@ -46,10 +46,10 @@ type SwitchReconciler struct {
 	NewAgentClient func(context.Context, *networkingv1alpha1.Switch) (agentclient.SwitchAgentClient, error)
 }
 
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switches,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switches/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switches/finalizers,verbs=update
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=interfaces,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches/finalizers,verbs=update
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=interfaces,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to

@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
 // L2 only. In particular these types deliberately have no gateway, ESI, L3VNI,

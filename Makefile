@@ -2,7 +2,7 @@
 IMG ?= controller:latest
 
 # Docker image name for the VitePress based local development setup
-DOCS_IMAGE ?= ironcore-dev/sonic-operator-docs
+DOCS_IMAGE ?= kubermatic-labs/sonic-operator-docs
 DOCS_PORT ?= 5173
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)

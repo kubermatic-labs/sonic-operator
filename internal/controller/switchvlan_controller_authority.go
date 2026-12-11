@@ -15,10 +15,10 @@ import (
 	"strconv"
 	"time"
 
-	api "github.com/ironcore-dev/sonic-operator/api/v1alpha1"
-	agentclient "github.com/ironcore-dev/sonic-operator/internal/agent/agent_client/client"
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
-	switchUtil "github.com/ironcore-dev/sonic-operator/internal/switch_util"
+	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	switchUtil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -28,8 +28,8 @@ import (
 )
 
 const (
-	vlanAuthorityFinalizer        = "sonic.networking.metal.ironcore.dev/vlan-authority"
-	vlanAuthorityTargetAnnotation = "sonic.networking.metal.ironcore.dev/vlan-authority-target"
+	vlanAuthorityFinalizer        = "sonic.k8c.io/vlan-authority"
+	vlanAuthorityTargetAnnotation = "sonic.k8c.io/vlan-authority-target"
 )
 
 var vlanAuthorityDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)

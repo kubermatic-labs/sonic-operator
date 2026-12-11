@@ -13,10 +13,10 @@ import (
 	"reflect"
 	"syscall"
 
-	"github.com/ironcore-dev/sonic-operator/internal/agent/artifactstate"
-	"github.com/ironcore-dev/sonic-operator/internal/agent/host"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/artifactstate"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
 
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
 // Target fields only: unknown fields (including secrets on the same hash) stay

@@ -4,28 +4,25 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchbgps.sonic.networking.metal.ironcore.dev
+  name: switchbufferprofiles.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchBGP
-    listKind: SwitchBGPList
-    plural: switchbgps
-    singular: switchbgp
+    kind: SwitchBufferProfile
+    listKind: SwitchBufferProfileList
+    plural: switchbufferprofiles
+    singular: switchbufferprofile
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.localASN
-      name: ASN
-      type: integer
-    - jsonPath: .spec.routerID
-      name: RouterID
+    - jsonPath: .spec.name
+      name: Profile
       type: string
-    - jsonPath: .spec.vrf
-      name: VRF
+    - jsonPath: .spec.pool
+      name: Pool
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -41,14 +38,18 @@ spec:
       name: Reason
       priority: 1
       type: string
-    - jsonPath: .spec.mode
-      name: Mode
+    - jsonPath: .spec.size
+      name: Size
       priority: 1
-      type: string
-    - jsonPath: .spec.prefixes
-      name: Prefixes
+      type: integer
+    - jsonPath: .spec.dynamicThreshold
+      name: DynamicTh
       priority: 1
-      type: string
+      type: integer
+    - jsonPath: .spec.staticThreshold
+      name: StaticTh
+      priority: 1
+      type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -74,11 +75,13 @@ spec:
           metadata:
             type: object
           spec:
+            description: SwitchBufferProfileSpec owns BUFFER_PROFILE fields. Threshold
+              mode must match the pool.
             properties:
-              localASN:
-                format: int64
-                maximum: 4294967295
-                minimum: 1
+              dynamicThreshold:
+                format: int32
+                maximum: 7
+                minimum: -8
                 type: integer
               managementPolicy:
                 default: Observe
@@ -88,38 +91,37 @@ spec:
                 - Observe
                 - Manage
                 type: string
-              mode:
-                default: Unified
-                description: |-
-                  Mode selects the existing native backend; it never changes FRR mode.
-                  Traditional supports the qualified peerless LeafRouter Loopback0 /32 contract.
-                enum:
-                - Unified
-                - Traditional
+              name:
+                description: BufferName is a literal native buffer name, not a Kubernetes
+                  object reference.
+                maxLength: 32
+                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
                 type: string
                 x-kubernetes-validations:
-                - message: backend mode is immutable
+                - message: name is immutable
                   rule: self == oldSelf
-              prefixes:
-                default: []
-                description: Prefixes is an explicit allowlist; empty means no advertisements.
-                items:
-                  description: NetworkPrefix is a canonical network prefix, not an
-                    interface address.
-                  maxLength: 49
-                  type: string
-                  x-kubernetes-validations:
-                  - message: must be a canonical IPv4 or IPv6 network prefix
-                    rule: isCIDR(self) && self == string(cidr(self).masked())
-                maxItems: 256
-                type: array
-                x-kubernetes-list-type: set
-              routerID:
-                maxLength: 15
+              pool:
+                description: BufferName is a literal native buffer name, not a Kubernetes
+                  object reference.
+                maxLength: 32
+                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
                 type: string
+              size:
+                description: Size is reserved buffer bytes, including an explicit
+                  zero.
+                format: int64
+                minimum: 0
+                type: integer
                 x-kubernetes-validations:
-                - message: routerID must be IPv4
-                  rule: isIP(self) && ip(self).family() == 4
+                - message: must fit a signed int64
+                  rule: self <= 9223372036854775807
+              staticThreshold:
+                format: int64
+                minimum: 0
+                type: integer
+                x-kubernetes-validations:
+                - message: must fit a signed int64
+                  rule: self <= 9223372036854775807
               switchRef:
                 properties:
                   name:
@@ -133,26 +135,36 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
-              vrf:
-                default: default
-                description: NetworkVRFName excludes management VRFs; default is the
-                  global routing table.
-                maxLength: 15
-                pattern: ^(default|Vrf[A-Za-z0-9_-]{1,12})$
-                type: string
+              xoff:
+                format: int64
+                minimum: 0
+                type: integer
                 x-kubernetes-validations:
-                - message: vrf is immutable
-                  rule: self == oldSelf
+                - message: must fit a signed int64
+                  rule: self <= 9223372036854775807
+              xon:
+                format: int64
+                minimum: 0
+                type: integer
+                x-kubernetes-validations:
+                - message: must fit a signed int64
+                  rule: self <= 9223372036854775807
+              xonOffset:
+                format: int64
+                minimum: 0
+                type: integer
+                x-kubernetes-validations:
+                - message: must fit a signed int64
+                  rule: self <= 9223372036854775807
             required:
-            - localASN
-            - routerID
+            - name
+            - pool
+            - size
             - switchRef
             type: object
             x-kubernetes-validations:
-            - message: Traditional requires default VRF and the router-ID /32 prefix
-              rule: '!has(self.mode) || self.mode != ''Traditional'' || ((!has(self.vrf)
-                || self.vrf == ''default'') && has(self.prefixes) && size(self.prefixes)
-                == 1 && self.prefixes[0] == self.routerID + ''/32'')'
+            - message: exactly one threshold is required
+              rule: has(self.dynamicThreshold) != has(self.staticThreshold)
           status:
             description: NetworkResourceStatus reports independent proof, not inferred
               forwarding health.

@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchsystems.sonic.networking.metal.ironcore.dev
+  name: switchsystems.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
     kind: SwitchSystem
     listKind: SwitchSystemList

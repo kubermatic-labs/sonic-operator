@@ -4,25 +4,28 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchl3interfaces.sonic.networking.metal.ironcore.dev
+  name: switchbufferpgs.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchL3Interface
-    listKind: SwitchL3InterfaceList
-    plural: switchl3interfaces
-    singular: switchl3interface
+    kind: SwitchBufferPG
+    listKind: SwitchBufferPGList
+    plural: switchbufferpgs
+    singular: switchbufferpg
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.name
+    - jsonPath: .spec.interfaceName
       name: Interface
       type: string
-    - jsonPath: .spec.vrf
-      name: VRF
+    - jsonPath: .spec.range
+      name: Range
+      type: string
+    - jsonPath: .spec.profile
+      name: Profile
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -36,10 +39,6 @@ spec:
       type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].reason
       name: Reason
-      priority: 1
-      type: string
-    - jsonPath: .spec.addresses
-      name: Addresses
       priority: 1
       type: string
     - jsonPath: .metadata.creationTimestamp
@@ -67,20 +66,16 @@ spec:
           metadata:
             type: object
           spec:
+            description: SwitchBufferPGSpec binds an ingress profile to an exact native
+              PG selector.
             properties:
-              addresses:
-                description: Addresses retain host bits; removals are not supported.
-                items:
-                  description: NetworkInterfaceAddress deliberately retains host bits.
-                  maxLength: 49
-                  type: string
-                  x-kubernetes-validations:
-                  - message: must be an IPv4 or IPv6 CIDR address
-                    rule: isCIDR(self)
-                maxItems: 64
-                minItems: 1
-                type: array
-                x-kubernetes-list-type: set
+              interfaceName:
+                maxLength: 32
+                pattern: ^Ethernet(0|[1-9][0-9]*)$
+                type: string
+                x-kubernetes-validations:
+                - message: interfaceName is immutable
+                  rule: self == oldSelf
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only with the
@@ -89,17 +84,22 @@ spec:
                 - Observe
                 - Manage
                 type: string
-              name:
+              profile:
+                description: BufferName is a literal native buffer name, not a Kubernetes
+                  object reference.
                 maxLength: 32
-                pattern: ^(Ethernet(0|[1-9][0-9]*)|PortChannel(0|[1-9][0-9]{0,3})|Vlan[1-9][0-9]{0,3}|Loopback(0|[1-9][0-9]{0,3}))$
+                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
+                type: string
+              range:
+                description: Range is one index or an inclusive ascending range, e.g.
+                  3-4.
+                maxLength: 3
+                pattern: ^[0-7](-[0-7])?$
                 type: string
                 x-kubernetes-validations:
-                - message: VLAN interface ID must be 1..4094
-                  rule: '!self.startsWith(''Vlan'') || int(self.substring(4)) <= 4094'
-                - message: Loopback interface ID must be 0..4095
-                  rule: '!self.startsWith(''Loopback'') || int(self.substring(8))
-                    <= 4095'
-                - message: name is immutable
+                - message: range must be ascending and nonredundant
+                  rule: '!self.contains(''-'') || int(self.split(''-'')[0]) < int(self.split(''-'')[1])'
+                - message: range is immutable
                   rule: self == oldSelf
               switchRef:
                 properties:
@@ -114,19 +114,10 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
-              vrf:
-                default: default
-                description: NetworkVRFName excludes management VRFs; default is the
-                  global routing table.
-                maxLength: 15
-                pattern: ^(default|Vrf[A-Za-z0-9_-]{1,12})$
-                type: string
-                x-kubernetes-validations:
-                - message: vrf binding is immutable
-                  rule: self == oldSelf
             required:
-            - addresses
-            - name
+            - interfaceName
+            - profile
+            - range
             - switchRef
             type: object
           status:

@@ -10,12 +10,12 @@ import (
 	"strings"
 	"sync"
 
-	networkingv1alpha1 "github.com/ironcore-dev/sonic-operator/api/v1alpha1"
+	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	agentCli "github.com/ironcore-dev/sonic-operator/internal/agent/agent_client/client"
+	agentCli "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
 )
 
 // Shared clients are for the observation-only Switch and SwitchInterface

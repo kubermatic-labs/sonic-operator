@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	api "github.com/ironcore-dev/sonic-operator/api/v1alpha1"
-	agentclient "github.com/ironcore-dev/sonic-operator/internal/agent/agent_client/client"
-	"github.com/ironcore-dev/sonic-operator/internal/agent/host"
-	switchutil "github.com/ironcore-dev/sonic-operator/internal/switch_util"
+	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
+	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -31,9 +31,9 @@ type HostReconciler struct {
 	NewAgentClient  func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error)
 }
 
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchmanagements;switchsystems,verbs=get;list;watch;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchmanagements/status;switchsystems/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switches,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchmanagements;switchsystems,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchmanagements/status;switchsystems/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.

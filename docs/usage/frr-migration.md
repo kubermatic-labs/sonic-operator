@@ -32,7 +32,7 @@ kubectl get switchfrrmigration switch-a-unified -o yaml
 ```
 
 ```yaml
-apiVersion: sonic.networking.metal.ironcore.dev/v1alpha1
+apiVersion: sonic.k8c.io/v1alpha1
 kind: SwitchFRRMigration
 metadata:
   name: switch-a-unified
@@ -106,10 +106,10 @@ Reverse migration has the same empty-routing restriction, approval requirement, 
 
 3. Set `mode: Traditional` and remove the old `approvedDigest`. Keep `managementPolicy: Manage`: the recovery finalizer requires Manage to finish the previous journal entry before a new preview is published. Without approval, no new Ensure runs, but recovery can still finish already approved work.
 
-   [`config/samples/frr-reverse-migration.yaml`](https://github.com/ironcore-dev/sonic-operator/blob/main/config/samples/frr-reverse-migration.yaml) shows the target fields for this edit:
+   [`config/samples/frr-reverse-migration.yaml`](https://github.com/kubermatic-labs/sonic-operator/blob/main/config/samples/frr-reverse-migration.yaml) shows the target fields for this edit:
 
    ```yaml
-   apiVersion: sonic.networking.metal.ironcore.dev/v1alpha1
+   apiVersion: sonic.k8c.io/v1alpha1
    kind: SwitchFRRMigration
    metadata:
      name: switch-a-unified

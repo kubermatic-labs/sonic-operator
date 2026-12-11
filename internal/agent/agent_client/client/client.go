@@ -12,11 +12,11 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
-	agenterrors "github.com/ironcore-dev/sonic-operator/internal/agent/errors"
-	hp "github.com/ironcore-dev/sonic-operator/internal/agent/hostproto"
-	"github.com/ironcore-dev/sonic-operator/internal/agent/transport"
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
-	pb "github.com/ironcore-dev/sonic-operator/pkg/agent/proto"
+	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
+	hp "github.com/kubermatic-labs/sonic-operator/internal/agent/hostproto"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/transport"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
 
 type SwitchAgentClient interface {

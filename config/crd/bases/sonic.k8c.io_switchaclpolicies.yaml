@@ -4,31 +4,28 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchevpnpeers.sonic.networking.metal.ironcore.dev
+  name: switchaclpolicies.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchEVPNPeer
-    listKind: SwitchEVPNPeerList
-    plural: switchevpnpeers
-    singular: switchevpnpeer
+    kind: SwitchACLPolicy
+    listKind: SwitchACLPolicyList
+    plural: switchaclpolicies
+    singular: switchaclpolicy
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.address
-      name: Peer
+    - jsonPath: .spec.name
+      name: ACL
       type: string
-    - jsonPath: .spec.remoteASN
-      name: RemoteASN
-      type: integer
-    - jsonPath: .spec.role
-      name: Role
+    - jsonPath: .spec.family
+      name: Family
       type: string
-    - jsonPath: .spec.adminState
-      name: Admin
+    - jsonPath: .spec.defaultAction
+      name: Default
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -42,14 +39,6 @@ spec:
       type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].reason
       name: Reason
-      priority: 1
-      type: string
-    - jsonPath: .spec.localAddress
-      name: LocalAddress
-      priority: 1
-      type: string
-    - jsonPath: .spec.vrf
-      name: VRF
       priority: 1
       type: string
     - jsonPath: .metadata.creationTimestamp
@@ -77,71 +66,19 @@ spec:
           metadata:
             type: object
           spec:
-            description: SwitchEVPNPeerSpec owns the EVPN AF of an existing shared
-              BGP neighbor.
+            description: SwitchACLPolicySpec stages an unbound ingress table with
+              an explicit priority-1 catchall.
             properties:
-              address:
-                description: NetworkIP is an unscoped IPv4 or IPv6 address, never
-                  an IPv4-mapped IPv6 address.
-                maxLength: 45
-                type: string
-                x-kubernetes-validations:
-                - message: address is immutable
-                  rule: self == oldSelf
-                - message: must be an IPv4 or IPv6 address
-                  rule: isIP(self)
-              adminState:
-                default: Down
-                description: AdminState controls the EVPN address family, not shared
-                  neighbor fields.
+              defaultAction:
                 enum:
-                - Up
-                - Down
+                - Permit
+                - Drop
                 type: string
-              exportRouteTargets:
-                items:
-                  description: RouteIdentifier accepts the two-octet ASN, four-octet
-                    ASN, and IPv4 forms.
-                  maxLength: 21
-                  pattern: ^((0|[1-9][0-9]{0,9})|([0-9]{1,3}\.){3}[0-9]{1,3}):(0|[1-9][0-9]{0,9})$
-                  type: string
-                  x-kubernetes-validations:
-                  - message: must be a valid ASN:number or IPv4:number RD/RT
-                    rule: 'self.split('':'').size() == 2 && (self.split('':'')[0].contains(''.'')
-                      ? (isIP(self.split('':'')[0]) && ip(self.split('':'')[0]).family()
-                      == 4 && int(self.split('':'')[1]) <= 65535) : (int(self.split('':'')[0])
-                      <= 4294967295 && int(self.split('':'')[1]) <= (int(self.split('':'')[0])
-                      <= 65535 ? 4294967295 : 65535)))'
-                maxItems: 64
-                type: array
-                x-kubernetes-list-type: set
-              importRouteTargets:
-                description: Transit peers use explicit RT sets without local mapping
-                  references.
-                items:
-                  description: RouteIdentifier accepts the two-octet ASN, four-octet
-                    ASN, and IPv4 forms.
-                  maxLength: 21
-                  pattern: ^((0|[1-9][0-9]{0,9})|([0-9]{1,3}\.){3}[0-9]{1,3}):(0|[1-9][0-9]{0,9})$
-                  type: string
-                  x-kubernetes-validations:
-                  - message: must be a valid ASN:number or IPv4:number RD/RT
-                    rule: 'self.split('':'').size() == 2 && (self.split('':'')[0].contains(''.'')
-                      ? (isIP(self.split('':'')[0]) && ip(self.split('':'')[0]).family()
-                      == 4 && int(self.split('':'')[1]) <= 65535) : (int(self.split('':'')[0])
-                      <= 4294967295 && int(self.split('':'')[1]) <= (int(self.split('':'')[0])
-                      <= 65535 ? 4294967295 : 65535)))'
-                maxItems: 64
-                type: array
-                x-kubernetes-list-type: set
-              localAddress:
-                description: NetworkIP is an unscoped IPv4 or IPv6 address, never
-                  an IPv4-mapped IPv6 address.
-                maxLength: 45
+              family:
+                enum:
+                - IPv4
+                - IPv6
                 type: string
-                x-kubernetes-validations:
-                - message: must be an IPv4 or IPv6 address
-                  rule: isIP(self)
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only with the
@@ -150,41 +87,87 @@ spec:
                 - Observe
                 - Manage
                 type: string
-              mappingRefs:
-                description: |-
-                  MappingRefs selects the local VLAN/VNI policies permitted on this peer.
-                  Existing Down-only peers may omit this field; activation requires it.
+              name:
+                description: TrafficPolicyName is a SONiC policy identifier, never
+                  a CONFIG_DB key.
+                maxLength: 64
+                pattern: ^[A-Za-z][A-Za-z0-9_-]{0,63}$
+                type: string
+                x-kubernetes-validations:
+                - message: name is immutable
+                  rule: self == oldSelf
+              rules:
                 items:
+                  description: ACLRule matches one IP family. Ports require an explicit
+                    TCP or UDP protocol.
                   properties:
-                    name:
-                      maxLength: 253
-                      minLength: 1
-                      pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                    action:
+                      enum:
+                      - Permit
+                      - Drop
                       type: string
+                    destination:
+                      description: NetworkPrefix is a canonical network prefix, not
+                        an interface address.
+                      maxLength: 49
+                      type: string
+                      x-kubernetes-validations:
+                      - message: must be a canonical IPv4 or IPv6 network prefix
+                        rule: isCIDR(self) && self == string(cidr(self).masked())
+                    destinationPort:
+                      format: int32
+                      maximum: 65535
+                      minimum: 0
+                      type: integer
+                    name:
+                      description: TrafficPolicyName is a SONiC policy identifier,
+                        never a CONFIG_DB key.
+                      maxLength: 64
+                      pattern: ^[A-Za-z][A-Za-z0-9_-]{0,63}$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: DEFAULT is reserved for the catchall rule
+                        rule: self != 'DEFAULT'
+                    priority:
+                      format: int32
+                      maximum: 999999
+                      minimum: 2
+                      type: integer
+                    protocol:
+                      format: int32
+                      maximum: 143
+                      minimum: 1
+                      type: integer
+                    source:
+                      description: NetworkPrefix is a canonical network prefix, not
+                        an interface address.
+                      maxLength: 49
+                      type: string
+                      x-kubernetes-validations:
+                      - message: must be a canonical IPv4 or IPv6 network prefix
+                        rule: isCIDR(self) && self == string(cidr(self).masked())
+                    sourcePort:
+                      format: int32
+                      maximum: 65535
+                      minimum: 0
+                      type: integer
                   required:
+                  - action
                   - name
+                  - priority
                   type: object
-                maxItems: 64
+                  x-kubernetes-validations:
+                  - message: ports require TCP (6) or UDP (17)
+                    rule: (!has(self.sourcePort) && !has(self.destinationPort)) ||
+                      (has(self.protocol) && self.protocol in [6, 17])
+                maxItems: 256
                 type: array
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
-              remoteASN:
-                format: int64
-                maximum: 4294967295
-                minimum: 1
-                type: integer
-              role:
-                default: Leaf
-                description: Role distinguishes local VTEP participation from spine
-                  transit.
-                enum:
-                - Leaf
-                - Transit
-                type: string
                 x-kubernetes-validations:
-                - message: role is immutable
-                  rule: self == oldSelf
+                - message: rule priorities must be unique
+                  rule: self.all(r, self.exists_one(other, other.priority == r.priority))
               switchRef:
                 properties:
                   name:
@@ -198,36 +181,21 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
-              vrf:
-                default: default
-                description: NetworkVRFName excludes management VRFs; default is the
-                  global routing table.
-                enum:
-                - default
-                maxLength: 15
-                pattern: ^(default|Vrf[A-Za-z0-9_-]{1,12})$
-                type: string
-                x-kubernetes-validations:
-                - message: vrf is immutable
-                  rule: self == oldSelf
             required:
-            - address
-            - localAddress
-            - remoteASN
+            - defaultAction
+            - family
+            - name
+            - rules
             - switchRef
             type: object
             x-kubernetes-validations:
-            - message: localAddress must match peer address family
-              rule: ip(self.address).family() == ip(self.localAddress).family()
-            - message: Transit requires explicit RT sets and no local mapping references
-              rule: self.role != 'Transit' || ((!has(self.mappingRefs) || size(self.mappingRefs)
-                == 0) && has(self.importRouteTargets) && size(self.importRouteTargets)
-                > 0 && has(self.exportRouteTargets) && size(self.exportRouteTargets)
-                > 0)
-            - message: Leaf RT policy comes from mapping references
-              rule: self.role != 'Leaf' || ((!has(self.importRouteTargets) || size(self.importRouteTargets)
-                == 0) && (!has(self.exportRouteTargets) || size(self.exportRouteTargets)
-                == 0))
+            - message: source must match policy family
+              rule: 'self.rules.all(r, !has(r.source) || (isCIDR(r.source) && cidr(r.source).ip().family()
+                == (self.family == ''IPv4'' ? 4 : 6)))'
+            - message: destination must match policy family
+              rule: 'self.rules.all(r, !has(r.destination) || (isCIDR(r.destination)
+                && cidr(r.destination).ip().family() == (self.family == ''IPv4'' ?
+                4 : 6)))'
           status:
             description: NetworkResourceStatus reports independent proof, not inferred
               forwarding health.

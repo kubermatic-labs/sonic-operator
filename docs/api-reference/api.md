@@ -1,10 +1,10 @@
 # API Reference
 
 ## Packages
-- [sonic.networking.metal.ironcore.dev/v1alpha1](#sonicnetworkingmetalironcoredevv1alpha1)
+- [sonic.k8c.io/v1alpha1](#sonick8ciov1alpha1)
 
 
-## sonic.networking.metal.ironcore.dev/v1alpha1
+## sonic.k8c.io/v1alpha1
 
 Package v1alpha1 contains API Schema definitions for the settings.gardener.cloud API group
 
@@ -909,7 +909,7 @@ Switch is the Schema for the switch API
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `Switch` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchSpec](#switchspec)_ | spec defines the desired state of Switch |  |  |
@@ -928,7 +928,7 @@ Switch is the Schema for the switch API
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchACLBinding` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchACLBindingSpec](#switchaclbindingspec)_ |  |  |  |
@@ -966,7 +966,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchACLPolicy` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchACLPolicySpec](#switchaclpolicyspec)_ |  |  |  |
@@ -1006,7 +1006,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchArtifact` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchArtifactSpec](#switchartifactspec)_ |  |  |  |
@@ -1074,7 +1074,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchBGP` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchBGPSpec](#switchbgpspec)_ |  |  |  |
@@ -1093,7 +1093,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchBGPPeer` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchBGPPeerSpec](#switchbgppeerspec)_ |  |  |  |
@@ -1159,7 +1159,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchBufferPG` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchBufferPGSpec](#switchbufferpgspec)_ |  |  |  |
@@ -1198,7 +1198,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchBufferPool` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchBufferPoolSpec](#switchbufferpoolspec)_ |  |  |  |
@@ -1239,7 +1239,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchBufferProfile` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchBufferProfileSpec](#switchbufferprofilespec)_ |  |  |  |
@@ -1283,7 +1283,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchBufferQueue` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchBufferQueueSpec](#switchbufferqueuespec)_ |  |  |  |
@@ -1322,7 +1322,7 @@ SwitchCredentials is the Schema for the switchcredentials API
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchCredentials` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `immutable` _boolean_ | Immutable, if set to true, ensures that data stored in the Secret cannot<br />be updated (only object metadata can be modified).<br />If not set to true, the field can be modified at any time.<br />Defaulted to nil. |  |  |
@@ -1343,7 +1343,7 @@ SwitchCredentials is the Schema for the switchcredentials API
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchDHCPRelay` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchDHCPRelaySpec](#switchdhcprelayspec)_ |  |  |  |
@@ -1383,7 +1383,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchEVPN` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchEVPNSpec](#switchevpnspec)_ |  |  |  |
@@ -1402,7 +1402,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchEVPNPeer` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchEVPNPeerSpec](#switchevpnpeerspec)_ |  |  |  |
@@ -1468,7 +1468,7 @@ Deletion orphans the framework after any pending journal operation is recovered.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchFRRMigration` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchFRRMigrationSpec](#switchfrrmigrationspec)_ |  |  |  |
@@ -1506,7 +1506,7 @@ SwitchInterface is the Schema for the switchinterfaces API
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchInterface` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchInterfaceSpec](#switchinterfacespec)_ | spec defines the desired state of SwitchInterface |  |  |
@@ -1593,7 +1593,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchL3Interface` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchL3InterfaceSpec](#switchl3interfacespec)_ |  |  |  |
@@ -1632,7 +1632,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchMLAG` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchMLAGSpec](#switchmlagspec)_ |  |  |  |
@@ -1676,7 +1676,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchManagement` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchManagementSpec](#switchmanagementspec)_ |  |  |  |
@@ -1717,7 +1717,7 @@ unchanged; this resource deliberately has no device-cleanup finalizer.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchPortBreakout` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchPortBreakoutSpec](#switchportbreakoutspec)_ |  |  |  |
@@ -1820,7 +1820,7 @@ SwitchPortChannel leaves device configuration intact on deletion.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchPortChannel` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchPortChannelSpec](#switchportchannelspec)_ |  |  |  |
@@ -1863,7 +1863,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchQoSBinding` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchQoSBindingSpec](#switchqosbindingspec)_ |  |  |  |
@@ -1905,7 +1905,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchQoSMap` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchQoSMapSpec](#switchqosmapspec)_ |  |  |  |
@@ -1944,7 +1944,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchScheduler` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchSchedulerSpec](#switchschedulerspec)_ |  |  |  |
@@ -2030,7 +2030,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchStaticRoute` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchStaticRouteSpec](#switchstaticroutespec)_ |  |  |  |
@@ -2090,7 +2090,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchSystem` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchSystemSpec](#switchsystemspec)_ |  |  |  |
@@ -2129,7 +2129,7 @@ authoritative ownership requires explicit gates and a cleanup finalizer.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchVLAN` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchVLANSpec](#switchvlanspec)_ |  |  |  |
@@ -2245,7 +2245,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchVLANVNI` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchVLANVNISpec](#switchvlanvnispec)_ |  |  |  |
@@ -2287,7 +2287,7 @@ SwitchVRF manages a non-management VRF without a VNI.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchVRF` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchVRFSpec](#switchvrfspec)_ |  |  |  |
@@ -2324,7 +2324,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchVXLANTunnel` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchVXLANTunnelSpec](#switchvxlantunnelspec)_ |  |  |  |

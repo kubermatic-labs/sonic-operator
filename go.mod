@@ -1,4 +1,4 @@
-module github.com/ironcore-dev/sonic-operator
+module github.com/kubermatic-labs/sonic-operator
 
 go 1.26.0
 

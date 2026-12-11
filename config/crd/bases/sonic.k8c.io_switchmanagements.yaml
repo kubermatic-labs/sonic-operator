@@ -4,25 +4,22 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchstaticroutes.sonic.networking.metal.ironcore.dev
+  name: switchmanagements.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchStaticRoute
-    listKind: SwitchStaticRouteList
-    plural: switchstaticroutes
-    singular: switchstaticroute
+    kind: SwitchManagement
+    listKind: SwitchManagementList
+    plural: switchmanagements
+    singular: switchmanagement
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.vrf
-      name: VRF
-      type: string
-    - jsonPath: .spec.prefix
-      name: Prefix
+    - jsonPath: .spec.addresses[0].prefix
+      name: Address
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -30,16 +27,20 @@ spec:
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
-    - jsonPath: .status.conditions[?(@.type=="Synced")].status
-      name: Synced
-      priority: 1
-      type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].reason
       name: Reason
       priority: 1
       type: string
-    - jsonPath: .spec.nextHops
-      name: NextHops
+    - jsonPath: .spec.addresses
+      name: Addresses
+      priority: 1
+      type: string
+    - jsonPath: .spec.mac
+      name: MAC
+      priority: 1
+      type: string
+    - jsonPath: .status.recovery
+      name: Recovery
       priority: 1
       type: string
     - jsonPath: .metadata.creationTimestamp
@@ -68,6 +69,45 @@ spec:
             type: object
           spec:
             properties:
+              addresses:
+                items:
+                  properties:
+                    gateway:
+                      description: Gateway is on-link and of the same address family
+                        as Prefix.
+                      maxLength: 45
+                      type: string
+                      x-kubernetes-validations:
+                      - message: must be an IPv4 or IPv6 address
+                        rule: isIP(self)
+                    prefix:
+                      description: NetworkInterfaceAddress deliberately retains host
+                        bits.
+                      maxLength: 49
+                      type: string
+                      x-kubernetes-validations:
+                      - message: must be an IPv4 or IPv6 CIDR address
+                        rule: isCIDR(self)
+                  required:
+                  - prefix
+                  type: object
+                maxItems: 8
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - prefix
+                x-kubernetes-list-type: map
+              interface:
+                default: eth0
+                enum:
+                - eth0
+                type: string
+              mac:
+                description: |-
+                  MAC overrides only eth0; device/base/front-panel MACs are never changed.
+                  Omission leaves the active and boot MAC configuration unowned.
+                pattern: ^([0-9a-f]{2}:){5}[0-9a-f]{2}$
+                type: string
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only with the
@@ -76,50 +116,11 @@ spec:
                 - Observe
                 - Manage
                 type: string
-              nextHops:
-                items:
-                  properties:
-                    address:
-                      description: NetworkIP is an unscoped IPv4 or IPv6 address,
-                        never an IPv4-mapped IPv6 address.
-                      maxLength: 45
-                      type: string
-                      x-kubernetes-validations:
-                      - message: must be an IPv4 or IPv6 address
-                        rule: isIP(self)
-                    distance:
-                      default: 1
-                      format: int32
-                      maximum: 255
-                      minimum: 1
-                      type: integer
-                    interfaceName:
-                      maxLength: 32
-                      pattern: ^(Ethernet(0|[1-9][0-9]*)|PortChannel(0|[1-9][0-9]{0,3})|Vlan[1-9][0-9]{0,3})$
-                      type: string
-                      x-kubernetes-validations:
-                      - message: VLAN interface ID must be 1..4094
-                        rule: '!self.startsWith(''Vlan'') || int(self.substring(4))
-                          <= 4094'
-                  required:
-                  - address
-                  type: object
-                maxItems: 64
-                minItems: 1
-                type: array
-                x-kubernetes-list-map-keys:
-                - address
-                x-kubernetes-list-type: map
-              prefix:
-                description: NetworkPrefix is a canonical network prefix, not an interface
-                  address.
-                maxLength: 49
-                type: string
-                x-kubernetes-validations:
-                - message: prefix is immutable
-                  rule: self == oldSelf
-                - message: must be a canonical IPv4 or IPv6 network prefix
-                  rule: isCIDR(self) && self == string(cidr(self).masked())
+              rollbackSeconds:
+                default: 120
+                maximum: 600
+                minimum: 30
+                type: integer
               switchRef:
                 properties:
                   name:
@@ -133,31 +134,13 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
-              vrf:
-                default: default
-                description: NetworkVRFName excludes management VRFs; default is the
-                  global routing table.
-                maxLength: 15
-                pattern: ^(default|Vrf[A-Za-z0-9_-]{1,12})$
-                type: string
-                x-kubernetes-validations:
-                - message: vrf is immutable
-                  rule: self == oldSelf
             required:
-            - nextHops
-            - prefix
+            - addresses
             - switchRef
             type: object
-            x-kubernetes-validations:
-            - message: next hops must match the prefix address family
-              rule: self.nextHops.all(n, ip(n.address).family() == cidr(self.prefix).ip().family())
           status:
-            description: NetworkResourceStatus reports independent proof, not inferred
-              forwarding health.
             properties:
               conditions:
-                description: Ready, Synced, ConfigurationReady, RuntimeReady and PersistenceReady
-                  are independent.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -218,18 +201,15 @@ spec:
                 x-kubernetes-list-type: map
               configurationVerified:
                 type: boolean
-              exists:
+              gatewayVerified:
                 type: boolean
-              observed:
-                description: Observed preserves the agent's structured observation
-                  without interpreting it.
-                type: object
-                x-kubernetes-preserve-unknown-fields: true
               observedGeneration:
                 format: int64
                 type: integer
               persistenceVerified:
                 type: boolean
+              recovery:
+                type: string
               runtimeVerified:
                 type: boolean
             type: object

@@ -4,25 +4,22 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchportchannels.sonic.networking.metal.ironcore.dev
+  name: switchqosbindings.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchPortChannel
-    listKind: SwitchPortChannelList
-    plural: switchportchannels
-    singular: switchportchannel
+    kind: SwitchQoSBinding
+    listKind: SwitchQoSBindingList
+    plural: switchqosbindings
+    singular: switchqosbinding
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.name
-      name: PortChannel
-      type: string
-    - jsonPath: .spec.adminState
-      name: Admin
+    - jsonPath: .spec.interfaceName
+      name: Interface
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -38,29 +35,28 @@ spec:
       name: Reason
       priority: 1
       type: string
-    - jsonPath: .spec.members
-      name: Members
+    - jsonPath: .spec.dscpToTC
+      name: DSCPToTC
       priority: 1
       type: string
-    - jsonPath: .spec.minLinks
-      name: MinLinks
+    - jsonPath: .spec.dot1pToTC
+      name: Dot1pToTC
       priority: 1
-      type: integer
-    - jsonPath: .spec.mtu
-      name: MTU
+      type: string
+    - jsonPath: .spec.tcToQueue
+      name: TCToQueue
       priority: 1
-      type: integer
-    - jsonPath: .spec.fastRate
-      name: FastRate
+      type: string
+    - jsonPath: .spec.tcToPriorityGroup
+      name: TCToPG
       priority: 1
-      type: boolean
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: SwitchPortChannel leaves device configuration intact on deletion.
         properties:
           apiVersion:
             description: |-
@@ -80,22 +76,26 @@ spec:
           metadata:
             type: object
           spec:
-            description: SwitchPortChannelSpec requests an additive LACP port channel.
+            description: SwitchQoSBindingSpec references existing, applied maps and
+              schedulers on one data port.
             properties:
-              adminState:
-                default: Up
-                enum:
-                - Up
-                - Down
+              dot1pToTC:
+                description: QoSPolicyName is the native map or scheduler identifier.
+                maxLength: 32
+                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
                 type: string
-              fastRate:
-                default: false
-                type: boolean
-              lacpMode:
-                default: active
-                enum:
-                - active
+              dscpToTC:
+                description: QoSPolicyName is the native map or scheduler identifier.
+                maxLength: 32
+                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
                 type: string
+              interfaceName:
+                maxLength: 32
+                pattern: ^Ethernet(0|[1-9][0-9]*)$
+                type: string
+                x-kubernetes-validations:
+                - message: interfaceName is immutable
+                  rule: self == oldSelf
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only with the
@@ -104,34 +104,28 @@ spec:
                 - Observe
                 - Manage
                 type: string
-              members:
+              queues:
                 items:
-                  maxLength: 32
-                  pattern: ^Ethernet(0|[1-9][0-9]*)$
-                  type: string
+                  properties:
+                    index:
+                      format: int64
+                      maximum: 4294967295
+                      minimum: 0
+                      type: integer
+                    scheduler:
+                      description: QoSPolicyName is the native map or scheduler identifier.
+                      maxLength: 32
+                      pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
+                      type: string
+                  required:
+                  - index
+                  - scheduler
+                  type: object
                 maxItems: 256
-                minItems: 1
                 type: array
-                x-kubernetes-list-type: set
-              minLinks:
-                default: 1
-                format: int32
-                maximum: 256
-                minimum: 1
-                type: integer
-              mtu:
-                default: 9100
-                format: int32
-                maximum: 9216
-                minimum: 1280
-                type: integer
-              name:
-                maxLength: 15
-                pattern: ^PortChannel(0|[1-9][0-9]{0,3})$
-                type: string
-                x-kubernetes-validations:
-                - message: name is immutable
-                  rule: self == oldSelf
+                x-kubernetes-list-map-keys:
+                - index
+                x-kubernetes-list-type: map
               switchRef:
                 properties:
                   name:
@@ -145,14 +139,26 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
+              tcToPriorityGroup:
+                description: TCToPriorityGroup references TC_TO_PRIORITY_GROUP_MAP
+                  through PORT_QOS_MAP.tc_to_pg_map.
+                maxLength: 32
+                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
+                type: string
+              tcToQueue:
+                description: QoSPolicyName is the native map or scheduler identifier.
+                maxLength: 32
+                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
+                type: string
             required:
-            - members
-            - name
+            - interfaceName
             - switchRef
             type: object
             x-kubernetes-validations:
-            - message: minLinks must not exceed the member count
-              rule: '!has(self.minLinks) || self.minLinks <= size(self.members)'
+            - message: at least one map or queue binding is required
+              rule: has(self.dscpToTC) || has(self.dot1pToTC) || has(self.tcToQueue)
+                || has(self.tcToPriorityGroup) || (has(self.queues) && size(self.queues)
+                > 0)
           status:
             description: NetworkResourceStatus reports independent proof, not inferred
               forwarding health.

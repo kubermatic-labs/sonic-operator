@@ -5,12 +5,12 @@ import (
 	"context"
 	"flag"
 
-	"github.com/ironcore-dev/sonic-operator/internal/agent/releaseinfo"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 
-	"github.com/ironcore-dev/sonic-operator/internal/agent/sonic"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
 
-	"github.com/ironcore-dev/sonic-operator/internal/artifact"
-	pb "github.com/ironcore-dev/sonic-operator/pkg/agent/proto"
+	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
+	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )

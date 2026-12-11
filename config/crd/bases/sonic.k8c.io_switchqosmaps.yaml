@@ -4,22 +4,25 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.21.0
-  name: switchaclbindings.sonic.networking.metal.ironcore.dev
+  name: switchqosmaps.sonic.k8c.io
 spec:
-  group: sonic.networking.metal.ironcore.dev
+  group: sonic.k8c.io
   names:
-    kind: SwitchACLBinding
-    listKind: SwitchACLBindingList
-    plural: switchaclbindings
-    singular: switchaclbinding
+    kind: SwitchQoSMap
+    listKind: SwitchQoSMapList
+    plural: switchqosmaps
+    singular: switchqosmap
   scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.switchRef.name
       name: Switch
       type: string
-    - jsonPath: .spec.policy
-      name: ACL
+    - jsonPath: .spec.name
+      name: Map
+      type: string
+    - jsonPath: .spec.type
+      name: Type
       type: string
     - jsonPath: .spec.managementPolicy
       name: Policy
@@ -33,10 +36,6 @@ spec:
       type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].reason
       name: Reason
-      priority: 1
-      type: string
-    - jsonPath: .spec.interfaces
-      name: Interfaces
       priority: 1
       type: string
     - jsonPath: .metadata.creationTimestamp
@@ -64,18 +63,32 @@ spec:
           metadata:
             type: object
           spec:
-            description: SwitchACLBindingSpec attaches a complete, applied ingress
-              policy to data ports.
+            description: SwitchQoSMapSpec defines a map; actual TC and queue bounds
+              require device capabilities.
             properties:
-              interfaces:
+              entries:
                 items:
-                  maxLength: 32
-                  pattern: ^(Ethernet(0|[1-9][0-9]*)|PortChannel(0|[1-9][0-9]{0,3}))$
-                  type: string
+                  properties:
+                    from:
+                      format: int64
+                      maximum: 4294967295
+                      minimum: 0
+                      type: integer
+                    to:
+                      format: int64
+                      maximum: 4294967295
+                      minimum: 0
+                      type: integer
+                  required:
+                  - from
+                  - to
+                  type: object
                 maxItems: 256
                 minItems: 1
                 type: array
-                x-kubernetes-list-type: set
+                x-kubernetes-list-map-keys:
+                - from
+                x-kubernetes-list-type: map
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only with the
@@ -84,14 +97,13 @@ spec:
                 - Observe
                 - Manage
                 type: string
-              policy:
-                description: TrafficPolicyName is a SONiC policy identifier, never
-                  a CONFIG_DB key.
-                maxLength: 64
-                pattern: ^[A-Za-z][A-Za-z0-9_-]{0,63}$
+              name:
+                description: QoSPolicyName is the native map or scheduler identifier.
+                maxLength: 32
+                pattern: ^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$
                 type: string
                 x-kubernetes-validations:
-                - message: policy is immutable
+                - message: name is immutable
                   rule: self == oldSelf
               switchRef:
                 properties:
@@ -106,11 +118,30 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
+              type:
+                enum:
+                - DSCPToTC
+                - Dot1pToTC
+                - TCToQueue
+                - TCToPriorityGroup
+                type: string
+                x-kubernetes-validations:
+                - message: type is immutable
+                  rule: self == oldSelf
             required:
-            - interfaces
-            - policy
+            - entries
+            - name
             - switchRef
+            - type
             type: object
+            x-kubernetes-validations:
+            - message: DSCP inputs must be 0..63 and dot1p inputs 0..7
+              rule: 'self.entries.all(e, self.type == ''DSCPToTC'' ? e.from <= 63
+                : (self.type == ''Dot1pToTC'' ? e.from <= 7 : true))'
+            - message: TC-to-PG schema ceilings are TC 15 and PG 7; hardware bounds
+                require native evidence
+              rule: self.type != 'TCToPriorityGroup' || self.entries.all(e, e.from
+                <= 15 && e.to <= 7)
           status:
             description: NetworkResourceStatus reports independent proof, not inferred
               forwarding health.

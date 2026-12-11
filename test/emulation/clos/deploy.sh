@@ -136,7 +136,7 @@ for service in $(kubectl get -n c9s-clos svc -o jsonpath='{.items[*].metadata.na
 
     if [[ "$service" == *sonic* ]]; then
       cat <<EOF | kubectl apply -f -
-      apiVersion: sonic.networking.metal.ironcore.dev/v1alpha1
+      apiVersion: sonic.k8c.io/v1alpha1
       kind: Switch
       metadata:
         labels:
