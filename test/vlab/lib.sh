@@ -6,49 +6,50 @@
 # Shared settings and helpers for the virtual lab (VLAB). Every script in
 # test/vlab sources this file. All settings can be overridden from the
 # environment.
+#
+# The lab itself is the CLOS lab in test/emulation/clos: SONiC-VS switches on
+# Clabernetes in the kind cluster clos-lab-kind. VLAB brings it up with that
+# lab's scripts and adds the operator, the Switch objects and the scenarios.
 
 VLAB_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${VLAB_DIR}/../.." && pwd)"
 
-# Lab name; containerlab names containers clab-<lab>-<node>.
-: "${VLAB_NAME:=vlab}"
-# Topology to deploy. It is copied into VLAB_WORK_DIR before deployment so
-# containerlab does not write its lab directory into the source tree.
-: "${VLAB_TOPOLOGY:=${REPO_ROOT}/test/emulation/clos/clos.clab.yml}"
-# Optional override for the image of every sonic-vm node in the topology.
-: "${VLAB_SONIC_IMAGE:=}"
-# Scratch directory for the kubeconfig, PKI, images, logs and artifacts.
+# The lab scripts and the TLS material redeploy_agent.sh creates there.
+: "${VLAB_LAB_DIR:=${REPO_ROOT}/test/emulation/clos}"
+VLAB_TLS_DIR="${VLAB_LAB_DIR}/.lab-tls"
+# Topology file in VLAB_LAB_DIR, passed to deploy.sh as CLOS_TOPOLOGY.
+# clos-small.clab.yml runs two switches instead of four.
+: "${VLAB_TOPOLOGY:=clos.clab.yml}"
+# Scratch directory for the manager binary, its kubeconfig and log, and the
+# collected artifacts.
 : "${VLAB_WORK_DIR:=${TMPDIR:-/tmp}/sonic-vlab}"
-: "${VLAB_KIND_CLUSTER:=sonic-vlab}"
-# containerlab needs root. Set VLAB_CLAB="containerlab" when already root.
-: "${VLAB_CLAB:=sudo containerlab}"
-
-# The agent listens on a port that vrnetlab forwards from the node's
-# management address into the SONiC VM.
-: "${VLAB_AGENT_PORT:=57400}"
-: "${VLAB_AGENT_IMAGE:=sonic-agent:vlab}"
-: "${VLAB_AGENT_CONTAINER:=sonic-agent-vlab}"
-# Directory on the SONiC VM that holds the agent's TLS material.
-: "${VLAB_AGENT_TLS_DIR:=/etc/sonic-agent-vlab}"
-# Every agent certificate carries this DNS name; the manager verifies it.
-: "${VLAB_TLS_SERVER_NAME:=sonic-agent.vlab}"
+# Extra flags for the manager. The default is the manager's own default,
+# observe-only.
+: "${VLAB_MANAGER_ARGS:=}"
 
 : "${VLAB_SSH_USER:=admin}"
 : "${VLAB_SSH_PASSWORD:=admin}"
-
-# How long to wait for SONiC VMs to boot and for switches to converge.
-: "${VLAB_BOOT_TIMEOUT:=1200}"
 : "${VLAB_CONVERGE_TIMEOUT:=600}"
 
-export KUBECONFIG="${VLAB_WORK_DIR}/kubeconfig"
+# Fixed by the lab scripts.
+VLAB_KIND_CLUSTER="clos-lab-kind"
+VLAB_KUBE_CONTEXT="kind-${VLAB_KIND_CLUSTER}"
+VLAB_NAMESPACE="c9s-clos"
+VLAB_AGENT_PORT="57400"
+VLAB_AGENT_CONTAINER="switch-operator-agent"
+VLAB_TLS_SERVER_NAME="sonic-agent"
+# up.sh puts this label on the Switch objects of the lab's switches.
+VLAB_SWITCH_LABEL="vlab.sonic.k8c.io/lab=clos"
 
 # The scripts that source this file use these.
 # shellcheck disable=SC2034
 {
-  VLAB_PKI_DIR="${VLAB_WORK_DIR}/pki"
   VLAB_ARTIFACTS_DIR="${VLAB_WORK_DIR}/artifacts"
+  VLAB_KUBECONFIG="${VLAB_WORK_DIR}/kubeconfig"
+  VLAB_MANAGER_BIN="${VLAB_WORK_DIR}/manager"
   VLAB_MANAGER_PID="${VLAB_WORK_DIR}/manager.pid"
   VLAB_MANAGER_LOG="${VLAB_WORK_DIR}/manager.log"
+  VLAB_MANAGER_HEALTH_ADDR="127.0.0.1:18081"
 }
 
 # Exit code a scenario uses to report that it was skipped.
@@ -80,6 +81,15 @@ vlab::require() {
   fi
 }
 
+# kubectl always talks to the lab cluster, whatever the current context is.
+kubectl() {
+  command kubectl --context "${VLAB_KUBE_CONTEXT}" "$@"
+}
+
+vlab::cluster_exists() {
+  grep -qx "${VLAB_KIND_CLUSTER}" <<<"$(kind get clusters 2>/dev/null)"
+}
+
 # vlab::wait_for TIMEOUT_SECONDS INTERVAL_SECONDS DESCRIPTION COMMAND...
 # Runs COMMAND until it succeeds or TIMEOUT_SECONDS have passed.
 vlab::wait_for() {
@@ -95,23 +105,16 @@ vlab::wait_for() {
   done
 }
 
-vlab::container() {
-  printf 'clab-%s-%s' "${VLAB_NAME}" "$1"
+# vlab::switch_services prints the names of the lab's SONiC services, which
+# are also the names of their Switch objects (sonic-leaf1, ...).
+vlab::switch_services() {
+  kubectl get -n "${VLAB_NAMESPACE}" svc -o jsonpath='{.items[*].metadata.name}' 2>/dev/null |
+    tr ' ' '\n' | grep '^sonic-' | grep -v -- '-vx$' | sort
 }
 
-# vlab::sonic_nodes prints the names of all deployed sonic-vm nodes.
-vlab::sonic_nodes() {
-  docker ps --all \
-    --filter "label=containerlab=${VLAB_NAME}" \
-    --filter "label=clab-node-kind=sonic-vm" \
-    --format '{{.Label "clab-node-name"}}' | sort
-}
-
-# vlab::mgmt_ip NODE prints the node's IPv4 management address.
-vlab::mgmt_ip() {
-  docker inspect \
-    --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
-    "$(vlab::container "$1")"
+# vlab::switch_ip NAME prints the load-balancer address of a SONiC service.
+vlab::switch_ip() {
+  kubectl get -n "${VLAB_NAMESPACE}" svc "$1" -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null
 }
 
 vlab::ssh() {
@@ -125,12 +128,31 @@ vlab::ssh() {
     "${VLAB_SSH_USER}@${ip}" "$@"
 }
 
-vlab::scp() {
-  local src="$1" ip="$2" dst="$3"
-  sshpass -p "${VLAB_SSH_PASSWORD}" scp \
-    -o StrictHostKeyChecking=no \
-    -o UserKnownHostsFile=/dev/null \
-    -o LogLevel=ERROR \
-    -o ConnectTimeout=10 \
-    "${src}" "${VLAB_SSH_USER}@${ip}:${dst}"
+# vlab::agent_tls_ok IP checks that the agent at IP presents a certificate from
+# the CA in VLAB_TLS_DIR for VLAB_TLS_SERVER_NAME.
+vlab::agent_tls_ok() {
+  local ip="$1"
+  [[ -s "${VLAB_TLS_DIR}/ca.crt" && -s "${VLAB_TLS_DIR}/client.crt" ]] || return 1
+  timeout 20 openssl s_client -connect "${ip}:${VLAB_AGENT_PORT}" \
+    -CAfile "${VLAB_TLS_DIR}/ca.crt" \
+    -cert "${VLAB_TLS_DIR}/client.crt" -key "${VLAB_TLS_DIR}/client.key" \
+    -verify_hostname "${VLAB_TLS_SERVER_NAME}" -verify_return_error \
+    -alpn h2 </dev/null >/dev/null 2>&1
+}
+
+vlab::manager_running() {
+  [[ -s "${VLAB_MANAGER_PID}" ]] && kill -0 "$(cat "${VLAB_MANAGER_PID}")" 2>/dev/null
+}
+
+vlab::stop_manager() {
+  if vlab::manager_running; then
+    vlab::log "stopping manager (pid $(cat "${VLAB_MANAGER_PID}"))"
+    kill "$(cat "${VLAB_MANAGER_PID}")" 2>/dev/null || true
+    local _
+    for _ in $(seq 1 20); do
+      vlab::manager_running || break
+      sleep 1
+    done
+  fi
+  rm -f "${VLAB_MANAGER_PID}"
 }

@@ -1,57 +1,76 @@
 # Virtual lab (VLAB)
 
-The virtual lab runs the operator against SONiC-VS switches on
-[containerlab](https://containerlab.dev). It deploys the CLOS topology from
-[`test/emulation/clos`](../emulation/clos) and runs a set of scenarios against
-it. The GitHub Actions workflow [`vlab.yml`](../../.github/workflows/vlab.yml)
-runs it nightly and on demand.
+The virtual lab runs the operator from this checkout against SONiC-VS switches
+and checks it with a set of scenarios. The switches are the CLOS lab in
+[`test/emulation/clos`](../emulation/clos): SONiC virtual machines on
+[Clabernetes](https://containerlab.dev/manual/clabernetes/) in the kind cluster
+`clos-lab-kind`. VLAB does not deploy anything itself; it drives that lab's
+scripts and adds the manager, the scenarios and artifact collection on top.
 
-This is separate from the hand-run lab in `test/emulation/clos`, which runs the
-same topology on Kubernetes through Clabernetes.
+The GitHub Actions workflow [`vlab.yml`](../../.github/workflows/vlab.yml) runs
+it on demand.
 
 ## Layout
 
 | File | Purpose |
 | --- | --- |
-| `lib.sh` | Settings (all overridable from the environment) and helpers |
-| `up.sh` | Brings up kind, the containerlab topology, mTLS material, the agent on every SONiC node, the manager and the `Switch` objects |
+| `lib.sh` | Settings (overridable from the environment) and helpers |
+| `up.sh` | Brings up the lab with `deploy.sh`, makes sure the agents use this checkout's lab CA, installs the CRDs and starts the manager |
 | `run.sh` | Runs scenarios and prints a summary |
 | `collect.sh` | Collects logs and object state into `$VLAB_WORK_DIR/artifacts` |
-| `down.sh` | Tears everything down |
+| `down.sh` | Stops the manager and tears the lab down with `destroy.sh` |
 | `scenarios/NNN-name.sh` | One scenario per file, run in name order |
 
-### What `up.sh` builds
+### What `up.sh` does
 
-- A kind cluster that serves the API. Only the CRDs are installed.
-- The topology, deployed with `containerlab deploy --name vlab`. Every
-  `sonic-vm` node is a SONiC-VS VM inside a vrnetlab container.
-- A throwaway CA, one agent server certificate (DNS name `sonic-agent.vlab`)
-  and one manager client certificate.
-- The agent image built from this checkout (`Dockerfile`, target
-  `sonic-agent`), loaded on every SONiC node over SSH and started read-only
-  with mTLS on port 57400. vrnetlab forwards that port from the node's
-  management address into the VM.
-- The manager built from this checkout, running as a process on the host. It
-  runs on the host because the host can reach the containerlab management
-  network and pods in kind cannot.
-- One cluster-scoped `Switch` per SONiC node, labelled
-  `vlab.sonic.k8c.io/lab=vlab`.
+1. Runs `test/emulation/clos/deploy.sh`. On a fresh host that creates the kind
+   cluster, builds the SONiC image (cached in `~/.cache/sonic-operator-lab`),
+   installs Clabernetes and kube-vip, deploys the topology, starts the agent
+   built from this checkout on every switch with mutual TLS on port 57400
+   (`redeploy_agent.sh`, write-enabled by default), and creates one `Switch`
+   per switch. Against a lab that is already up it only does what is missing.
+2. Checks over TLS that every agent presents a certificate from
+   `test/emulation/clos/.lab-tls/ca.crt`. If one does not (for example the lab
+   was deployed from another checkout), it runs `redeploy_agent.sh`.
+3. Installs the CRDs of this checkout (`make install`) and labels the lab's
+   `Switch` objects `vlab.sonic.k8c.io/lab=clos`.
+4. Builds the manager (`go build ./cmd/main.go`) and starts it on the host
+   with the lab's client certificate (`SONIC_AGENT_TLS_*`). It runs on the
+   host because the switches' load-balancer addresses are on the kind Docker
+   network, which the host reaches directly. The manager runs with its
+   defaults (observe-only); pass extra flags in `VLAB_MANAGER_ARGS`.
+
+A from-scratch `up.sh` takes about 10 to 15 minutes with the SONiC image
+already downloaded. Running `up.sh` again against a running lab restarts the
+manager with a fresh build.
 
 ## Running locally
 
-Needs Linux with KVM, Docker, containerlab, kind, kubectl, sshpass, openssl
-and Go. containerlab runs through `sudo` unless `VLAB_CLAB=containerlab`.
+Needs Linux with KVM (`/dev/kvm`), Docker, kind, kubectl, sshpass, openssl,
+jq, curl, make and Go, and passwordless `sudo` for `docker` (the lab runs
+clabverter through `sudo docker run`). Every switch takes 4 GB of RAM and 2
+vCPUs; plan for about 25 GB of free disk for the first deployment.
 
 ```bash
 make vlab-up
-make vlab-test                       # all scenarios
+make vlab-test                            # all scenarios
 make vlab-test VLAB_SCENARIOS=convergence
 make vlab-collect
 make vlab-down
 ```
 
-The CLOS topology runs four SONiC VMs. To use a different SONiC-VS image, set
-`VLAB_SONIC_IMAGE`; to use another topology, set `VLAB_TOPOLOGY`.
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `VLAB_TOPOLOGY` | `clos.clab.yml` | Topology in `test/emulation/clos`. `clos-small.clab.yml` runs one spine and one leaf |
+| `VLAB_WORK_DIR` | `$TMPDIR/sonic-vlab` or `/tmp/sonic-vlab` | Manager binary, kubeconfig and log, artifacts |
+| `VLAB_MANAGER_ARGS` | empty | Extra manager flags, for example `--observe-only=false --allow-network-config` |
+| `VLAB_CONVERGE_TIMEOUT` | `600` | Seconds a scenario waits for a switch to converge |
+| `VLAB_SCENARIO_TIMEOUT` | `1800` | Seconds `run.sh` gives each scenario |
+
+The lab cluster is `clos-lab-kind`; `up.sh` and `down.sh` switch the current
+kubectl context to it, because the lab scripts use the current context.
+`down.sh` deletes the cluster, the local image registry and the lab TLS
+material; the SONiC image cache stays.
 
 ## Scenarios
 
@@ -62,14 +81,14 @@ A scenario is an executable Bash script in `scenarios/` named
 - `77` when it is skipped (call `vlab::skip "reason"`),
 - anything else when it fails.
 
-`run.sh` runs each scenario with a timeout (`VLAB_SCENARIO_TIMEOUT`, default
-1800 seconds), stores its output under `artifacts/scenarios/`, and fails if any
-scenario failed. Scenarios run against the same lab in order, so each one must
-leave the lab converged for the next.
+`run.sh` runs each scenario with a timeout, stores its output under
+`artifacts/scenarios/`, and fails if any scenario failed. Scenarios run
+against the same lab in order, so each one must leave the lab converged for
+the next.
 
 | Scenario | Status |
 | --- | --- |
-| `010-convergence` | Every `Switch` reports device facts and ports, and its interfaces are adopted. Extended to `SwitchConfig` in migration step 1 |
+| `010-convergence` | Every lab `Switch` reports firmware, MAC, SKU and ports, matching what the switch reports over SSH, its interfaces are adopted as `SwitchInterface` objects, and it stays that way through a requeue period with the manager reaching every agent. Extended to `SwitchConfig` in migration step 1 |
 | `020-mgmt-route-cut-rollback` | Placeholder, migration step 2 |
 | `030-rollback-agent-killed` | Placeholder, migration step 2 |
 | `040-brownfield-adoption` | Placeholder, migration step 2 |
@@ -78,12 +97,17 @@ leave the lab converged for the next.
 | `070-certificate-rotation` | Placeholder, migration step 3 |
 | `080-upgrade` | Placeholder, switchlet and watchdog artifacts |
 
+A `Switch` is `Ready` as soon as the controller accepts it, also when its
+agent is unreachable, so scenarios must not rely on `Ready` alone.
+
 To add a scenario, replace the `vlab::skip` line in its placeholder, or add a
 new file with a free number.
 
 ## CI
 
-`.github/workflows/vlab.yml` runs on `workflow_dispatch` and nightly. It is not
-triggered by pull requests and is not a required check. The dispatch inputs
-select scenarios, a SONiC image and a runner label. Artifacts are uploaded on
-every run, including failed ones.
+`.github/workflows/vlab.yml` runs on `workflow_dispatch` only. It is not
+triggered by pull requests and is not a required check. The inputs select
+scenarios, the topology and a runner label. The default `small` topology (two
+switches) is sized for a standard 4 vCPU / 16 GB runner; the full `clos`
+topology needs a larger runner. Artifacts are uploaded on every run, including
+failed ones.

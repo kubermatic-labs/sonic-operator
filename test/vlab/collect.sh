@@ -12,36 +12,39 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 
 out="${VLAB_ARTIFACTS_DIR}"
-mkdir -p "${out}/nodes"
+mkdir -p "${out}/switches" "${out}/cluster"
 vlab::log "collecting artifacts into ${out}"
 
 [[ -f "${VLAB_MANAGER_LOG}" ]] && cp "${VLAB_MANAGER_LOG}" "${out}/manager.log"
 
-if [[ -f "${KUBECONFIG}" ]]; then
-  kubectl get crd -o name 2>/dev/null | grep 'sonic\.' | while read -r crd; do
-    kind="${crd#*/}"
-    kubectl get "${kind}" -A -o yaml >"${out}/${kind}.yaml" 2>&1
-  done
-  kubectl get events -A --sort-by=.lastTimestamp >"${out}/events.txt" 2>&1
+if ! vlab::cluster_exists; then
+  vlab::log "kind cluster ${VLAB_KIND_CLUSTER} does not exist; only the manager log was collected"
+  exit 0
 fi
 
-if command -v containerlab >/dev/null 2>&1 && [[ -f "${VLAB_WORK_DIR}/topology.clab.yml" ]]; then
-  # shellcheck disable=SC2086 # VLAB_CLAB may carry a sudo prefix.
-  ${VLAB_CLAB} inspect --topo "${VLAB_WORK_DIR}/topology.clab.yml" --name "${VLAB_NAME}" >"${out}/containerlab.txt" 2>&1
-fi
+# Every object of the operator's API groups.
+kubectl get crd -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null |
+  grep '\.sonic\.k8c\.io$' | while read -r crd; do
+  kubectl get "${crd}" -A -o yaml >"${out}/${crd}.yaml" 2>&1
+done
+kubectl get switches -o wide >"${out}/switches.txt" 2>&1
+kubectl get events -A --sort-by=.lastTimestamp >"${out}/cluster/events.txt" 2>&1
+kubectl get pods,svc -A -o wide >"${out}/cluster/pods-services.txt" 2>&1
+kubectl get topologies.clabernetes.containerlab.dev -n "${VLAB_NAMESPACE}" -o yaml >"${out}/cluster/topology.yaml" 2>&1
 
-while read -r node; do
-  [[ -n "${node}" ]] || continue
-  dir="${out}/nodes/${node}"
+while read -r sw; do
+  [[ -n "${sw}" ]] || continue
+  dir="${out}/switches/${sw}"
   mkdir -p "${dir}"
-  # The vrnetlab container log holds the VM's console and boot output.
-  docker logs "$(vlab::container "${node}")" >"${dir}/container.log" 2>&1
-  ip="$(vlab::mgmt_ip "${node}" 2>/dev/null)"
+  # The launcher log holds the VM's boot output.
+  kubectl logs -n "${VLAB_NAMESPACE}" "deployment/${sw}" --all-containers --tail=2000 >"${dir}/launcher.log" 2>&1
+  ip="$(vlab::switch_ip "${sw}")"
   [[ -n "${ip}" ]] || continue
-  vlab::ssh "${ip}" "sudo docker logs ${VLAB_AGENT_CONTAINER}" >"${dir}/agent.log" 2>&1
-  vlab::ssh "${ip}" "sudo docker ps -a" >"${dir}/docker-ps.txt" 2>&1
+  vlab::ssh "${ip}" "docker logs --tail 2000 ${VLAB_AGENT_CONTAINER}" >"${dir}/agent.log" 2>&1
+  vlab::ssh "${ip}" "docker ps -a" >"${dir}/docker-ps.txt" 2>&1
+  vlab::ssh "${ip}" "show version" >"${dir}/version.txt" 2>&1
   vlab::ssh "${ip}" "show interfaces status" >"${dir}/interfaces.txt" 2>&1
   vlab::ssh "${ip}" "sudo sonic-cfggen -d --print-data" >"${dir}/config_db.json" 2>&1
-done < <(vlab::sonic_nodes 2>/dev/null)
+done < <(vlab::switch_services)
 
 exit 0

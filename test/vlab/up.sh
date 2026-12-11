@@ -4,237 +4,109 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Brings up the virtual lab:
-#   1. a kind cluster that serves the API (CRDs only, no in-cluster manager),
-#   2. the SONiC-VS topology from test/emulation/clos on containerlab,
-#   3. mTLS material for the agent and the manager,
-#   4. the agent built from this checkout, on every SONiC node,
-#   5. the manager built from this checkout, as a process on this host,
-#   6. one Switch object per SONiC node.
+#   1. the CLOS lab from test/emulation/clos, through its deploy.sh: the kind
+#      cluster, the SONiC image, Clabernetes, the switches, the agent on every
+#      switch with mutual TLS, the CRDs and one Switch object per switch;
+#   2. the agent again (redeploy_agent.sh) when the running agents do not
+#      present a certificate from this checkout's lab CA, for example because
+#      the lab was deployed from another checkout;
+#   3. the CRDs of this checkout;
+#   4. the manager built from this checkout, as a process on this host, with
+#      the lab's client certificate.
 #
-# The manager runs on the host rather than in kind because the host can reach
-# the containerlab management network directly, while pods in kind cannot.
+# Running it against a lab that is already up only does what is missing, so it
+# can also be used to restart the manager after a code change.
+#
+# The manager runs on the host because the switches' load-balancer addresses
+# are on the kind Docker network, which the host reaches directly.
 
 set -euo pipefail
 
 # shellcheck source=test/vlab/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 
-vlab::require docker kind kubectl containerlab sshpass openssl go make
+vlab::require docker kind kubectl sshpass openssl jq curl git make go
 
-mkdir -p "${VLAB_WORK_DIR}" "${VLAB_ARTIFACTS_DIR}"
+mkdir -p "${VLAB_WORK_DIR}"
 
-create_cluster() {
-  if grep -qx "${VLAB_KIND_CLUSTER}" <<<"$(kind get clusters 2>/dev/null)"; then
-    vlab::log "kind cluster ${VLAB_KIND_CLUSTER} exists"
-  else
-    vlab::log "creating kind cluster ${VLAB_KIND_CLUSTER}"
-    kind create cluster --name "${VLAB_KIND_CLUSTER}" --kubeconfig "${KUBECONFIG}" --wait 120s
-  fi
-  kind get kubeconfig --name "${VLAB_KIND_CLUSTER}" >"${KUBECONFIG}"
+# deploy.sh and redeploy_agent.sh use the current kubectl context.
+if vlab::cluster_exists; then
+  command kubectl config use-context "${VLAB_KUBE_CONTEXT}" >/dev/null
+fi
 
-  vlab::log "installing CRDs"
-  make -C "${REPO_ROOT}" install
-}
+vlab::log "deploying the lab with ${VLAB_LAB_DIR}/deploy.sh (topology ${VLAB_TOPOLOGY})"
+start=${SECONDS}
+(cd "${VLAB_LAB_DIR}" && CLOS_TOPOLOGY="${VLAB_TOPOLOGY}" ./deploy.sh </dev/null)
+vlab::log "deploy.sh finished in $((SECONDS - start))s"
 
-deploy_topology() {
-  local topo="${VLAB_WORK_DIR}/topology.clab.yml"
-  cp "${VLAB_TOPOLOGY}" "${topo}"
-  if [[ -n "${VLAB_SONIC_IMAGE}" ]]; then
-    vlab::log "using SONiC image ${VLAB_SONIC_IMAGE}"
-    # Replace the image of every sonic-vm node; other nodes keep theirs.
-    awk -v img="${VLAB_SONIC_IMAGE}" '
-      /^[[:space:]]+kind:[[:space:]]*sonic-vm[[:space:]]*$/ { sonic = 1; print; next }
-      /^[[:space:]]+kind:/ { sonic = 0 }
-      sonic && /^[[:space:]]+image:/ { sub(/image:.*/, "image: " img); sonic = 0 }
-      { print }
-    ' "${VLAB_TOPOLOGY}" >"${topo}"
-  fi
+mapfile -t switches < <(vlab::switch_services)
+((${#switches[@]} > 0)) || vlab::die "the lab has no SONiC switches"
+vlab::log "switches: ${switches[*]}"
 
-  vlab::log "deploying topology ${VLAB_TOPOLOGY} as lab ${VLAB_NAME}"
-  # shellcheck disable=SC2086 # VLAB_CLAB may carry a sudo prefix.
-  ${VLAB_CLAB} deploy --topo "${topo}" --name "${VLAB_NAME}" --reconfigure
-}
-
-generate_pki() {
-  local dir="${VLAB_PKI_DIR}"
-  if [[ -s "${dir}/ca.crt" && -s "${dir}/agent.crt" && -s "${dir}/manager.crt" ]]; then
-    vlab::log "reusing PKI in ${dir}"
-    return
-  fi
-  vlab::log "generating PKI in ${dir}"
-  rm -rf "${dir}"
-  mkdir -p "${dir}"
-  chmod 0700 "${dir}"
-
-  openssl ecparam -name prime256v1 -genkey -noout -out "${dir}/ca.key"
-  openssl req -x509 -new -sha256 -days 7 -key "${dir}/ca.key" \
-    -subj "/CN=sonic-vlab-ca" \
-    -addext "basicConstraints=critical,CA:TRUE" \
-    -addext "keyUsage=critical,keyCertSign,cRLSign" \
-    -out "${dir}/ca.crt"
-
-  issue_leaf "${dir}" agent "sonic-vlab-agent" serverAuth "DNS:${VLAB_TLS_SERVER_NAME}"
-  issue_leaf "${dir}" manager "sonic-vlab-manager" clientAuth ""
-}
-
-# issue_leaf DIR NAME CN EXTENDED_KEY_USAGE SUBJECT_ALT_NAME
-issue_leaf() {
-  local dir="$1" name="$2" cn="$3" eku="$4" san="$5"
-  openssl ecparam -name prime256v1 -genkey -noout -out "${dir}/${name}.key"
-  openssl req -new -sha256 -key "${dir}/${name}.key" -subj "/CN=${cn}" -out "${dir}/${name}.csr"
-  {
-    echo "basicConstraints=critical,CA:FALSE"
-    echo "keyUsage=critical,digitalSignature"
-    echo "extendedKeyUsage=${eku}"
-    if [[ -n "${san}" ]]; then
-      echo "subjectAltName=${san}"
-    fi
-  } >"${dir}/${name}.ext"
-  openssl x509 -req -sha256 -days 7 -in "${dir}/${name}.csr" \
-    -CA "${dir}/ca.crt" -CAkey "${dir}/ca.key" -CAcreateserial \
-    -extfile "${dir}/${name}.ext" -out "${dir}/${name}.crt"
-}
-
-build_agent_image() {
-  vlab::log "building agent image ${VLAB_AGENT_IMAGE}"
-  docker build -f "${REPO_ROOT}/Dockerfile" --target sonic-agent -t "${VLAB_AGENT_IMAGE}" "${REPO_ROOT}"
-  docker save "${VLAB_AGENT_IMAGE}" -o "${VLAB_WORK_DIR}/agent-image.tar"
-}
-
-node_booted() {
-  local node="$1" ip="$2" health
-  health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$(vlab::container "${node}")" 2>/dev/null || true)"
-  if [[ -n "${health}" && "${health}" != "healthy" ]]; then
-    return 1
-  fi
-  # SONiC is usable once its Redis database answers.
-  grep -q PONG <<<"$(vlab::ssh "${ip}" 'sudo docker exec database redis-cli ping' 2>/dev/null)"
-}
-
-agent_listening() {
-  local ip="$1"
-  grep -q LISTEN <<<"$(vlab::ssh "${ip}" "sudo ss -Hltn 'sport = :${VLAB_AGENT_PORT}'" 2>/dev/null)"
-}
-
-install_agent() {
-  local node="$1" ip
-  ip="$(vlab::mgmt_ip "${node}")"
-  [[ -n "${ip}" ]] || vlab::die "no management address for ${node}"
-
-  vlab::log "${node} (${ip}): waiting for SONiC to boot"
-  vlab::wait_for "${VLAB_BOOT_TIMEOUT}" 10 "${node} to boot" node_booted "${node}" "${ip}"
-
-  vlab::log "${node}: installing agent"
-  vlab::scp "${VLAB_WORK_DIR}/agent-image.tar" "${ip}" /tmp/sonic-agent-vlab.tar
-  vlab::ssh "${ip}" "sudo install -d -m 0700 '${VLAB_AGENT_TLS_DIR}'"
-  local f
-  for f in ca.crt agent.crt agent.key; do
-    vlab::ssh "${ip}" "sudo sh -c 'umask 077 && cat >\"${VLAB_AGENT_TLS_DIR}/${f}\"'" <"${VLAB_PKI_DIR}/${f}"
-  done
-
-  vlab::ssh "${ip}" bash -s -- "${VLAB_AGENT_CONTAINER}" "${VLAB_AGENT_IMAGE}" "${VLAB_AGENT_TLS_DIR}" "${VLAB_AGENT_PORT}" <<'EOF'
-set -euo pipefail
-name="$1" image="$2" tls="$3" port="$4"
-sudo docker load -i /tmp/sonic-agent-vlab.tar
-rm -f /tmp/sonic-agent-vlab.tar
-sudo docker rm -f "${name}" >/dev/null 2>&1 || true
-# Root is needed to publish the TLS load evidence under /run. The agent
-# runs with its defaults otherwise, which means read-only.
-sudo docker run -d --name "${name}" --user 0 --network host --restart unless-stopped \
-  -v /var/run/dbus:/var/run/dbus:rw \
-  -v "${tls}:${tls}:ro" \
-  "${image}" \
-  -port "${port}" \
-  -bind-address 0.0.0.0 \
-  -tls-cert-file "${tls}/agent.crt" \
-  -tls-key-file "${tls}/agent.key" \
-  -tls-client-ca-file "${tls}/ca.crt"
-EOF
-
-  vlab::wait_for 120 5 "${node} agent to listen" agent_listening "${ip}" ||
-    { vlab::ssh "${ip}" "sudo docker logs ${VLAB_AGENT_CONTAINER}" >&2 || true; return 1; }
-  vlab::log "${node}: agent listening on ${ip}:${VLAB_AGENT_PORT}"
-}
-
-manager_healthy() {
-  curl -fsS http://127.0.0.1:18081/healthz >/dev/null 2>&1
-}
-
-start_manager() {
-  if [[ -s "${VLAB_MANAGER_PID}" ]] && kill -0 "$(cat "${VLAB_MANAGER_PID}")" 2>/dev/null; then
-    vlab::log "stopping previous manager"
-    kill "$(cat "${VLAB_MANAGER_PID}")" || true
-    sleep 2
-  fi
-
-  vlab::log "building manager"
-  (cd "${REPO_ROOT}" && go build -o "${VLAB_WORK_DIR}/manager" ./cmd/main.go)
-
-  vlab::log "starting manager, log in ${VLAB_MANAGER_LOG}"
-  SONIC_AGENT_TLS_CERT_FILE="${VLAB_PKI_DIR}/manager.crt" \
-    SONIC_AGENT_TLS_KEY_FILE="${VLAB_PKI_DIR}/manager.key" \
-    SONIC_AGENT_TLS_CA_FILE="${VLAB_PKI_DIR}/ca.crt" \
-    SONIC_AGENT_TLS_SERVER_NAME="${VLAB_TLS_SERVER_NAME}" \
-    nohup "${VLAB_WORK_DIR}/manager" \
-    --leader-elect=false \
-    --metrics-bind-address=0 \
-    --health-probe-bind-address=127.0.0.1:18081 \
-    >"${VLAB_MANAGER_LOG}" 2>&1 &
-  echo $! >"${VLAB_MANAGER_PID}"
-
-  vlab::wait_for 120 2 "manager to become healthy" manager_healthy ||
-    { tail -n 50 "${VLAB_MANAGER_LOG}" >&2; return 1; }
-}
-
-create_switches() {
-  vlab::log "creating SwitchCredentials and Switch objects"
-  kubectl apply -f - <<EOF
-apiVersion: sonic.networking.metal.ironcore.dev/v1alpha1
-kind: SwitchCredentials
-metadata:
-  name: vlab
-stringData:
-  username: ${VLAB_SSH_USER}
-  password: ${VLAB_SSH_PASSWORD}
-EOF
-
-  local node ip mac
-  while read -r node; do
-    ip="$(vlab::mgmt_ip "${node}")"
-    mac="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.MacAddress}}{{end}}' "$(vlab::container "${node}")")"
-    kubectl apply -f - <<EOF
-apiVersion: sonic.networking.metal.ironcore.dev/v1alpha1
-kind: Switch
-metadata:
-  name: ${node}
-  labels:
-    vlab.sonic.k8c.io/lab: ${VLAB_NAME}
-spec:
-  hostname: ${node}
-  macAddress: "${mac:-aa:bb:cc:dd:ee:ff}"
-  management:
-    host: "${ip}"
-    port: "${VLAB_AGENT_PORT}"
-    credentials:
-      name: vlab
-EOF
-  done < <(vlab::sonic_nodes)
-}
-
-create_cluster
-deploy_topology
-
-mapfile -t nodes < <(vlab::sonic_nodes)
-((${#nodes[@]} > 0)) || vlab::die "the topology has no sonic-vm nodes"
-vlab::log "SONiC nodes: ${nodes[*]}"
-
-generate_pki
-build_agent_image
-for node in "${nodes[@]}"; do
-  install_agent "${node}"
+declare -A switch_ips
+for sw in "${switches[@]}"; do
+  ip="$(vlab::switch_ip "${sw}")"
+  [[ -n "${ip}" ]] || vlab::die "${sw} has no load-balancer address"
+  switch_ips["${sw}"]="${ip}"
 done
 
-start_manager
-create_switches
+# deploy.sh only starts the agents when it changes the topology. On a lab that
+# was already running they may come from another checkout, with another CA.
+redeploy=""
+for sw in "${switches[@]}"; do
+  if ! vlab::agent_tls_ok "${switch_ips[${sw}]}"; then
+    vlab::log "${sw}: agent does not present a certificate from ${VLAB_TLS_DIR}/ca.crt"
+    redeploy=yes
+  fi
+done
+if [[ -n "${redeploy}" ]]; then
+  vlab::log "redeploying the agent with redeploy_agent.sh"
+  (cd "${VLAB_LAB_DIR}" && ./redeploy_agent.sh </dev/null)
+  for sw in "${switches[@]}"; do
+    vlab::wait_for 120 5 "${sw} agent TLS" vlab::agent_tls_ok "${switch_ips[${sw}]}" ||
+      vlab::die "${sw}: agent still does not answer with the lab certificate"
+  done
+fi
+vlab::log "every agent answers with the lab certificate"
 
-vlab::log "lab is up"
+# deploy.sh installs the CRDs too, but only through its own path; installing
+# them here keeps a reused lab in step with this checkout.
+vlab::log "installing CRDs"
+command kubectl config use-context "${VLAB_KUBE_CONTEXT}" >/dev/null
+make -C "${REPO_ROOT}" install
+
+for sw in "${switches[@]}"; do
+  kubectl get switch "${sw}" >/dev/null 2>&1 || vlab::die "deploy.sh did not create Switch ${sw}"
+  kubectl label switch "${sw}" --overwrite "${VLAB_SWITCH_LABEL}" >/dev/null
+done
+
+vlab::stop_manager
+vlab::log "building the manager"
+(cd "${REPO_ROOT}" && go build -o "${VLAB_MANAGER_BIN}" ./cmd/main.go)
+kind get kubeconfig --name "${VLAB_KIND_CLUSTER}" >"${VLAB_KUBECONFIG}"
+
+vlab::log "starting the manager, log in ${VLAB_MANAGER_LOG}"
+# VLAB_MANAGER_ARGS is a list of flags.
+# shellcheck disable=SC2086
+KUBECONFIG="${VLAB_KUBECONFIG}" \
+  SONIC_AGENT_TLS_CERT_FILE="${VLAB_TLS_DIR}/client.crt" \
+  SONIC_AGENT_TLS_KEY_FILE="${VLAB_TLS_DIR}/client.key" \
+  SONIC_AGENT_TLS_CA_FILE="${VLAB_TLS_DIR}/ca.crt" \
+  SONIC_AGENT_TLS_SERVER_NAME="${VLAB_TLS_SERVER_NAME}" \
+  nohup "${VLAB_MANAGER_BIN}" \
+  --leader-elect=false \
+  --metrics-bind-address=0 \
+  --health-probe-bind-address="${VLAB_MANAGER_HEALTH_ADDR}" \
+  ${VLAB_MANAGER_ARGS} \
+  >"${VLAB_MANAGER_LOG}" 2>&1 </dev/null &
+echo $! >"${VLAB_MANAGER_PID}"
+
+manager_healthy() {
+  curl -fsS "http://${VLAB_MANAGER_HEALTH_ADDR}/healthz" >/dev/null 2>&1
+}
+if ! vlab::wait_for 120 2 "the manager to become healthy" manager_healthy; then
+  tail -n 50 "${VLAB_MANAGER_LOG}" >&2
+  vlab::die "the manager did not become healthy"
+fi
+
+vlab::log "lab is up: ${#switches[@]} switches, manager pid $(cat "${VLAB_MANAGER_PID}")"

@@ -59,11 +59,25 @@ make install
 # Return to original directory
 popd || exit 1
 
-HELM="docker run --network host -ti --rm -v $(pwd):/apps -w /apps \
+# Helm only gets a terminal when there is one, so the script also runs from CI
+# and other non-interactive callers.
+HELM_TTY=""
+if [ -t 0 ] && [ -t 1 ]; then
+  HELM_TTY="-ti"
+fi
+HELM="docker run --network host ${HELM_TTY} --rm -v $(pwd):/apps -w /apps \
     -v $HOME/.kube:/root/.kube -v $HOME/.helm:/root/.helm \
     -v $HOME/.config/helm:/root/.config/helm \
     -v $HOME/.cache/helm:/root/.cache/helm \
     alpine/helm:3.12.3"
+
+# The topology to deploy, relative to this directory. clos-small.clab.yml has
+# one spine and one leaf for hosts with less memory.
+CLOS_TOPOLOGY="${CLOS_TOPOLOGY:-clos.clab.yml}"
+if [ ! -f "${SCRIPT_DIR}/${CLOS_TOPOLOGY}" ]; then
+  echo "Topology ${SCRIPT_DIR}/${CLOS_TOPOLOGY} does not exist."
+  exit 1
+fi
 
 CLABVERTER="sudo docker run --user $(id -u) -v ${SCRIPT_DIR}:/clabernetes/work --rm  ghcr.io/srl-labs/clabernetes/clabverter"
 
@@ -101,7 +115,7 @@ kubectl create secret generic launcher-docker-daemon --namespace c9s-clos \
   --from-literal=daemon.json="{\"storage-driver\":\"overlay2\",\"insecure-registries\":[\"${REGISTRY}\"]}" \
   --dry-run=client -o yaml | kubectl apply -f -
 
-CONFIG=$($CLABVERTER --stdout --naming non-prefixed --insecureRegistries "${REGISTRY}" | sed \
+CONFIG=$($CLABVERTER --topologyFile "${CLOS_TOPOLOGY}" --stdout --naming non-prefixed --insecureRegistries "${REGISTRY}" | sed \
   -e "s#image: vrnetlab/sonic_sonic-vs:#image: ${REGISTRY}/vrnetlab/sonic_sonic-vs:#" \
   -e "s#^  imagePull:\$#  imagePull:\n    pullThroughOverride: never\n    dockerDaemonConfig: launcher-docker-daemon#")
 

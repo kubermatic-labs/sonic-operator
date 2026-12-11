@@ -49,6 +49,8 @@ else
   done
 fi
 
+vlab::manager_running || vlab::die "the manager is not running; bring the lab up with up.sh first"
+
 mkdir -p "${VLAB_ARTIFACTS_DIR}/scenarios"
 
 passed=0 failed=0 skipped=0
