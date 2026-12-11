@@ -15,7 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-var allowArtifacts = flag.Bool("allow-artifacts", false, "Allow declared site artifacts through the independently installed durable supervisor")
+var allowArtifacts = flag.Bool("allow-artifacts", false, "Deprecated: use the write ceiling group artifacts. Allow declared site artifacts through the independently installed durable supervisor")
 var artifactReservationV1 = flag.Bool("artifact-reservation-v1", false, "Require reciprocal durable artifact publication fencing (compatibility floor)")
 
 type artifactServer struct {
@@ -48,7 +48,7 @@ func (s *artifactServer) Confirm(ctx context.Context, r *pb.ArtifactRequest) (*p
 }
 func (s *artifactServer) call(ctx context.Context, r *pb.ArtifactRequest, op string) (*pb.ArtifactResponse, error) {
 	if op != "observe" && !s.allow {
-		return nil, status.Error(codes.PermissionDenied, "artifacts require --allow-artifacts=true and --read-only=false")
+		return nil, status.Error(codes.PermissionDenied, "artifacts require the artifacts group in the local write ceiling (deprecated: --allow-artifacts=true and --read-only=false)")
 	}
 	var b artifact.Bundle
 	if r == nil || len(r.BundleJson) > artifact.MaxMetadataBytes || artifact.Decode(r.BundleJson, &b) != nil || artifact.MetadataOnly(b) != nil {
