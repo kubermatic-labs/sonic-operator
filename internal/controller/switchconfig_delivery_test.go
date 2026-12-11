@@ -37,13 +37,12 @@ func (a *switchConfigTestAgent) ApplySwitchConfig(_ context.Context, d *agent.Sw
 	var out []agent.SwitchConfigEntryResult
 	failed := false
 	for _, e := range d.Entries {
-		switch {
-		case e.Source == a.failSource:
+		if e.Source == a.failSource {
 			failed = true
 			out = append(out, agent.SwitchConfigEntryResult{Source: e.Source, Attempted: true, Status: &agent.Status{Code: agenterrors.ALREADY_EXISTS, Message: "network identity owned by a different UID or kind"}})
-		default:
-			out = append(out, agent.SwitchConfigEntryResult{Source: e.Source, Attempted: true, Status: &agent.Status{}, Network: &agent.NetworkResult{Exists: true, ConfigurationVerified: true, RuntimeVerified: true, PersistenceVerified: true, Observed: json.RawMessage(`{}`)}})
+			continue
 		}
+		out = append(out, agent.SwitchConfigEntryResult{Source: e.Source, Attempted: true, Status: &agent.Status{}, Network: &agent.NetworkResult{Exists: true, ConfigurationVerified: true, RuntimeVerified: true, PersistenceVerified: true, Observed: json.RawMessage(`{}`)}})
 	}
 	if failed {
 		return out, context.DeadlineExceeded
