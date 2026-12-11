@@ -751,6 +751,34 @@ var _ = Describe("SwitchConfig delivery", func() {
 		}
 	})
 
+	It("reports a pending network operation the delivery may not complete, and sends again", func() {
+		const name = "delivery-leaf-rec-p"
+		_, vrfs, a, r := setup(name, "192.0.2.224")
+		message := "pending network operations block the transaction; nothing was written: MLAG/m: its kind is not delivered through SwitchConfig; the controller's recovery of the object completes it"
+		ra := recoveryOnSwitch(a, r, &agent.SwitchConfigReport{Transactional: true}, &agentclient.SwitchConfigStatusError{Code: agenterrors.NETWORK_OPERATION_PENDING, Message: message})
+		reconcile(r, name)
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1))
+		for _, vrf := range vrfs {
+			c := applied(vrf)
+			Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			Expect(c.Reason).To(Equal(appliedReasonOperationPending))
+			Expect(c.Message).To(ContainSubstring("MLAG/m"))
+		}
+		Expect(switchConfig(name).Status.AppliedGeneration).To(BeZero())
+
+		By("sending the same generation again: nothing was written and the switch is not marked")
+		ra.err = nil
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(2))
+		Expect(a.deliveries[1].Generation).To(Equal(a.deliveries[0].Generation))
+		sc := switchConfig(name)
+		Expect(sc.Status.AppliedGeneration).To(Equal(sc.Generation))
+		for _, vrf := range vrfs {
+			Expect(applied(vrf)).To(HaveField("Status", metav1.ConditionTrue))
+		}
+	})
+
 	It("does not report an unconfirmed generation as applied and confirms it after a controller restart", func() {
 		const name = "delivery-leaf-txn-d"
 		_, vrfs, a, r := setup(name, "192.0.2.208")

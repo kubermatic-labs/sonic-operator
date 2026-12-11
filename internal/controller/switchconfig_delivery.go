@@ -26,11 +26,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// switchConfigDeliveredKinds are the kinds whose writes go through
-// SwitchConfig delivery when it is enabled. Each is a network kind whose
-// complete pre-write check sequence (NetworkReconciler) runs for the
-// delivery and whose last checks can be repeated immediately before the
-// generation is sent.
+// switchConfigDelivers reports whether writes of kind go through
+// SwitchConfig delivery when it is enabled (agent.SwitchConfigDeliveredKind).
+// Each such kind is a network kind whose complete pre-write check sequence
+// (NetworkReconciler) runs for the delivery and whose last checks can be
+// repeated immediately before the generation is sent. The agent uses the
+// same list to decide which pending network operations a delivery may
+// complete.
 //
 // Kinds that stay on their per-kind write path:
 //   - Port: SwitchInterface also carries admin state, written by the
@@ -43,14 +45,7 @@ import (
 //     same reconcile.
 //   - VLAN, PortBreakout, Management and System: they use their own agent
 //     RPCs, journals and recovery, not EnsureNetworkResource.
-var switchConfigDeliveredKinds = map[string]bool{
-	"PortChannel": true, "VRF": true, "L3Interface": true, "StaticRoute": true, "BGP": true, "BGPPeer": true, "DHCPRelay": true,
-	"ACLPolicy": true, "ACLBinding": true, "QoSMap": true, "Scheduler": true, "QoSBinding": true,
-	"BufferPool": true, "BufferProfile": true, "BufferPG": true, "BufferQueue": true,
-	"VXLANTunnel": true, "VLANVNI": true,
-}
-
-func switchConfigDelivers(kind string) bool { return switchConfigDeliveredKinds[kind] }
+func switchConfigDelivers(kind string) bool { return agent.SwitchConfigDeliveredKind(kind) }
 
 // Reasons of the Applied condition and the SwitchConfig conditions written by
 // the delivery.
@@ -62,6 +57,11 @@ const (
 	// switch, and the switch's agent does not apply through its
 	// transaction engine.
 	appliedReasonNotTransactional = "NotTransactional"
+	// appliedReasonOperationPending: a pending network operation on the
+	// switch that this delivery may not complete blocks the transaction,
+	// for example one of a per-kind kind or of an object whose write gates
+	// are closed. Its own recovery has to complete it first.
+	appliedReasonOperationPending = "NetworkOperationPending"
 
 	networkReasonSwitchConfigStaged  = "SwitchConfigStaged"
 	networkReasonSwitchConfigPending = "SwitchConfigPending"
@@ -672,6 +672,9 @@ func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, s
 	switch agentclient.SwitchConfigStatusCode(err) {
 	case agenterrors.TRANSACTION_REQUIRED:
 		fail(appliedReasonNotTransactional, err.Error())
+		return
+	case agenterrors.NETWORK_OPERATION_PENDING:
+		fail(appliedReasonOperationPending, err.Error())
 		return
 	case agenterrors.CONFIRMATION_REQUIRED:
 		for _, e := range staged {

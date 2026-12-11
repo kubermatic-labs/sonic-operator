@@ -46,7 +46,11 @@ func (s *proxyServer) ApplySwitchConfig(ctx context.Context, request *pb.ApplySw
 	}
 	if s.transactions != nil {
 		if request.GetRequireTransaction() {
-			s.completePendingNetwork(ctx)
+			if message := s.completePendingNetwork(ctx, request); message != "" {
+				out := switchConfigOperationPending(request, message)
+				out.Transactional = true
+				return out, nil
+			}
 		}
 		out := s.applySwitchConfigTransaction(ctx, request)
 		out.Transactional = true

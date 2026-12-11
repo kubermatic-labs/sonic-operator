@@ -97,6 +97,21 @@ func (m *SonicAgent) PendingNetworkRequests(ctx context.Context) ([]agent.Networ
 	return out, nil
 }
 
+// SameNetworkTarget reports whether two network requests are of the same
+// kind and owner and address the same network identity (the target their
+// specs select). An invalid spec matches nothing.
+func SameNetworkTarget(a, b *agent.NetworkRequest) bool {
+	if a == nil || b == nil || a.Kind != b.Kind || a.OwnerID != b.OwnerID {
+		return false
+	}
+	x, err := networkIdentity(a)
+	if err != nil {
+		return false
+	}
+	y, err := networkIdentity(b)
+	return err == nil && x == y
+}
+
 // networkSnapshot is the restore point of the network table group: the whole
 // CONFIG_DB, the network journal and the saved startup configuration
 // (config_db.json). Restore uses the journal to find the fields the

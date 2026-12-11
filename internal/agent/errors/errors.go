@@ -33,6 +33,13 @@ const (
 	// (require_transaction) and the agent runs without
 	// --switchconfig-transactions. Nothing was written.
 	TRANSACTION_REQUIRED = 304
+	// NETWORK_OPERATION_PENDING: a pending network journal record that this
+	// delivery may not complete blocks the transaction (require_transaction).
+	// The agent completes only records of delivered kinds whose object the
+	// delivery carries; any other record is left to the recovery of its
+	// object (the controller's recovery finalizer, or a later delivery that
+	// carries the object). Nothing was written.
+	NETWORK_OPERATION_PENDING = 305
 )
 
 func NewErrorStatus(code uint32, message string) *agent.Status {

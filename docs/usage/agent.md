@@ -250,12 +250,29 @@ watchdog complete or roll back those writes:
   switch until it restarts. That block is kept in memory, so after a manager
   restart such an agent gets one more generation without the engine.
 - Before a generation that sets `require_transaction`, an agent with
-  `--switchconfig-transactions` completes its own pending network journal
-  records with `RecoverNetworkResource` and the request each record holds.
-  A record can be left by an earlier write that crashed, for example one of an
-  agent without the engine, and no controller recovers it once the finalizers
-  are gone. A record whose kind is outside the local write ceiling, or whose
-  completion fails, stays pending; the transaction then refuses and names it.
+  `--switchconfig-transactions` looks at its pending network journal
+  records. A record can be left by an earlier write that crashed, for example
+  one of an agent without the engine. The agent completes a record, with
+  `RecoverNetworkResource` and the request the record holds, only when the
+  delivery authorises it. Three conditions must all hold:
+  - the record's kind is delivered through SwitchConfig;
+  - the kind is inside the local write ceiling;
+  - the delivery carries an entry for the same kind, owner and target.
+
+  The manager stages an entry only when every manager and resource write gate
+  of its object is open (including `ManagementPolicy: Manage`), its recovery
+  finalizer is drained, and its target and claims are checked. So completing
+  that object's recorded operation needs no authority the manager did not
+  give. Every other record stays pending for its own recovery: the
+  controller's recovery finalizer, under the gates of the per-kind recovery,
+  or a later delivery that carries the object. Examples are a record of a
+  per-kind kind such as MLAG, or one of an object the manager did not stage
+  because of `--allow-redundancy=false` or `Observe`. In that case, or when
+  completion fails, the agent does not start the transaction and writes
+  nothing. It answers `NETWORK_OPERATION_PENDING` (305) and names each record
+  and why it stays. The objects report `Applied=False`, reason
+  `NetworkOperationPending`, and the manager sends the generation again on
+  its next round.
 
 Kinds that stay on their per-kind write path (Port, MLAG, EVPN, EVPNPeer,
 FRRMigration, VLAN, breakout, management and system) and every per-kind

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -453,26 +454,23 @@ func (b *pendingTxBackend) RecoverNetworkResource(_ context.Context, r *agent.Ne
 }
 
 // With a generation that requires the transaction engine, the switch
-// completes its own pending network journal records first: no controller
-// recovers them then. A record of a kind outside the local write ceiling is
-// left pending. Without the requirement nothing is completed here.
-func TestSwitchConfigRequireTransactionCompletesPendingNetwork(t *testing.T) {
+// completes a pending network journal record before the transaction only
+// when the delivery authorises it: the record's kind is delivered through
+// SwitchConfig and the delivery carries an entry for the same object and
+// target, which the manager stages only with every write gate of the object
+// open. Without the requirement nothing is completed here.
+func TestSwitchConfigRequireTransactionCompletesAuthorisedPendingNetwork(t *testing.T) {
 	t.Parallel()
 	writes, err := ceiling.Parse("base,network")
 	if err != nil {
 		t.Fatal(err)
 	}
-	pending := func() []agent.NetworkRequest {
-		return []agent.NetworkRequest{
-			{Kind: "VRF", OwnerID: "old", Spec: json.RawMessage(`{"name":"VrfOld"}`)},
-			{Kind: "ACLPolicy", OwnerID: "acl", Spec: json.RawMessage(`{"name":"acl"}`)},
-		}
-	}
+	pending := []agent.NetworkRequest{{Kind: "VRF", OwnerID: "a", Spec: json.RawMessage(`{"name":"Vrfa"}`)}}
 
 	s, tb, _ := txServer(t)
-	b := &pendingTxBackend{txBackend: tb, pending: pending()}
+	b := &pendingTxBackend{txBackend: tb, pending: slices.Clone(pending)}
 	s.SwitchAgent, s.writes = b, writes
-	request := switchConfigRequest([2]string{"VRF", "a"})
+	request := switchConfigRequest([2]string{"VRF", "a"}, [2]string{"VRF", "b"})
 	out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
 	if len(b.recovered) != 0 {
 		t.Fatalf("without the requirement nothing is completed here: %v", b.recovered)
@@ -482,17 +480,82 @@ func TestSwitchConfigRequireTransactionCompletesPendingNetwork(t *testing.T) {
 	}
 
 	s, tb, _ = txServer(t)
-	b = &pendingTxBackend{txBackend: tb, pending: pending()}
+	b = &pendingTxBackend{txBackend: tb, pending: slices.Clone(pending)}
 	s.SwitchAgent, s.writes = b, writes
 	request.RequireTransaction = true
 	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
-	if len(b.recovered) != 1 || b.recovered[0] != "VRF/old" {
-		t.Fatalf("only the record inside the write ceiling is completed: %v", b.recovered)
-	}
-	if len(b.pending) != 1 || b.pending[0].Kind != "ACLPolicy" {
-		t.Fatalf("the record outside the write ceiling stays pending: %v", b.pending)
+	if len(b.recovered) != 1 || b.recovered[0] != "VRF/a" || len(b.pending) != 0 {
+		t.Fatalf("the record of a carried object is completed: recovered %v, pending %v", b.recovered, b.pending)
 	}
 	if out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED || !out.GetTransactional() {
 		t.Fatalf("apply: %+v", out)
+	}
+}
+
+// A pending record that the delivery does not authorise is left to its own
+// recovery driver, and the transaction does not start: the delivery fails
+// closed with NETWORK_OPERATION_PENDING, naming the record and why it stays,
+// and nothing is attempted.
+func TestSwitchConfigRequireTransactionLeavesUnauthorisedPendingNetwork(t *testing.T) {
+	t.Parallel()
+	writes, err := ceiling.Parse("base,network,redundancy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		record  agent.NetworkRequest
+		entries [][2]string
+		why     string
+	}{{
+		// A per-kind kind: its controller's recovery finalizer, under the
+		// manager's gates (--allow-redundancy), is the only driver.
+		name:    "per-kind kind",
+		record:  agent.NetworkRequest{Kind: "MLAG", OwnerID: "m", Spec: json.RawMessage(`{"domainID":1}`)},
+		entries: [][2]string{{"VRF", "a"}},
+		why:     "MLAG/m: its kind is not delivered through SwitchConfig",
+	}, {
+		// A delivered kind whose object the manager did not stage: a closed
+		// manager gate or ManagementPolicy Observe keeps it out of the
+		// delivery.
+		name:    "object not delivered",
+		record:  agent.NetworkRequest{Kind: "VRF", OwnerID: "gated", Spec: json.RawMessage(`{"name":"Vrfgated"}`)},
+		entries: [][2]string{{"VRF", "a"}},
+		why:     "VRF/gated: this delivery does not carry its object",
+	}, {
+		// The same object, but the delivery selects another target.
+		name:    "other target",
+		record:  agent.NetworkRequest{Kind: "VRF", OwnerID: "a", Spec: json.RawMessage(`{"name":"VrfOld"}`)},
+		entries: [][2]string{{"VRF", "a"}},
+		why:     "VRF/a: this delivery does not carry its object for the same target",
+	}, {
+		name:    "outside the local write ceiling",
+		record:  agent.NetworkRequest{Kind: "ACLPolicy", OwnerID: "acl", Spec: json.RawMessage(`{"name":"acl"}`)},
+		entries: [][2]string{{"ACLPolicy", "acl"}},
+		why:     "ACLPolicy/acl: its kind is outside the local write ceiling",
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, tb, _ := txServer(t)
+			b := &pendingTxBackend{txBackend: tb, pending: []agent.NetworkRequest{tc.record}}
+			s.SwitchAgent, s.writes = b, writes
+			request := switchConfigRequest(tc.entries...)
+			request.RequireTransaction = true
+			out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
+			if len(b.recovered) != 0 || len(b.pending) != 1 {
+				t.Fatalf("the record must stay pending: recovered %v, pending %v", b.recovered, b.pending)
+			}
+			if len(tb.ensured) != 0 {
+				t.Fatalf("nothing may be attempted: %v", tb.ensured)
+			}
+			if out.GetStatus().GetCode() != agenterrors.NETWORK_OPERATION_PENDING || !out.GetTransactional() || !strings.Contains(out.GetStatus().GetMessage(), tc.why) {
+				t.Fatalf("status: %+v", out)
+			}
+			for _, r := range out.GetResults() {
+				if r.GetAttempted() || r.GetStatus().GetCode() != agenterrors.NETWORK_OPERATION_PENDING {
+					t.Fatalf("entry: %+v", r)
+				}
+			}
+		})
 	}
 }
