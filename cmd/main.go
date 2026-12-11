@@ -317,7 +317,7 @@ func main() {
 				AllowTrafficPolicy: allowTrafficPolicy,
 				AllowRedundancy:    allowRedundancy,
 				RecoveryOnSwitch:   switchConfigRecoveryOnSwitch,
-			}, Ownership: switchConfigOwnership, RecoveryOnSwitch: switchConfigRecoveryOnSwitch}
+			}, Ownership: switchConfigOwnership}
 		}
 		if err := (&controller.SwitchConfigReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Delivery: delivery}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "SwitchConfig")

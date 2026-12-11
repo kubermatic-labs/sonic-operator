@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
 // NetworkTableGroup is the transaction table group of the network kinds
@@ -48,6 +49,38 @@ func (m *SonicAgent) NetworkTransactionGroup() (txn.Group, error) {
 }
 
 type networkGroup struct{ m *SonicAgent }
+
+// PendingNetworkRequests returns the recorded request of every pending
+// network journal record, in identity order. A pending record blocks every
+// transaction of the network table group (Snapshot refuses it). The agent
+// server completes them through RecoverNetworkResource, which only finishes
+// the recorded operation, when the manager leaves recovery to the switch.
+func (m *SonicAgent) PendingNetworkRequests(ctx context.Context) ([]agent.NetworkRequest, error) {
+	if m.networkJournalDir == "" {
+		return nil, nil
+	}
+	m.configMutex.Lock()
+	defer m.configMutex.Unlock()
+	j, err := m.lockNetworkJournal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer j.close()
+	state, err := loadNetworkJournal(j)
+	if err != nil {
+		return nil, err
+	}
+	identities := slices.Sorted(maps.Keys(state.Records))
+	var out []agent.NetworkRequest
+	for _, identity := range identities {
+		if p := state.Records[identity].Pending; p != nil {
+			r := p.Request
+			r.Spec = append(json.RawMessage(nil), p.Request.Spec...)
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
 
 // networkSnapshot is the restore point of the network table group: the whole
 // CONFIG_DB, the network journal and the saved startup configuration

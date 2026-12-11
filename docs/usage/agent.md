@@ -232,7 +232,15 @@ watchdog complete or roll back those writes:
   `NotTransactional`. An agent that answers without `transactional` (one
   built before this field) has applied the generation without the engine.
   The manager reports `NotTransactional` and sends nothing more to that
-  switch until it restarts.
+  switch until it restarts. That block is kept in memory, so after a manager
+  restart such an agent gets one more generation without the engine.
+- Before a generation that sets `require_transaction`, an agent with
+  `--switchconfig-transactions` completes its own pending network journal
+  records with `RecoverNetworkResource` and the request each record holds.
+  A record can be left by an earlier write that crashed, for example one of an
+  agent without the engine, and no controller recovers it once the finalizers
+  are gone. A record whose kind is outside the local write ceiling, or whose
+  completion fails, stays pending; the transaction then refuses and names it.
 
 Kinds that stay on their per-kind write path (Port, MLAG, EVPN, EVPNPeer,
 FRRMigration, VLAN, breakout, management and system) and every per-kind

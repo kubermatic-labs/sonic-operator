@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	switchAgent "github.com/kubermatic-labs/sonic-operator/internal/agent/interface"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
@@ -324,5 +325,74 @@ func TestSwitchConfigRequireTransaction(t *testing.T) {
 	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c2"), request)
 	if out.GetStatus().GetCode() != 0 || !out.GetTransactional() {
 		t.Fatalf("confirm: %+v", out)
+	}
+}
+
+// pendingTxBackend has pending network journal records; recovering one
+// completes it.
+type pendingTxBackend struct {
+	*txBackend
+	pending   []agent.NetworkRequest
+	recovered []string
+}
+
+func (b *pendingTxBackend) PendingNetworkRequests(context.Context) ([]agent.NetworkRequest, error) {
+	return append([]agent.NetworkRequest(nil), b.pending...), nil
+}
+
+func (b *pendingTxBackend) RecoverNetworkResource(_ context.Context, r *agent.NetworkRequest) (*agent.NetworkResult, *agent.Status) {
+	b.recovered = append(b.recovered, r.Kind+"/"+r.OwnerID)
+	kept := b.pending[:0]
+	for _, p := range b.pending {
+		if p.OwnerID != r.OwnerID {
+			kept = append(kept, p)
+		}
+	}
+	b.pending = kept
+	return &agent.NetworkResult{Message: "recovered"}, nil
+}
+
+// With a generation that requires the transaction engine, the switch
+// completes its own pending network journal records first: no controller
+// recovers them then. A record of a kind outside the local write ceiling is
+// left pending. Without the requirement nothing is completed here.
+func TestSwitchConfigRequireTransactionCompletesPendingNetwork(t *testing.T) {
+	t.Parallel()
+	writes, err := ceiling.Parse("base,network")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := func() []agent.NetworkRequest {
+		return []agent.NetworkRequest{
+			{Kind: "VRF", OwnerID: "old", Spec: json.RawMessage(`{"name":"VrfOld"}`)},
+			{Kind: "ACLPolicy", OwnerID: "acl", Spec: json.RawMessage(`{"name":"acl"}`)},
+		}
+	}
+
+	s, tb, _ := txServer(t)
+	b := &pendingTxBackend{txBackend: tb, pending: pending()}
+	s.SwitchAgent, s.writes = b, writes
+	request := switchConfigRequest([2]string{"VRF", "a"})
+	out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
+	if len(b.recovered) != 0 {
+		t.Fatalf("without the requirement nothing is completed here: %v", b.recovered)
+	}
+	if out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED {
+		t.Fatalf("apply: %+v", out.GetStatus())
+	}
+
+	s, tb, _ = txServer(t)
+	b = &pendingTxBackend{txBackend: tb, pending: pending()}
+	s.SwitchAgent, s.writes = b, writes
+	request.RequireTransaction = true
+	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
+	if len(b.recovered) != 1 || b.recovered[0] != "VRF/old" {
+		t.Fatalf("only the record inside the write ceiling is completed: %v", b.recovered)
+	}
+	if len(b.pending) != 1 || b.pending[0].Kind != "ACLPolicy" {
+		t.Fatalf("the record outside the write ceiling stays pending: %v", b.pending)
+	}
+	if out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED || !out.GetTransactional() {
+		t.Fatalf("apply: %+v", out)
 	}
 }
