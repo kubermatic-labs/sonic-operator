@@ -17,7 +17,7 @@ import (
 // switchConfigDeliveryFromProto converts the wire request. It does not
 // validate; ValidateSwitchConfigDelivery does.
 func switchConfigDeliveryFromProto(request *pb.ApplySwitchConfigRequest) *agent.SwitchConfigDelivery {
-	d := &agent.SwitchConfigDelivery{SwitchConfigUID: request.GetSwitchConfigUid(), Generation: request.GetGeneration(), Ownership: client.SwitchConfigOwnershipFromProto(request.GetOwnership())}
+	d := &agent.SwitchConfigDelivery{SwitchConfigUID: request.GetSwitchConfigUid(), Generation: request.GetGeneration(), Ownership: client.SwitchConfigOwnershipFromProto(request.GetOwnership()), RequireTransaction: request.GetRequireTransaction()}
 	for _, e := range request.GetEntries() {
 		entry := agent.SwitchConfigEntry{Source: e.GetSource()}
 		if n := e.GetNetwork(); n != nil {
@@ -45,7 +45,20 @@ func (s *proxyServer) ApplySwitchConfig(ctx context.Context, request *pb.ApplySw
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	if s.transactions != nil {
-		return s.applySwitchConfigTransaction(ctx, request), nil
+		out := s.applySwitchConfigTransaction(ctx, request)
+		out.Transactional = true
+		return out, nil
+	}
+	if request.GetRequireTransaction() {
+		// The manager no longer drives recovery of these entries; without
+		// the engine nothing would complete or roll back a half-applied
+		// generation.
+		message := "the manager requires the transaction engine for SwitchConfig generations; start the agent with --switchconfig-transactions"
+		out := &pb.ApplySwitchConfigResponse{Status: &pb.Status{Code: agenterrors.TRANSACTION_REQUIRED, Message: message}, Generation: request.GetGeneration()}
+		for _, entry := range request.GetEntries() {
+			out.Results = append(out.Results, &pb.SwitchConfigEntryResult{Source: entry.GetSource(), Status: &pb.Status{Code: agenterrors.TRANSACTION_REQUIRED, Message: "not attempted: " + message}})
+		}
+		return out, nil
 	}
 	return s.dispatchSwitchConfig(ctx, request), nil
 }

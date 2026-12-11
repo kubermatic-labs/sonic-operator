@@ -21,6 +21,9 @@ type SwitchConfigDelivery struct {
 	// Ownership carries the generation's claims; nil sends none, and the
 	// agent then neither deletes nor checks observed keys.
 	Ownership *SwitchConfigOwnership
+	// RequireTransaction makes the agent refuse the delivery unless it
+	// applies it through its transaction engine.
+	RequireTransaction bool
 }
 
 // SwitchConfigOwnership is the ownership section of a delivery.
@@ -84,6 +87,9 @@ type SwitchConfigReport struct {
 	Deleted []string
 	// DeleteBlocked lists claims that were not deleted, each with its reason.
 	DeleteBlocked []string
+	// Transactional is set when the agent applied the delivery through its
+	// transaction engine.
+	Transactional bool
 }
 
 // GetDeleted returns Deleted; nil-safe.

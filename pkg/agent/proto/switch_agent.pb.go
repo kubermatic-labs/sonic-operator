@@ -2335,9 +2335,15 @@ type ApplySwitchConfigRequest struct {
 	Entries         []*SwitchConfigEntry   `protobuf:"bytes,3,rep,name=entries,proto3" json:"entries,omitempty"`
 	// Ownership carries the claims of the generation. Without it the agent
 	// neither deletes nor checks observed keys.
-	Ownership     *SwitchConfigOwnership `protobuf:"bytes,4,opt,name=ownership,proto3" json:"ownership,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Ownership *SwitchConfigOwnership `protobuf:"bytes,4,opt,name=ownership,proto3" json:"ownership,omitempty"`
+	// RequireTransaction asks the agent to apply the generation only through
+	// its transaction engine. An agent without --switchconfig-transactions
+	// refuses the request and writes nothing. The manager sets it when it no
+	// longer drives recovery of the delivered kinds
+	// (--switchconfig-recovery-on-switch).
+	RequireTransaction bool `protobuf:"varint,5,opt,name=require_transaction,json=requireTransaction,proto3" json:"require_transaction,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ApplySwitchConfigRequest) Reset() {
@@ -2396,6 +2402,13 @@ func (x *ApplySwitchConfigRequest) GetOwnership() *SwitchConfigOwnership {
 		return x.Ownership
 	}
 	return nil
+}
+
+func (x *ApplySwitchConfigRequest) GetRequireTransaction() bool {
+	if x != nil {
+		return x.RequireTransaction
+	}
+	return false
 }
 
 // The ownership claims of one SwitchConfig generation.
@@ -2679,6 +2692,9 @@ type ApplySwitchConfigResponse struct {
 	// DeleteBlocked lists claims that were not deleted, with the reason; they
 	// stay claimed and are tried again with the next generation.
 	DeleteBlocked []string `protobuf:"bytes,6,rep,name=delete_blocked,json=deleteBlocked,proto3" json:"delete_blocked,omitempty"`
+	// Transactional is set when the generation went through the agent's
+	// transaction engine, which completes or rolls back its own journal.
+	Transactional bool `protobuf:"varint,7,opt,name=transactional,proto3" json:"transactional,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2753,6 +2769,13 @@ func (x *ApplySwitchConfigResponse) GetDeleteBlocked() []string {
 		return x.DeleteBlocked
 	}
 	return nil
+}
+
+func (x *ApplySwitchConfigResponse) GetTransactional() bool {
+	if x != nil {
+		return x.Transactional
+	}
+	return false
 }
 
 var File_pkg_agent_proto_switch_agent_proto protoreflect.FileDescriptor
@@ -2914,14 +2937,15 @@ const file_pkg_agent_proto_switch_agent_proto_rawDesc = "" +
 	"\x06result\x18\x02 \x01(\v2\x1d.switchagent.v1.NetworkResultR\x06result\"e\n" +
 	"\x11SwitchConfigEntry\x12\x16\n" +
 	"\x06source\x18\x01 \x01(\tR\x06source\x128\n" +
-	"\anetwork\x18\x02 \x01(\v2\x1e.switchagent.v1.NetworkRequestR\anetwork\"\xe8\x01\n" +
+	"\anetwork\x18\x02 \x01(\v2\x1e.switchagent.v1.NetworkRequestR\anetwork\"\x99\x02\n" +
 	"\x18ApplySwitchConfigRequest\x12*\n" +
 	"\x11switch_config_uid\x18\x01 \x01(\tR\x0fswitchConfigUid\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x02 \x01(\x03R\n" +
 	"generation\x12;\n" +
 	"\aentries\x18\x03 \x03(\v2!.switchagent.v1.SwitchConfigEntryR\aentries\x12C\n" +
-	"\townership\x18\x04 \x01(\v2%.switchagent.v1.SwitchConfigOwnershipR\townership\"\xe8\x01\n" +
+	"\townership\x18\x04 \x01(\v2%.switchagent.v1.SwitchConfigOwnershipR\townership\x12/\n" +
+	"\x13require_transaction\x18\x05 \x01(\bR\x12requireTransaction\"\xe8\x01\n" +
 	"\x15SwitchConfigOwnership\x12\x16\n" +
 	"\x06claims\x18\x01 \x03(\tR\x06claims\x12E\n" +
 	"\bobserved\x18\x02 \x03(\v2).switchagent.v1.SwitchConfigObservedTableR\bobserved\x12=\n" +
@@ -2939,7 +2963,7 @@ const file_pkg_agent_proto_switch_agent_proto_rawDesc = "" +
 	"\x06status\x18\x02 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x127\n" +
 	"\anetwork\x18\x03 \x01(\v2\x1d.switchagent.v1.NetworkResultR\anetwork\x12\x1c\n" +
 	"\tattempted\x18\x04 \x01(\bR\tattempted\x12\x16\n" +
-	"\x06reason\x18\x05 \x01(\tR\x06reason\"\x8d\x02\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\"\xb3\x02\n" +
 	"\x19ApplySwitchConfigResponse\x12.\n" +
 	"\x06status\x18\x01 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x12\x1e\n" +
 	"\n" +
@@ -2948,7 +2972,8 @@ const file_pkg_agent_proto_switch_agent_proto_rawDesc = "" +
 	"\aresults\x18\x03 \x03(\v2'.switchagent.v1.SwitchConfigEntryResultR\aresults\x12\x1c\n" +
 	"\townership\x18\x04 \x01(\tR\townership\x12\x18\n" +
 	"\adeleted\x18\x05 \x03(\tR\adeleted\x12%\n" +
-	"\x0edelete_blocked\x18\x06 \x03(\tR\rdeleteBlocked2\xd4\x0e\n" +
+	"\x0edelete_blocked\x18\x06 \x03(\tR\rdeleteBlocked\x12$\n" +
+	"\rtransactional\x18\a \x01(\bR\rtransactional2\xd4\x0e\n" +
 	"\x12SwitchAgentService\x12\\\n" +
 	"\rGetDeviceInfo\x12$.switchagent.v1.GetDeviceInfoRequest\x1a%.switchagent.v1.GetDeviceInfoResponse\x12_\n" +
 	"\x0eListInterfaces\x12%.switchagent.v1.ListInterfacesRequest\x1a&.switchagent.v1.ListInterfacesResponse\x12z\n" +

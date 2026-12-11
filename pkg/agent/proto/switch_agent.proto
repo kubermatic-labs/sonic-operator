@@ -255,6 +255,12 @@ message ApplySwitchConfigRequest {
   // Ownership carries the claims of the generation. Without it the agent
   // neither deletes nor checks observed keys.
   SwitchConfigOwnership ownership = 4;
+  // RequireTransaction asks the agent to apply the generation only through
+  // its transaction engine. An agent without --switchconfig-transactions
+  // refuses the request and writes nothing. The manager sets it when it no
+  // longer drives recovery of the delivered kinds
+  // (--switchconfig-recovery-on-switch).
+  bool require_transaction = 5;
 }
 
 // The ownership claims of one SwitchConfig generation.
@@ -307,6 +313,9 @@ message ApplySwitchConfigResponse {
   // DeleteBlocked lists claims that were not deleted, with the reason; they
   // stay claimed and are tried again with the next generation.
   repeated string delete_blocked = 6;
+  // Transactional is set when the generation went through the agent's
+  // transaction engine, which completes or rolls back its own journal.
+  bool transactional = 7;
 }
 
 // The interface service definition.

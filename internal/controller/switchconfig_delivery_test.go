@@ -188,6 +188,122 @@ func TestNetworkDeliverThroughSwitchConfigKeepsRecovery(t *testing.T) {
 	}
 }
 
+// With RecoveryOnSwitch, a delivered kind is bound without the recorded
+// request and the recovery finalizer, and no recovery RPC is called for it.
+// Kinds on the per-kind write path are unchanged.
+func TestNetworkRecoveryOnSwitch(t *testing.T) {
+	t.Parallel()
+	for _, resource := range networkTestSpecs {
+		t.Run(resource.kind, func(t *testing.T) {
+			t.Parallel()
+			obj, _, a, c, r := networkFixture(t, resource.kind, resource.spec)
+			r.DeliverThroughSwitchConfig, r.RecoveryOnSwitch = true, true
+			for i := 0; i < 3; i++ {
+				if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)}); err != nil {
+					t.Fatalf("reconcile %d: %v", i, err)
+				}
+			}
+			if err := c.Get(t.Context(), client.ObjectKeyFromObject(obj), obj); err != nil {
+				t.Fatal(err)
+			}
+			if !switchConfigDelivers(resource.kind) {
+				if len(a.requests) != 1 || !controllerutil.ContainsFinalizer(obj, networkRecoveryFinalizer) || obj.GetAnnotations()[networkRequestAnnotation] == "" {
+					t.Fatalf("kind on the per-kind path must keep its recovery: writes=%d %v %v", len(a.requests), obj.GetAnnotations(), obj.GetFinalizers())
+				}
+				return
+			}
+			if len(a.requests) != 0 || len(a.recoveries) != 0 {
+				t.Fatalf("delivered kind wrote or recovered directly: writes=%d recoveries=%d", len(a.requests), len(a.recoveries))
+			}
+			if obj.GetAnnotations()[networkRequestAnnotation] != "" || controllerutil.ContainsFinalizer(obj, networkRecoveryFinalizer) {
+				t.Fatalf("delivered kind must not record recovery state: %v %v", obj.GetAnnotations(), obj.GetFinalizers())
+			}
+		})
+	}
+}
+
+// An object that still carries the recovery finalizer of the per-kind path
+// is recovered once; then the finalizer and recorded request are removed and
+// no further recovery RPC is called, also not on deletion. A failed recovery
+// keeps the finalizer.
+func TestNetworkRecoveryOnSwitchDrainsLegacyFinalizer(t *testing.T) {
+	t.Parallel()
+	obj, _, a, c, r := networkFixture(t, "VRF", `{"name":"VrfBlue"}`)
+	key := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)}
+	for i := 0; i < 2; i++ {
+		if _, err := r.Reconcile(t.Context(), key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(a.requests) != 1 {
+		t.Fatalf("setup: writes=%d", len(a.requests))
+	}
+	r.DeliverThroughSwitchConfig, r.RecoveryOnSwitch = true, true
+
+	a.recoverErr = context.DeadlineExceeded
+	if _, err := r.Reconcile(t.Context(), key); err == nil {
+		t.Fatal("a failed recovery must fail the reconcile")
+	}
+	if err := c.Get(t.Context(), key.NamespacedName, obj); err != nil {
+		t.Fatal(err)
+	}
+	if !controllerutil.ContainsFinalizer(obj, networkRecoveryFinalizer) || obj.GetAnnotations()[networkRequestAnnotation] == "" {
+		t.Fatal("a failed recovery must keep the finalizer and the recorded request")
+	}
+
+	a.recoverErr = nil
+	a.recoveries = nil
+	for i := 0; i < 3; i++ {
+		if _, err := r.Reconcile(t.Context(), key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(a.recoveries) != 1 {
+		t.Fatalf("the recorded operation must be recovered exactly once, got %d", len(a.recoveries))
+	}
+	if err := c.Get(t.Context(), key.NamespacedName, obj); err != nil {
+		t.Fatal(err)
+	}
+	if controllerutil.ContainsFinalizer(obj, networkRecoveryFinalizer) || obj.GetAnnotations()[networkRequestAnnotation] != "" {
+		t.Fatalf("drain must remove finalizer and recorded request: %v %v", obj.GetAnnotations(), obj.GetFinalizers())
+	}
+	if obj.GetAnnotations()[networkTargetAnnotation] == "" {
+		t.Fatal("the target binding must stay")
+	}
+	if len(a.requests) != 1 {
+		t.Fatalf("no direct write after the hand-over, got %d", len(a.requests))
+	}
+	if err := c.Delete(t.Context(), obj); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.recoveries) != 1 {
+		t.Fatal("deletion must not call recovery after the drain")
+	}
+}
+
+// reportTestAgent returns a fixed generation report or status error.
+type reportTestAgent struct {
+	*switchConfigTestAgent
+	report *agent.SwitchConfigReport
+	err    error
+}
+
+func (a *reportTestAgent) ApplySwitchConfigReport(ctx context.Context, d *agent.SwitchConfigDelivery) ([]agent.SwitchConfigEntryResult, *agent.SwitchConfigReport, error) {
+	if a.err != nil {
+		a.deliveries = append(a.deliveries, *d)
+		var out []agent.SwitchConfigEntryResult
+		for _, e := range d.Entries {
+			out = append(out, agent.SwitchConfigEntryResult{Source: e.Source, Status: &agent.Status{Code: agentclient.SwitchConfigStatusCode(a.err), Message: "not attempted"}})
+		}
+		return out, a.report, a.err
+	}
+	out, err := a.ApplySwitchConfig(ctx, d)
+	return out, a.report, err
+}
+
 var _ = Describe("SwitchConfig delivery", func() {
 	BeforeEach(ensureSwitchConfigNamespace)
 
@@ -464,6 +580,86 @@ var _ = Describe("SwitchConfig delivery", func() {
 		}
 		reconcile(r, name)
 		Expect(a.deliveries).To(HaveLen(1), "a latched generation is not sent again")
+	})
+
+	recoveryOnSwitch := func(a *switchConfigTestAgent, r *SwitchConfigReconciler, report *agent.SwitchConfigReport, err error) *reportTestAgent {
+		r.Delivery.RecoveryOnSwitch, r.Delivery.Network.RecoveryOnSwitch = true, true
+		ra := &reportTestAgent{switchConfigTestAgent: a, report: report, err: err}
+		r.Delivery.Network.NewAgentClient = func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error) {
+			return ra, nil
+		}
+		return ra
+	}
+
+	It("leaves recovery to the switch: binds no recovery state, calls no recovery RPC and requires the transaction engine", func() {
+		const name = "delivery-leaf-rec-a"
+		_, vrfs, a, r := setup(name, "192.0.2.221")
+		recoveryOnSwitch(a, r, &agent.SwitchConfigReport{Transactional: true}, nil)
+		reconcile(r, name)
+		for _, vrf := range vrfs {
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(vrf), vrf)).To(Succeed())
+			Expect(vrf.Annotations).To(HaveKey(networkTargetAnnotation))
+			Expect(vrf.Annotations).NotTo(HaveKey(networkRequestAnnotation))
+			Expect(vrf.Finalizers).NotTo(ContainElement(networkRecoveryFinalizer))
+		}
+		reconcile(r, name)
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1))
+		Expect(a.deliveries[0].RequireTransaction).To(BeTrue())
+		Expect(a.deliveries[0].Entries).To(HaveLen(2))
+		Expect(a.recoveries).To(BeEmpty(), "no recovery RPC")
+		Expect(a.requests).To(BeEmpty(), "no direct Ensure")
+		sc := switchConfig(name)
+		Expect(sc.Status.AppliedGeneration).To(Equal(sc.Generation))
+		for _, vrf := range vrfs {
+			Expect(applied(vrf)).To(HaveField("Status", metav1.ConditionTrue))
+		}
+	})
+
+	It("reports an agent that refuses the requirement, and sends again", func() {
+		const name = "delivery-leaf-rec-b"
+		_, vrfs, a, r := setup(name, "192.0.2.222")
+		recoveryOnSwitch(a, r, &agent.SwitchConfigReport{}, &agentclient.SwitchConfigStatusError{Code: agenterrors.TRANSACTION_REQUIRED, Message: "start the agent with --switchconfig-transactions"})
+		reconcile(r, name)
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1))
+		for _, vrf := range vrfs {
+			c := applied(vrf)
+			Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			Expect(c.Reason).To(Equal(appliedReasonNotTransactional))
+			Expect(c.Message).To(ContainSubstring("--switchconfig-transactions"))
+		}
+		Expect(switchConfig(name).Status.AppliedGeneration).To(BeZero())
+	})
+
+	It("stops sending to an agent that applies without the transaction engine", func() {
+		const name = "delivery-leaf-rec-c"
+		_, vrfs, a, r := setup(name, "192.0.2.223")
+		recoveryOnSwitch(a, r, &agent.SwitchConfigReport{}, nil)
+		reconcile(r, name)
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1))
+		for _, vrf := range vrfs {
+			c := applied(vrf)
+			Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			Expect(c.Reason).To(Equal(appliedReasonNotTransactional))
+		}
+		Expect(switchConfig(name).Status.AppliedGeneration).To(BeZero())
+		By("not sending again, also with a new generation")
+		vrfc := &api.SwitchVRF{ObjectMeta: metav1.ObjectMeta{Name: name + "-vrfc"}, Spec: api.SwitchVRFSpec{
+			NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: name}, ManagementPolicy: api.NetworkManagementPolicyManage},
+			Name:                "VrfC",
+		}}
+		Expect(k8sClient.Create(ctx, vrfc)).To(Succeed())
+		// The test agent now observes every VRF as present, so make VrfC
+		// absent again: it must be staged, and then refused before sending.
+		a.current = &agent.NetworkResult{Observed: json.RawMessage(`{"present":false}`)}
+		reconcile(r, name)
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1))
+		c := applied(vrfc)
+		Expect(c.Reason).To(Equal(appliedReasonNotTransactional))
+		Expect(c.Message).To(ContainSubstring("until the manager restarts"))
 	})
 
 	It("keeps the manager write gates: nothing is sent while writes are disabled", func() {

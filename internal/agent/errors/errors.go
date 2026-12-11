@@ -29,6 +29,10 @@ const (
 	// OWNERSHIP_REFUSED: the switch's ownership rules refused the entry: it
 	// writes an observed key or a field of a shared key that is not owned.
 	OWNERSHIP_REFUSED = 303
+	// TRANSACTION_REQUIRED: the request requires the transaction engine
+	// (require_transaction) and the agent runs without
+	// --switchconfig-transactions. Nothing was written.
+	TRANSACTION_REQUIRED = 304
 )
 
 func NewErrorStatus(code uint32, message string) *agent.Status {

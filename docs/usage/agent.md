@@ -210,3 +210,31 @@ start unless that configuration names exactly its own journals, including
 The fleet recovery layout (`FleetRecoveryConfig`) does not set
 `transactionJournalDir` yet; the lab installs the watchdog with
 `test/emulation/clos/install_watchdog.sh`.
+
+### Recovery without the controller
+
+With the manager flag `--switchconfig-recovery-on-switch` (off by default,
+needs `--deliver-switchconfig`), the manager no longer drives recovery of the
+kinds that SwitchConfig delivers. The agent's transaction engine and the
+watchdog complete or roll back those writes:
+
+- The manager binds only the target of a delivered object. It adds no
+  `sonic.k8c.io/network-recovery` finalizer and no
+  `sonic.k8c.io/network-request` annotation, and it calls no
+  `RecoverNetworkResource` for these objects.
+- An object that still carries the finalizer from the per-kind path is
+  recovered once. Then the finalizer and the recorded request are removed.
+  A pending network journal record would otherwise block every transaction
+  on the switch ("network operation ... is pending").
+- Every delivery sets `require_transaction`. An agent without
+  `--switchconfig-transactions` refuses it with `TRANSACTION_REQUIRED` (304)
+  and writes nothing. The objects report `Applied=False`, reason
+  `NotTransactional`. An agent that answers without `transactional` (one
+  built before this field) has applied the generation without the engine.
+  The manager reports `NotTransactional` and sends nothing more to that
+  switch until it restarts.
+
+Kinds that stay on their per-kind write path (Port, MLAG, EVPN, EVPNPeer,
+FRRMigration, VLAN, breakout, management and system) and every per-kind
+`Ensure` write keep controller-driven recovery, finalizers and their own
+journals.

@@ -284,3 +284,45 @@ func TestConfigureTransactionsAllowWithoutWatchdogNeedsTransactions(t *testing.T
 		t.Fatal("--allow-transactions-without-watchdog without --switchconfig-transactions accepted")
 	}
 }
+
+// A delivery that requires the transaction engine is refused by an agent
+// without it, and nothing is written. With the engine the response says that
+// the generation went through it.
+func TestSwitchConfigRequireTransaction(t *testing.T) {
+	t.Parallel()
+	b := &switchConfigBackend{}
+	request := switchConfigRequest([2]string{"VRF", "a"}, [2]string{"VRF", "b"})
+	request.RequireTransaction = true
+	out, err := NewProxyServer(b).ApplySwitchConfig(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.GetStatus().GetCode() != agenterrors.TRANSACTION_REQUIRED || out.GetTransactional() || len(out.GetResults()) != 2 || out.GetGeneration() != 3 {
+		t.Fatalf("response: %+v", out)
+	}
+	for _, r := range out.GetResults() {
+		if r.GetAttempted() || r.GetStatus().GetCode() != agenterrors.TRANSACTION_REQUIRED {
+			t.Fatalf("entry: %+v", r)
+		}
+	}
+	if len(b.ensured) != 0 {
+		t.Fatalf("nothing may be written: %v", b.ensured)
+	}
+
+	request.RequireTransaction = false
+	out, _ = NewProxyServer(b).ApplySwitchConfig(t.Context(), request)
+	if out.GetStatus().GetCode() != 0 || out.GetTransactional() || len(b.ensured) != 2 {
+		t.Fatalf("without the requirement the generation is dispatched without the engine: %+v ensured=%v", out, b.ensured)
+	}
+
+	s, tb, _ := txServer(t)
+	request.RequireTransaction = true
+	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
+	if out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED || !out.GetTransactional() || len(tb.ensured) != 2 {
+		t.Fatalf("apply through the engine: %+v ensured=%v", out, tb.ensured)
+	}
+	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c2"), request)
+	if out.GetStatus().GetCode() != 0 || !out.GetTransactional() {
+		t.Fatalf("confirm: %+v", out)
+	}
+}
