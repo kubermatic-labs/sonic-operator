@@ -100,6 +100,7 @@ _Underlying type:_ _string_
 _Appears in:_
 - [SwitchBGPPeerSpec](#switchbgppeerspec)
 - [SwitchConfigBGPPeer](#switchconfigbgppeer)
+- [SwitchConfigBreakout](#switchconfigbreakout)
 - [SwitchConfigEVPNPeer](#switchconfigevpnpeer)
 - [SwitchConfigPort](#switchconfigport)
 - [SwitchConfigPortChannel](#switchconfigportchannel)
@@ -1481,6 +1482,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `port` _string_ |  |  | MaxLength: 32 <br />Pattern: `^Ethernet(0\|[1-9][0-9]*)$` <br /> |
 | `mode` _string_ | Mode is a breakout mode supported by the switch profile, e.g. 4x25G. |  | MaxLength: 128 <br />MinLength: 1 <br /> |
+| `childAdminState` _[AdminState](#adminstate)_ | ChildAdminState is the admin state given to child ports this breakout<br />creates. Child ports that already exist keep their state. |  | Enum: [Up Down] <br /> |
 
 
 #### SwitchConfigBufferPool
@@ -1676,6 +1678,7 @@ _Appears in:_
 | `interface` _string_ |  |  | Enum: [eth0] <br /> |
 | `addresses` _[ManagementAddress](#managementaddress) array_ |  |  | MaxItems: 8 <br />MinItems: 1 <br /> |
 | `mac` _string_ | MAC overrides the management interface MAC only. |  | Pattern: `^([0-9a-f]\{2\}:)\{5\}[0-9a-f]\{2\}$` <br /> |
+| `rollbackSeconds` _integer_ | RollbackSeconds is the commit-confirm deadline of a management change:<br />the switch rolls the change back unless it is confirmed in time. |  | Maximum: 600 <br />Minimum: 30 <br /> |
 
 
 #### SwitchConfigObservedTable

@@ -354,6 +354,14 @@ spec:
                   description: SwitchConfigBreakout sets the layout of one parent
                     port.
                   properties:
+                    childAdminState:
+                      description: |-
+                        ChildAdminState is the admin state given to child ports this breakout
+                        creates. Child ports that already exist keep their state.
+                      enum:
+                      - Up
+                      - Down
+                      type: string
                     mode:
                       description: Mode is a breakout mode supported by the switch
                         profile, e.g. 4x25G.
@@ -365,6 +373,7 @@ spec:
                       pattern: ^Ethernet(0|[1-9][0-9]*)$
                       type: string
                   required:
+                  - childAdminState
                   - mode
                   - port
                   type: object
@@ -652,9 +661,18 @@ spec:
                     description: MAC overrides the management interface MAC only.
                     pattern: ^([0-9a-f]{2}:){5}[0-9a-f]{2}$
                     type: string
+                  rollbackSeconds:
+                    description: |-
+                      RollbackSeconds is the commit-confirm deadline of a management change:
+                      the switch rolls the change back unless it is confirmed in time.
+                    format: int32
+                    maximum: 600
+                    minimum: 30
+                    type: integer
                 required:
                 - addresses
                 - interface
+                - rollbackSeconds
                 type: object
               mlag:
                 description: MLAG configures the multi-chassis LAG domain shared with

@@ -278,6 +278,12 @@ type SwitchConfigManagement struct {
 	// +optional
 	// +kubebuilder:validation:Pattern=`^([0-9a-f]{2}:){5}[0-9a-f]{2}$`
 	MAC string `json:"mac,omitempty"`
+	// RollbackSeconds is the commit-confirm deadline of a management change:
+	// the switch rolls the change back unless it is confirmed in time.
+	// +required
+	// +kubebuilder:validation:Minimum=30
+	// +kubebuilder:validation:Maximum=600
+	RollbackSeconds int32 `json:"rollbackSeconds"`
 }
 
 // SwitchConfigBreakout sets the layout of one parent port.
@@ -291,6 +297,11 @@ type SwitchConfigBreakout struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	Mode string `json:"mode"`
+	// ChildAdminState is the admin state given to child ports this breakout
+	// creates. Child ports that already exist keep their state.
+	// +required
+	// +kubebuilder:validation:Enum=Up;Down
+	ChildAdminState AdminState `json:"childAdminState"`
 }
 
 // SwitchConfigVLANMembership is the VLAN membership of one port or port

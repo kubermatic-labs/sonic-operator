@@ -86,3 +86,21 @@ Credentials for accessing switches. The schema mirrors `core/v1.Secret`:
 | `SwitchVXLANTunnel` | VXLAN tunnel endpoint | [EVPN/VXLAN](/usage/evpn-vxlan) |
 | `SwitchVLANVNI` | VLAN-to-VNI mapping | [EVPN/VXLAN](/usage/evpn-vxlan) |
 | `SwitchArtifact` (namespaced) | Content-addressed agent and bootstrap artifacts (agent settings, bootstrap baseline, MAC hooks) referenced from ConfigMaps | [API Reference](/api-reference/api) |
+
+## Compiled resources
+
+### SwitchConfig
+
+With `--enable-switchconfig-compiler`, the manager compiles the feature resources of each `Switch` into one `SwitchConfig` named after the switch in the `sonic-switches` namespace. This is step 1 of the [target architecture](/design/target-architecture-revised). In this step the `SwitchConfig` is not yet delivered to switches: the per-kind reconcilers still configure them.
+
+The compiler is off by default. Before enabling it, apply `config/switchconfig` (`kubectl apply -k config/switchconfig`). It creates the `sonic-switches` namespace and a Role there that lets the manager write `SwitchConfig`s and per-switch Secrets; the manager gets no cluster-wide write access to Secrets. When enabled, the compiler adds `Compiled` and `Applied` conditions to every source object and a `Compiled` condition to each `Switch`.
+
+- Objects with `managementPolicy: Manage` are compiled into `spec`. `Observe` objects are listed in `spec.ownership.observed`. A `SwitchInterface` owns only the PORT fields it manages, listed in `spec.ownership.shared`.
+- Each object is validated as its reconciler validates it. An invalid or conflicting object is left out and marked `Compiled=False` with a reason; it does not block other objects. When two objects claim the same target, the older one wins.
+- Every source object gets a `Compiled` and an `Applied` condition. `Applied` is `True` once `status.appliedGeneration` of the `SwitchConfig` reaches its `metadata.generation`.
+- The output is deterministic: unchanged input never produces a new generation.
+- Referenced Secret values (SNMP community and user passphrases) are copied into the Secret `sonic-switches/<switch>`. The `SwitchConfig` refers to keys in it and never contains a value. Referenced Secrets are polled every 30 seconds, not watched, so a rotated value arrives within that interval. A pre-existing Secret of that name that is not controlled by the `Switch` is never taken over; the switch is marked `Compiled=False` with reason `SecretConflict`.
+- A managed `SwitchFRRMigration` is compiled only once its published preflight is approved (`approvedDigest` matches `observed.adoptionDigest`) or the migration has converged; otherwise it is `Compiled=False` with reason `ApprovalRequired`. A `SwitchBGP` never sets the routing framework.
+- A `SwitchVLAN` with `reconcilePolicy: Authoritative` is `Compiled=False` with reason `NotRepresentable`: removing undeclared members cannot be expressed in schema version 1, where every key absent from `spec` is foreign and never changed.
+- Above the 512 KiB budget, or when the switch reports schema versions and the compiler supports none of them, the previous `SwitchConfig` is kept and the `Switch` is marked `Compiled=False`.
+- The metric `sonic_switchconfig_compiled_size_bytes{switch}` reports the compiled size per switch.

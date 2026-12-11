@@ -134,6 +134,7 @@ rules:
   - sonic.k8c.io
   resources:
   - switchartifacts
+  - switchconfigs
   verbs:
   - get
   - list
