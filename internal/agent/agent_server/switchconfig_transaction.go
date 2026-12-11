@@ -23,7 +23,17 @@ var (
 	switchConfigTransactions = flag.Bool("switchconfig-transactions", false, "Apply SwitchConfig generations through the transaction engine: snapshot, journal, commit-confirm with rollback at the deadline, and a failed-generation latch. Requires --transaction-journal-dir and --network-journal-dir")
 	transactionJournalDir    = flag.String("transaction-journal-dir", "", "Private persistent absolute directory of the transaction journal; required with --switchconfig-transactions")
 	transactionDeadline      = flag.Duration("transaction-deadline", txn.DefaultDeadline, "Commit-confirm deadline of a SwitchConfig generation on the boot-relative clock")
+	transactionConfirmSettle = flag.Duration("transaction-confirm-settle", txn.DefaultConfirmSettle, "How long after verification a confirmation of a SwitchConfig generation is refused as too early, so that a delayed cut of the management path shows first; capped at half the confirm window (a quarter of the deadline)")
 )
+
+// transactionOptions configure the transaction engine of SwitchConfig
+// generations.
+type transactionOptions struct {
+	Enabled       bool
+	Dir           string
+	Deadline      time.Duration
+	ConfirmSettle time.Duration
+}
 
 // switchConfigDigest binds a generation to its exact entries.
 func switchConfigDigest(request *pb.ApplySwitchConfigRequest) (string, error) {
@@ -103,7 +113,7 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 	}
 	report, err := s.transactions.Apply(ctx, plan, hostConnection(ctx))
 	if err != nil && report.Outcome == "" {
-		return notAttempted(agenterrors.SERVER_ERROR, "transaction not started: "+err.Error())
+		return notAttempted(agenterrors.SERVER_ERROR, "transaction: "+err.Error())
 	}
 	out := verified
 	if out == nil {
@@ -117,7 +127,11 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 	case txn.OutcomeApplied:
 		out.Status = &pb.Status{}
 	case txn.OutcomeAwaitingConfirmation:
-		out.Status = &pb.Status{Code: agenterrors.CONFIRMATION_REQUIRED, Message: fmt.Sprintf("generation %d applied and verified in transaction %s; confirm by sending it again over a new connection within %s, or it is rolled back", request.GetGeneration(), report.Transaction, report.Remaining.Round(time.Second))}
+		message := fmt.Sprintf("generation %d applied and verified in transaction %s; confirm by sending it again over a new connection within %s, or it is rolled back", request.GetGeneration(), report.Transaction, report.Remaining.Round(time.Second))
+		if report.Reason != "" {
+			message = report.Reason + "; " + message
+		}
+		out.Status = &pb.Status{Code: agenterrors.CONFIRMATION_REQUIRED, Message: message}
 	case txn.OutcomeRolledBack:
 		message := fmt.Sprintf("generation %d rolled back: %s; not attempted again until the generation changes", request.GetGeneration(), report.Reason)
 		if err != nil {
@@ -137,14 +151,14 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 // configureTransactions opens the transaction engine for SwitchConfig
 // generations, installs its write guard and starts recovery and the deadline
 // timer. Writes are refused until recovery completes.
-func configureTransactions(ctx context.Context, backend any, server *proxyServer, enabled bool, dir string, deadline time.Duration) error {
-	if !enabled {
-		if dir != "" {
+func configureTransactions(ctx context.Context, backend any, server *proxyServer, o transactionOptions) error {
+	if !o.Enabled {
+		if o.Dir != "" {
 			return fmt.Errorf("--transaction-journal-dir requires --switchconfig-transactions")
 		}
 		return nil
 	}
-	if dir == "" {
+	if o.Dir == "" {
 		return fmt.Errorf("--switchconfig-transactions requires --transaction-journal-dir")
 	}
 	b, ok := backend.(interface {
@@ -158,7 +172,7 @@ func configureTransactions(ctx context.Context, backend any, server *proxyServer
 	if err != nil {
 		return err
 	}
-	engine, err := txn.Open(dir, []txn.Group{group}, txn.Options{Deadline: deadline})
+	engine, err := txn.Open(o.Dir, []txn.Group{group}, txn.Options{Deadline: o.Deadline, ConfirmSettle: o.ConfirmSettle})
 	if err != nil {
 		return err
 	}

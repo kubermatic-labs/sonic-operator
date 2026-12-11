@@ -100,7 +100,7 @@ func txServer(t *testing.T) (*proxyServer, *txBackend, *txClock) {
 		t.Fatal(err)
 	}
 	clock := &txClock{sec: 10}
-	e, err := txn.Open(dir, []txn.Group{txGroup{b}}, txn.Options{Clock: clock, Logf: t.Logf})
+	e, err := txn.Open(dir, []txn.Group{txGroup{b}}, txn.Options{Clock: clock, Logf: t.Logf, ConfirmSettle: -1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,16 +207,16 @@ func TestSwitchConfigTransactionRollsBackWithoutConfirmation(t *testing.T) {
 
 func TestConfigureTransactionsFlags(t *testing.T) {
 	s := &proxyServer{}
-	if err := configureTransactions(t.Context(), &txBackend{}, s, false, "", time.Minute); err != nil || s.transactions != nil {
+	if err := configureTransactions(t.Context(), &txBackend{}, s, transactionOptions{Enabled: false, Dir: "", Deadline: time.Minute}); err != nil || s.transactions != nil {
 		t.Fatalf("disabled: %v", err)
 	}
-	if err := configureTransactions(t.Context(), &txBackend{}, s, false, "/var/lib/x", time.Minute); err == nil {
+	if err := configureTransactions(t.Context(), &txBackend{}, s, transactionOptions{Enabled: false, Dir: "/var/lib/x", Deadline: time.Minute}); err == nil {
 		t.Fatal("journal directory without the flag accepted")
 	}
-	if err := configureTransactions(t.Context(), &txBackend{}, s, true, "", time.Minute); err == nil {
+	if err := configureTransactions(t.Context(), &txBackend{}, s, transactionOptions{Enabled: true, Dir: "", Deadline: time.Minute}); err == nil {
 		t.Fatal("flag without a journal directory accepted")
 	}
-	if err := configureTransactions(t.Context(), &txBackend{}, s, true, "/var/lib/x", time.Minute); err == nil {
+	if err := configureTransactions(t.Context(), &txBackend{}, s, transactionOptions{Enabled: true, Dir: "/var/lib/x", Deadline: time.Minute}); err == nil {
 		t.Fatal("backend without transaction support accepted")
 	}
 }

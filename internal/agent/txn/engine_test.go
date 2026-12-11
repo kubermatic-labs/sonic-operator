@@ -41,11 +41,10 @@ func (d *device) get(k string) (string, bool) {
 	return v, ok
 }
 
-func (d *device) savedValue(k string) (string, bool) {
+func (d *device) savedValue(k string) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	v, ok := d.saved[k]
-	return v, ok
+	return d.saved[k]
 }
 
 // memGroup is an in-memory table group driver.
@@ -67,9 +66,13 @@ func (g *memGroup) Snapshot(context.Context) ([]byte, error) {
 	defer g.dev.mu.Unlock()
 	return json.Marshal(struct{ Running, Saved map[string]string }{g.dev.running, g.dev.saved})
 }
-func (g *memGroup) Persist(context.Context) error {
+func (g *memGroup) Persist(ctx context.Context) error {
 	if g.persistHook != nil {
 		g.persistHook()
+	}
+	if err := ctx.Err(); err != nil {
+		// Like the real config save.
+		return err
 	}
 	g.dev.mu.Lock()
 	defer g.dev.mu.Unlock()
@@ -167,6 +170,11 @@ func (f *fixture) open(t *testing.T, opts Options) *Engine {
 	t.Helper()
 	opts.Clock, opts.Watchdog = f.clock, f.wd
 	opts.Logf = t.Logf
+	if opts.ConfirmSettle == 0 {
+		// The fake clock does not move by itself; TestConfirmSettle covers
+		// the settle time.
+		opts.ConfirmSettle = -1
+	}
 	e, err := Open(f.dir, []Group{f.group}, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -182,8 +190,9 @@ func gen(n int64, content string) Generation {
 	return Generation{UID: "sc-uid", Number: n, Digest: hex.EncodeToString(sum[:])}
 }
 
-// plan writes key=value and verifies it.
-func (f *fixture) plan(n int64, key, value string) Plan {
+// plan writes VRF=value and verifies it.
+func (f *fixture) plan(n int64, value string) Plan {
+	const key = "VRF"
 	return Plan{
 		Generation: gen(n, key+"="+value),
 		Groups:     []string{"network"},
@@ -223,7 +232,7 @@ func snapshotFiles(t *testing.T, dir string) []string {
 
 func TestApplyConfirmPersist(t *testing.T) {
 	f := newFixture(t)
-	p := f.plan(1, "VRF", "a")
+	p := f.plan(1, "a")
 	var journaled *Entry
 	apply := p.Apply
 	p.Apply = func(ctx context.Context) error {
@@ -254,7 +263,7 @@ func TestApplyConfirmPersist(t *testing.T) {
 	if !errors.Is(f.e.Guard(t.Context()), ErrPending) {
 		t.Fatal("writes outside the transaction must be frozen while it is in flight")
 	}
-	if v, _ := f.dev.savedValue("VRF"); v != "" {
+	if v := f.dev.savedValue("VRF"); v != "" {
 		t.Fatal("persisted before confirmation")
 	}
 	// The same connection cannot confirm.
@@ -266,7 +275,7 @@ func TestApplyConfirmPersist(t *testing.T) {
 	if err != nil || r.Outcome != OutcomeApplied {
 		t.Fatalf("confirm: %+v %v", r, err)
 	}
-	if v, _ := f.dev.savedValue("VRF"); v != "a" {
+	if v := f.dev.savedValue("VRF"); v != "a" {
 		t.Fatal("not persisted after confirmation")
 	}
 	if err := f.e.Guard(t.Context()); err != nil {
@@ -286,7 +295,7 @@ func TestApplyConfirmPersist(t *testing.T) {
 
 func TestDeadlineRollsBackAndLatches(t *testing.T) {
 	f := newFixture(t)
-	p := f.plan(2, "VRF", "a")
+	p := f.plan(2, "a")
 	if r, err := f.e.Apply(t.Context(), p, "c1"); err != nil || r.Outcome != OutcomeAwaitingConfirmation {
 		t.Fatal(r, err)
 	}
@@ -312,7 +321,7 @@ func TestDeadlineRollsBackAndLatches(t *testing.T) {
 		t.Fatalf("latched generation retried: %+v %v %v", r, err, applied)
 	}
 	// A new generation is.
-	r, err = f.e.Apply(t.Context(), f.plan(3, "VRF", "b"), "c1")
+	r, err = f.e.Apply(t.Context(), f.plan(3, "b"), "c1")
 	if err != nil || r.Outcome != OutcomeAwaitingConfirmation {
 		t.Fatalf("next generation: %+v %v", r, err)
 	}
@@ -320,7 +329,7 @@ func TestDeadlineRollsBackAndLatches(t *testing.T) {
 
 func TestConfirmAfterDeadlineRollsBack(t *testing.T) {
 	f := newFixture(t)
-	p := f.plan(1, "VRF", "a")
+	p := f.plan(1, "a")
 	if _, err := f.e.Apply(t.Context(), p, "c1"); err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +345,7 @@ func TestConfirmAfterDeadlineRollsBack(t *testing.T) {
 
 func TestApplyFailureRollsBackPartialWrites(t *testing.T) {
 	f := newFixture(t)
-	p := f.plan(1, "VRF", "a")
+	p := f.plan(1, "a")
 	p.Apply = func(context.Context) error {
 		f.dev.set("VRF", "a")
 		f.dev.set("KEEP", "changed")
@@ -352,8 +361,11 @@ func TestApplyFailureRollsBackPartialWrites(t *testing.T) {
 	if v, _ := f.dev.get("KEEP"); v != "1" {
 		t.Fatal("overwritten key not restored")
 	}
-	if f.group.persists != 1 {
-		t.Fatal("restored state must be persisted")
+	if f.group.persists != 0 {
+		t.Fatal("a rollback must not save the running configuration")
+	}
+	if v := f.dev.savedValue("KEEP"); v != "1" {
+		t.Fatal("saved configuration not restored")
 	}
 	if s := f.status(t); s.Failed == nil || s.Entry != nil {
 		t.Fatalf("%+v", s)
@@ -365,7 +377,7 @@ func TestApplyFailureRollsBackPartialWrites(t *testing.T) {
 
 func TestVerifyFailureRollsBack(t *testing.T) {
 	f := newFixture(t)
-	p := f.plan(1, "VRF", "a")
+	p := f.plan(1, "a")
 	p.Verify = func(context.Context) error { return errors.New("STATE_DB does not show the VRF") }
 	r, err := f.e.Apply(t.Context(), p, "c1")
 	if err != nil || r.Outcome != OutcomeRolledBack || !strings.Contains(r.Reason, "verification failed") {
@@ -378,7 +390,7 @@ func TestVerifyFailureRollsBack(t *testing.T) {
 
 func TestVerifyFailureAtConfirmationRollsBack(t *testing.T) {
 	f := newFixture(t)
-	p := f.plan(1, "VRF", "a")
+	p := f.plan(1, "a")
 	if _, err := f.e.Apply(t.Context(), p, "c1"); err != nil {
 		t.Fatal(err)
 	}
@@ -394,20 +406,20 @@ func TestVerifyFailureAtConfirmationRollsBack(t *testing.T) {
 
 func TestOtherGenerationIsBusyUntilDeadline(t *testing.T) {
 	f := newFixture(t)
-	p := f.plan(1, "VRF", "a")
+	p := f.plan(1, "a")
 	if _, err := f.e.Apply(t.Context(), p, "c1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.e.Apply(t.Context(), f.plan(2, "VRF", "b"), "c2"); !errors.Is(err, ErrBusy) {
+	if _, err := f.e.Apply(t.Context(), f.plan(2, "b"), "c2"); !errors.Is(err, ErrBusy) {
 		t.Fatalf("other generation: %v", err)
 	}
 	// Same number, different content: cannot confirm what was not applied.
-	other := f.plan(1, "VRF", "b")
+	other := f.plan(1, "b")
 	if _, err := f.e.Apply(t.Context(), other, "c2"); !errors.Is(err, ErrBusy) {
 		t.Fatalf("different digest: %v", err)
 	}
 	f.clock.advance(DefaultDeadline)
-	r, err := f.e.Apply(t.Context(), f.plan(2, "VRF", "b"), "c2")
+	r, err := f.e.Apply(t.Context(), f.plan(2, "b"), "c2")
 	if err != nil || r.Outcome != OutcomeAwaitingConfirmation {
 		t.Fatalf("after deadline: %+v %v", r, err)
 	}
@@ -440,7 +452,7 @@ func copyDir(t *testing.T, from string) string {
 // the second crash on the same generation latches it.
 func TestCrashBetweenApplyAndPersistIsRolledBackAndLatchedOnSecond(t *testing.T) {
 	f := newFixture(t)
-	p := f.plan(1, "VRF", "a")
+	p := f.plan(1, "a")
 	for attempt := 1; attempt <= 2; attempt++ {
 		var crashed string
 		apply := p.Apply
@@ -459,7 +471,7 @@ func TestCrashBetweenApplyAndPersistIsRolledBackAndLatchedOnSecond(t *testing.T)
 		if _, ok := f.dev.get("VRF"); ok {
 			t.Fatalf("attempt %d: crash not rolled back", attempt)
 		}
-		if v, _ := f.dev.savedValue("KEEP"); v != "1" {
+		if v := f.dev.savedValue("KEEP"); v != "1" {
 			t.Fatal("saved configuration not restored")
 		}
 		s := f.status(t)
@@ -487,7 +499,7 @@ func TestCrashBetweenApplyAndPersistIsRolledBackAndLatchedOnSecond(t *testing.T)
 
 func TestCrashAfterConfirmBeforePersistIsRolledBack(t *testing.T) {
 	f := newFixture(t)
-	p := f.plan(1, "VRF", "a")
+	p := f.plan(1, "a")
 	if _, err := f.e.Apply(t.Context(), p, "c1"); err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +522,7 @@ func TestCrashAfterConfirmBeforePersistIsRolledBack(t *testing.T) {
 
 func TestRebootRollsBack(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.e.Apply(t.Context(), f.plan(1, "VRF", "a"), "c1"); err != nil {
+	if _, err := f.e.Apply(t.Context(), f.plan(1, "a"), "c1"); err != nil {
 		t.Fatal(err)
 	}
 	f.clock.reboot()
@@ -526,7 +538,7 @@ func TestRebootRollsBack(t *testing.T) {
 
 func TestExpiredAtStartIsLatched(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.e.Apply(t.Context(), f.plan(1, "VRF", "a"), "c1"); err != nil {
+	if _, err := f.e.Apply(t.Context(), f.plan(1, "a"), "c1"); err != nil {
 		t.Fatal(err)
 	}
 	f.clock.advance(2 * DefaultDeadline)
@@ -538,7 +550,7 @@ func TestExpiredAtStartIsLatched(t *testing.T) {
 
 func TestRestoreFailureKeepsWritesFrozenAndRetries(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.e.Apply(t.Context(), f.plan(1, "VRF", "a"), "c1"); err != nil {
+	if _, err := f.e.Apply(t.Context(), f.plan(1, "a"), "c1"); err != nil {
 		t.Fatal(err)
 	}
 	f.clock.advance(DefaultDeadline)
@@ -553,7 +565,7 @@ func TestRestoreFailureKeepsWritesFrozenAndRetries(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	// A new generation first completes the rollback.
-	if _, err := f.e.Apply(t.Context(), f.plan(2, "VRF", "b"), "c1"); err == nil {
+	if _, err := f.e.Apply(t.Context(), f.plan(2, "b"), "c1"); err == nil {
 		t.Fatal("apply must not start while a rollback is incomplete")
 	}
 	// A restart resumes the rollback.
@@ -571,7 +583,7 @@ func TestWatchdogNotReadyRefusesApply(t *testing.T) {
 	f := newFixture(t)
 	f.wd.notReady = errors.New("unit inactive")
 	applied := false
-	p := f.plan(1, "VRF", "a")
+	p := f.plan(1, "a")
 	p.Apply = func(context.Context) error { applied = true; return nil }
 	if _, err := f.e.Apply(t.Context(), p, "c1"); err == nil || applied {
 		t.Fatalf("apply without a ready watchdog: %v %v", err, applied)
@@ -592,11 +604,11 @@ func TestWatchdogNotReadyRefusesApply(t *testing.T) {
 func TestSynchronousConfirm(t *testing.T) {
 	f := newFixture(t)
 	f.e = f.open(t, Options{Confirm: func(context.Context, Generation) error { return nil }})
-	r, err := f.e.Apply(t.Context(), f.plan(1, "VRF", "a"), "c1")
+	r, err := f.e.Apply(t.Context(), f.plan(1, "a"), "c1")
 	if err != nil || r.Outcome != OutcomeApplied {
 		t.Fatalf("%+v %v", r, err)
 	}
-	if v, _ := f.dev.savedValue("VRF"); v != "a" {
+	if v := f.dev.savedValue("VRF"); v != "a" {
 		t.Fatal("not persisted")
 	}
 
@@ -606,7 +618,7 @@ func TestSynchronousConfirm(t *testing.T) {
 		f.clock.advance(DefaultDeadline / 2)
 		return errors.New("API unreachable")
 	}})
-	r, err = f.e.Apply(t.Context(), f.plan(2, "VRF", "b"), "c1")
+	r, err = f.e.Apply(t.Context(), f.plan(2, "b"), "c1")
 	if err != nil || r.Outcome != OutcomeRolledBack || calls < 2 {
 		t.Fatalf("%+v %v calls=%d", r, err, calls)
 	}
@@ -619,7 +631,7 @@ func TestSlowGroupExtendsDeadline(t *testing.T) {
 	f := newFixture(t)
 	f.group.deadline = 5 * time.Minute
 	f.e = f.open(t, Options{})
-	r, err := f.e.Apply(t.Context(), f.plan(1, "VRF", "a"), "c1")
+	r, err := f.e.Apply(t.Context(), f.plan(1, "a"), "c1")
 	if err != nil || r.Remaining != 5*time.Minute {
 		t.Fatalf("%+v %v", r, err)
 	}
@@ -631,7 +643,7 @@ func TestSlowGroupExtendsDeadline(t *testing.T) {
 
 func TestRunRollsBackAtDeadline(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.e.Apply(t.Context(), f.plan(1, "VRF", "a"), "c1"); err != nil {
+	if _, err := f.e.Apply(t.Context(), f.plan(1, "a"), "c1"); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -656,7 +668,7 @@ func TestRunRollsBackAtDeadline(t *testing.T) {
 
 func TestJournalIntegrity(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.e.Apply(t.Context(), f.plan(1, "VRF", "a"), "c1"); err != nil {
+	if _, err := f.e.Apply(t.Context(), f.plan(1, "a"), "c1"); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(f.dir, journalFile)
@@ -707,13 +719,13 @@ func TestOpenRejectsUnsafeDirectoryAndUnknownGroups(t *testing.T) {
 	if _, err := Open(f.dir, []Group{g, g}, Options{}); err == nil {
 		t.Fatal("duplicate group accepted")
 	}
-	if _, err := f.e.Apply(t.Context(), f.plan(1, "VRF", "a"), "c1"); err != nil {
+	if _, err := f.e.Apply(t.Context(), f.plan(1, "a"), "c1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Open(f.dir, []Group{&memGroup{name: "breakout", dev: f.dev}}, Options{Clock: f.clock}); err == nil {
 		t.Fatal("journal with an unknown group must not open")
 	}
-	p := f.plan(2, "VRF", "a")
+	p := f.plan(2, "a")
 	p.Groups = []string{"breakout"}
 	if _, err := f.e.Apply(t.Context(), p, "c1"); err == nil {
 		t.Fatal("plan with an unknown group accepted")
@@ -729,7 +741,7 @@ func TestNotRecoveredRefusesWrites(t *testing.T) {
 	if !errors.Is(e.Guard(t.Context()), ErrNotRecovered) {
 		t.Fatal("guard must refuse before recovery")
 	}
-	if _, err := e.Apply(t.Context(), f.plan(1, "VRF", "a"), "c1"); !errors.Is(err, ErrNotRecovered) {
+	if _, err := e.Apply(t.Context(), f.plan(1, "a"), "c1"); !errors.Is(err, ErrNotRecovered) {
 		t.Fatal(err)
 	}
 }
@@ -738,7 +750,7 @@ func TestJournalWritesAreSynced(t *testing.T) {
 	f := newFixture(t)
 	syncs := 0
 	f.e.store.syncDir = func(d *os.File) error { syncs++; return d.Sync() }
-	if _, err := f.e.Apply(t.Context(), f.plan(1, "VRF", "a"), "c1"); err != nil {
+	if _, err := f.e.Apply(t.Context(), f.plan(1, "a"), "c1"); err != nil {
 		t.Fatal(err)
 	}
 	// Snapshot file, Applying entry, Verified entry.
@@ -746,7 +758,94 @@ func TestJournalWritesAreSynced(t *testing.T) {
 		t.Fatalf("directory synced %d times", syncs)
 	}
 	f.e.store.syncDir = func(*os.File) error { return errors.New("disk gone") }
-	if _, err := f.e.Apply(t.Context(), f.plan(1, "VRF", "a"), "c2"); err == nil {
+	if _, err := f.e.Apply(t.Context(), f.plan(1, "a"), "c2"); err == nil {
 		t.Fatal("confirmation must fail when the journal cannot be synced")
+	}
+}
+
+// A confirmation that arrives before the settle time is refused without a
+// state change, so a change whose effect on the management path shows a
+// little later is not confirmed before it shows.
+func TestConfirmSettle(t *testing.T) {
+	f := newFixture(t)
+	f.e = f.open(t, Options{ConfirmSettle: 5 * time.Second})
+	p := f.plan(1, "a")
+	if r, err := f.e.Apply(t.Context(), p, "c1"); err != nil || r.Outcome != OutcomeAwaitingConfirmation {
+		t.Fatal(r, err)
+	}
+	f.clock.advance(4 * time.Second)
+	r, err := f.e.Apply(t.Context(), p, "c2")
+	if err != nil || r.Outcome != OutcomeAwaitingConfirmation || !strings.Contains(r.Reason, "too early") {
+		t.Fatalf("early confirmation accepted: %+v %v", r, err)
+	}
+	if v := f.dev.savedValue("VRF"); v != "" {
+		t.Fatal("persisted on an early confirmation")
+	}
+	f.clock.advance(time.Second)
+	if r, err := f.e.Apply(t.Context(), p, "c3"); err != nil || r.Outcome != OutcomeApplied {
+		t.Fatalf("confirmation after the settle time: %+v %v", r, err)
+	}
+}
+
+// The settle time is capped at half the confirm window, so a confirmation
+// stays possible before the deadline.
+func TestConfirmSettleIsCapped(t *testing.T) {
+	f := newFixture(t)
+	f.e = f.open(t, Options{ConfirmSettle: time.Hour})
+	p := f.plan(1, "a")
+	if _, err := f.e.Apply(t.Context(), p, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.advance(DefaultDeadline / 8)
+	if r, err := f.e.Apply(t.Context(), p, "c2"); err != nil || r.Outcome != OutcomeApplied {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+// A request that ends while the generation is applied rolls it back without
+// latching it the first time; the generation is latched only when it is
+// interrupted MaxCrashes times.
+func TestInterruptedApplyIsNotLatchedAtOnce(t *testing.T) {
+	f := newFixture(t)
+	p := f.plan(1, "a")
+	apply := p.Apply
+	for attempt := 1; attempt <= 2; attempt++ {
+		ctx, cancel := context.WithCancel(t.Context())
+		p.Apply = func(c context.Context) error {
+			_ = apply(c)
+			cancel()
+			return c.Err()
+		}
+		r, err := f.e.Apply(ctx, p, "c1")
+		if _, ok := f.dev.get("VRF"); ok {
+			t.Fatalf("attempt %d: not rolled back", attempt)
+		}
+		s := f.status(t)
+		if s.Entry != nil {
+			t.Fatalf("attempt %d: entry left: %+v", attempt, s.Entry)
+		}
+		if attempt == 1 {
+			if err == nil || r.Outcome != "" || s.Failed != nil {
+				t.Fatalf("first interruption latched: %+v %v %+v", r, err, s)
+			}
+			continue
+		}
+		if r.Outcome != OutcomeRolledBack || s.Failed == nil || !strings.Contains(s.Failed.Reason, "attempt 2 of 2") {
+			t.Fatalf("second interruption not latched: %+v %v %+v", r, err, s)
+		}
+	}
+}
+
+// A confirmation whose request is cancelled during persist still persists.
+func TestPersistIsDetachedFromTheRequest(t *testing.T) {
+	f := newFixture(t)
+	p := f.plan(1, "a")
+	if _, err := f.e.Apply(t.Context(), p, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	f.group.persistHook = cancel
+	if r, err := f.e.Apply(ctx, p, "c2"); err != nil || r.Outcome != OutcomeApplied {
+		t.Fatalf("%+v %v", r, err)
 	}
 }

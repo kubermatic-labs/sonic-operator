@@ -29,10 +29,12 @@ set -euo pipefail
 # shellcheck source=test/vlab/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 
-# Commit-confirm deadline of the agent (-transaction-deadline) and slack for
-# the restore and the manager's next round.
+# Commit-confirm deadline of the agent (-transaction-deadline). The deadline
+# counts from the agent's journal write, a moment after the manager records
+# attemptedGeneration; the slack covers that, the restore and this script's
+# polling. The rollback must be seen within deadline + slack of the send.
 : "${VLAB_TXN_DEADLINE:=60}"
-: "${VLAB_TXN_SLACK:=60}"
+: "${VLAB_TXN_SLACK:=15}"
 SC_NAMESPACE="sonic-switches"
 OBJECT="vlab-020-mgmt-cut"
 
@@ -94,6 +96,12 @@ if cut_present; then
   vlab::die "${sw}: ${cut_key} exists before the scenario"
 fi
 
+saved_config_sum() {
+  vlab::ssh "${ip}" "sha256sum /etc/sonic/config_db.json" | awk '{print $1}'
+}
+saved_before="$(saved_config_sum)"
+[[ -n "${saved_before}" ]] || vlab::die "${sw}: cannot read the saved configuration"
+
 switchconfig_field() {
   kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o jsonpath="$1" 2>/dev/null || true
 }
@@ -142,11 +150,26 @@ until ((SECONDS - sent_at > VLAB_TXN_DEADLINE)); do
 done
 ((cut_seen)) || vlab::die "the agent stayed reachable; the generation did not cut the management path"
 
-# Rolled back within the deadline.
-if ! vlab::wait_for $((VLAB_TXN_DEADLINE + VLAB_TXN_SLACK)) 3 "the rollback" rolled_back_and_reachable; then
-  vlab::die "${sw}: ${cut_key} still present or the agent unreachable $((SECONDS - sent_at))s after the send"
+# Rolled back within the deadline, counted from the send.
+limit=$((VLAB_TXN_DEADLINE + VLAB_TXN_SLACK))
+until rolled_back_and_reachable; do
+  ((SECONDS - sent_at <= limit)) ||
+    vlab::die "${sw}: ${cut_key} still present or the agent unreachable $((SECONDS - sent_at))s after the send (limit ${limit}s)"
+  sleep 2
+done
+rolled_back_after=$((SECONDS - sent_at))
+((rolled_back_after <= limit)) || vlab::die "${sw}: rolled back ${rolled_back_after}s after the send (limit ${limit}s)"
+vlab::log "${sw}: rolled back and reachable again ${rolled_back_after}s after the send (deadline ${VLAB_TXN_DEADLINE}s, limit ${limit}s)"
+vlab::ssh "${ip}" "docker logs ${VLAB_AGENT_CONTAINER} 2>&1 | grep -q 'rolling back: deadline expired before confirmation'" ||
+  vlab::die "${sw}: the agent did not log a deadline rollback"
+
+# The unconfirmed generation never reached the saved configuration, and the
+# rollback did not rewrite it: config_db.json is unchanged.
+[[ "$(saved_config_sum)" == "${saved_before}" ]] ||
+  vlab::die "${sw}: the saved configuration changed during the unconfirmed generation or its rollback"
+if vlab::ssh "${ip}" "grep -qF '${cut_addr}' /etc/sonic/config_db.json"; then
+  vlab::die "${sw}: ${cut_addr} is in the saved configuration"
 fi
-vlab::log "${sw}: rolled back and reachable again $((SECONDS - sent_at))s after the send"
 
 failed() { [[ "$(switchconfig_field '{.status.failedGeneration}')" == "${cut_generation}" ]]; }
 if ! vlab::wait_for 300 5 "failedGeneration ${cut_generation}" failed; then

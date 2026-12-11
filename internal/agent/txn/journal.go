@@ -100,6 +100,9 @@ type Entry struct {
 	// so NTP steps cannot extend or shorten it.
 	BootID         string  `json:"bootID"`
 	DeadlineUptime float64 `json:"deadlineUptime"`
+	// VerifiedUptime is when apply and verify finished, on the same clock.
+	// A confirmation is accepted only from ConfirmSettle after it.
+	VerifiedUptime float64 `json:"verifiedUptime,omitempty"`
 }
 
 // Failure is the failed-generation latch.

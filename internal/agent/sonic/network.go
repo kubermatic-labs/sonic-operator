@@ -20,6 +20,7 @@ import (
 
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
@@ -1045,14 +1046,26 @@ func (m *SonicAgent) finishNetwork(ctx context.Context, j *vlanAuthorityJournal,
 	if ctx.Err() != nil {
 		return fail("network persistence pending; request canceled")
 	}
-	m.configDirty = true
-	if st := m.saveConfigLocked(ctx); st != nil && st.Code != 0 {
-		return fail("network persistence pending; save failed or outcome uncertain")
-	}
-	if plan.Persisted != nil {
-		verified, err := plan.Persisted(ctx, m)
-		if err != nil || !verified {
-			return fail("network persistence pending; saved startup inputs do not match")
+	if txn.IsWithin(ctx) {
+		// Inside a SwitchConfig transaction the startup configuration is
+		// saved only after confirmation, by the network table group
+		// (networkGroup.Persist), which also runs the saved-input check.
+		// Saving here would put an unconfirmed generation, for example one
+		// that cuts the management path, into config_db.json for the whole
+		// confirm window.
+		if plan.Persisted != nil {
+			m.txnPersistChecks = append(m.txnPersistChecks, plan.Persisted)
+		}
+	} else {
+		m.configDirty = true
+		if st := m.saveConfigLocked(ctx); st != nil && st.Code != 0 {
+			return fail("network persistence pending; save failed or outcome uncertain")
+		}
+		if plan.Persisted != nil {
+			verified, err := plan.Persisted(ctx, m)
+			if err != nil || !verified {
+				return fail("network persistence pending; saved startup inputs do not match")
+			}
 		}
 	}
 	db, _, err = m.vlanChangeSnapshot(ctx)

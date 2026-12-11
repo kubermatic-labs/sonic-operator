@@ -7,8 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"maps"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
@@ -47,13 +50,22 @@ func (m *SonicAgent) NetworkTransactionGroup() (txn.Group, error) {
 type networkGroup struct{ m *SonicAgent }
 
 // networkSnapshot is the restore point of the network table group: the whole
-// CONFIG_DB and the network journal. Restore uses the journal to find the
-// fields the transaction wrote and puts only those back.
+// CONFIG_DB, the network journal and the saved startup configuration
+// (config_db.json). Restore uses the journal to find the fields the
+// transaction wrote and puts only those back, and uses Saved to leave or
+// bring back the saved configuration as it was.
 type networkSnapshot struct {
 	Version int                  `json:"version"`
 	DB      vlanChangeDB         `json:"db"`
 	Journal *networkJournalState `json:"journal"`
+	// Saved is the saved configuration file, byte for byte (base64; a
+	// json.RawMessage would be compacted); set from version 2.
+	Saved []byte `json:"saved,omitempty"`
 }
+
+// networkSnapshotVersion is the snapshot format written. Version 1 (without
+// Saved) is still restored.
+const networkSnapshotVersion = 2
 
 func (g *networkGroup) Name() string { return NetworkTableGroup }
 
@@ -122,20 +134,38 @@ func (g *networkGroup) Snapshot(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(networkSnapshot{Version: 1, DB: db, Journal: state})
+	saved, err := g.m.savedConfigFile()
+	if err != nil {
+		return nil, fmt.Errorf("read the saved configuration: %w", err)
+	}
+	if !json.Valid(saved) {
+		return nil, fmt.Errorf("the saved configuration is not valid JSON")
+	}
+	g.m.txnPersistChecks = nil
+	return json.Marshal(networkSnapshot{Version: networkSnapshotVersion, DB: db, Journal: state, Saved: saved})
 }
 
+// Persist saves the configuration once the generation is confirmed, and
+// runs the saved-input checks of the writes made in the transaction.
 func (g *networkGroup) Persist(ctx context.Context) error {
 	_, unlock, err := g.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	g.m.configDirty = true
-	if st := g.m.saveConfigLocked(ctx); st != nil && st.Code != 0 {
+	m := g.m
+	m.configDirty = true
+	if st := m.saveConfigLocked(ctx); st != nil && st.Code != 0 {
 		return fmt.Errorf("config save: %s", st.Message)
 	}
-	g.m.configDirty = false
+	for _, check := range m.txnPersistChecks {
+		verified, err := check(ctx, m)
+		if err != nil || !verified {
+			return fmt.Errorf("saved startup inputs do not match the confirmed generation")
+		}
+	}
+	m.txnPersistChecks = nil
+	m.configDirty = false
 	return nil
 }
 
@@ -205,14 +235,23 @@ func touchedNetworkFields(before, after *networkJournalState) networkFieldSet {
 }
 
 // Restore puts back the CONFIG_DB fields that the transaction's network
-// journal records cover and the network journal itself, then saves the
-// configuration. Fields outside those records, including foreign ones and
-// those of other writers, are not touched.
+// journal records cover and the network journal itself. Fields outside those
+// records, including foreign ones and those of other writers, are not
+// touched.
+//
+// The saved configuration is left alone when it is still the one in the
+// snapshot: writes inside a transaction do not save, so an unconfirmed
+// generation normally never reaches config_db.json, and saving here would
+// persist running changes that nobody saved. Only when the saved
+// configuration changed since the snapshot (the transaction reached persist
+// and then failed, or another writer saved) is the restored running
+// configuration saved, because the agent cannot write config_db.json
+// itself; the restored fields are then checked against the snapshot.
 func (g *networkGroup) Restore(ctx context.Context, data []byte) error {
 	var snap networkSnapshot
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if err := d.Decode(&snap); err != nil || snap.Version != 1 || snap.Journal == nil || snap.Journal.Records == nil {
+	if err := d.Decode(&snap); err != nil || snap.Version < 1 || snap.Version > networkSnapshotVersion || snap.Journal == nil || snap.Journal.Records == nil || (snap.Version >= 2 && !json.Valid(snap.Saved)) {
 		return fmt.Errorf("invalid network snapshot")
 	}
 	m := g.m
@@ -256,10 +295,52 @@ func (g *networkGroup) Restore(ctx context.Context, data []byte) error {
 	if !reflect.DeepEqual(touched.restrict(db), to) {
 		return fmt.Errorf("network restore not verified in CONFIG_DB")
 	}
+	m.txnPersistChecks = nil
+	if snap.Saved != nil {
+		current, err := m.savedConfigFile()
+		if err != nil {
+			return fmt.Errorf("read the saved configuration after network restore: %w", err)
+		}
+		if bytes.Equal(current, snap.Saved) {
+			return nil
+		}
+	}
 	m.configDirty = true
 	if st := m.saveConfigLocked(ctx); st != nil && st.Code != 0 {
 		return fmt.Errorf("config save after network restore: %s", st.Message)
 	}
 	m.configDirty = false
+	if snap.Saved != nil {
+		current, err := m.savedConfigFile()
+		if err != nil {
+			return fmt.Errorf("read the saved configuration after network restore: %w", err)
+		}
+		if keys := savedRowsDiffer(touched, snap.Saved, current); len(keys) > 0 {
+			// Running and saved differed for these rows before the
+			// transaction; the save wrote the restored running values.
+			log.Printf("network restore: saved rows %v now hold the restored running values, not the previously saved ones", keys)
+		}
+	}
 	return nil
+}
+
+// savedRowsDiffer returns the touched keys whose rows differ between two
+// saved configuration files.
+func savedRowsDiffer(touched networkFieldSet, before, after []byte) []string {
+	var b, a map[string]map[string]any
+	if json.Unmarshal(before, &b) != nil || json.Unmarshal(after, &a) != nil {
+		return []string{"(unparseable saved configuration)"}
+	}
+	var out []string
+	for key := range touched {
+		table, row, ok := strings.Cut(key, "|")
+		if !ok {
+			continue
+		}
+		if !reflect.DeepEqual(b[table][row], a[table][row]) {
+			out = append(out, key)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

@@ -47,9 +47,22 @@ var (
 // groups declare no longer one.
 const DefaultDeadline = 60 * time.Second
 
-// DefaultMaxCrashes is how many agent restarts interrupt one generation
-// before it is latched as failed.
+// DefaultMaxCrashes is how many agent restarts, or interrupted requests,
+// hit one generation before it is latched as failed.
 const DefaultMaxCrashes = 2
+
+// DefaultConfirmSettle is how long after verification a confirmation is
+// refused as too early, so that a change whose effect on the management path
+// shows a little later is not confirmed before the effect.
+const DefaultConfirmSettle = 5 * time.Second
+
+// reasonDeadline is the rollback reason of a generation that was not
+// confirmed in time.
+const reasonDeadline = "deadline expired before confirmation"
+
+// rollbackTimeout bounds a rollback that runs after the caller's request
+// was cancelled.
+const rollbackTimeout = 2 * time.Minute
 
 var groupName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
@@ -65,9 +78,12 @@ type Group interface {
 	// Restore can put them back.
 	Snapshot(ctx context.Context) ([]byte, error)
 	// Persist makes the running configuration of this group the saved one.
+	// The engine calls it only after confirmation; Apply must not persist.
 	Persist(ctx context.Context) error
-	// Restore puts the group back to the snapshot. It must be idempotent:
-	// it is repeated until it succeeds, also after a restart.
+	// Restore puts the group back to the snapshot: the running state and
+	// the saved configuration. The engine does not persist after it. It
+	// must be idempotent: it is repeated until it succeeds, also after a
+	// restart.
 	Restore(ctx context.Context, snapshot []byte) error
 }
 
@@ -126,6 +142,10 @@ type Options struct {
 	// apply and verify must finish before deadline-ConfirmWindow.
 	// Default: a quarter of the deadline.
 	ConfirmWindow time.Duration
+	// ConfirmSettle is how long after verification a confirmation is
+	// refused as too early. Default DefaultConfirmSettle; it is capped at
+	// half the confirm window, so that confirmation stays possible.
+	ConfirmSettle time.Duration
 	// MaxCrashes overrides DefaultMaxCrashes.
 	MaxCrashes int
 	Clock      Clock
@@ -178,6 +198,9 @@ func Open(dir string, groups []Group, opts Options) (*Engine, error) {
 	}
 	if e.opts.MaxCrashes <= 0 {
 		e.opts.MaxCrashes = DefaultMaxCrashes
+	}
+	if e.opts.ConfirmSettle == 0 {
+		e.opts.ConfirmSettle = DefaultConfirmSettle
 	}
 	if e.opts.Clock == nil {
 		e.opts.Clock = SystemClock{}
@@ -324,6 +347,48 @@ func (e *Engine) confirmWindow(deadline time.Duration) time.Duration {
 	return w
 }
 
+// settle returns how long after verification a confirmation of ent is
+// refused.
+func (e *Engine) settle(ent *Entry) time.Duration {
+	s := max(e.opts.ConfirmSettle, 0)
+	return min(s, e.confirmWindow(e.deadline(ent.Groups))/2)
+}
+
+// tooEarly returns how long until a confirmation of ent is accepted, or 0.
+func (e *Engine) tooEarly(ent *Entry) time.Duration {
+	if ent.VerifiedUptime == 0 {
+		return 0
+	}
+	now, err := e.opts.Clock.Now()
+	if err != nil || now.ID != ent.BootID {
+		return 0
+	}
+	wait := ent.VerifiedUptime + e.settle(ent).Seconds() - now.Seconds
+	if wait <= 0 {
+		return 0
+	}
+	return time.Duration(wait * float64(time.Second))
+}
+
+// interrupted records that the caller's request ended while the generation
+// was applied, the same way Recover records a crash: the generation is
+// latched only once this has happened MaxCrashes times. A cancelled
+// request is not a property of the generation, but a generation that
+// keeps being interrupted must not flap.
+func (e *Engine) interrupted(st *state, ent *Entry, cause error) (string, bool) {
+	if st.Crashes == nil || !st.Crashes.Generation.Same(ent.Generation) {
+		st.Crashes = &Crashes{Generation: ent.Generation}
+	}
+	st.Crashes.Count++
+	return fmt.Sprintf("request ended during apply (%v; attempt %d of %d)", cause, st.Crashes.Count, e.opts.MaxCrashes), st.Crashes.Count >= e.opts.MaxCrashes
+}
+
+// detached returns a context for a rollback that must run although the
+// caller's request was cancelled.
+func detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(Within(context.WithoutCancel(ctx)), rollbackTimeout)
+}
+
 // remaining returns the time left until the entry's deadline. A clock that
 // cannot be read, or a different boot, counts as expired.
 func (e *Engine) remaining(ent *Entry) (time.Duration, bool) {
@@ -375,7 +440,7 @@ func (e *Engine) Recover(ctx context.Context) error {
 	if ent := st.Entry; ent != nil && ent.Phase != PhaseRollingBack {
 		left, sameBoot := e.remaining(ent)
 		if sameBoot && left == 0 {
-			ent.Reason, ent.Latch = "deadline expired before confirmation", true
+			ent.Reason, ent.Latch = reasonDeadline, true
 		} else {
 			if st.Crashes == nil || !st.Crashes.Generation.Same(ent.Generation) {
 				st.Crashes = &Crashes{Generation: ent.Generation}
@@ -407,10 +472,12 @@ func (e *Engine) Recover(ctx context.Context) error {
 	return nil
 }
 
-// rollback restores every group of the in-flight entry, newest first, and
-// persists the restored state. The decision is journaled before the first
-// restore, so a restart resumes it. On success the entry is removed and, if
-// it latches, the generation is recorded as failed.
+// rollback restores every group of the in-flight entry, newest first. Each
+// group's Restore puts back its running state and its saved configuration;
+// the engine does not save the running configuration afterwards, because
+// that would also persist changes nobody saved. The decision is journaled
+// before the first restore, so a restart resumes it. On success the entry is
+// removed and, if it latches, the generation is recorded as failed.
 func (e *Engine) rollback(ctx context.Context, st *state, reason string, latch bool) error {
 	ent := st.Entry
 	if ent.Phase != PhaseRollingBack {
@@ -428,11 +495,6 @@ func (e *Engine) rollback(ctx context.Context, st *state, reason string, latch b
 		}
 		if err := e.groups[ref.Group].Restore(ctx, data); err != nil {
 			return fmt.Errorf("restore table group %s: %w", ref.Group, err)
-		}
-	}
-	for i := len(ent.Groups) - 1; i >= 0; i-- {
-		if err := e.groups[ent.Groups[i]].Persist(ctx); err != nil {
-			return fmt.Errorf("persist restored table group %s: %w", ent.Groups[i], err)
 		}
 	}
 	if ent.Latch {
@@ -488,12 +550,15 @@ func (e *Engine) Apply(ctx context.Context, plan Plan, conn string) (Report, err
 				return Report{}, fmt.Errorf("previous rollback still incomplete: %w", err)
 			}
 		} else if left, sameBoot := e.remaining(ent); !sameBoot || left == 0 {
-			if err := e.rollback(inner, st, "deadline expired before confirmation", true); err != nil {
+			if err := e.rollback(inner, st, reasonDeadline, true); err != nil {
 				return Report{}, err
 			}
 		} else if !ent.Generation.Same(plan.Generation) || ent.Generation.Digest != plan.Generation.Digest {
 			return Report{}, fmt.Errorf("%w: generation %s until %s", ErrBusy, ent.Generation, left.Round(time.Second))
 		} else if ent.Phase == PhaseVerified && conn != "" && conn != ent.Connection {
+			if wait := e.tooEarly(ent); wait > 0 {
+				return Report{Outcome: OutcomeAwaitingConfirmation, Generation: ent.Generation, Transaction: ent.ID, Remaining: left, Reason: fmt.Sprintf("confirmation too early; send it again over a new connection in %s", wait.Round(time.Second))}, nil
+			}
 			return e.confirm(inner, st, plan)
 		} else {
 			return Report{Outcome: OutcomeAwaitingConfirmation, Generation: ent.Generation, Transaction: ent.ID, Remaining: left}, nil
@@ -552,18 +617,36 @@ func (e *Engine) Apply(ctx context.Context, plan Plan, conn string) (Report, err
 	// 4. Apply and 5. verify, both before deadline-ConfirmWindow.
 	applyCtx, cancel := context.WithTimeout(inner, deadline-e.confirmWindow(deadline))
 	defer cancel()
-	if err := plan.Apply(applyCtx); err != nil {
-		reason := "apply failed: " + err.Error()
+	// failed rolls the entry back after a failed apply or verify. If the
+	// caller's request ended, the failure is not the generation's: it is
+	// counted like a crash and the rollback runs detached from the request.
+	failed := func(reason string) (Report, error) {
+		if cause := ctx.Err(); cause != nil {
+			why, latch := e.interrupted(st, ent, cause)
+			reason = why + ": " + reason
+			rctx, cancel := detached(inner)
+			defer cancel()
+			rerr := e.rollback(rctx, st, reason, latch)
+			if latch {
+				return rolledBack(plan.Generation, id, reason, rerr)
+			}
+			// Not latched: the next delivery applies it again.
+			return Report{}, errors.Join(fmt.Errorf("generation %s rolled back: %s", plan.Generation, reason), rerr)
+		}
 		return rolledBack(plan.Generation, id, reason, e.rollback(inner, st, reason, true))
 	}
+	if err := plan.Apply(applyCtx); err != nil {
+		return failed("apply failed: " + err.Error())
+	}
 	if err := plan.Verify(applyCtx); err != nil {
-		reason := "verification failed: " + err.Error()
-		return rolledBack(plan.Generation, id, reason, e.rollback(inner, st, reason, true))
+		return failed("verification failed: " + err.Error())
 	}
 	left, sameBoot := e.remaining(ent)
 	if !sameBoot || left == 0 {
-		reason := "deadline expired before confirmation"
-		return rolledBack(plan.Generation, id, reason, e.rollback(inner, st, reason, true))
+		return rolledBack(plan.Generation, id, reasonDeadline, e.rollback(inner, st, reasonDeadline, true))
+	}
+	if now, err := e.opts.Clock.Now(); err == nil && now.ID == ent.BootID {
+		ent.VerifiedUptime = now.Seconds
 	}
 	ent.Phase = PhaseVerified
 	if err := e.save(st); err != nil {
@@ -575,6 +658,14 @@ func (e *Engine) Apply(ctx context.Context, plan Plan, conn string) (Report, err
 		return Report{Outcome: OutcomeAwaitingConfirmation, Generation: plan.Generation, Transaction: id, Remaining: left}, nil
 	}
 	for {
+		if wait := e.tooEarly(ent); wait > 0 {
+			select {
+			case <-ctx.Done():
+				return Report{Outcome: OutcomeAwaitingConfirmation, Generation: plan.Generation, Transaction: id, Remaining: left}, ctx.Err()
+			case <-time.After(wait):
+			}
+			continue
+		}
 		err := e.opts.Confirm(inner, plan.Generation)
 		if err == nil {
 			break
@@ -602,6 +693,10 @@ func (e *Engine) confirm(ctx context.Context, st *state, plan Plan) (Report, err
 		vctx, cancel := context.WithTimeout(ctx, left)
 		err := plan.Verify(vctx)
 		cancel()
+		if err != nil && ctx.Err() != nil {
+			// The confirming request ended; the deadline still applies.
+			return Report{Outcome: OutcomeAwaitingConfirmation, Generation: ent.Generation, Transaction: ent.ID, Remaining: left}, ctx.Err()
+		}
 		if err != nil {
 			reason := "verification failed at confirmation: " + err.Error()
 			return rolledBack(ent.Generation, ent.ID, reason, e.rollback(ctx, st, reason, true))
@@ -609,15 +704,17 @@ func (e *Engine) confirm(ctx context.Context, st *state, plan Plan) (Report, err
 		left, sameBoot = e.remaining(ent)
 	}
 	if !sameBoot || left == 0 {
-		reason := "deadline expired before confirmation"
-		return rolledBack(ent.Generation, ent.ID, reason, e.rollback(ctx, st, reason, true))
+		return rolledBack(ent.Generation, ent.ID, reasonDeadline, e.rollback(ctx, st, reasonDeadline, true))
 	}
 	return e.persist(ctx, st)
 }
 
 // persist journals the confirmation, persists every group and completes the
-// entry.
+// entry. It runs detached from the caller's request: once confirmed, a
+// cancelled request must not fail the persist and latch the generation.
 func (e *Engine) persist(ctx context.Context, st *state) (Report, error) {
+	ctx, cancel := detached(ctx)
+	defer cancel()
 	ent := st.Entry
 	ent.Phase = PhaseConfirmed
 	if err := e.save(st); err != nil {
@@ -678,7 +775,7 @@ func (e *Engine) Expire(ctx context.Context) (bool, error) {
 			return false, nil
 		}
 	}
-	if err := e.rollback(Within(ctx), st, "deadline expired before confirmation", true); err != nil {
+	if err := e.rollback(Within(ctx), st, reasonDeadline, true); err != nil {
 		return false, err
 	}
 	return true, nil

@@ -70,7 +70,50 @@ const (
 	// the switch on a 15-second observation cycle.
 	switchConfigDeliveryRetry    = 15 * time.Second
 	switchConfigDeliveryMaxRetry = 5 * time.Minute
+
+	// switchConfigConfirmInterval is the wait before each confirmation of
+	// a transactional generation. The agent refuses a confirmation that
+	// arrives within its settle time after verification
+	// (-transaction-confirm-settle), so that a change that cuts the
+	// management path with a delay is not confirmed before the cut shows;
+	// the controller sends it again, each time over a new connection,
+	// until the agent accepts it or rolls the generation back.
+	switchConfigConfirmInterval = 2 * time.Second
+	// switchConfigConfirmTimeout bounds the confirmation attempts of one
+	// round. The agent's deadline ends them earlier.
+	switchConfigConfirmTimeout = 5 * time.Minute
 )
+
+// confirm confirms a generation that the agent's transaction engine applied
+// and verified: the engine rolls it back unless the same generation arrives
+// again over a new connection before its deadline. Reaching the agent again
+// is the proof that the change kept the management path. A confirmation
+// sent too early is answered with CONFIRMATION_REQUIRED again; it is
+// repeated after an interval, over a new connection each time. A non-empty
+// problem means the confirmation could not be sent; results and err are
+// always those of the last send.
+func (d *SwitchConfigDelivery) confirm(ctx context.Context, connect func() (agentclient.SwitchConfigClient, string), delivery *agent.SwitchConfigDelivery, results []agent.SwitchConfigEntryResult, err error) ([]agent.SwitchConfigEntryResult, string, error) {
+	interval, timeout := d.ConfirmInterval, d.ConfirmTimeout
+	if interval <= 0 {
+		interval = switchConfigConfirmInterval
+	}
+	if timeout <= 0 {
+		timeout = switchConfigConfirmTimeout
+	}
+	for stop := time.Now().Add(timeout); results != nil && agentclient.SwitchConfigStatusCode(err) == agenterrors.CONFIRMATION_REQUIRED && time.Now().Before(stop); {
+		select {
+		case <-ctx.Done():
+			return results, fmt.Sprintf("the round ended (%v)", ctx.Err()), err
+		case <-time.After(interval):
+		}
+		deliverer, problem := connect()
+		if deliverer == nil {
+			return results, fmt.Sprintf("a new connection failed (%s)", problem), err
+		}
+		results, err = deliverer.ApplySwitchConfig(ctx, delivery)
+	}
+	return results, "", err
+}
 
 // SwitchConfigDelivery sends each SwitchConfig generation to the switch's
 // agent over the existing mTLS channel and reports the outcome in the
@@ -86,6 +129,11 @@ type SwitchConfigDelivery struct {
 	// Network carries the manager write gates and the agent client factory
 	// for the per-kind checks. Its Kind is set per object.
 	Network NetworkReconciler
+
+	// ConfirmInterval and ConfirmTimeout override
+	// switchConfigConfirmInterval and switchConfigConfirmTimeout.
+	ConfirmInterval time.Duration
+	ConfirmTimeout  time.Duration
 
 	mu sync.Mutex
 	// unapplied counts consecutive unapplied rounds per switch for the
@@ -352,17 +400,10 @@ func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, s
 		delivery.Entries = append(delivery.Entries, agent.SwitchConfigEntry{Source: e.id, Network: e.request})
 	}
 	results, err := deliverer.ApplySwitchConfig(ctx, delivery)
-	if results != nil && agentclient.SwitchConfigStatusCode(err) == agenterrors.CONFIRMATION_REQUIRED {
-		// The agent's transaction engine applied and verified the
-		// generation and rolls it back unless the same generation arrives
-		// again over a new connection before its deadline. Reaching the
-		// agent again is the proof that the change kept the management path.
-		deliverer, problem = connect()
-		if deliverer == nil {
-			fail(appliedReasonOutcomeUnknown, fmt.Sprintf("generation %d awaits confirmation, but a new connection failed (%s); the switch rolls it back at the deadline", sc.Generation, problem))
-			return
-		}
-		results, err = deliverer.ApplySwitchConfig(ctx, delivery)
+	results, problem, err = d.confirm(ctx, connect, delivery, results, err)
+	if problem != "" {
+		fail(appliedReasonOutcomeUnknown, fmt.Sprintf("generation %d awaits confirmation, but %s; the switch rolls it back at the deadline", sc.Generation, problem))
+		return
 	}
 	if results == nil {
 		message := "no result"

@@ -46,6 +46,7 @@ state.
 | `--switchconfig-transactions` | `false` | Apply SwitchConfig generations through the transaction engine (see below). Requires `--transaction-journal-dir` and `--network-journal-dir`. |
 | `--transaction-journal-dir` | | Private (0700), persistent, absolute transaction journal directory, separate from the other journals. Required with `--switchconfig-transactions`. |
 | `--transaction-deadline` | `60s` | Commit-confirm deadline of a SwitchConfig generation, on the boot-relative clock. |
+| `--transaction-confirm-settle` | `5s` | How long after verification a confirmation is refused as too early. Capped at half the confirm window (a quarter of the deadline). |
 
 The agent requires mTLS. The controller connects using the
 `SONIC_AGENT_TLS_CERT_FILE`, `SONIC_AGENT_TLS_KEY_FILE`,
@@ -58,21 +59,40 @@ recovery.
 ## Transactions
 
 With `--switchconfig-transactions`, every SwitchConfig generation runs
-through one sequence: snapshot of the table groups it writes (CONFIG_DB and
-the network journal), an fsynced journal entry, apply, verify, confirm,
-persist and report.
+through one sequence: snapshot of the table groups it writes (CONFIG_DB, the
+network journal and the saved configuration `/etc/sonic/config_db.json`),
+an fsynced journal entry, apply, verify, confirm, persist and report.
+Apply and verify must finish within the deadline minus the confirm window
+(a quarter of the deadline).
+
+- **Persist after confirm.** Writes inside a transaction do not save the
+  configuration. It is saved once, after confirmation, so an unconfirmed
+  generation does not reach `config_db.json` and does not come back after a
+  reboot during the confirm window.
 
 - **Commit-confirm.** The agent answers the first delivery of a generation
   with status `CONFIRMATION_REQUIRED` (301). The controller confirms it by
   sending the same generation again over a new connection. Without that
   confirmation before the deadline, the agent restores the snapshot. A change
-  that cuts the management path is therefore rolled back.
+  that cuts the management path is therefore rolled back. A confirmation
+  that arrives less than `--transaction-confirm-settle` after verification
+  is refused as too early, and the controller sends it again over a new
+  connection, so a cut that shows a few seconds late is not confirmed. A
+  cut that shows later than that is not detected.
+- **Rollback restores the saved configuration.** Restore puts back the
+  CONFIG_DB fields the generation wrote and leaves `config_db.json` alone
+  when it is unchanged since the snapshot. Only when it changed (the
+  generation reached persist and then failed, or something else saved) is
+  the restored running configuration saved, because the agent cannot write
+  `config_db.json` directly.
 - **Writes are frozen** while a generation is in flight: network, VLAN and
   breakout writes outside it are refused until it is confirmed or rolled
   back.
 - **Crash recovery.** On start, a journal entry that never reached persist
   is rolled back and counted as an attempt. Writes are refused until this
-  recovery has completed.
+  recovery has completed. A delivery request that ends while its generation
+  is applied (client timeout, controller restart) is counted the same way:
+  the generation is rolled back, and latched only on the second time.
 - **Failed-generation latch.** A generation that is rolled back, or that the
   agent restarted on twice, is answered with `ROLLED_BACK` (302). The
   controller records it in `status.failedGeneration` and neither side tries

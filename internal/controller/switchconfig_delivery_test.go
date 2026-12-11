@@ -65,6 +65,8 @@ type txnAgent struct {
 	pendingConn int
 	rollBack    bool
 	connsSeen   []int
+	// early is how many confirmations are refused as too early.
+	early int
 }
 
 func (c *switchConfigTxnConn) ApplySwitchConfig(ctx context.Context, d *agent.SwitchConfigDelivery) ([]agent.SwitchConfigEntryResult, error) {
@@ -77,6 +79,15 @@ func (c *switchConfigTxnConn) ApplySwitchConfig(ctx context.Context, d *agent.Sw
 			out = append(out, agent.SwitchConfigEntryResult{Source: e.Source, Attempted: true, Status: &agent.Status{Code: agenterrors.ROLLED_BACK, Message: "rolled back"}})
 		}
 		return out, &agentclient.SwitchConfigStatusError{Code: agenterrors.ROLLED_BACK, Message: "generation rolled back: deadline expired before confirmation"}
+	}
+	if t.pendingConn != 0 && t.pendingConn != c.id && t.early > 0 {
+		t.early--
+		c.deliveries = append(c.deliveries, *d)
+		var out []agent.SwitchConfigEntryResult
+		for _, e := range d.Entries {
+			out = append(out, agent.SwitchConfigEntryResult{Source: e.Source, Attempted: true, Status: &agent.Status{}})
+		}
+		return out, &agentclient.SwitchConfigStatusError{Code: agenterrors.CONFIRMATION_REQUIRED, Message: "confirmation too early"}
 	}
 	if t.pendingConn != 0 && t.pendingConn != c.id {
 		t.pendingConn = 0
@@ -282,6 +293,7 @@ var _ = Describe("SwitchConfig delivery", func() {
 
 	transactional := func(a *switchConfigTestAgent, r *SwitchConfigReconciler) {
 		a.txn = &txnAgent{}
+		r.Delivery.ConfirmInterval = time.Millisecond
 		r.Delivery.Network.NewAgentClient = func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error) {
 			a.txn.connections++
 			return &switchConfigTxnConn{switchConfigTestAgent: a, id: a.txn.connections}, nil
@@ -301,6 +313,27 @@ var _ = Describe("SwitchConfig delivery", func() {
 		sc := switchConfig(name)
 		Expect(sc.Status.AppliedGeneration).To(Equal(sc.Generation))
 		Expect(sc.Status.FailedGeneration).To(BeZero())
+		for _, vrf := range vrfs {
+			Expect(applied(vrf)).To(HaveField("Status", metav1.ConditionTrue))
+		}
+	})
+
+	It("repeats a confirmation the agent refuses as too early, over a new connection each time", func() {
+		const name = "delivery-leaf-txn-c"
+		_, vrfs, a, r := setup(name, "192.0.2.207")
+		transactional(a, r)
+		a.txn.early = 2
+		reconcile(r, name)
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(4), "apply, two early confirmations, the confirmation")
+		Expect(a.txn.connsSeen).To(HaveLen(4))
+		seen := map[int]bool{}
+		for _, id := range a.txn.connsSeen {
+			Expect(seen).NotTo(HaveKey(id), "every confirmation uses a new connection")
+			seen[id] = true
+		}
+		sc := switchConfig(name)
+		Expect(sc.Status.AppliedGeneration).To(Equal(sc.Generation))
 		for _, vrf := range vrfs {
 			Expect(applied(vrf)).To(HaveField("Status", metav1.ConditionTrue))
 		}
