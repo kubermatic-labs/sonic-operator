@@ -931,6 +931,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBreakout
   map:
     fields:
+    - name: childAdminState
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
     - name: mode
       type:
         scalar: string

@@ -123,10 +123,6 @@ outcomes:
     compiled: true
     message: Included in the switch's SwitchConfig
     reason: Compiled
-  VLAN/leaf1-vlan10-duplicate:
-    compiled: false
-    message: target "VLAN|10" is already claimed by VLAN/leaf1-vlan10
-    reason: ConflictingClaim
   VLAN/leaf1-vlan20:
     compiled: true
     message: Included in the switch's SwitchConfig
@@ -140,6 +136,14 @@ outcomes:
     message: Included in the switch's SwitchConfig as observed, never changed
     observed: true
     reason: Observed
+  VLAN/leaf1-vlan999-duplicate-a:
+    compiled: false
+    message: target "VLAN|999" is also claimed by VLAN/leaf1-vlan999-duplicate-b
+    reason: ConflictingClaim
+  VLAN/leaf1-vlan999-duplicate-b:
+    compiled: false
+    message: target "VLAN|999" is also claimed by VLAN/leaf1-vlan999-duplicate-a
+    reason: ConflictingClaim
   VLANVNI/leaf1-vni10:
     compiled: true
     message: Included in the switch's SwitchConfig
@@ -148,14 +152,18 @@ outcomes:
     compiled: false
     message: VXLAN tunnel other is not a managed SwitchVXLANTunnel on this switch
     reason: DependencyMissing
+  VRF/leaf1-vrf-duplicate-a:
+    compiled: false
+    message: target "VRF|VrfDuplicate" is also claimed by VRF/leaf1-vrf-duplicate-b
+    reason: ConflictingClaim
+  VRF/leaf1-vrf-duplicate-b:
+    compiled: false
+    message: target "VRF|VrfDuplicate" is also claimed by VRF/leaf1-vrf-duplicate-a
+    reason: ConflictingClaim
   VRF/leaf1-vrf-tenant:
     compiled: true
     message: Included in the switch's SwitchConfig
     reason: Compiled
-  VRF/leaf1-vrf-tenant-duplicate:
-    compiled: false
-    message: target "VRF|VrfTenant" is already claimed by VRF/leaf1-vrf-tenant
-    reason: ConflictingClaim
   VXLANTunnel/leaf1-vtep:
     compiled: true
     message: Included in the switch's SwitchConfig
@@ -202,7 +210,8 @@ spec:
     remoteASN: 65000
     vrf: default
   breakouts:
-  - mode: 4x25G
+  - childAdminState: Up
+    mode: 4x25G
     port: Ethernet12
   buffers:
     pools:

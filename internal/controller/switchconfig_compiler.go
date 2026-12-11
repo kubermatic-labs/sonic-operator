@@ -103,11 +103,15 @@ type compiler struct {
 	result  compileResult
 	claims  map[string]string
 	sources map[string][]compileSource
+	// collect makes claim record every claimant instead of refusing one, so a
+	// first pass can find every contested target.
+	collect   bool
+	claimants map[string]map[string]bool
 
 	frrMode      string
 	system       *api.SwitchConfigSystem
 	management   *api.SwitchConfigManagement
-	breakouts    map[string]string
+	breakouts    map[string]api.SwitchConfigBreakout
 	ports        map[string]*api.SwitchConfigPort
 	portFields   map[string]map[string]bool
 	portChannels map[string]*api.SwitchConfigPortChannel
@@ -138,12 +142,29 @@ type compiler struct {
 // object that cannot be compiled is left out and reported in Outcomes; it
 // never blocks other objects.
 func compileSwitchConfig(schemaVersion int32, sources []compileSource, resolve secretResolver) compileResult {
+	// A target that more than one object claims is written by none of them,
+	// as in the per-kind reconcilers: no object can prove it owns the target.
+	// An object that is being deleted still holds its target until it is gone.
+	// The first pass finds the claimants of every target, the second compiles.
+	first := newCompiler(sources, resolve, true, nil)
+	first.run(schemaVersion)
+	c := newCompiler(sources, resolve, false, first.claimants)
+	c.run(schemaVersion)
+	return c.result
+}
+
+func newCompiler(sources []compileSource, resolve secretResolver, collect bool, claimants map[string]map[string]bool) *compiler {
+	if claimants == nil {
+		claimants = map[string]map[string]bool{}
+	}
 	c := &compiler{
+		collect:      collect,
+		claimants:    claimants,
 		resolve:      resolve,
 		result:       compileResult{Secret: map[string][]byte{}, Outcomes: map[string]compileOutcome{}},
 		claims:       map[string]string{},
 		sources:      map[string][]compileSource{},
-		breakouts:    map[string]string{},
+		breakouts:    map[string]api.SwitchConfigBreakout{},
 		ports:        map[string]*api.SwitchConfigPort{},
 		portFields:   map[string]map[string]bool{},
 		portChannels: map[string]*api.SwitchConfigPortChannel{},
@@ -165,13 +186,12 @@ func compileSwitchConfig(schemaVersion int32, sources []compileSource, resolve s
 		observedAll:  map[string]bool{},
 	}
 	for _, s := range sources {
-		if s.Obj == nil || !s.Obj.GetDeletionTimestamp().IsZero() {
+		if s.Obj == nil || (!collect && !s.Obj.GetDeletionTimestamp().IsZero()) {
 			continue
 		}
 		c.sources[s.Kind] = append(c.sources[s.Kind], s)
 	}
-	// The oldest claim wins a conflict, so a new object never takes a target
-	// away from an established one. Names break ties.
+	// A fixed order keeps the output independent of the order of the input.
 	for kind := range c.sources {
 		list := c.sources[kind]
 		sort.SliceStable(list, func(i, j int) bool {
@@ -183,6 +203,10 @@ func compileSwitchConfig(schemaVersion int32, sources []compileSource, resolve s
 			return a.GetName() < b.GetName()
 		})
 	}
+	return c
+}
+
+func (c *compiler) run(schemaVersion int32) {
 	c.prepareFRRMode()
 	for _, kind := range compileOrder {
 		for _, s := range c.sources[kind] {
@@ -190,7 +214,6 @@ func compileSwitchConfig(schemaVersion int32, sources []compileSource, resolve s
 		}
 	}
 	c.result.Spec = c.assemble(schemaVersion)
-	return c.result
 }
 
 func (c *compiler) compileOne(s compileSource) {
@@ -235,8 +258,26 @@ func observedOutcome() compileOutcome {
 	return compileOutcome{Compiled: true, Observed: true, Reason: compiledReasonObserved, Message: "Included in the switch's SwitchConfig as observed, never changed"}
 }
 
-// claim reserves a target for one source. The first claim wins.
+// claim reserves a target for one source. It is refused when any other
+// source, including one that is being deleted, claims the same target.
 func (c *compiler) claim(key, id string) error {
+	if c.collect {
+		if c.claimants[key] == nil {
+			c.claimants[key] = map[string]bool{}
+		}
+		c.claimants[key][id] = true
+		return nil
+	}
+	others := make([]string, 0, len(c.claimants[key]))
+	for other := range c.claimants[key] {
+		if other != id {
+			others = append(others, other)
+		}
+	}
+	if len(others) > 0 {
+		sort.Strings(others)
+		return excluded(compiledReasonConflict, "target %q is also claimed by %s", key, strings.Join(others, ", "))
+	}
 	if owner, ok := c.claims[key]; ok && owner != id {
 		return excluded(compiledReasonConflict, "target %q is already claimed by %s", key, owner)
 	}
@@ -528,7 +569,14 @@ func (c *compiler) compileBreakout(b *api.SwitchPortBreakout) (compileOutcome, e
 		c.observe("BREAKOUT_CFG", b.Spec.Port)
 		return observedOutcome(), nil
 	}
-	c.breakouts[b.Spec.Port] = b.Spec.Mode
+	admin := b.Spec.ChildAdminState
+	if admin == "" {
+		admin = api.AdminStateDown // the API default, as in the breakout reconciler
+	}
+	if admin != api.AdminStateUp && admin != api.AdminStateDown {
+		return compileOutcome{}, fmt.Errorf("invalid child admin state %q", admin)
+	}
+	c.breakouts[b.Spec.Port] = api.SwitchConfigBreakout{Port: b.Spec.Port, Mode: b.Spec.Mode, ChildAdminState: admin}
 	return compiledOutcome(), nil
 }
 
@@ -1091,7 +1139,7 @@ func (c *compiler) assemble(schemaVersion int32) api.SwitchConfigSpec {
 	}
 	slices.Sort(ports)
 	for _, name := range ports {
-		spec.Breakouts = append(spec.Breakouts, api.SwitchConfigBreakout{Port: name, Mode: c.breakouts[name]})
+		spec.Breakouts = append(spec.Breakouts, c.breakouts[name])
 	}
 
 	for name, mem := range c.membership {

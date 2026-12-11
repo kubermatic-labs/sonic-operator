@@ -100,6 +100,7 @@ _Underlying type:_ _string_
 _Appears in:_
 - [SwitchBGPPeerSpec](#switchbgppeerspec)
 - [SwitchConfigBGPPeer](#switchconfigbgppeer)
+- [SwitchConfigBreakout](#switchconfigbreakout)
 - [SwitchConfigEVPNPeer](#switchconfigevpnpeer)
 - [SwitchConfigPort](#switchconfigport)
 - [SwitchConfigPortChannel](#switchconfigportchannel)
@@ -1481,6 +1482,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `port` _string_ |  |  | MaxLength: 32 <br />Pattern: `^Ethernet(0\|[1-9][0-9]*)$` <br /> |
 | `mode` _string_ | Mode is a breakout mode supported by the switch profile, e.g. 4x25G. |  | MaxLength: 128 <br />MinLength: 1 <br /> |
+| `childAdminState` _[AdminState](#adminstate)_ | ChildAdminState is the admin state given to child ports this breakout<br />creates. Child ports that already exist keep their state. |  | Enum: [Up Down] <br /> |
 
 
 #### SwitchConfigBufferPool
