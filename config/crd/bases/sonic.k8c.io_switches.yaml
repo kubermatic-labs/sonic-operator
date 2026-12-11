@@ -42,6 +42,12 @@ spec:
       name: NextBoot
       priority: 1
       type: string
+    - jsonPath: .status.switchConfigGeneration
+      name: Config
+      type: integer
+    - jsonPath: .status.appliedSwitchConfigGeneration
+      name: Applied
+      type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -314,6 +320,13 @@ spec:
           status:
             description: status defines the observed state of Switch
             properties:
+              appliedSwitchConfigGeneration:
+                description: |-
+                  AppliedSwitchConfigGeneration is the last SwitchConfig generation the
+                  switch applied completely. It is written only while SwitchConfig
+                  delivery is enabled.
+                format: int64
+                type: integer
               conditions:
                 description: The status of each condition is one of True, False, or
                   Unknown.
@@ -421,6 +434,12 @@ spec:
               state:
                 description: State represents the high-level state of the Switch.
                 type: string
+              switchConfigGeneration:
+                description: |-
+                  SwitchConfigGeneration is the generation of the switch's SwitchConfig.
+                  It is written only while SwitchConfig delivery is enabled.
+                format: int64
+                type: integer
             type: object
         required:
         - spec

@@ -27,3 +27,12 @@ rules:
   - create
   - patch
   - update
+# SwitchConfig delivery (--deliver-switchconfig) reports generations and
+# conditions in the status until the switch writes it itself.
+- apiGroups:
+  - sonic.k8c.io
+  resources:
+  - switchconfigs/status
+  verbs:
+  - patch
+  - update

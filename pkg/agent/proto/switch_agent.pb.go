@@ -2269,6 +2269,254 @@ func (x *NetworkResponse) GetResult() *NetworkResult {
 	return nil
 }
 
+// One entry of a SwitchConfig generation. It carries exactly the request the
+// per-kind Ensure RPC accepts, so the agent dispatches it to the same backend,
+// gates and journal.
+type SwitchConfigEntry struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Source object of the entry, "<kind>/<name>", echoed in the result.
+	Source        string          `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	Network       *NetworkRequest `protobuf:"bytes,2,opt,name=network,proto3" json:"network,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SwitchConfigEntry) Reset() {
+	*x = SwitchConfigEntry{}
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SwitchConfigEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SwitchConfigEntry) ProtoMessage() {}
+
+func (x *SwitchConfigEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SwitchConfigEntry.ProtoReflect.Descriptor instead.
+func (*SwitchConfigEntry) Descriptor() ([]byte, []int) {
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *SwitchConfigEntry) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *SwitchConfigEntry) GetNetwork() *NetworkRequest {
+	if x != nil {
+		return x.Network
+	}
+	return nil
+}
+
+// A whole SwitchConfig generation. Entries are dispatched in order and each
+// is applied independently: a failing entry does not stop later ones. Only a
+// cancelled request leaves the remaining entries not attempted.
+type ApplySwitchConfigRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	SwitchConfigUid string                 `protobuf:"bytes,1,opt,name=switch_config_uid,json=switchConfigUid,proto3" json:"switch_config_uid,omitempty"`
+	Generation      int64                  `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
+	Entries         []*SwitchConfigEntry   `protobuf:"bytes,3,rep,name=entries,proto3" json:"entries,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ApplySwitchConfigRequest) Reset() {
+	*x = ApplySwitchConfigRequest{}
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApplySwitchConfigRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApplySwitchConfigRequest) ProtoMessage() {}
+
+func (x *ApplySwitchConfigRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApplySwitchConfigRequest.ProtoReflect.Descriptor instead.
+func (*ApplySwitchConfigRequest) Descriptor() ([]byte, []int) {
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *ApplySwitchConfigRequest) GetSwitchConfigUid() string {
+	if x != nil {
+		return x.SwitchConfigUid
+	}
+	return ""
+}
+
+func (x *ApplySwitchConfigRequest) GetGeneration() int64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *ApplySwitchConfigRequest) GetEntries() []*SwitchConfigEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+type SwitchConfigEntryResult struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Source  string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	Status  *Status                `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	Network *NetworkResult         `protobuf:"bytes,3,opt,name=network,proto3" json:"network,omitempty"`
+	// False when the request was cancelled before this entry was dispatched.
+	Attempted     bool `protobuf:"varint,4,opt,name=attempted,proto3" json:"attempted,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SwitchConfigEntryResult) Reset() {
+	*x = SwitchConfigEntryResult{}
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SwitchConfigEntryResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SwitchConfigEntryResult) ProtoMessage() {}
+
+func (x *SwitchConfigEntryResult) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SwitchConfigEntryResult.ProtoReflect.Descriptor instead.
+func (*SwitchConfigEntryResult) Descriptor() ([]byte, []int) {
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *SwitchConfigEntryResult) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *SwitchConfigEntryResult) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *SwitchConfigEntryResult) GetNetwork() *NetworkResult {
+	if x != nil {
+		return x.Network
+	}
+	return nil
+}
+
+func (x *SwitchConfigEntryResult) GetAttempted() bool {
+	if x != nil {
+		return x.Attempted
+	}
+	return false
+}
+
+type ApplySwitchConfigResponse struct {
+	state         protoimpl.MessageState     `protogen:"open.v1"`
+	Status        *Status                    `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Generation    int64                      `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
+	Results       []*SwitchConfigEntryResult `protobuf:"bytes,3,rep,name=results,proto3" json:"results,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApplySwitchConfigResponse) Reset() {
+	*x = ApplySwitchConfigResponse{}
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApplySwitchConfigResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApplySwitchConfigResponse) ProtoMessage() {}
+
+func (x *ApplySwitchConfigResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApplySwitchConfigResponse.ProtoReflect.Descriptor instead.
+func (*ApplySwitchConfigResponse) Descriptor() ([]byte, []int) {
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *ApplySwitchConfigResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *ApplySwitchConfigResponse) GetGeneration() int64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *ApplySwitchConfigResponse) GetResults() []*SwitchConfigEntryResult {
+	if x != nil {
+		return x.Results
+	}
+	return nil
+}
+
 var File_pkg_agent_proto_switch_agent_proto protoreflect.FileDescriptor
 
 const file_pkg_agent_proto_switch_agent_proto_rawDesc = "" +
@@ -2425,7 +2673,27 @@ const file_pkg_agent_proto_switch_agent_proto_rawDesc = "" +
 	"\x16buffer_repair_eligible\x18\a \x01(\bR\x14bufferRepairEligible\"x\n" +
 	"\x0fNetworkResponse\x12.\n" +
 	"\x06status\x18\x01 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x125\n" +
-	"\x06result\x18\x02 \x01(\v2\x1d.switchagent.v1.NetworkResultR\x06result2\xea\r\n" +
+	"\x06result\x18\x02 \x01(\v2\x1d.switchagent.v1.NetworkResultR\x06result\"e\n" +
+	"\x11SwitchConfigEntry\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x128\n" +
+	"\anetwork\x18\x02 \x01(\v2\x1e.switchagent.v1.NetworkRequestR\anetwork\"\xa3\x01\n" +
+	"\x18ApplySwitchConfigRequest\x12*\n" +
+	"\x11switch_config_uid\x18\x01 \x01(\tR\x0fswitchConfigUid\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x02 \x01(\x03R\n" +
+	"generation\x12;\n" +
+	"\aentries\x18\x03 \x03(\v2!.switchagent.v1.SwitchConfigEntryR\aentries\"\xb8\x01\n" +
+	"\x17SwitchConfigEntryResult\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x12.\n" +
+	"\x06status\x18\x02 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x127\n" +
+	"\anetwork\x18\x03 \x01(\v2\x1d.switchagent.v1.NetworkResultR\anetwork\x12\x1c\n" +
+	"\tattempted\x18\x04 \x01(\bR\tattempted\"\xae\x01\n" +
+	"\x19ApplySwitchConfigResponse\x12.\n" +
+	"\x06status\x18\x01 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x02 \x01(\x03R\n" +
+	"generation\x12A\n" +
+	"\aresults\x18\x03 \x03(\v2'.switchagent.v1.SwitchConfigEntryResultR\aresults2\xd4\x0e\n" +
 	"\x12SwitchAgentService\x12\\\n" +
 	"\rGetDeviceInfo\x12$.switchagent.v1.GetDeviceInfoRequest\x1a%.switchagent.v1.GetDeviceInfoResponse\x12_\n" +
 	"\x0eListInterfaces\x12%.switchagent.v1.ListInterfacesRequest\x1a&.switchagent.v1.ListInterfacesResponse\x12z\n" +
@@ -2446,7 +2714,8 @@ const file_pkg_agent_proto_switch_agent_proto_rawDesc = "" +
 	"\x15ReconcilePortBreakout\x12#.switchagent.v1.PortBreakoutRequest\x1a$.switchagent.v1.PortBreakoutResponse\x12U\n" +
 	"\x12GetNetworkResource\x12\x1e.switchagent.v1.NetworkRequest\x1a\x1f.switchagent.v1.NetworkResponse\x12X\n" +
 	"\x15EnsureNetworkResource\x12\x1e.switchagent.v1.NetworkRequest\x1a\x1f.switchagent.v1.NetworkResponse\x12Y\n" +
-	"\x16RecoverNetworkResource\x12\x1e.switchagent.v1.NetworkRequest\x1a\x1f.switchagent.v1.NetworkResponseB\x14Z\x12./switchagentprotob\x06proto3"
+	"\x16RecoverNetworkResource\x12\x1e.switchagent.v1.NetworkRequest\x1a\x1f.switchagent.v1.NetworkResponse\x12h\n" +
+	"\x11ApplySwitchConfig\x12(.switchagent.v1.ApplySwitchConfigRequest\x1a).switchagent.v1.ApplySwitchConfigResponseB\x14Z\x12./switchagentprotob\x06proto3"
 
 var (
 	file_pkg_agent_proto_switch_agent_proto_rawDescOnce sync.Once
@@ -2460,7 +2729,7 @@ func file_pkg_agent_proto_switch_agent_proto_rawDescGZIP() []byte {
 	return file_pkg_agent_proto_switch_agent_proto_rawDescData
 }
 
-var file_pkg_agent_proto_switch_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
+var file_pkg_agent_proto_switch_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
 var file_pkg_agent_proto_switch_agent_proto_goTypes = []any{
 	(*Status)(nil),                          // 0: switchagent.v1.Status
 	(*GetDeviceInfoRequest)(nil),            // 1: switchagent.v1.GetDeviceInfoRequest
@@ -2502,6 +2771,10 @@ var file_pkg_agent_proto_switch_agent_proto_goTypes = []any{
 	(*NetworkRequest)(nil),                  // 37: switchagent.v1.NetworkRequest
 	(*NetworkResult)(nil),                   // 38: switchagent.v1.NetworkResult
 	(*NetworkResponse)(nil),                 // 39: switchagent.v1.NetworkResponse
+	(*SwitchConfigEntry)(nil),               // 40: switchagent.v1.SwitchConfigEntry
+	(*ApplySwitchConfigRequest)(nil),        // 41: switchagent.v1.ApplySwitchConfigRequest
+	(*SwitchConfigEntryResult)(nil),         // 42: switchagent.v1.SwitchConfigEntryResult
+	(*ApplySwitchConfigResponse)(nil),       // 43: switchagent.v1.ApplySwitchConfigResponse
 }
 var file_pkg_agent_proto_switch_agent_proto_depIdxs = []int32{
 	0,  // 0: switchagent.v1.GetDeviceInfoResponse.status:type_name -> switchagent.v1.Status
@@ -2534,47 +2807,55 @@ var file_pkg_agent_proto_switch_agent_proto_depIdxs = []int32{
 	35, // 27: switchagent.v1.PortBreakoutResponse.result:type_name -> switchagent.v1.PortBreakout
 	0,  // 28: switchagent.v1.NetworkResponse.status:type_name -> switchagent.v1.Status
 	38, // 29: switchagent.v1.NetworkResponse.result:type_name -> switchagent.v1.NetworkResult
-	1,  // 30: switchagent.v1.SwitchAgentService.GetDeviceInfo:input_type -> switchagent.v1.GetDeviceInfoRequest
-	4,  // 31: switchagent.v1.SwitchAgentService.ListInterfaces:input_type -> switchagent.v1.ListInterfacesRequest
-	6,  // 32: switchagent.v1.SwitchAgentService.SetInterfaceAdminStatus:input_type -> switchagent.v1.SetInterfaceAdminStatusRequest
-	16, // 33: switchagent.v1.SwitchAgentService.SetInterfaceAliasName:input_type -> switchagent.v1.SetInterfaceAliasNameRequest
-	14, // 34: switchagent.v1.SwitchAgentService.GetInterface:input_type -> switchagent.v1.GetInterfaceRequest
-	11, // 35: switchagent.v1.SwitchAgentService.GetInterfaceNeighbor:input_type -> switchagent.v1.GetInterfaceNeighborRequest
-	8,  // 36: switchagent.v1.SwitchAgentService.ListPorts:input_type -> switchagent.v1.ListPortsRequest
-	18, // 37: switchagent.v1.SwitchAgentService.SaveConfig:input_type -> switchagent.v1.SaveConfigRequest
-	22, // 38: switchagent.v1.SwitchAgentService.GetVLAN:input_type -> switchagent.v1.GetVLANRequest
-	24, // 39: switchagent.v1.SwitchAgentService.EnsureVLAN:input_type -> switchagent.v1.EnsureVLANRequest
-	28, // 40: switchagent.v1.SwitchAgentService.GetVLANAuthority:input_type -> switchagent.v1.GetVLANAuthorityRequest
-	26, // 41: switchagent.v1.SwitchAgentService.ReconcileVLANAuthority:input_type -> switchagent.v1.VLANAuthorityRequest
-	30, // 42: switchagent.v1.SwitchAgentService.ReleaseVLANAuthority:input_type -> switchagent.v1.ReleaseVLANAuthorityRequest
-	32, // 43: switchagent.v1.SwitchAgentService.GetPortBreakout:input_type -> switchagent.v1.GetPortBreakoutRequest
-	33, // 44: switchagent.v1.SwitchAgentService.ReconcilePortBreakout:input_type -> switchagent.v1.PortBreakoutRequest
-	37, // 45: switchagent.v1.SwitchAgentService.GetNetworkResource:input_type -> switchagent.v1.NetworkRequest
-	37, // 46: switchagent.v1.SwitchAgentService.EnsureNetworkResource:input_type -> switchagent.v1.NetworkRequest
-	37, // 47: switchagent.v1.SwitchAgentService.RecoverNetworkResource:input_type -> switchagent.v1.NetworkRequest
-	2,  // 48: switchagent.v1.SwitchAgentService.GetDeviceInfo:output_type -> switchagent.v1.GetDeviceInfoResponse
-	5,  // 49: switchagent.v1.SwitchAgentService.ListInterfaces:output_type -> switchagent.v1.ListInterfacesResponse
-	7,  // 50: switchagent.v1.SwitchAgentService.SetInterfaceAdminStatus:output_type -> switchagent.v1.SetInterfaceAdminStatusResponse
-	17, // 51: switchagent.v1.SwitchAgentService.SetInterfaceAliasName:output_type -> switchagent.v1.SetInterfaceAliasNameResponse
-	15, // 52: switchagent.v1.SwitchAgentService.GetInterface:output_type -> switchagent.v1.GetInterfaceResponse
-	13, // 53: switchagent.v1.SwitchAgentService.GetInterfaceNeighbor:output_type -> switchagent.v1.GetInterfaceNeighborResponse
-	9,  // 54: switchagent.v1.SwitchAgentService.ListPorts:output_type -> switchagent.v1.ListPortsResponse
-	19, // 55: switchagent.v1.SwitchAgentService.SaveConfig:output_type -> switchagent.v1.SaveConfigResponse
-	23, // 56: switchagent.v1.SwitchAgentService.GetVLAN:output_type -> switchagent.v1.GetVLANResponse
-	25, // 57: switchagent.v1.SwitchAgentService.EnsureVLAN:output_type -> switchagent.v1.EnsureVLANResponse
-	29, // 58: switchagent.v1.SwitchAgentService.GetVLANAuthority:output_type -> switchagent.v1.VLANAuthorityResponse
-	29, // 59: switchagent.v1.SwitchAgentService.ReconcileVLANAuthority:output_type -> switchagent.v1.VLANAuthorityResponse
-	31, // 60: switchagent.v1.SwitchAgentService.ReleaseVLANAuthority:output_type -> switchagent.v1.ReleaseVLANAuthorityResponse
-	36, // 61: switchagent.v1.SwitchAgentService.GetPortBreakout:output_type -> switchagent.v1.PortBreakoutResponse
-	36, // 62: switchagent.v1.SwitchAgentService.ReconcilePortBreakout:output_type -> switchagent.v1.PortBreakoutResponse
-	39, // 63: switchagent.v1.SwitchAgentService.GetNetworkResource:output_type -> switchagent.v1.NetworkResponse
-	39, // 64: switchagent.v1.SwitchAgentService.EnsureNetworkResource:output_type -> switchagent.v1.NetworkResponse
-	39, // 65: switchagent.v1.SwitchAgentService.RecoverNetworkResource:output_type -> switchagent.v1.NetworkResponse
-	48, // [48:66] is the sub-list for method output_type
-	30, // [30:48] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	37, // 30: switchagent.v1.SwitchConfigEntry.network:type_name -> switchagent.v1.NetworkRequest
+	40, // 31: switchagent.v1.ApplySwitchConfigRequest.entries:type_name -> switchagent.v1.SwitchConfigEntry
+	0,  // 32: switchagent.v1.SwitchConfigEntryResult.status:type_name -> switchagent.v1.Status
+	38, // 33: switchagent.v1.SwitchConfigEntryResult.network:type_name -> switchagent.v1.NetworkResult
+	0,  // 34: switchagent.v1.ApplySwitchConfigResponse.status:type_name -> switchagent.v1.Status
+	42, // 35: switchagent.v1.ApplySwitchConfigResponse.results:type_name -> switchagent.v1.SwitchConfigEntryResult
+	1,  // 36: switchagent.v1.SwitchAgentService.GetDeviceInfo:input_type -> switchagent.v1.GetDeviceInfoRequest
+	4,  // 37: switchagent.v1.SwitchAgentService.ListInterfaces:input_type -> switchagent.v1.ListInterfacesRequest
+	6,  // 38: switchagent.v1.SwitchAgentService.SetInterfaceAdminStatus:input_type -> switchagent.v1.SetInterfaceAdminStatusRequest
+	16, // 39: switchagent.v1.SwitchAgentService.SetInterfaceAliasName:input_type -> switchagent.v1.SetInterfaceAliasNameRequest
+	14, // 40: switchagent.v1.SwitchAgentService.GetInterface:input_type -> switchagent.v1.GetInterfaceRequest
+	11, // 41: switchagent.v1.SwitchAgentService.GetInterfaceNeighbor:input_type -> switchagent.v1.GetInterfaceNeighborRequest
+	8,  // 42: switchagent.v1.SwitchAgentService.ListPorts:input_type -> switchagent.v1.ListPortsRequest
+	18, // 43: switchagent.v1.SwitchAgentService.SaveConfig:input_type -> switchagent.v1.SaveConfigRequest
+	22, // 44: switchagent.v1.SwitchAgentService.GetVLAN:input_type -> switchagent.v1.GetVLANRequest
+	24, // 45: switchagent.v1.SwitchAgentService.EnsureVLAN:input_type -> switchagent.v1.EnsureVLANRequest
+	28, // 46: switchagent.v1.SwitchAgentService.GetVLANAuthority:input_type -> switchagent.v1.GetVLANAuthorityRequest
+	26, // 47: switchagent.v1.SwitchAgentService.ReconcileVLANAuthority:input_type -> switchagent.v1.VLANAuthorityRequest
+	30, // 48: switchagent.v1.SwitchAgentService.ReleaseVLANAuthority:input_type -> switchagent.v1.ReleaseVLANAuthorityRequest
+	32, // 49: switchagent.v1.SwitchAgentService.GetPortBreakout:input_type -> switchagent.v1.GetPortBreakoutRequest
+	33, // 50: switchagent.v1.SwitchAgentService.ReconcilePortBreakout:input_type -> switchagent.v1.PortBreakoutRequest
+	37, // 51: switchagent.v1.SwitchAgentService.GetNetworkResource:input_type -> switchagent.v1.NetworkRequest
+	37, // 52: switchagent.v1.SwitchAgentService.EnsureNetworkResource:input_type -> switchagent.v1.NetworkRequest
+	37, // 53: switchagent.v1.SwitchAgentService.RecoverNetworkResource:input_type -> switchagent.v1.NetworkRequest
+	41, // 54: switchagent.v1.SwitchAgentService.ApplySwitchConfig:input_type -> switchagent.v1.ApplySwitchConfigRequest
+	2,  // 55: switchagent.v1.SwitchAgentService.GetDeviceInfo:output_type -> switchagent.v1.GetDeviceInfoResponse
+	5,  // 56: switchagent.v1.SwitchAgentService.ListInterfaces:output_type -> switchagent.v1.ListInterfacesResponse
+	7,  // 57: switchagent.v1.SwitchAgentService.SetInterfaceAdminStatus:output_type -> switchagent.v1.SetInterfaceAdminStatusResponse
+	17, // 58: switchagent.v1.SwitchAgentService.SetInterfaceAliasName:output_type -> switchagent.v1.SetInterfaceAliasNameResponse
+	15, // 59: switchagent.v1.SwitchAgentService.GetInterface:output_type -> switchagent.v1.GetInterfaceResponse
+	13, // 60: switchagent.v1.SwitchAgentService.GetInterfaceNeighbor:output_type -> switchagent.v1.GetInterfaceNeighborResponse
+	9,  // 61: switchagent.v1.SwitchAgentService.ListPorts:output_type -> switchagent.v1.ListPortsResponse
+	19, // 62: switchagent.v1.SwitchAgentService.SaveConfig:output_type -> switchagent.v1.SaveConfigResponse
+	23, // 63: switchagent.v1.SwitchAgentService.GetVLAN:output_type -> switchagent.v1.GetVLANResponse
+	25, // 64: switchagent.v1.SwitchAgentService.EnsureVLAN:output_type -> switchagent.v1.EnsureVLANResponse
+	29, // 65: switchagent.v1.SwitchAgentService.GetVLANAuthority:output_type -> switchagent.v1.VLANAuthorityResponse
+	29, // 66: switchagent.v1.SwitchAgentService.ReconcileVLANAuthority:output_type -> switchagent.v1.VLANAuthorityResponse
+	31, // 67: switchagent.v1.SwitchAgentService.ReleaseVLANAuthority:output_type -> switchagent.v1.ReleaseVLANAuthorityResponse
+	36, // 68: switchagent.v1.SwitchAgentService.GetPortBreakout:output_type -> switchagent.v1.PortBreakoutResponse
+	36, // 69: switchagent.v1.SwitchAgentService.ReconcilePortBreakout:output_type -> switchagent.v1.PortBreakoutResponse
+	39, // 70: switchagent.v1.SwitchAgentService.GetNetworkResource:output_type -> switchagent.v1.NetworkResponse
+	39, // 71: switchagent.v1.SwitchAgentService.EnsureNetworkResource:output_type -> switchagent.v1.NetworkResponse
+	39, // 72: switchagent.v1.SwitchAgentService.RecoverNetworkResource:output_type -> switchagent.v1.NetworkResponse
+	43, // 73: switchagent.v1.SwitchAgentService.ApplySwitchConfig:output_type -> switchagent.v1.ApplySwitchConfigResponse
+	55, // [55:74] is the sub-list for method output_type
+	36, // [36:55] is the sub-list for method input_type
+	36, // [36:36] is the sub-list for extension type_name
+	36, // [36:36] is the sub-list for extension extendee
+	0,  // [0:36] is the sub-list for field type_name
 }
 
 func init() { file_pkg_agent_proto_switch_agent_proto_init() }
@@ -2588,7 +2869,7 @@ func file_pkg_agent_proto_switch_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pkg_agent_proto_switch_agent_proto_rawDesc), len(file_pkg_agent_proto_switch_agent_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   40,
+			NumMessages:   44,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
