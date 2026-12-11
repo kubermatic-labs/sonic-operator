@@ -7,7 +7,8 @@
 // boot-relative clock is restored from its snapshot. An entry that never
 // reached persist is rolled back when the agent starts, and a generation that
 // was rolled back, or that the agent crashed on twice, is latched as failed
-// and not attempted again until the generation changes.
+// and not attempted again until the generation or its content (digest)
+// changes.
 //
 // Restore is per table group (Group). CONFIG_DB is not transactional, so the
 // engine only owns the sequence; each group owns how its state is captured
@@ -41,6 +42,9 @@ var (
 	ErrPending = errors.New("a SwitchConfig transaction is in flight; other writes wait until it is confirmed or rolled back")
 	// ErrNotRecovered means Recover has not completed since Open.
 	ErrNotRecovered = errors.New("transaction journal not recovered yet")
+	// ErrNotInFlight is returned by Confirm when the generation is not the
+	// one in flight.
+	ErrNotInFlight = errors.New("generation is not in flight")
 )
 
 // DefaultDeadline is the commit-confirm deadline of a generation whose table
@@ -548,15 +552,10 @@ func (e *Engine) Apply(ctx context.Context, plan Plan, conn string) (Report, err
 			if err := e.rollback(inner, st, reasonDeadline, true); err != nil {
 				return Report{}, err
 			}
-		} else if !ent.Generation.Same(plan.Generation) || ent.Generation.Digest != plan.Generation.Digest {
+		} else if !ent.Generation.Same(plan.Generation) {
 			return Report{}, fmt.Errorf("%w: generation %s until %s", ErrBusy, ent.Generation, left.Round(time.Second))
-		} else if ent.Phase == PhaseVerified && conn != "" && conn != ent.Connection {
-			if wait := e.tooEarly(ent); wait > 0 {
-				return Report{Outcome: OutcomeAwaitingConfirmation, Generation: ent.Generation, Transaction: ent.ID, Remaining: left, Reason: fmt.Sprintf("confirmation too early; send it again over a new connection in %s", wait.Round(time.Second))}, nil
-			}
-			return e.confirm(inner, st, plan)
 		} else {
-			return Report{Outcome: OutcomeAwaitingConfirmation, Generation: ent.Generation, Transaction: ent.ID, Remaining: left}, nil
+			return e.confirmInFlight(inner, st, plan, conn, left)
 		}
 	}
 	if f := st.Failed; f != nil && f.Generation.Same(plan.Generation) {
@@ -678,6 +677,53 @@ func (e *Engine) Apply(ctx context.Context, plan Plan, conn string) (Report, err
 		}
 	}
 	return e.persist(inner, st)
+}
+
+// confirmInFlight handles plan's generation arriving again while its entry is
+// in flight and before its deadline: over a different connection after the
+// settle time it is the confirmation; otherwise the entry keeps waiting.
+func (e *Engine) confirmInFlight(ctx context.Context, st *state, plan Plan, conn string, left time.Duration) (Report, error) {
+	ent := st.Entry
+	if ent.Phase != PhaseVerified || conn == "" || conn == ent.Connection {
+		return Report{Outcome: OutcomeAwaitingConfirmation, Generation: ent.Generation, Transaction: ent.ID, Remaining: left}, nil
+	}
+	if wait := e.tooEarly(ent); wait > 0 {
+		return Report{Outcome: OutcomeAwaitingConfirmation, Generation: ent.Generation, Transaction: ent.ID, Remaining: left, Reason: fmt.Sprintf("confirmation too early; send it again over a new connection in %s", wait.Round(time.Second))}, nil
+	}
+	return e.confirm(ctx, st, plan)
+}
+
+// Confirm confirms the in-flight entry of plan's generation (same UID,
+// number and digest) like a repeated Apply over conn, but never starts a
+// transaction: it returns ErrNotInFlight when that generation is not in
+// flight. A caller uses it to confirm a transaction whose generation it
+// recognises in a different request.
+func (e *Engine) Confirm(ctx context.Context, plan Plan, conn string) (Report, error) {
+	if err := e.validatePlan(&plan); err != nil {
+		return Report{}, err
+	}
+	if !e.recovered.Load() {
+		return Report{}, ErrNotRecovered
+	}
+	unlock, err := e.lock(ctx)
+	if err != nil {
+		return Report{}, err
+	}
+	defer unlock()
+	st, err := e.store.load()
+	if err != nil {
+		return Report{}, err
+	}
+	ent := st.Entry
+	if ent == nil || ent.Phase == PhaseRollingBack || !ent.Generation.Same(plan.Generation) {
+		return Report{}, ErrNotInFlight
+	}
+	inner := Within(ctx)
+	left, sameBoot := e.remaining(ent)
+	if !sameBoot || left == 0 {
+		return rolledBack(ent.Generation, ent.ID, reasonDeadline, e.rollback(inner, st, reasonDeadline, true))
+	}
+	return e.confirmInFlight(inner, st, plan, conn, left)
 }
 
 // confirm completes a verified entry: verify again, then persist.

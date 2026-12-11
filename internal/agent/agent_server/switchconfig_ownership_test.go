@@ -362,3 +362,38 @@ func TestConfigureOwnership(t *testing.T) {
 		t.Fatal("world-writable directory accepted")
 	}
 }
+
+// A request with more entries that confirms the in-flight transaction also
+// saves that transaction's ownership record, so the new transaction it then
+// starts deletes nothing again. A request with different ownership does not
+// confirm it.
+func TestSwitchConfigOwnershipConfirmedByARequestWithMoreEntries(t *testing.T) {
+	s, b, _, path := ownServer(t)
+	apply(t, s, ownedRequest(1, []string{"VRF/a", "VRF/b", "VRF/c"}, "a", "b", "c"))
+	claims := []string{"VRF/a", "VRF/b"}
+	first, err := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), ownedRequest(2, claims, "a"))
+	if err != nil || first.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED || !slices.Equal(first.GetDeleted(), []string{"VRF/c"}) {
+		t.Fatalf("apply: %+v %v", first, err)
+	}
+	other := ownedRequest(2, []string{"VRF/a", "VRF/b", "VRF/d"}, "a", "b")
+	if out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c2"), other); out.GetStatus().GetCode() != agenterrors.SERVER_ERROR {
+		t.Fatalf("different ownership confirmed the transaction: %+v", out.GetStatus())
+	}
+	more := ownedRequest(2, claims, "a", "b")
+	out, err := s.ApplySwitchConfig(onConnection(t.Context(), "c2"), more)
+	if err != nil || out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED {
+		t.Fatalf("superset: %+v %v", out, err)
+	}
+	if got := recordedClaims(t, path); !slices.Equal(got, claims) {
+		t.Fatalf("ownership record of the confirmed transaction not saved: %v", got)
+	}
+	if len(out.GetDeleted()) != 0 || !slices.Equal(b.deletes, []string{"VRF/c"}) {
+		t.Fatalf("the new transaction deleted again: %v, delete calls %v", out.GetDeleted(), b.deletes)
+	}
+	if out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c3"), more); out.GetStatus().GetCode() != 0 {
+		t.Fatalf("confirm: %+v", out.GetStatus())
+	}
+	if got := recordedClaims(t, path); !slices.Equal(got, claims) {
+		t.Fatalf("recorded claims %v", got)
+	}
+}

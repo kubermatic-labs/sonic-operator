@@ -38,6 +38,21 @@ func (m *SonicAgent) checkTransactionGuard(ctx context.Context) error {
 	return m.transactionGuard(ctx)
 }
 
+// transactionUnsaved reports whether a transaction may hold unsaved network
+// writes: ctx runs inside one, or one is in flight (or the engine has not
+// recovered its journal yet). Writes inside a transaction stamp the network
+// journal's fingerprints as a save outside a transaction does, because
+// Persist saves them all after confirmation and Restore puts the journal back
+// on rollback, and later entries of the same transaction check them. Until
+// Persist has run nothing is saved, so no network resource may be reported
+// as persisted meanwhile.
+func (m *SonicAgent) transactionUnsaved(ctx context.Context) bool {
+	if txn.IsWithin(ctx) {
+		return true
+	}
+	return m.checkTransactionGuard(ctx) != nil
+}
+
 // NetworkTransactionGroup returns the table group driver for the network
 // kinds. It requires the network journal.
 func (m *SonicAgent) NetworkTransactionGroup() (txn.Group, error) {

@@ -114,6 +114,8 @@ type proxyServer struct {
 	ownership *ownershipStore
 	// writes is the local write ceiling; it bounds deletes as well.
 	writes ceiling.Ceiling
+	// inflight is the request of the transaction awaiting confirmation.
+	inflight inflightSwitchConfig
 }
 
 func (s *proxyServer) GetDeviceInfo(ctx context.Context, request *pb.GetDeviceInfoRequest) (*pb.GetDeviceInfoResponse, error) {
