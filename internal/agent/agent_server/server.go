@@ -114,6 +114,8 @@ type proxyServer struct {
 	ownership *ownershipStore
 	// writes is the local write ceiling; it bounds deletes as well.
 	writes ceiling.Ceiling
+	// inflight is the request of the transaction awaiting confirmation.
+	inflight inflightSwitchConfig
 }
 
 func (s *proxyServer) GetDeviceInfo(ctx context.Context, request *pb.GetDeviceInfoRequest) (*pb.GetDeviceInfoResponse, error) {
@@ -474,10 +476,6 @@ func writeGateInterceptor(readOnly, allowAuthoritative, allowBreakout, allowNetw
 		}
 		return handler(ctx, req)
 	}
-}
-
-func newGRPCServerWithTLSProof(certFile, keyFile, clientCAFile string, readOnly, allowAuthoritative, allowBreakout, allowNetwork, allowMigration, allowTraffic, allowRedundancy bool) (*grpc.Server, *transport.LoadedTLS, error) {
-	return newGRPCServerWithCeiling(certFile, keyFile, clientCAFile, ceiling.FromLegacy(ceiling.Legacy{ReadOnly: readOnly, AuthoritativeVLANs: allowAuthoritative, Breakout: allowBreakout, Network: allowNetwork, FRRMigration: allowMigration, TrafficPolicy: allowTraffic, Redundancy: allowRedundancy}))
 }
 
 // newGRPCServerWithCeiling builds the server whose write gates enforce the

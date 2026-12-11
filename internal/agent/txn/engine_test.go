@@ -849,3 +849,74 @@ func TestPersistIsDetachedFromTheRequest(t *testing.T) {
 		t.Fatalf("%+v %v", r, err)
 	}
 }
+
+// The latch and the crash counter use the same identity as the in-flight
+// check: UID, number and digest. One generation number sent with a
+// different entry set is not latched by the failure of another.
+func TestLatchAndCrashCountAreIdentifiedByDigest(t *testing.T) {
+	f := newFixture(t)
+	p := f.plan(1, "a")
+	if r, err := f.e.Apply(t.Context(), p, "c1"); err != nil || r.Outcome != OutcomeAwaitingConfirmation {
+		t.Fatal(r, err)
+	}
+	f.clock.advance(DefaultDeadline)
+	if done, err := f.e.Expire(t.Context()); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	if r, err := f.e.Apply(t.Context(), p, "c2"); err != nil || r.Outcome != OutcomeRolledBack {
+		t.Fatalf("latched content retried: %+v %v", r, err)
+	}
+	other := f.plan(1, "b")
+	if r, err := f.e.Apply(t.Context(), other, "c2"); err != nil || r.Outcome != OutcomeAwaitingConfirmation {
+		t.Fatalf("same number with other content latched by the failure of the first: %+v %v", r, err)
+	}
+	if r, err := f.e.Apply(t.Context(), other, "c3"); err != nil || r.Outcome != OutcomeApplied {
+		t.Fatalf("confirm: %+v %v", r, err)
+	}
+
+	// An interruption of one content is not counted for another.
+	for _, value := range []string{"x", "y"} {
+		ctx, cancel := context.WithCancel(t.Context())
+		p := f.plan(2, value)
+		apply := p.Apply
+		p.Apply = func(c context.Context) error { _ = apply(c); cancel(); return c.Err() }
+		_, err := f.e.Apply(ctx, p, "c1")
+		cancel()
+		if err == nil {
+			t.Fatal("interrupted apply reported success")
+		}
+	}
+	if s := f.status(t); s.Failed != nil && s.Failed.Generation.Number == 2 {
+		t.Fatalf("two interruptions of different contents latched the generation: %+v", s.Failed)
+	}
+}
+
+// Confirm confirms only the in-flight generation and never starts one.
+func TestConfirmNeverStartsATransaction(t *testing.T) {
+	f := newFixture(t)
+	p := f.plan(1, "a")
+	applied := false
+	q := p
+	q.Apply = func(context.Context) error { applied = true; return nil }
+	if _, err := f.e.Confirm(t.Context(), q, "c2"); !errors.Is(err, ErrNotInFlight) || applied {
+		t.Fatalf("nothing in flight: %v applied=%v", err, applied)
+	}
+	if r, err := f.e.Apply(t.Context(), p, "c1"); err != nil || r.Outcome != OutcomeAwaitingConfirmation {
+		t.Fatal(r, err)
+	}
+	if _, err := f.e.Confirm(t.Context(), f.plan(1, "b"), "c2"); !errors.Is(err, ErrNotInFlight) {
+		t.Fatalf("other content: %v", err)
+	}
+	if r, err := f.e.Confirm(t.Context(), q, "c1"); err != nil || r.Outcome != OutcomeAwaitingConfirmation {
+		t.Fatalf("same connection: %+v %v", r, err)
+	}
+	if r, err := f.e.Confirm(t.Context(), q, "c2"); err != nil || r.Outcome != OutcomeApplied || applied {
+		t.Fatalf("confirm: %+v %v applied=%v", r, err, applied)
+	}
+	if v := f.dev.savedValue("VRF"); v != "a" {
+		t.Fatal("not persisted")
+	}
+	if _, err := f.e.Confirm(t.Context(), q, "c3"); !errors.Is(err, ErrNotInFlight) || applied {
+		t.Fatalf("after confirmation: %v applied=%v", err, applied)
+	}
+}

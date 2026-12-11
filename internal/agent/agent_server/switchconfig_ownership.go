@@ -193,10 +193,10 @@ func (r *ownershipRound) state() string {
 // prepareOwnership loads the record and computes the claims to delete. It
 // returns nil when the request carries no ownership or the agent keeps no
 // record. A missing or unusable record means ownership is unknown.
-func (s *proxyServer) prepareOwnership(ctx context.Context, request *pb.ApplySwitchConfigRequest) (*ownershipRound, error) {
+func (s *proxyServer) prepareOwnership(request *pb.ApplySwitchConfigRequest) *ownershipRound {
 	o := request.GetOwnership()
 	if o == nil || s.ownership == nil {
-		return nil, nil
+		return nil
 	}
 	round := &ownershipRound{}
 	record, err := s.ownership.load()
@@ -209,7 +209,7 @@ func (s *proxyServer) prepareOwnership(ctx context.Context, request *pb.ApplySwi
 	}
 	if !round.known {
 		round.confirmed = o.GetConfirmedGeneration() == request.GetGeneration()
-		return round, nil
+		return round
 	}
 	keep := map[string]bool{}
 	for _, c := range o.GetClaims() {
@@ -229,7 +229,7 @@ func (s *proxyServer) prepareOwnership(ctx context.Context, request *pb.ApplySwi
 		}
 		return round.removed[i] < round.removed[j]
 	})
-	return round, nil
+	return round
 }
 
 // deleteClaims deletes the removed claims within the transaction. A claim

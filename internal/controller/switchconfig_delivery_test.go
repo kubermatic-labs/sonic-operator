@@ -5,6 +5,8 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -72,47 +74,110 @@ type switchConfigTxnConn struct {
 	id int
 }
 
-// txnAgent holds the transaction state of switchConfigTestAgent.
+// txnAgent holds the transaction state of switchConfigTestAgent. Like the
+// agent, it reports a resource as persisted only once a confirmed
+// transaction saved it and no transaction is in flight, and it confirms the
+// in-flight transaction with a request of the same generation that contains
+// every in-flight entry unchanged (and then applies the rest of that request
+// as a new transaction).
 type txnAgent struct {
 	connections int
 	pendingConn int
+	inflight    *agent.SwitchConfigDelivery
 	rollBack    bool
 	connsSeen   []int
 	// early is how many confirmations are refused as too early.
 	early int
+	// dropConfirmations is how many confirmations fail in transport before
+	// they reach the agent.
+	dropConfirmations int
+	// applied and saved hold, per owner UID, whether the resource is in the
+	// running and in the saved configuration.
+	applied, saved map[string]bool
 }
 
-func (c *switchConfigTxnConn) ApplySwitchConfig(ctx context.Context, d *agent.SwitchConfigDelivery) ([]agent.SwitchConfigEntryResult, error) {
+func (t *txnAgent) results(d *agent.SwitchConfigDelivery) []agent.SwitchConfigEntryResult {
+	var out []agent.SwitchConfigEntryResult
+	for _, e := range d.Entries {
+		out = append(out, agent.SwitchConfigEntryResult{Source: e.Source, Attempted: true, Status: &agent.Status{}, Network: t.observe(e.Network.OwnerID)})
+	}
+	return out
+}
+
+func (t *txnAgent) observe(owner string) *agent.NetworkResult {
+	if !t.applied[owner] {
+		return &agent.NetworkResult{Observed: json.RawMessage(`{"present":false}`)}
+	}
+	return &agent.NetworkResult{Exists: true, ConfigurationVerified: true, RuntimeVerified: true, PersistenceVerified: t.saved[owner] && t.inflight == nil, Observed: json.RawMessage(`{}`)}
+}
+
+// contains reports whether d carries every entry of the in-flight
+// transaction unchanged.
+func (t *txnAgent) contains(d *agent.SwitchConfigDelivery) bool {
+	if d.SwitchConfigUID != t.inflight.SwitchConfigUID || d.Generation != t.inflight.Generation {
+		return false
+	}
+	for _, want := range t.inflight.Entries {
+		found := false
+		for _, e := range d.Entries {
+			found = found || reflect.DeepEqual(e, want)
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *switchConfigTxnConn) GetNetworkResource(_ context.Context, r *agent.NetworkRequest) (*agent.NetworkResult, error) {
+	return c.txn.observe(r.OwnerID), nil
+}
+
+func (c *switchConfigTxnConn) ApplySwitchConfig(_ context.Context, d *agent.SwitchConfigDelivery) ([]agent.SwitchConfigEntryResult, error) {
 	t := c.txn
+	if t.inflight != nil && t.pendingConn != c.id && t.dropConfirmations > 0 {
+		t.dropConfirmations--
+		return nil, errors.New("connection reset")
+	}
 	t.connsSeen = append(t.connsSeen, c.id)
+	c.deliveries = append(c.deliveries, *d)
 	if t.rollBack {
-		c.deliveries = append(c.deliveries, *d)
 		var out []agent.SwitchConfigEntryResult
 		for _, e := range d.Entries {
 			out = append(out, agent.SwitchConfigEntryResult{Source: e.Source, Attempted: true, Status: &agent.Status{Code: agenterrors.ROLLED_BACK, Message: "rolled back"}})
 		}
 		return out, &agentclient.SwitchConfigStatusError{Code: agenterrors.ROLLED_BACK, Message: "generation rolled back: deadline expired before confirmation"}
 	}
-	if t.pendingConn != 0 && t.pendingConn != c.id && t.early > 0 {
-		t.early--
-		c.deliveries = append(c.deliveries, *d)
-		var out []agent.SwitchConfigEntryResult
-		for _, e := range d.Entries {
-			out = append(out, agent.SwitchConfigEntryResult{Source: e.Source, Attempted: true, Status: &agent.Status{}})
+	if t.inflight != nil {
+		if t.pendingConn == c.id {
+			return t.results(d), &agentclient.SwitchConfigStatusError{Code: agenterrors.CONFIRMATION_REQUIRED, Message: "confirm over a new connection"}
 		}
-		return out, &agentclient.SwitchConfigStatusError{Code: agenterrors.CONFIRMATION_REQUIRED, Message: "confirmation too early"}
+		if !t.contains(d) {
+			var out []agent.SwitchConfigEntryResult
+			for _, e := range d.Entries {
+				out = append(out, agent.SwitchConfigEntryResult{Source: e.Source, Status: &agent.Status{Code: agenterrors.SERVER_ERROR, Message: "not attempted: another generation is in flight"}})
+			}
+			return out, &agentclient.SwitchConfigStatusError{Code: agenterrors.SERVER_ERROR, Message: "transaction: another generation is in flight"}
+		}
+		if t.early > 0 {
+			t.early--
+			return t.results(d), &agentclient.SwitchConfigStatusError{Code: agenterrors.CONFIRMATION_REQUIRED, Message: "confirmation too early"}
+		}
+		same := len(d.Entries) == len(t.inflight.Entries)
+		for _, e := range t.inflight.Entries {
+			t.saved[e.Network.OwnerID] = true
+		}
+		t.inflight, t.pendingConn = nil, 0
+		if same {
+			return t.results(d), nil
+		}
 	}
-	if t.pendingConn != 0 && t.pendingConn != c.id {
-		t.pendingConn = 0
-		return c.switchConfigTestAgent.ApplySwitchConfig(ctx, d)
+	for _, e := range d.Entries {
+		t.applied[e.Network.OwnerID] = true
 	}
-	out, err := c.switchConfigTestAgent.ApplySwitchConfig(ctx, d)
-	if err != nil {
-		return out, err
-	}
-	c.current = &agent.NetworkResult{Observed: json.RawMessage(`{"present":false}`)}
-	t.pendingConn = c.id
-	return out, &agentclient.SwitchConfigStatusError{Code: agenterrors.CONFIRMATION_REQUIRED, Message: "confirm over a new connection"}
+	inflight := *d
+	t.inflight, t.pendingConn = &inflight, c.id
+	return t.results(d), &agentclient.SwitchConfigStatusError{Code: agenterrors.CONFIRMATION_REQUIRED, Message: "confirm over a new connection"}
 }
 
 // The per-kind reconciler of a delivered kind runs its checks but neither
@@ -459,7 +524,7 @@ var _ = Describe("SwitchConfig delivery", func() {
 	})
 
 	transactional := func(a *switchConfigTestAgent, r *SwitchConfigReconciler) {
-		a.txn = &txnAgent{}
+		a.txn = &txnAgent{applied: map[string]bool{}, saved: map[string]bool{}}
 		r.Delivery.ConfirmInterval = time.Millisecond
 		r.Delivery.Network.NewAgentClient = func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error) {
 			a.txn.connections++
@@ -679,6 +744,63 @@ var _ = Describe("SwitchConfig delivery", func() {
 		ra.err, ra.report = nil, &agent.SwitchConfigReport{Transactional: true}
 		reconcile(r, name)
 		Expect(a.deliveries).To(HaveLen(3))
+		sc := switchConfig(name)
+		Expect(sc.Status.AppliedGeneration).To(Equal(sc.Generation))
+		for _, vrf := range vrfs {
+			Expect(applied(vrf)).To(HaveField("Status", metav1.ConditionTrue))
+		}
+	})
+
+	It("does not report an unconfirmed generation as applied and confirms it after a controller restart", func() {
+		const name = "delivery-leaf-txn-d"
+		_, vrfs, a, r := setup(name, "192.0.2.208")
+		transactional(a, r)
+		a.txn.dropConfirmations = 1
+		reconcile(r, name)
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1), "applied; the confirmation was lost")
+		sc := switchConfig(name)
+		Expect(sc.Status.AppliedGeneration).To(BeZero(), "an unconfirmed generation is not applied")
+		for _, vrf := range vrfs {
+			Expect(applied(vrf)).NotTo(HaveField("Status", metav1.ConditionTrue))
+		}
+
+		By("a restarted controller re-sending the same entries, which confirms the transaction")
+		restarted := &SwitchConfigReconciler{Client: r.Client, APIReader: r.APIReader, Delivery: &SwitchConfigDelivery{Network: r.Delivery.Network, ConfirmInterval: time.Millisecond}}
+		reconcile(restarted, name)
+		Expect(a.deliveries).To(HaveLen(2))
+		Expect(a.deliveries[1]).To(Equal(a.deliveries[0]), "the confirmation carries the in-flight entries")
+		Expect(a.txn.inflight).To(BeNil())
+		sc = switchConfig(name)
+		Expect(sc.Status.AppliedGeneration).To(Equal(sc.Generation))
+		Expect(sc.Status.FailedGeneration).To(BeZero())
+		for _, vrf := range vrfs {
+			Expect(applied(vrf)).To(HaveField("Status", metav1.ConditionTrue))
+		}
+	})
+
+	It("confirms a partial in-flight transaction when a restarted controller sends more entries", func() {
+		const name = "delivery-leaf-txn-e"
+		_, vrfs, a, r := setup(name, "192.0.2.209")
+		transactional(a, r)
+		reconcile(r, name)
+		// After binding, VrfB is found applied and saved; only VrfA is not
+		// in sync.
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(vrfs[1]), vrfs[1])).To(Succeed())
+		a.txn.applied[string(vrfs[1].UID)], a.txn.saved[string(vrfs[1].UID)] = true, true
+		a.txn.dropConfirmations = 1
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1))
+		Expect(a.deliveries[0].Entries).To(HaveLen(1), "only the entry that is not in sync")
+		Expect(switchConfig(name).Status.AppliedGeneration).To(BeZero())
+
+		By("the restarted controller seeing nothing persisted while the transaction is in flight")
+		restarted := &SwitchConfigReconciler{Client: r.Client, APIReader: r.APIReader, Delivery: &SwitchConfigDelivery{Network: r.Delivery.Network, ConfirmInterval: time.Millisecond}}
+		reconcile(restarted, name)
+		Expect(a.deliveries).To(HaveLen(3), "a superset that confirms the first transaction, then its confirmation")
+		Expect(a.deliveries[1].Entries).To(HaveLen(2))
+		Expect(a.deliveries[2]).To(Equal(a.deliveries[1]))
+		Expect(a.txn.inflight).To(BeNil())
 		sc := switchConfig(name)
 		Expect(sc.Status.AppliedGeneration).To(Equal(sc.Generation))
 		for _, vrf := range vrfs {

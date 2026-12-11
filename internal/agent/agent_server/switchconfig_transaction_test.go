@@ -28,16 +28,20 @@ type txBackend struct {
 	switchAgent.SwitchAgent
 	mu      sync.Mutex
 	applied map[string]bool
+	// saved is what Persist saved; like the agent, nothing is reported as
+	// persisted while a transaction is in flight.
+	saved   map[string]bool
 	ensured []string
 	failOwn string
 	guard   func(context.Context) error
 }
 
-func (b *txBackend) GetNetworkResource(_ context.Context, r *agent.NetworkRequest) (*agent.NetworkResult, *agent.Status) {
+func (b *txBackend) GetNetworkResource(ctx context.Context, r *agent.NetworkRequest) (*agent.NetworkResult, *agent.Status) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	ok := b.applied[r.OwnerID]
-	return &agent.NetworkResult{Exists: ok, ConfigurationVerified: ok, PersistenceVerified: ok, Observed: json.RawMessage(`{}`)}, nil
+	unsaved := txn.IsWithin(ctx) || (b.guard != nil && b.guard(ctx) != nil)
+	return &agent.NetworkResult{Exists: ok, ConfigurationVerified: ok, PersistenceVerified: ok && b.saved[r.OwnerID] && !unsaved, Observed: json.RawMessage(`{}`)}, nil
 }
 
 func (b *txBackend) EnsureNetworkResource(ctx context.Context, r *agent.NetworkRequest) (*agent.NetworkResult, *agent.Status) {
@@ -62,6 +66,9 @@ type txGroup struct{ b *txBackend }
 func (g txGroup) Name() string            { return sonic.NetworkTableGroup }
 func (g txGroup) Deadline() time.Duration { return 0 }
 func (g txGroup) Persist(context.Context) error {
+	g.b.mu.Lock()
+	defer g.b.mu.Unlock()
+	g.b.saved = maps.Clone(g.b.applied)
 	return nil
 }
 func (g txGroup) Snapshot(context.Context) ([]byte, error) {
@@ -96,7 +103,7 @@ func (c *txClock) Now() (txn.BootTime, error) {
 
 func txServer(t *testing.T) (*proxyServer, *txBackend, *txClock) {
 	t.Helper()
-	b := &txBackend{applied: map[string]bool{}}
+	b := &txBackend{applied: map[string]bool{}, saved: map[string]bool{}}
 	dir := filepath.Join(t.TempDir(), "txn")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -220,6 +227,99 @@ func TestConfigureTransactionsFlags(t *testing.T) {
 	}
 	if err := configureTransactions(t.Context(), &txBackend{}, s, transactionOptions{Enabled: true, Dir: "/var/lib/x", Deadline: time.Minute}); err == nil {
 		t.Fatal("backend without transaction support accepted")
+	}
+}
+
+// The answer to a confirmation reports the persisted state: no entry is
+// reported persisted before confirmation, every entry after it.
+func TestSwitchConfigTransactionReportsPersistenceOnlyAfterConfirmation(t *testing.T) {
+	s, _, _ := txServer(t)
+	request := switchConfigRequest([2]string{"VRF", "a"}, [2]string{"VRF", "b"})
+	out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
+	if out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED {
+		t.Fatal(out.GetStatus())
+	}
+	for _, r := range out.GetResults() {
+		if r.GetNetwork().GetPersistenceVerified() {
+			t.Fatalf("unconfirmed entry reported persisted: %+v", r)
+		}
+	}
+	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c2"), request)
+	if out.GetStatus().GetCode() != 0 {
+		t.Fatal(out.GetStatus())
+	}
+	for _, r := range out.GetResults() {
+		if !r.GetNetwork().GetPersistenceVerified() {
+			t.Fatalf("confirmed entry not reported persisted: %+v", r)
+		}
+	}
+}
+
+// After a controller restart during the confirm window, the controller sends
+// the generation with every entry that is not in sync, which now includes
+// entries that were in sync before. That request confirms the transaction in
+// flight, whose entries it contains unchanged, and is then applied itself.
+func TestSwitchConfigTransactionConfirmedByARequestWithMoreEntries(t *testing.T) {
+	s, b, _ := txServer(t)
+	first := switchConfigRequest([2]string{"VRF", "a"})
+	out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), first)
+	if out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED {
+		t.Fatal(out.GetStatus())
+	}
+	more := switchConfigRequest([2]string{"VRF", "a"}, [2]string{"VRF", "b"})
+	// Over the connection that applied it, it is not a confirmation.
+	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c1"), more)
+	if out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED || len(out.GetResults()) != 2 || len(b.ensured) != 1 {
+		t.Fatalf("same connection: %+v ensured=%v", out, b.ensured)
+	}
+	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c2"), more)
+	if out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED || len(out.GetResults()) != 2 {
+		t.Fatalf("superset: %+v", out)
+	}
+	st, err := s.transactions.Status(t.Context())
+	if err != nil || st.Applied == nil || st.Entry == nil || st.Failed != nil {
+		t.Fatalf("the first transaction must be confirmed and the request applied as a new one: %+v %v", st, err)
+	}
+	if !b.saved["a"] || b.saved["b"] {
+		t.Fatalf("saved: %v", b.saved)
+	}
+	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c3"), more)
+	if out.GetStatus().GetCode() != 0 || !out.GetResults()[1].GetNetwork().GetPersistenceVerified() {
+		t.Fatalf("confirm: %+v", out)
+	}
+	if st, _ := s.transactions.Status(t.Context()); st.Entry != nil {
+		t.Fatalf("entry left: %+v", st.Entry)
+	}
+}
+
+// A request of the in-flight generation that drops or changes one of its
+// entries does not confirm it; the transaction is rolled back at the
+// deadline, which latches only that entry set.
+func TestSwitchConfigTransactionDifferentEntriesDoNotConfirm(t *testing.T) {
+	s, b, clock := txServer(t)
+	first := switchConfigRequest([2]string{"VRF", "a"}, [2]string{"VRF", "b"})
+	if out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), first); out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED {
+		t.Fatal(out.GetStatus())
+	}
+	changed := switchConfigRequest([2]string{"VRF", "a"}, [2]string{"VRF", "b"})
+	changed.Entries[1].Network.SpecJson = []byte(`{"name":"VrfOther"}`)
+	for _, request := range []*pb.ApplySwitchConfigRequest{switchConfigRequest([2]string{"VRF", "a"}), changed} {
+		out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c2"), request)
+		if out.GetStatus().GetCode() != agenterrors.SERVER_ERROR || out.GetResults()[0].GetAttempted() {
+			t.Fatalf("different entries: %+v", out)
+		}
+	}
+	clock.mu.Lock()
+	clock.sec += txn.DefaultDeadline.Seconds()
+	clock.mu.Unlock()
+	if done, err := s.transactions.Expire(t.Context()); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	if out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c2"), first); out.GetStatus().GetCode() != agenterrors.ROLLED_BACK {
+		t.Fatalf("rolled back entry set: %+v", out.GetStatus())
+	}
+	if out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c2"), switchConfigRequest([2]string{"VRF", "a"})); out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED || len(b.ensured) != 3 {
+		t.Fatalf("other entry set of the generation: %+v ensured=%v", out.GetStatus(), b.ensured)
 	}
 }
 
