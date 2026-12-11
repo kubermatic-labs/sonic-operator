@@ -108,6 +108,8 @@ for h in "${SWITCH_IPS[@]}"; do
     docker rm -f "${REMOTE_CONTAINER_NAME}" || true
 
     echo "Starting new container '${REMOTE_CONTAINER_NAME}' with image '${REMOTE_IMAGE_SPEC}'..."
+    # /etc/sonic is mounted read-only so the agent can report the SONiC
+    # version from sonic_version.yml and read the saved config_db.json.
     # shellcheck disable=SC2086 # AGENT_ARGS is a list of flags
     docker run -d --user 0 \
       --name "${REMOTE_CONTAINER_NAME}" \
@@ -115,6 +117,7 @@ for h in "${SWITCH_IPS[@]}"; do
       --network host \
       --restart unless-stopped \
       -v /var/run/dbus:/var/run/dbus:rw \
+      -v /etc/sonic:/etc/sonic:ro \
       -v "${TLS_DIR}:${TLS_DIR}:ro" \
       -v "${JOURNAL_DIR}:${JOURNAL_DIR}:rw" \
       "${REMOTE_IMAGE_SPEC}" \
