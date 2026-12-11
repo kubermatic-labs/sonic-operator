@@ -1,5 +1,5 @@
 #!/bin/bash
-set -x
+set -euo pipefail
 
 # ---- CONFIG ----
 # Use a consistent container name. 'switch-operator-agent' is used in other scripts like init_setup.sh
@@ -12,7 +12,59 @@ IMAGE_SPEC="${IMAGE_NAME}:${IMAGE_TAG}"
 IMAGE_ARCHIVE=$(mktemp)
 trap 'rm -f -- "$IMAGE_ARCHIVE"' EXIT
 
-PROJECT_ROOT=$(git rev-parse --show-toplevel)
+SCRIPT_DIR=$(readlink -f "$(dirname "$0")")
+PROJECT_ROOT=$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel)
+
+# The agent serves gRPC only over mutual TLS. The lab uses its own throwaway CA,
+# kept next to this script (and out of git), one server certificate shared by
+# all switches and a client certificate for the operator.
+TLS_DIR="${SCRIPT_DIR}/.lab-tls"
+TLS_SERVER_NAME="sonic-agent"
+REMOTE_TLS_DIR="/etc/sonic-operator-agent-lab"
+REMOTE_JOURNAL_DIR="/var/lib/sonic-operator-network"
+
+# Extra agent flags. The default lets the operator write network configuration;
+# set AGENT_ARGS="" for a read-only agent.
+AGENT_ARGS="${AGENT_ARGS--read-only=false -allow-network-config -network-journal-dir ${REMOTE_JOURNAL_DIR}}"
+
+SWITCH_IPS=()
+for service in $(kubectl get -n c9s-clos svc -o jsonpath='{.items[*].metadata.name}' 2>/dev/null | tr ' ' '\n' | grep '^sonic-' | grep -v '\-vx$'); do
+  ip=$(kubectl get -n c9s-clos svc "$service" -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null)
+  if [ -n "$ip" ]; then
+    SWITCH_IPS+=("$ip")
+  fi
+done
+if [ ${#SWITCH_IPS[@]} -eq 0 ]; then
+  echo "No SONiC services with an external IP found in namespace c9s-clos."
+  exit 1
+fi
+
+# ---- TLS MATERIAL ----
+new_key_and_csr() { # name, common name
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$2" \
+    -keyout "${TLS_DIR}/$1.key" -out "${TLS_DIR}/$1.csr" 2>/dev/null
+}
+sign() { # name, extensions
+  printf '%s\n' "$2" > "${TLS_DIR}/$1.ext"
+  openssl x509 -req -in "${TLS_DIR}/$1.csr" -CA "${TLS_DIR}/ca.crt" -CAkey "${TLS_DIR}/ca.key" \
+    -CAcreateserial -days 30 -extfile "${TLS_DIR}/$1.ext" -out "${TLS_DIR}/$1.crt" 2>/dev/null
+}
+(
+  umask 077
+  mkdir -p "${TLS_DIR}"
+  if [ ! -f "${TLS_DIR}/ca.crt" ] || ! openssl x509 -checkend 86400 -noout -in "${TLS_DIR}/ca.crt" > /dev/null; then
+    echo "Creating lab CA and operator client certificate in ${TLS_DIR}..."
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj "/CN=clos-lab-ca" \
+      -keyout "${TLS_DIR}/ca.key" -out "${TLS_DIR}/ca.crt" 2>/dev/null
+    new_key_and_csr client sonic-operator
+    sign client "extendedKeyUsage=clientAuth"
+  fi
+  # The switch addresses can change between deployments, so the server
+  # certificate is issued again every time.
+  new_key_and_csr server "${TLS_SERVER_NAME}"
+  sign server "subjectAltName=DNS:${TLS_SERVER_NAME}$(printf ',IP:%s' "${SWITCH_IPS[@]}")
+extendedKeyUsage=serverAuth"
+)
 
 # ---- BUILD IMAGE ----
 echo "Building image ${IMAGE_SPEC} from project root ${PROJECT_ROOT}..."
@@ -26,40 +78,59 @@ docker save "${IMAGE_SPEC}" -o "${IMAGE_ARCHIVE}"
 
 # ---- DEPLOY TO VMS ----
 echo "Deploying agent to SONiC nodes..."
-for service in $(kubectl get -n c9s-clos svc -o jsonpath='{.items[*].metadata.name}' 2>/dev/null | tr ' ' '\n' | grep '^sonic-'); do
-  h=$(kubectl get -n c9s-clos svc "$service" -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null)
-  if [ -z "$h" ]; then
-    continue
-  fi
-
+for h in "${SWITCH_IPS[@]}"; do
   echo "Deploying to node ${h}..."
 
   # Copy the image archive
   sshpass -p 'admin' scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "${IMAGE_ARCHIVE}" "admin@${h}:/tmp/image.tar"
 
+  # Install the TLS material root-only; the agent rejects anything laxer.
+  tar -C "${TLS_DIR}" -cf - ca.crt server.crt server.key |
+    sshpass -p 'admin' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "admin@${h}" \
+      "sudo install -d -m 0700 -o root -g root ${REMOTE_TLS_DIR} ${REMOTE_JOURNAL_DIR} && sudo tar -C ${REMOTE_TLS_DIR} --no-same-owner -xf - && sudo sh -c 'chown root:root ${REMOTE_TLS_DIR}/* && chmod 0600 ${REMOTE_TLS_DIR}/*'"
+
   # Execute remote commands to load image and restart container.
   # Pass variables as arguments to the remote script for safety and clarity.
-  sshpass -p 'admin' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "admin@${h}" bash -s -- "${CONTAINER_NAME}" "${IMAGE_SPEC}" <<'EOF'
+  sshpass -p 'admin' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "admin@${h}" bash -s -- "${CONTAINER_NAME}" "${IMAGE_SPEC}" "${REMOTE_TLS_DIR}" "${REMOTE_JOURNAL_DIR}" "${AGENT_ARGS}" <<'EOF'
     set -eux
 
     REMOTE_CONTAINER_NAME="$1"
     REMOTE_IMAGE_SPEC="$2"
+    TLS_DIR="$3"
+    JOURNAL_DIR="$4"
+    AGENT_ARGS="$5"
 
     echo "Loading docker image on remote host..."
     docker load < /tmp/image.tar
+    rm -f /tmp/image.tar
 
     echo "Stopping and removing old container '${REMOTE_CONTAINER_NAME}' if it exists..."
     docker rm -f "${REMOTE_CONTAINER_NAME}" || true
 
     echo "Starting new container '${REMOTE_CONTAINER_NAME}' with image '${REMOTE_IMAGE_SPEC}'..."
+    # shellcheck disable=SC2086 # AGENT_ARGS is a list of flags
     docker run -d --user 0 \
       --name "${REMOTE_CONTAINER_NAME}" \
       --entrypoint /switch-agent-server \
       --network host \
       --restart unless-stopped \
       -v /var/run/dbus:/var/run/dbus:rw \
+      -v "${TLS_DIR}:${TLS_DIR}:ro" \
+      -v "${JOURNAL_DIR}:${JOURNAL_DIR}:rw" \
       "${REMOTE_IMAGE_SPEC}" \
-      -port 57400
+      -port 57400 \
+      -bind-address 0.0.0.0 \
+      -tls-cert-file "${TLS_DIR}/server.crt" \
+      -tls-key-file "${TLS_DIR}/server.key" \
+      -tls-client-ca-file "${TLS_DIR}/ca.crt" \
+      ${AGENT_ARGS}
+
+    # A wrong flag or certificate makes the agent exit straight away.
+    sleep 3
+    if [ "$(docker inspect -f '{{.State.Running}}' "${REMOTE_CONTAINER_NAME}")" != "true" ]; then
+      docker logs --tail 20 "${REMOTE_CONTAINER_NAME}"
+      exit 1
+    fi
 EOF
 done
 

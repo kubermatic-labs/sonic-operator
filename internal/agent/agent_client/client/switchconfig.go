@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
+)
+
+// SwitchConfigClient delivers a whole SwitchConfig generation to the agent.
+type SwitchConfigClient interface {
+	// ApplySwitchConfig returns one result per entry, in request order. When
+	// the agent reports a failed generation the results are returned together
+	// with an error, so evidence for the entries that were applied is kept.
+	ApplySwitchConfig(context.Context, *agent.SwitchConfigDelivery) ([]agent.SwitchConfigEntryResult, error)
+}
+
+var _ SwitchConfigClient = (*defaultSwitchAgentClient)(nil)
+
+// switchConfigTimeout bounds one delivery: the per-entry Ensure budget for
+// every entry, capped. Shorter caller deadlines win.
+func switchConfigTimeout(entries int) time.Duration {
+	const perEntry, ceiling = 120 * time.Second, 15 * time.Minute
+	if entries < 1 {
+		entries = 1
+	}
+	if time.Duration(entries) > ceiling/perEntry {
+		return ceiling
+	}
+	return time.Duration(entries) * perEntry
+}
+
+func (c *defaultSwitchAgentClient) ApplySwitchConfig(ctx context.Context, d *agent.SwitchConfigDelivery) ([]agent.SwitchConfigEntryResult, error) {
+	if err := agent.ValidateSwitchConfigDelivery(d); err != nil {
+		return nil, err
+	}
+	wire := &pb.ApplySwitchConfigRequest{SwitchConfigUid: d.SwitchConfigUID, Generation: d.Generation}
+	for _, e := range d.Entries {
+		wire.Entries = append(wire.Entries, &pb.SwitchConfigEntry{Source: e.Source, Network: &pb.NetworkRequest{Kind: e.Network.Kind, OwnerId: e.Network.OwnerID, SpecJson: e.Network.Spec}})
+	}
+	ctx, cancel := context.WithTimeout(ctx, switchConfigTimeout(len(d.Entries)))
+	defer cancel()
+	resp, err := c.client.ApplySwitchConfig(ctx, wire)
+	if err != nil {
+		return nil, err
+	}
+	return switchConfigResults(d, resp)
+}
+
+// switchConfigResults checks that the response answers exactly the request
+// and converts it.
+func switchConfigResults(d *agent.SwitchConfigDelivery, resp *pb.ApplySwitchConfigResponse) ([]agent.SwitchConfigEntryResult, error) {
+	const method = "ApplySwitchConfig"
+	if resp.GetStatus() == nil {
+		return nil, fmt.Errorf("%s: missing status in agent response", method)
+	}
+	if resp.GetGeneration() != d.Generation {
+		return nil, fmt.Errorf("%s: agent answered generation %d, want %d", method, resp.GetGeneration(), d.Generation)
+	}
+	if len(resp.GetResults()) != len(d.Entries) {
+		return nil, fmt.Errorf("%s: agent returned %d results for %d entries", method, len(resp.GetResults()), len(d.Entries))
+	}
+	out := make([]agent.SwitchConfigEntryResult, 0, len(d.Entries))
+	for i, r := range resp.GetResults() {
+		if r.GetSource() != d.Entries[i].Source {
+			return nil, fmt.Errorf("%s: result %d is for %q, want %q", method, i, r.GetSource(), d.Entries[i].Source)
+		}
+		result := agent.SwitchConfigEntryResult{Source: r.GetSource(), Attempted: r.GetAttempted()}
+		if s := r.GetStatus(); s != nil {
+			result.Status = &agent.Status{Code: s.GetCode(), Message: s.GetMessage()}
+		}
+		if w := r.GetNetwork(); w != nil {
+			if len(w.GetObservedJson()) != 0 && !json.Valid(w.GetObservedJson()) {
+				return nil, fmt.Errorf("%s: invalid observed JSON for %s", method, r.GetSource())
+			}
+			result.Network = &agent.NetworkResult{Exists: w.Exists, ConfigurationVerified: w.ConfigurationVerified, RuntimeVerified: w.RuntimeVerified, PersistenceVerified: w.PersistenceVerified, Observed: w.ObservedJson, Message: w.Message, BufferRepairEligible: w.BufferRepairEligible}
+		}
+		out = append(out, result)
+	}
+	return out, responseError(method, resp.GetStatus())
+}

@@ -15,7 +15,7 @@ The manager defaults to `--observe-only=true --allow-breakout=false`.
 Observation performs no device mutations and never prunes inventory.
 
 ```yaml
-apiVersion: sonic.networking.metal.ironcore.dev/v1alpha1
+apiVersion: sonic.k8c.io/v1alpha1
 kind: SwitchPortBreakout
 metadata:
   name: leaf-01-ethernet0
@@ -51,7 +51,7 @@ Before the first operation, the controller persists a metadata target binding
 covering the claim UID, Switch UID, endpoint and identity. It also records prior
 children in status before a mutation. A changed/recreated Switch, changed endpoint,
 missing binding, stale spec or deletion during reconciliation blocks further writes.
-Do not remove the `sonic.networking.metal.ironcore.dev/breakout-target` annotation
+Do not remove the `sonic.k8c.io/breakout-target` annotation
 to bypass a target mismatch; investigate and restore the original target.
 
 ## Safety checks

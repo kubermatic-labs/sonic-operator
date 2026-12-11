@@ -26,23 +26,23 @@ func Parser() *typed.Parser {
 var parserOnce sync.Once
 var parser *typed.Parser
 var schemaYAML = typed.YAMLObject(`types:
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ACLAction
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ACLAction
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ACLRule
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ACLRule
   map:
     fields:
     - name: action
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ACLAction
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ACLAction
     - name: destination
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkPrefix
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkPrefix
     - name: destinationPort
       type:
         scalar: numeric
     - name: name
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.TrafficPolicyName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.TrafficPolicyName
     - name: priority
       type:
         scalar: numeric
@@ -51,13 +51,13 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: numeric
     - name: source
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkPrefix
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkPrefix
     - name: sourcePort
       type:
         scalar: numeric
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.AdminState
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactAgentOptions
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactAgentOptions
   map:
     fields:
     - name: artifacts
@@ -96,15 +96,15 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: vlanAuthority
       type:
         scalar: boolean
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactBootstrapSpec
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactBootstrapSpec
   map:
     fields:
     - name: hostRecovery
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactHostRecoverySpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactHostRecoverySpec
     - name: policyRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactContentRef
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
     - name: policySHA256
       type:
         scalar: string
@@ -112,7 +112,7 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactContentRef
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
           elementRelationship: atomic
     - name: supervisorSHA256
       type:
@@ -120,7 +120,7 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: unitSHA256
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactContentRef
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
   map:
     fields:
     - name: key
@@ -135,14 +135,14 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: uid
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactFile
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactFile
   map:
     fields:
     - name: chunks
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactContentRef
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
           elementRelationship: atomic
     - name: sha256
       type:
@@ -150,14 +150,14 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: slot
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactHostRecoverySpec
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactHostRecoverySpec
   map:
     fields:
     - name: binaryChunks
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactContentRef
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
           elementRelationship: atomic
     - name: binarySHA256
       type:
@@ -172,13 +172,13 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactMACHookSpec
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactMACHookSpec
           elementRelationship: associative
           keys:
           - kind
     - name: profileRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactContentRef
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
     - name: profileSHA256
       type:
         scalar: string
@@ -188,12 +188,12 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: timerSHA256
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactMACHookSpec
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactMACHookSpec
   map:
     fields:
     - name: helperRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactContentRef
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
     - name: helperSHA256
       type:
         scalar: string
@@ -202,15 +202,15 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: string
     - name: sourceHookRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactContentRef
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
     - name: sourceHookSHA256
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.BreakoutManagementPolicy
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BreakoutManagementPolicy
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.BufferName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.HostResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.HostResourceStatus
   map:
     fields:
     - name: conditions
@@ -239,7 +239,7 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: runtimeVerified
       type:
         scalar: boolean
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.HostSecretKeyReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.HostSecretKeyReference
   map:
     fields:
     - name: key
@@ -251,18 +251,18 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: namespace
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.MLAGPortChannel
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.MLAGPortChannel
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ManagementAddress
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ManagementAddress
   map:
     fields:
     - name: gateway
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkIP
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkIP
     - name: prefix
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkInterfaceAddress
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NTPMakeStep
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkInterfaceAddress
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NTPMakeStep
   map:
     fields:
     - name: limit
@@ -271,7 +271,7 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: thresholdSeconds
       type:
         scalar: numeric
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.Neighbor
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.Neighbor
   map:
     fields:
     - name: interfaceHandle
@@ -283,15 +283,15 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: systemName
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkIP
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkIP
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkInterfaceAddress
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkInterfaceAddress
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkPrefix
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkPrefix
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
   map:
     fields:
     - name: conditions
@@ -320,17 +320,21 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: runtimeVerified
       type:
         scalar: boolean
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
   map:
     fields:
     - name: name
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkVRFName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkVRFName
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.OperationState
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OperationState
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.QoSMapEntry
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OwnershipKey
+  scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OwnershipTable
+  scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSMapEntry
   map:
     fields:
     - name: from
@@ -339,9 +343,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: to
       type:
         scalar: numeric
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.QoSPolicyName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.QoSQueueBinding
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSQueueBinding
   map:
     fields:
     - name: index
@@ -349,19 +353,19 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: numeric
     - name: scheduler
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.QoSPolicyName
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.RedundancyIPv4
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyIPv4
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.RedundancyName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyName
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.RouteIdentifier
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.StaticRouteNextHop
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.StaticRouteNextHop
   map:
     fields:
     - name: address
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkIP
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkIP
     - name: distance
       type:
         scalar: numeric
@@ -369,7 +373,7 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: interfaceName
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchACLBinding
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchACLBinding
   map:
     fields:
     - name: apiVersion
@@ -383,11 +387,11 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchACLBindingSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchACLBindingSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchACLBindingSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchACLBindingSpec
   map:
     fields:
     - name: interfaces
@@ -398,15 +402,15 @@ var schemaYAML = typed.YAMLObject(`types:
           elementRelationship: associative
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: policy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.TrafficPolicyName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.TrafficPolicyName
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchACLPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchACLPolicy
   map:
     fields:
     - name: apiVersion
@@ -420,38 +424,38 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchACLPolicySpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchACLPolicySpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchACLPolicySpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchACLPolicySpec
   map:
     fields:
     - name: defaultAction
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ACLAction
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ACLAction
     - name: family
       type:
         scalar: string
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: name
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.TrafficPolicyName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.TrafficPolicyName
     - name: rules
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ACLRule
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ACLRule
           elementRelationship: associative
           keys:
           - name
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchArtifact
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchArtifact
   map:
     fields:
     - name: apiVersion
@@ -465,11 +469,11 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchArtifactSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchArtifactSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchArtifactStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchArtifactSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchArtifactStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchArtifactSpec
   map:
     fields:
     - name: activation
@@ -478,13 +482,13 @@ var schemaYAML = typed.YAMLObject(`types:
       default: AgentRestart
     - name: agent
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactAgentOptions
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactAgentOptions
     - name: baseline
       type:
         scalar: string
     - name: bootstrap
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactBootstrapSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactBootstrapSpec
     - name: bootstrapMigrationFrom
       type:
         scalar: string
@@ -492,7 +496,7 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ArtifactFile
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactFile
           elementRelationship: associative
           keys:
           - slot
@@ -506,7 +510,7 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: switchName
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchArtifactStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchArtifactStatus
   map:
     fields:
     - name: conditions
@@ -544,7 +548,7 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: target
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBGP
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBGP
   map:
     fields:
     - name: apiVersion
@@ -558,11 +562,11 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBGPSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBGPSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBGPPeer
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBGPPeer
   map:
     fields:
     - name: apiVersion
@@ -576,16 +580,16 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBGPPeerSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBGPPeerSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBGPPeerSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBGPPeerSpec
   map:
     fields:
     - name: address
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkIP
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkIP
     - name: addressFamilies
       type:
         list:
@@ -594,20 +598,20 @@ var schemaYAML = typed.YAMLObject(`types:
           elementRelationship: associative
     - name: adminState
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.AdminState
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
       default: Down
     - name: importPrefixes
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkPrefix
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkPrefix
           elementRelationship: associative
     - name: localAddress
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkIP
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkIP
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: maxPrefixes
       type:
@@ -618,12 +622,12 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: numeric
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
     - name: vrf
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkVRFName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkVRFName
       default: default
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBGPSpec
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBGPSpec
   map:
     fields:
     - name: localASN
@@ -631,7 +635,7 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: numeric
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: mode
       type:
@@ -641,7 +645,7 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkPrefix
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkPrefix
           elementRelationship: associative
       default: []
     - name: routerID
@@ -649,12 +653,12 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: string
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
     - name: vrf
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkVRFName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkVRFName
       default: default
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBufferPG
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBufferPG
   map:
     fields:
     - name: apiVersion
@@ -668,11 +672,11 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBufferPGSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBufferPGSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBufferPGSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBufferPGSpec
   map:
     fields:
     - name: interfaceName
@@ -680,18 +684,18 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: string
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: profile
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.BufferName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
     - name: range
       type:
         scalar: string
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBufferPool
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBufferPool
   map:
     fields:
     - name: apiVersion
@@ -705,36 +709,36 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBufferPoolSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBufferPoolSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBufferPoolSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBufferPoolSpec
   map:
     fields:
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: mode
       type:
         scalar: string
     - name: name
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.BufferName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
     - name: size
       type:
         scalar: numeric
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
     - name: type
       type:
         scalar: string
     - name: xoff
       type:
         scalar: numeric
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBufferProfile
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBufferProfile
   map:
     fields:
     - name: apiVersion
@@ -748,11 +752,11 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBufferProfileSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBufferProfileSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBufferProfileSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBufferProfileSpec
   map:
     fields:
     - name: dynamicThreshold
@@ -760,14 +764,14 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: numeric
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: name
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.BufferName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
     - name: pool
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.BufferName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
     - name: size
       type:
         scalar: numeric
@@ -776,7 +780,7 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: numeric
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
     - name: xoff
       type:
         scalar: numeric
@@ -786,7 +790,7 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: xonOffset
       type:
         scalar: numeric
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBufferQueue
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBufferQueue
   map:
     fields:
     - name: apiVersion
@@ -800,11 +804,11 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBufferQueueSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBufferQueueSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchBufferQueueSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBufferQueueSpec
   map:
     fields:
     - name: interfaceName
@@ -812,18 +816,829 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: string
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: profile
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.BufferName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
     - name: range
       type:
         scalar: string
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchCredentials
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfig
+  map:
+    fields:
+    - name: apiVersion
+      type:
+        scalar: string
+    - name: kind
+      type:
+        scalar: string
+    - name: metadata
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
+    - name: spec
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSpec
+    - name: status
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigACLTable
+  map:
+    fields:
+    - name: defaultAction
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ACLAction
+    - name: family
+      type:
+        scalar: string
+    - name: interfaces
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+    - name: name
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.TrafficPolicyName
+    - name: rules
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ACLRule
+          elementRelationship: associative
+          keys:
+          - name
+    - name: stage
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBGP
+  map:
+    fields:
+    - name: localASN
+      type:
+        scalar: numeric
+    - name: prefixes
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkPrefix
+          elementRelationship: associative
+    - name: routerID
+      type:
+        scalar: string
+    - name: vrf
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkVRFName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBGPPeer
+  map:
+    fields:
+    - name: address
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkIP
+    - name: addressFamilies
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+    - name: adminState
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
+    - name: importPrefixes
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkPrefix
+          elementRelationship: associative
+    - name: localAddress
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkIP
+    - name: maxPrefixes
+      type:
+        scalar: numeric
+    - name: passwordSecretKey
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSecretKey
+    - name: remoteASN
+      type:
+        scalar: numeric
+    - name: vrf
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkVRFName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBreakout
+  map:
+    fields:
+    - name: childAdminState
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
+    - name: mode
+      type:
+        scalar: string
+    - name: port
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBufferPool
+  map:
+    fields:
+    - name: mode
+      type:
+        scalar: string
+    - name: name
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
+    - name: size
+      type:
+        scalar: numeric
+    - name: type
+      type:
+        scalar: string
+    - name: xoff
+      type:
+        scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBufferProfile
+  map:
+    fields:
+    - name: dynamicThreshold
+      type:
+        scalar: numeric
+    - name: name
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
+    - name: pool
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
+    - name: size
+      type:
+        scalar: numeric
+    - name: staticThreshold
+      type:
+        scalar: numeric
+    - name: xoff
+      type:
+        scalar: numeric
+    - name: xon
+      type:
+        scalar: numeric
+    - name: xonOffset
+      type:
+        scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBuffers
+  map:
+    fields:
+    - name: pools
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBufferPool
+          elementRelationship: associative
+          keys:
+          - name
+    - name: profiles
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBufferProfile
+          elementRelationship: associative
+          keys:
+          - name
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigDHCPRelay
+  map:
+    fields:
+    - name: ipv4Servers
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+    - name: ipv6Servers
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigDriverStatus
+  map:
+    fields:
+    - name: capabilities
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+    - name: name
+      type:
+        scalar: string
+    - name: version
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigEVPNPeer
+  map:
+    fields:
+    - name: address
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkIP
+    - name: adminState
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
+    - name: exportRouteTargets
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
+          elementRelationship: associative
+    - name: importRouteTargets
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
+          elementRelationship: associative
+    - name: localAddress
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkIP
+    - name: role
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigL2VNI
+  map:
+    fields:
+    - name: advertise
+      type:
+        scalar: boolean
+    - name: exportRouteTargets
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
+          elementRelationship: associative
+    - name: importRouteTargets
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
+          elementRelationship: associative
+    - name: routeDistinguisher
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
+    - name: vni
+      type:
+        scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigL3Interface
+  map:
+    fields:
+    - name: addresses
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkInterfaceAddress
+          elementRelationship: associative
+    - name: name
+      type:
+        scalar: string
+    - name: vrf
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkVRFName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigMLAG
+  map:
+    fields:
+    - name: domainID
+      type:
+        scalar: numeric
+    - name: keepaliveInterval
+      type:
+        scalar: numeric
+    - name: localAddress
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyIPv4
+    - name: members
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.MLAGPortChannel
+          elementRelationship: associative
+    - name: peerAddress
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyIPv4
+    - name: peerLink
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.MLAGPortChannel
+    - name: sessionTimeout
+      type:
+        scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigManagement
+  map:
+    fields:
+    - name: addresses
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ManagementAddress
+          elementRelationship: associative
+          keys:
+          - prefix
+    - name: interface
+      type:
+        scalar: string
+    - name: mac
+      type:
+        scalar: string
+    - name: rollbackSeconds
+      type:
+        scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigObservedTable
+  map:
+    fields:
+    - name: keys
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OwnershipKey
+          elementRelationship: associative
+    - name: table
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OwnershipTable
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigOwnership
+  map:
+    fields:
+    - name: observed
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigObservedTable
+          elementRelationship: associative
+          keys:
+          - table
+    - name: shared
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSharedKey
+          elementRelationship: associative
+          keys:
+          - table
+          - key
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPort
+  map:
+    fields:
+    - name: adminState
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
+    - name: buffers
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPortBuffers
+    - name: fec
+      type:
+        scalar: string
+    - name: mtu
+      type:
+        scalar: numeric
+    - name: name
+      type:
+        scalar: string
+    - name: qos
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPortQoS
+    - name: speed
+      type:
+        scalar: numeric
+    - name: vlans
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLANMembership
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPortBuffers
+  map:
+    fields:
+    - name: priorityGroups
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPriorityGroupBuffer
+          elementRelationship: associative
+          keys:
+          - range
+    - name: queues
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigQueueBuffer
+          elementRelationship: associative
+          keys:
+          - range
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPortChannel
+  map:
+    fields:
+    - name: adminState
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
+    - name: fastRate
+      type:
+        scalar: boolean
+    - name: lacpMode
+      type:
+        scalar: string
+    - name: members
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+    - name: minLinks
+      type:
+        scalar: numeric
+    - name: mtu
+      type:
+        scalar: numeric
+    - name: name
+      type:
+        scalar: string
+    - name: vlans
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLANMembership
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPortQoS
+  map:
+    fields:
+    - name: dot1pToTC
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
+    - name: dscpToTC
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
+    - name: queues
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSQueueBinding
+          elementRelationship: associative
+          keys:
+          - index
+    - name: tcToPriorityGroup
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
+    - name: tcToQueue
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPriorityGroupBuffer
+  map:
+    fields:
+    - name: profile
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
+    - name: range
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigQoS
+  map:
+    fields:
+    - name: maps
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigQoSMap
+          elementRelationship: associative
+          keys:
+          - name
+    - name: schedulers
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigScheduler
+          elementRelationship: associative
+          keys:
+          - name
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigQoSMap
+  map:
+    fields:
+    - name: entries
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSMapEntry
+          elementRelationship: associative
+          keys:
+          - from
+    - name: name
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
+    - name: type
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigQueueBuffer
+  map:
+    fields:
+    - name: profile
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
+    - name: range
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSNMP
+  map:
+    fields:
+    - name: communitySecretKey
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSecretKey
+    - name: contact
+      type:
+        scalar: string
+    - name: location
+      type:
+        scalar: string
+    - name: users
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSNMPUser
+          elementRelationship: associative
+          keys:
+          - name
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSNMPUser
+  map:
+    fields:
+    - name: authPasswordSecretKey
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSecretKey
+    - name: authProtocol
+      type:
+        scalar: string
+    - name: name
+      type:
+        scalar: string
+    - name: privPasswordSecretKey
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSecretKey
+    - name: privProtocol
+      type:
+        scalar: string
+    - name: securityLevel
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigScheduler
+  map:
+    fields:
+    - name: algorithm
+      type:
+        scalar: string
+    - name: committedBurst
+      type:
+        scalar: numeric
+    - name: committedRate
+      type:
+        scalar: numeric
+    - name: meterType
+      type:
+        scalar: string
+    - name: name
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
+    - name: peakBurst
+      type:
+        scalar: numeric
+    - name: peakRate
+      type:
+        scalar: numeric
+    - name: weight
+      type:
+        scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSharedKey
+  map:
+    fields:
+    - name: fields
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+    - name: key
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OwnershipKey
+    - name: table
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OwnershipTable
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSpec
+  map:
+    fields:
+    - name: aclTables
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigACLTable
+          elementRelationship: associative
+          keys:
+          - name
+    - name: bgp
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBGP
+          elementRelationship: associative
+          keys:
+          - vrf
+    - name: bgpPeers
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBGPPeer
+          elementRelationship: associative
+          keys:
+          - vrf
+          - address
+    - name: breakouts
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBreakout
+          elementRelationship: associative
+          keys:
+          - port
+    - name: buffers
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigBuffers
+    - name: evpnPeers
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigEVPNPeer
+          elementRelationship: associative
+          keys:
+          - address
+    - name: l3Interfaces
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigL3Interface
+          elementRelationship: associative
+          keys:
+          - name
+    - name: management
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigManagement
+    - name: mlag
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigMLAG
+    - name: ownership
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigOwnership
+    - name: portChannels
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPortChannel
+          elementRelationship: associative
+          keys:
+          - name
+    - name: ports
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigPort
+          elementRelationship: associative
+          keys:
+          - name
+    - name: qos
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigQoS
+    - name: schemaVersion
+      type:
+        scalar: numeric
+    - name: staticRoutes
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigStaticRoute
+          elementRelationship: associative
+          keys:
+          - vrf
+          - prefix
+    - name: system
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSystem
+    - name: vlans
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLAN
+          elementRelationship: associative
+          keys:
+          - id
+    - name: vrfs
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVRF
+          elementRelationship: associative
+          keys:
+          - name
+    - name: vxlan
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVXLAN
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigStaticRoute
+  map:
+    fields:
+    - name: nextHops
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.StaticRouteNextHop
+          elementRelationship: associative
+          keys:
+          - address
+    - name: prefix
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkPrefix
+    - name: vrf
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkVRFName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigStatus
+  map:
+    fields:
+    - name: appliedGeneration
+      type:
+        scalar: numeric
+    - name: attemptedGeneration
+      type:
+        scalar: numeric
+    - name: conditions
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Condition
+          elementRelationship: associative
+          keys:
+          - type
+    - name: driver
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigDriverStatus
+    - name: failedGeneration
+      type:
+        scalar: numeric
+    - name: supportedSchemaVersions
+      type:
+        list:
+          elementType:
+            scalar: numeric
+          elementRelationship: associative
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSystem
+  map:
+    fields:
+    - name: frrMode
+      type:
+        scalar: string
+    - name: hostname
+      type:
+        scalar: string
+    - name: ntp
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemNTP
+    - name: snmp
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSNMP
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLAN
+  map:
+    fields:
+    - name: dhcpRelay
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigDHCPRelay
+    - name: id
+      type:
+        scalar: numeric
+    - name: l2vni
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigL2VNI
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLANMembership
+  map:
+    fields:
+    - name: tagged
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANRange
+          elementRelationship: associative
+    - name: untagged
+      type:
+        scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVRF
+  map:
+    fields:
+    - name: name
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVXLAN
+  map:
+    fields:
+    - name: evpnAdminState
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
+    - name: evpnNVO
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyName
+    - name: sourceAddress
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyIPv4
+    - name: tunnelName
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchCredentials
   map:
     fields:
     - name: apiVersion
@@ -851,7 +1666,7 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: type
       type:
         namedType: io.k8s.api.core.v1.SecretType
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchDHCPRelay
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchDHCPRelay
   map:
     fields:
     - name: apiVersion
@@ -865,11 +1680,11 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchDHCPRelaySpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchDHCPRelaySpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchDHCPRelaySpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchDHCPRelaySpec
   map:
     fields:
     - name: ipv4Servers
@@ -886,19 +1701,19 @@ var schemaYAML = typed.YAMLObject(`types:
           elementRelationship: associative
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
     - name: vlanID
       type:
         scalar: numeric
     - name: vrf
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkVRFName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkVRFName
       default: default
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchEVPN
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchEVPN
   map:
     fields:
     - name: apiVersion
@@ -912,11 +1727,11 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchEVPNSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchEVPNSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchEVPNPeer
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchEVPNPeer
   map:
     fields:
     - name: apiVersion
@@ -930,44 +1745,44 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchEVPNPeerSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchEVPNPeerSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchEVPNPeerSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchEVPNPeerSpec
   map:
     fields:
     - name: address
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkIP
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkIP
     - name: adminState
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.AdminState
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
       default: Down
     - name: exportRouteTargets
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.RouteIdentifier
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
           elementRelationship: associative
     - name: importRouteTargets
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.RouteIdentifier
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
           elementRelationship: associative
     - name: localAddress
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkIP
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkIP
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: mappingRefs
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
           elementRelationship: associative
           keys:
           - name
@@ -980,37 +1795,37 @@ var schemaYAML = typed.YAMLObject(`types:
       default: Leaf
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
     - name: vrf
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkVRFName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkVRFName
       default: default
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchEVPNSpec
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchEVPNSpec
   map:
     fields:
     - name: adminState
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.AdminState
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
       default: Down
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: mappingRefs
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
           elementRelationship: associative
           keys:
           - name
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
     - name: tunnel
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.RedundancyName
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchFRRMigration
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchFRRMigration
   map:
     fields:
     - name: apiVersion
@@ -1024,11 +1839,11 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchFRRMigrationSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchFRRMigrationSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchFRRMigrationSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchFRRMigrationSpec
   map:
     fields:
     - name: approvedDigest
@@ -1036,15 +1851,15 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: string
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: mode
       type:
         scalar: string
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchInterface
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchInterface
   map:
     fields:
     - name: apiVersion
@@ -1058,16 +1873,16 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchInterfaceSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchInterfaceSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchInterfaceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchInterfaceSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchInterfaceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchInterfaceSpec
   map:
     fields:
     - name: adminState
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.AdminState
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
     - name: fec
       type:
         scalar: string
@@ -1076,7 +1891,7 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: string
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: mtu
       type:
@@ -1090,14 +1905,14 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: switchRef
       type:
         namedType: io.k8s.api.core.v1.LocalObjectReference
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchInterfaceState
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchInterfaceState
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchInterfaceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchInterfaceStatus
   map:
     fields:
     - name: adminState
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.AdminState
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
     - name: adminStateDigest
       type:
         scalar: string
@@ -1123,17 +1938,17 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: string
     - name: neighbor
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.Neighbor
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.Neighbor
     - name: operationalState
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.OperationState
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OperationState
     - name: portConfiguration
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
     - name: state
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchInterfaceState
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchL3Interface
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchInterfaceState
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchL3Interface
   map:
     fields:
     - name: apiVersion
@@ -1147,34 +1962,34 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchL3InterfaceSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchL3InterfaceSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchL3InterfaceSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchL3InterfaceSpec
   map:
     fields:
     - name: addresses
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkInterfaceAddress
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkInterfaceAddress
           elementRelationship: associative
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: name
       type:
         scalar: string
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
     - name: vrf
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkVRFName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkVRFName
       default: default
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchMLAG
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchMLAG
   map:
     fields:
     - name: apiVersion
@@ -1188,11 +2003,11 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchMLAGSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchMLAGSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchMLAGSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchMLAGSpec
   map:
     fields:
     - name: domainID
@@ -1204,34 +2019,34 @@ var schemaYAML = typed.YAMLObject(`types:
       default: 1
     - name: localAddress
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.RedundancyIPv4
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyIPv4
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: members
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.MLAGPortChannel
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.MLAGPortChannel
           elementRelationship: associative
     - name: peerAddress
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.RedundancyIPv4
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyIPv4
     - name: peerLink
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.MLAGPortChannel
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.MLAGPortChannel
     - name: peerSwitchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
     - name: sessionTimeout
       type:
         scalar: numeric
       default: 30
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchManagement
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchManagement
   map:
     fields:
     - name: apiVersion
@@ -1245,18 +2060,18 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchManagementSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchManagementSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.HostResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchManagementSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.HostResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchManagementSpec
   map:
     fields:
     - name: addresses
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.ManagementAddress
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ManagementAddress
           elementRelationship: associative
           keys:
           - prefix
@@ -1269,7 +2084,7 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: string
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: rollbackSeconds
       type:
@@ -1277,8 +2092,8 @@ var schemaYAML = typed.YAMLObject(`types:
       default: 120
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchPortBreakout
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakout
   map:
     fields:
     - name: apiVersion
@@ -1292,16 +2107,16 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchPortBreakoutSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchPortBreakoutStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchPortBreakoutChild
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutChild
   map:
     fields:
     - name: adminState
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.AdminState
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
     - name: lanes
       type:
         scalar: string
@@ -1314,22 +2129,22 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: speed
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchPortBreakoutReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutReference
   map:
     fields:
     - name: name
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchPortBreakoutSpec
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutSpec
   map:
     fields:
     - name: childAdminState
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.AdminState
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
       default: Down
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.BreakoutManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BreakoutManagementPolicy
       default: Observe
     - name: mode
       type:
@@ -1339,15 +2154,15 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: string
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchPortBreakoutReference
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchPortBreakoutStatus
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutStatus
   map:
     fields:
     - name: children
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchPortBreakoutChild
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutChild
           elementRelationship: associative
           keys:
           - name
@@ -1381,7 +2196,7 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchPortBreakoutChild
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutChild
           elementRelationship: associative
           keys:
           - name
@@ -1397,7 +2212,7 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: targetIdentity
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchPortChannel
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortChannel
   map:
     fields:
     - name: apiVersion
@@ -1411,16 +2226,16 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchPortChannelSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortChannelSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchPortChannelSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortChannelSpec
   map:
     fields:
     - name: adminState
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.AdminState
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
       default: Up
     - name: fastRate
       type:
@@ -1432,7 +2247,7 @@ var schemaYAML = typed.YAMLObject(`types:
       default: active
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: members
       type:
@@ -1453,8 +2268,8 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: string
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchQoSBinding
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchQoSBinding
   map:
     fields:
     - name: apiVersion
@@ -1468,44 +2283,44 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchQoSBindingSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchQoSBindingSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchQoSBindingSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchQoSBindingSpec
   map:
     fields:
     - name: dot1pToTC
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.QoSPolicyName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
     - name: dscpToTC
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.QoSPolicyName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
     - name: interfaceName
       type:
         scalar: string
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: queues
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.QoSQueueBinding
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSQueueBinding
           elementRelationship: associative
           keys:
           - index
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
     - name: tcToPriorityGroup
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.QoSPolicyName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
     - name: tcToQueue
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.QoSPolicyName
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchQoSMap
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchQoSMap
   map:
     fields:
     - name: apiVersion
@@ -1519,35 +2334,35 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchQoSMapSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchQoSMapSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchQoSMapSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchQoSMapSpec
   map:
     fields:
     - name: entries
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.QoSMapEntry
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSMapEntry
           elementRelationship: associative
           keys:
           - from
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: name
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.QoSPolicyName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
     - name: type
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchScheduler
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchScheduler
   map:
     fields:
     - name: apiVersion
@@ -1561,11 +2376,11 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchSchedulerSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSchedulerSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchSchedulerSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSchedulerSpec
   map:
     fields:
     - name: algorithm
@@ -1579,7 +2394,7 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: numeric
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: meterType
       type:
@@ -1587,7 +2402,7 @@ var schemaYAML = typed.YAMLObject(`types:
       default: Bytes
     - name: name
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.QoSPolicyName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.QoSPolicyName
     - name: peakBurst
       type:
         scalar: numeric
@@ -1596,11 +2411,13 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: numeric
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
     - name: weight
       type:
         scalar: numeric
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchStaticRoute
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSecretKey
+  scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchStaticRoute
   map:
     fields:
     - name: apiVersion
@@ -1614,36 +2431,36 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchStaticRouteSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchStaticRouteSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchStaticRouteSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchStaticRouteSpec
   map:
     fields:
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: nextHops
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.StaticRouteNextHop
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.StaticRouteNextHop
           elementRelationship: associative
           keys:
           - address
     - name: prefix
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkPrefix
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkPrefix
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
     - name: vrf
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkVRFName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkVRFName
       default: default
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchSystem
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSystem
   map:
     fields:
     - name: apiVersion
@@ -1657,27 +2474,27 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchSystemSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSystemSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.HostResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchSystemSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.HostResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSystemSpec
   map:
     fields:
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: ntp
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SystemNTP
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemNTP
     - name: snmp
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SystemSNMP
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemSNMP
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVLAN
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLAN
   map:
     fields:
     - name: apiVersion
@@ -1691,11 +2508,11 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVLANSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVLANStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVLANMember
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANMember
   map:
     fields:
     - name: interfaceName
@@ -1704,7 +2521,7 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: taggingMode
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVLANObservedMember
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANObservedMember
   map:
     fields:
     - name: interfaceName
@@ -1713,13 +2530,13 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: taggingMode
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVLANReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANReference
   map:
     fields:
     - name: name
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVLANSpec
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANSpec
   map:
     fields:
     - name: adoptionDigest
@@ -1727,31 +2544,31 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: string
     - name: deletionPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.VLANDeletionPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANDeletionPolicy
       default: Orphan
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.VLANManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANManagementPolicy
       default: Observe
     - name: members
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVLANMember
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANMember
           elementRelationship: associative
           keys:
           - interfaceName
     - name: reconcilePolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.VLANReconcilePolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANReconcilePolicy
       default: Additive
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVLANReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANReference
     - name: vlanID
       type:
         scalar: numeric
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVLANStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANStatus
   map:
     fields:
     - name: adoptionDigest
@@ -1772,7 +2589,7 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVLANObservedMember
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANObservedMember
           elementRelationship: associative
           keys:
           - interfaceName
@@ -1791,7 +2608,7 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: targetIdentity
       type:
         scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVLANVNI
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANVNI
   map:
     fields:
     - name: apiVersion
@@ -1805,45 +2622,45 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVLANVNISpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANVNISpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVLANVNISpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANVNISpec
   map:
     fields:
     - name: exportRouteTargets
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.RouteIdentifier
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
           elementRelationship: associative
     - name: importRouteTargets
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.RouteIdentifier
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
           elementRelationship: associative
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: routeDistinguisher
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.RouteIdentifier
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RouteIdentifier
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
     - name: tunnel
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.RedundancyName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyName
     - name: vlanID
       type:
         scalar: numeric
     - name: vni
       type:
         scalar: numeric
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVRF
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVRF
   map:
     fields:
     - name: apiVersion
@@ -1857,24 +2674,24 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVRFSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVRFSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVRFSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVRFSpec
   map:
     fields:
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: name
       type:
         scalar: string
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVXLANTunnel
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVXLANTunnel
   map:
     fields:
     - name: apiVersion
@@ -1888,30 +2705,30 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
     - name: spec
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVXLANTunnelSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVXLANTunnelSpec
     - name: status
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SwitchVXLANTunnelSpec
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVXLANTunnelSpec
   map:
     fields:
     - name: evpnNVO
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.RedundancyName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyName
     - name: managementPolicy
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkManagementPolicy
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
       default: Observe
     - name: name
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.RedundancyName
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyName
     - name: sourceAddress
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.RedundancyIPv4
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyIPv4
     - name: switchRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NetworkSwitchReference
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SystemNTP
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemNTP
   map:
     fields:
     - name: adminState
@@ -1924,7 +2741,7 @@ var schemaYAML = typed.YAMLObject(`types:
       default: enabled
     - name: makeStep
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.NTPMakeStep
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NTPMakeStep
     - name: serverRole
       type:
         scalar: string
@@ -1939,12 +2756,12 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: string
       default: eth0
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SystemSNMP
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemSNMP
   map:
     fields:
     - name: communitySecretRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.HostSecretKeyReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.HostSecretKeyReference
     - name: contact
       type:
         scalar: string
@@ -1955,16 +2772,16 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         list:
           elementType:
-            namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SystemSNMPUser
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemSNMPUser
           elementRelationship: associative
           keys:
           - name
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.SystemSNMPUser
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemSNMPUser
   map:
     fields:
     - name: authPasswordSecretRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.HostSecretKeyReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.HostSecretKeyReference
     - name: authProtocol
       type:
         scalar: string
@@ -1974,7 +2791,7 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: string
     - name: privPasswordSecretRef
       type:
-        namedType: com.github.ironcore-dev.sonic-operator.api.v1alpha1.HostSecretKeyReference
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.HostSecretKeyReference
     - name: privProtocol
       type:
         scalar: string
@@ -1982,13 +2799,15 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: string
       default: authPriv
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.TrafficPolicyName
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.TrafficPolicyName
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.VLANDeletionPolicy
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANDeletionPolicy
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.VLANManagementPolicy
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANManagementPolicy
   scalar: string
-- name: com.github.ironcore-dev.sonic-operator.api.v1alpha1.VLANReconcilePolicy
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANRange
+  scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANReconcilePolicy
   scalar: string
 - name: io.k8s.api.core.v1.LocalObjectReference
   map:

@@ -12,14 +12,14 @@ import (
 	"net"
 	"strconv"
 
-	hp "github.com/ironcore-dev/sonic-operator/internal/agent/hostproto"
-	"github.com/ironcore-dev/sonic-operator/internal/agent/transport"
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
-	"github.com/ironcore-dev/sonic-operator/internal/artifact"
-	pb "github.com/ironcore-dev/sonic-operator/pkg/agent/proto"
+	hp "github.com/kubermatic-labs/sonic-operator/internal/agent/hostproto"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/transport"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
+	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 
-	switchAgent "github.com/ironcore-dev/sonic-operator/internal/agent/interface"
-	"github.com/ironcore-dev/sonic-operator/internal/agent/sonic"
+	switchAgent "github.com/kubermatic-labs/sonic-operator/internal/agent/interface"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -344,40 +344,60 @@ func readOnlyInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInf
 	}
 }
 
-func newGRPCServerWithTLSProof(certFile, keyFile, clientCAFile string, readOnly, allowAuthoritative, allowBreakout, allowNetwork, allowMigration, allowTraffic, allowRedundancy bool) (*grpc.Server, *transport.LoadedTLS, error) {
-	tlsConfig, proof, err := transport.LoadTLSConfigWithEvidence(certFile, keyFile, clientCAFile)
-	if err != nil {
-		return nil, nil, err
+// networkKindGate applies the per-kind --allow-* gates to one network write.
+// Noncanonical kinds are rejected by ValidateNetworkRequest before any
+// backend dispatch.
+func networkKindGate(kind string, allowMigration, allowTraffic, allowRedundancy bool) error {
+	if kind == "FRRMigration" && !allowMigration {
+		return grpcstatus.Error(codes.PermissionDenied, "FRR migration requires --allow-frr-migration=true")
 	}
-	tlsConfig.ClientCAs = tlsConfig.RootCAs
-	tlsConfig.RootCAs = nil
-	tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
-	admission := newArtifactAdmission()
-	opts := []grpc.ServerOption{grpc.Creds(credentials.NewTLS(tlsConfig)), grpc.MaxRecvMsgSize(4 << 20), grpc.InTapHandle(admission.tap), grpc.StatsHandler(combinedStats{handlers: []stats.Handler{hostConnectionStats{}, admission}})}
+	switch kind {
+	case "MLAG", "VXLANTunnel", "VLANVNI", "EVPNPeer", "EVPN":
+		if !allowRedundancy {
+			return grpcstatus.Error(codes.PermissionDenied, "redundancy requires --allow-redundancy=true")
+		}
+	case "BufferPool", "BufferProfile", "BufferPG", "BufferQueue", "ACLPolicy", "ACLBinding", "QoSMap", "Scheduler", "QoSBinding":
+		if !allowTraffic {
+			return grpcstatus.Error(codes.PermissionDenied, "traffic policy requires --allow-traffic-policy=true")
+		}
+	}
+	return nil
+}
+
+// writeGateInterceptor enforces the --read-only and --allow-* write gates
+// before any write handler runs.
+func writeGateInterceptor(readOnly, allowAuthoritative, allowBreakout, allowNetwork, allowMigration, allowTraffic, allowRedundancy bool) grpc.UnaryServerInterceptor {
 	allow := allowAuthoritative && !readOnly
-	opts = append(opts, grpc.ChainUnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		switch info.FullMethod {
 		case pb.SwitchAgentService_EnsureNetworkResource_FullMethodName, pb.SwitchAgentService_RecoverNetworkResource_FullMethodName:
 			if !allowNetwork || readOnly {
 				return nil, grpcstatus.Error(codes.PermissionDenied, "network configuration requires --allow-network-config=true and --read-only=false")
 			}
-			// Gate the envelope kind before spec parsing. Noncanonical kinds are
-			// rejected by ValidateNetworkRequest before any backend dispatch.
+			// Gate the envelope kind before spec parsing.
 			r, ok := req.(*pb.NetworkRequest)
 			if !ok || r == nil {
 				return nil, grpcstatus.Error(codes.InvalidArgument, "network request required")
 			}
-			if r.GetKind() == "FRRMigration" && !allowMigration {
-				return nil, grpcstatus.Error(codes.PermissionDenied, "FRR migration requires --allow-frr-migration=true")
+			if err := networkKindGate(r.GetKind(), allowMigration, allowTraffic, allowRedundancy); err != nil {
+				return nil, err
 			}
-			switch r.GetKind() {
-			case "MLAG", "VXLANTunnel", "VLANVNI", "EVPNPeer", "EVPN":
-				if !allowRedundancy {
-					return nil, grpcstatus.Error(codes.PermissionDenied, "redundancy requires --allow-redundancy=true")
+		case pb.SwitchAgentService_ApplySwitchConfig_FullMethodName:
+			// A generation is admitted only if every entry would be admitted
+			// on its own by EnsureNetworkResource; otherwise nothing is applied.
+			if !allowNetwork || readOnly {
+				return nil, grpcstatus.Error(codes.PermissionDenied, "SwitchConfig delivery requires --allow-network-config=true and --read-only=false")
+			}
+			r, ok := req.(*pb.ApplySwitchConfigRequest)
+			if !ok || r == nil {
+				return nil, grpcstatus.Error(codes.InvalidArgument, "switch config request required")
+			}
+			for _, entry := range r.GetEntries() {
+				if entry.GetNetwork() == nil {
+					return nil, grpcstatus.Error(codes.InvalidArgument, "network request required in every entry")
 				}
-			case "BufferPool", "BufferProfile", "BufferPG", "BufferQueue", "ACLPolicy", "ACLBinding", "QoSMap", "Scheduler", "QoSBinding":
-				if !allowTraffic {
-					return nil, grpcstatus.Error(codes.PermissionDenied, "traffic policy requires --allow-traffic-policy=true")
+				if err := networkKindGate(entry.GetNetwork().GetKind(), allowMigration, allowTraffic, allowRedundancy); err != nil {
+					return nil, err
 				}
 			}
 		case pb.SwitchAgentService_ReconcileVLANAuthority_FullMethodName, pb.SwitchAgentService_ReleaseVLANAuthority_FullMethodName:
@@ -390,7 +410,20 @@ func newGRPCServerWithTLSProof(certFile, keyFile, clientCAFile string, readOnly,
 			}
 		}
 		return handler(ctx, req)
-	}))
+	}
+}
+
+func newGRPCServerWithTLSProof(certFile, keyFile, clientCAFile string, readOnly, allowAuthoritative, allowBreakout, allowNetwork, allowMigration, allowTraffic, allowRedundancy bool) (*grpc.Server, *transport.LoadedTLS, error) {
+	tlsConfig, proof, err := transport.LoadTLSConfigWithEvidence(certFile, keyFile, clientCAFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	tlsConfig.ClientCAs = tlsConfig.RootCAs
+	tlsConfig.RootCAs = nil
+	tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
+	admission := newArtifactAdmission()
+	opts := []grpc.ServerOption{grpc.Creds(credentials.NewTLS(tlsConfig)), grpc.MaxRecvMsgSize(4 << 20), grpc.InTapHandle(admission.tap), grpc.StatsHandler(combinedStats{handlers: []stats.Handler{hostConnectionStats{}, admission}})}
+	opts = append(opts, grpc.ChainUnaryInterceptor(writeGateInterceptor(readOnly, allowAuthoritative, allowBreakout, allowNetwork, allowMigration, allowTraffic, allowRedundancy)))
 	if readOnly {
 		opts = append(opts, grpc.ChainUnaryInterceptor(readOnlyInterceptor),
 			// Streaming RPCs, including reflection, and unknown methods are rejected.

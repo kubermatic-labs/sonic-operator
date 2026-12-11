@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	SwitchFinalizer = "sonic.networking.metal.ironcore.dev/sonic-operator"
+	SwitchFinalizer = "sonic.k8c.io/sonic-operator"
 )
 
 type PortSpec struct {
@@ -228,6 +228,17 @@ type SwitchStatus struct {
 	// SKU is the stock keeping unit of this switch.
 	SKU string `json:"sku,omitempty"`
 
+	// SwitchConfigGeneration is the generation of the switch's SwitchConfig.
+	// It is written only while SwitchConfig delivery is enabled.
+	// +optional
+	SwitchConfigGeneration int64 `json:"switchConfigGeneration,omitempty"`
+
+	// AppliedSwitchConfigGeneration is the last SwitchConfig generation the
+	// switch applied completely. It is written only while SwitchConfig
+	// delivery is enabled.
+	// +optional
+	AppliedSwitchConfigGeneration int64 `json:"appliedSwitchConfigGeneration,omitempty"`
+
 	// The status of each condition is one of True, False, or Unknown.
 	// +listType=map
 	// +listMapKey=type
@@ -246,6 +257,8 @@ type SwitchStatus struct {
 // +kubebuilder:printcolumn:name="Hostname",type=string,JSONPath=`.spec.hostname`,priority=1
 // +kubebuilder:printcolumn:name="ZTPSource",type=string,JSONPath=`.spec.ztp.sourceAddress`,priority=1
 // +kubebuilder:printcolumn:name="NextBoot",type=string,JSONPath=`.spec.nextBootMode`,priority=1
+// +kubebuilder:printcolumn:name="Config",type=integer,JSONPath=`.status.switchConfigGeneration`
+// +kubebuilder:printcolumn:name="Applied",type=integer,JSONPath=`.status.appliedSwitchConfigGeneration`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 // +kubebuilder:ac:generate=false
 // Switch is the Schema for the switch API

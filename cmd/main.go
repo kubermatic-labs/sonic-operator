@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/ironcore-dev/sonic-operator/internal/agent/releaseinfo"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -28,10 +28,10 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
-	networkingv1alpha1 "github.com/ironcore-dev/sonic-operator/api/v1alpha1"
-	"github.com/ironcore-dev/sonic-operator/internal/controller"
-	"github.com/ironcore-dev/sonic-operator/internal/onie"
-	"github.com/ironcore-dev/sonic-operator/internal/ztp"
+	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	"github.com/kubermatic-labs/sonic-operator/internal/controller"
+	"github.com/kubermatic-labs/sonic-operator/internal/onie"
+	"github.com/kubermatic-labs/sonic-operator/internal/ztp"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -63,6 +63,8 @@ func main() {
 	var allowAuthoritativeVLANs bool
 	var allowBreakout bool
 	var allowNetworkConfig bool
+	var enableSwitchConfigCompiler bool
+	var deliverSwitchConfig bool
 	var allowHostConfig bool
 	var allowFRRMigration bool
 	var allowTrafficPolicy bool
@@ -90,13 +92,17 @@ func main() {
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
 	flag.BoolVar(&observeOnly, "observe-only", true,
-		"Observe switches without device writes or ZTP/ONIE provisioning. VLAN writes also require managementPolicy=Manage. Authoritative VLANs require a separate opt-in. Admin-state changes also require the individual interface annotation sonic.networking.metal.ironcore.dev/manage-admin-state=true.")
+		"Observe switches without device writes or ZTP/ONIE provisioning. VLAN writes also require managementPolicy=Manage. Authoritative VLANs require a separate opt-in. Admin-state changes also require the individual interface annotation sonic.k8c.io/manage-admin-state=true.")
 	flag.BoolVar(&allowAuthoritativeVLANs, "allow-authoritative-vlans", false,
 		"Allow automatic entire-VLAN reconciliation and guarded deletion. Requires observe-only=false, managementPolicy=Manage, explicit adoption of existing VLANs, and agent write gates.")
 	flag.BoolVar(&allowBreakout, "allow-breakout", false,
 		"Allow guarded port breakout. Requires observe-only=false, managementPolicy=Manage and agent breakout/write gates. Deletion never reverses hardware layout.")
 	flag.BoolVar(&allowNetworkConfig, "allow-network-config", false,
 		"Allow additive network configuration. Requires observe-only=false, individual managementPolicy=Manage and agent network/write gates. Resource deletion leaves device configuration intact.")
+	flag.BoolVar(&enableSwitchConfigCompiler, "enable-switchconfig-compiler", false,
+		"Compile the device resources of each Switch into its SwitchConfig and Secret in the sonic-switches namespace, which must exist (config/switchconfig creates it). Adds Compiled and Applied conditions to source objects and a Compiled condition to each Switch. The compiler writes no device configuration.")
+	flag.BoolVar(&deliverSwitchConfig, "deliver-switchconfig", false,
+		"Deliver each SwitchConfig generation to the switch agent over the existing mTLS channel and report appliedGeneration, attemptedGeneration, conditions and per-object Applied conditions. Requires enable-switchconfig-compiler=true. Delivered network kinds are then no longer written by their per-kind reconcilers; every per-kind check, manager and agent write gate still applies. Port, MLAG, EVPN, EVPNPeer, FRRMigration, VLAN, breakout, management and system keep their per-kind write path.")
 	flag.BoolVar(&allowHostConfig, "allow-host-config", false, "Allow typed management and system configuration with switch-local management rollback; requires observe-only=false and per-resource Manage policy.")
 	flag.IntVar(&artifactConcurrency, "artifact-concurrency", 4, "Number of SwitchArtifacts (switches) reconciled in parallel.")
 	flag.BoolVar(&allowArtifacts, "allow-artifacts", false, "Allow immutable declared artifact lifecycle with an independently installed switch-local recovery supervisor.")
@@ -120,6 +126,10 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	if deliverSwitchConfig && !enableSwitchConfigCompiler {
+		setupLog.Error(nil, "--deliver-switchconfig requires --enable-switchconfig-compiler")
+		os.Exit(1)
+	}
 	if observeOnly {
 		disableProvisionsingServer = true
 		setupLog.Info("observe-only mode disables the ZTP and ONIE provisioning server")
@@ -204,7 +214,7 @@ func main() {
 		WebhookServer:          webhookServer,
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
-		LeaderElectionID:       "7ada019f.sonic.networking.metal.ironcore.dev",
+		LeaderElectionID:       "7ada019f.sonic.k8c.io",
 		// LeaderElectionReleaseOnCancel defines if the leader should step down voluntarily
 		// when the Manager ends. This requires the binary to immediately end when the
 		// Manager is stopped, otherwise, this setting is unsafe. Setting this significantly
@@ -269,6 +279,8 @@ func main() {
 			AllowFRRMigration:  allowFRRMigration,
 			AllowTrafficPolicy: allowTrafficPolicy,
 			AllowRedundancy:    allowRedundancy,
+			// Only with delivery enabled do delivered kinds stop writing here.
+			DeliverThroughSwitchConfig: deliverSwitchConfig,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create network controller", "controller", "Switch"+kind)
 			os.Exit(1)
@@ -277,6 +289,22 @@ func main() {
 	for _, kind := range []string{"Management", "System"} {
 		if err := (&controller.HostReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Kind: kind, ObserveOnly: observeOnly, AllowHostConfig: allowHostConfig}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create host controller", "controller", "Switch"+kind)
+			os.Exit(1)
+		}
+	}
+	if enableSwitchConfigCompiler {
+		var delivery *controller.SwitchConfigDelivery
+		if deliverSwitchConfig {
+			delivery = &controller.SwitchConfigDelivery{Network: controller.NetworkReconciler{
+				Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
+				ObserveOnly: observeOnly, AllowNetworkConfig: allowNetworkConfig,
+				AllowFRRMigration:  allowFRRMigration,
+				AllowTrafficPolicy: allowTrafficPolicy,
+				AllowRedundancy:    allowRedundancy,
+			}}
+		}
+		if err := (&controller.SwitchConfigReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Delivery: delivery}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", "SwitchConfig")
 			os.Exit(1)
 		}
 	}

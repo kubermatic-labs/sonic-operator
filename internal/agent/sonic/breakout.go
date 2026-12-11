@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"time"
 
-	agenterrors "github.com/ironcore-dev/sonic-operator/internal/agent/errors"
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
+	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
 var _ agent.PortBreakoutAgent = (*SonicAgent)(nil)

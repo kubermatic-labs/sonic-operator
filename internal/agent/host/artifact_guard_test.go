@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironcore-dev/sonic-operator/internal/agent/artifactstate"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/artifactstate"
 )
 
 func TestArtifactGuardUsesRealPendingWithoutRewriting(t *testing.T) {

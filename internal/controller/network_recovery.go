@@ -12,9 +12,9 @@ import (
 	"reflect"
 	"time"
 
-	api "github.com/ironcore-dev/sonic-operator/api/v1alpha1"
-	agentclient "github.com/ironcore-dev/sonic-operator/internal/agent/agent_client/client"
-	switchutil "github.com/ironcore-dev/sonic-operator/internal/switch_util"
+	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
+	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"

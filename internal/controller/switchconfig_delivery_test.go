@@ -1,0 +1,393 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
+	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+)
+
+// switchConfigTestAgent applies deliveries in memory. It records every
+// delivery and every direct Ensure call separately.
+type switchConfigTestAgent struct {
+	*networkTestAgent
+	deliveries []agent.SwitchConfigDelivery
+	failSource string
+}
+
+func (a *switchConfigTestAgent) ApplySwitchConfig(_ context.Context, d *agent.SwitchConfigDelivery) ([]agent.SwitchConfigEntryResult, error) {
+	a.deliveries = append(a.deliveries, *d)
+	var out []agent.SwitchConfigEntryResult
+	failed := false
+	for _, e := range d.Entries {
+		if e.Source == a.failSource {
+			failed = true
+			out = append(out, agent.SwitchConfigEntryResult{Source: e.Source, Attempted: true, Status: &agent.Status{Code: agenterrors.ALREADY_EXISTS, Message: "network identity owned by a different UID or kind"}})
+			continue
+		}
+		out = append(out, agent.SwitchConfigEntryResult{Source: e.Source, Attempted: true, Status: &agent.Status{}, Network: &agent.NetworkResult{Exists: true, ConfigurationVerified: true, RuntimeVerified: true, PersistenceVerified: true, Observed: json.RawMessage(`{}`)}})
+	}
+	if failed {
+		return out, context.DeadlineExceeded
+	}
+	a.current = &agent.NetworkResult{Exists: true, ConfigurationVerified: true, RuntimeVerified: true, PersistenceVerified: true, Observed: json.RawMessage(`{}`)}
+	return out, nil
+}
+
+// The per-kind reconciler of a delivered kind runs its checks but neither
+// binds nor writes; kinds that stay on the per-kind path are unchanged.
+func TestNetworkDeliverThroughSwitchConfig(t *testing.T) {
+	t.Parallel()
+	for _, resource := range networkTestSpecs {
+		t.Run(resource.kind, func(t *testing.T) {
+			t.Parallel()
+			obj, _, a, c, r := networkFixture(t, resource.kind, resource.spec)
+			r.DeliverThroughSwitchConfig = true
+			for i := 0; i < 3; i++ {
+				if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)}); err != nil {
+					t.Fatalf("reconcile %d: %v", i, err)
+				}
+			}
+			if err := c.Get(t.Context(), client.ObjectKeyFromObject(obj), obj); err != nil {
+				t.Fatal(err)
+			}
+			if !switchConfigDelivers(resource.kind) {
+				if len(a.requests) != 1 {
+					t.Fatalf("kind on the per-kind path must still write once, got %d", len(a.requests))
+				}
+				return
+			}
+			if len(a.requests) != 0 {
+				t.Fatalf("delivered kind wrote directly: %+v", a.requests)
+			}
+			if obj.GetAnnotations()[networkRequestAnnotation] != "" || controllerutil.ContainsFinalizer(obj, networkRecoveryFinalizer) {
+				t.Fatalf("delivered kind must leave binding to the delivery: %v %v", obj.GetAnnotations(), obj.GetFinalizers())
+			}
+			_, status, _ := networkFields(obj)
+			if c := meta.FindStatusCondition(status.Conditions, "Ready"); c == nil || c.Reason != networkReasonAwaitingSwitchConfig || c.Status != metav1.ConditionFalse {
+				t.Fatalf("Ready: %+v", c)
+			}
+		})
+	}
+}
+
+// Recovery of a recorded operation still runs on the per-kind path of a
+// delivered kind, and deletion still releases the finalizer only after it.
+func TestNetworkDeliverThroughSwitchConfigKeepsRecovery(t *testing.T) {
+	t.Parallel()
+	obj, _, a, c, r := networkFixture(t, "VRF", `{"name":"VrfBlue"}`)
+	// Bind and write once on the per-kind path, then hand over.
+	for i := 0; i < 2; i++ {
+		if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(a.requests) != 1 {
+		t.Fatalf("setup: writes=%d", len(a.requests))
+	}
+	r.DeliverThroughSwitchConfig = true
+	if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.recoveries) == 0 {
+		t.Fatal("recovery of the recorded request must still run")
+	}
+	if err := c.Get(t.Context(), client.ObjectKeyFromObject(obj), obj); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(t.Context(), obj); err != nil {
+		t.Fatal(err)
+	}
+	before := len(a.recoveries)
+	if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.recoveries) != before+1 {
+		t.Fatal("deletion must recover before releasing the finalizer")
+	}
+}
+
+var _ = Describe("SwitchConfig delivery", func() {
+	BeforeEach(ensureSwitchConfigNamespace)
+
+	setup := func(name, host string) (*api.Switch, []*api.SwitchVRF, *switchConfigTestAgent, *SwitchConfigReconciler) {
+		GinkgoHelper()
+		sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchSpec{Management: api.Management{Host: host, Port: "50051"}}}
+		Expect(k8sClient.Create(ctx, sw)).To(Succeed())
+		var vrfs []*api.SwitchVRF
+		for _, n := range []string{"VrfA", "VrfB"} {
+			vrf := &api.SwitchVRF{ObjectMeta: metav1.ObjectMeta{Name: name + "-" + strings.ToLower(n)}, Spec: api.SwitchVRFSpec{
+				NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: name}, ManagementPolicy: api.NetworkManagementPolicyManage},
+				Name:                n,
+			}}
+			Expect(k8sClient.Create(ctx, vrf)).To(Succeed())
+			vrfs = append(vrfs, vrf)
+		}
+		a := &switchConfigTestAgent{networkTestAgent: &networkTestAgent{current: &agent.NetworkResult{Observed: json.RawMessage(`{"present":false}`)}}}
+		r := &SwitchConfigReconciler{Client: k8sClient, APIReader: k8sClient, Delivery: &SwitchConfigDelivery{Network: NetworkReconciler{
+			Client: k8sClient, APIReader: k8sClient, AllowNetworkConfig: true,
+			NewAgentClient: func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error) {
+				return a, nil
+			},
+		}}}
+		return sw, vrfs, a, r
+	}
+	reconcile := func(r *SwitchConfigReconciler, name string) {
+		GinkgoHelper()
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
+		Expect(err).NotTo(HaveOccurred())
+	}
+	switchConfig := func(name string) *api.SwitchConfig {
+		GinkgoHelper()
+		sc := &api.SwitchConfig{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, sc)).To(Succeed())
+		return sc
+	}
+	applied := func(obj client.Object) *metav1.Condition {
+		GinkgoHelper()
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
+		return meta.FindStatusCondition(*compileSourceConditions(obj), ConditionApplied)
+	}
+
+	It("binds every object, then delivers the generation in one call and reports appliedGeneration", func() {
+		const name = "delivery-leaf-a"
+		sw, vrfs, a, r := setup(name, "192.0.2.201")
+
+		By("binding target, request and recovery finalizer before any write")
+		reconcile(r, name)
+		Expect(a.deliveries).To(BeEmpty())
+		for _, vrf := range vrfs {
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(vrf), vrf)).To(Succeed())
+			Expect(vrf.Finalizers).To(ContainElement(networkRecoveryFinalizer))
+			Expect(vrf.Annotations).To(HaveKey(networkRequestAnnotation))
+			Expect(applied(vrf)).To(HaveField("Status", metav1.ConditionUnknown))
+		}
+		sc := switchConfig(name)
+		Expect(sc.Status.AttemptedGeneration).To(BeZero(), "nothing was sent, so nothing was attempted")
+		Expect(sc.Status.AppliedGeneration).To(BeZero())
+
+		By("delivering both objects as one generation")
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1))
+		Expect(a.deliveries[0].Generation).To(Equal(sc.Generation))
+		Expect(a.deliveries[0].SwitchConfigUID).To(Equal(string(sc.UID)))
+		Expect(a.deliveries[0].Entries).To(HaveLen(2))
+		for i, vrf := range vrfs {
+			Expect(a.deliveries[0].Entries[i].Network.OwnerID).To(Equal(string(vrf.UID)))
+			Expect(string(a.deliveries[0].Entries[i].Network.Spec)).To(Equal(vrf.Annotations[networkRequestAnnotation]))
+		}
+		Expect(a.requests).To(BeEmpty(), "no direct Ensure")
+
+		sc = switchConfig(name)
+		Expect(sc.Status.AppliedGeneration).To(Equal(sc.Generation))
+		Expect(sc.Status.AttemptedGeneration).To(Equal(sc.Generation))
+		for _, t := range []string{api.SwitchConfigConditionConfigured, api.SwitchConfigConditionRunning, api.SwitchConfigConditionPersisted} {
+			c := meta.FindStatusCondition(sc.Status.Conditions, t)
+			Expect(c).NotTo(BeNil())
+			Expect(c.Status).To(Equal(metav1.ConditionTrue))
+			Expect(c.ObservedGeneration).To(Equal(sc.Generation))
+		}
+		for _, vrf := range vrfs {
+			Expect(applied(vrf)).To(HaveField("Status", metav1.ConditionTrue))
+		}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(sw), sw)).To(Succeed())
+		Expect(sw.Status.SwitchConfigGeneration).To(Equal(sc.Generation))
+		Expect(sw.Status.AppliedSwitchConfigGeneration).To(Equal(sc.Generation))
+
+		By("not sending an applied generation again")
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1))
+	})
+
+	It("names the object that failed and does not report the generation as applied", func() {
+		const name = "delivery-leaf-b"
+		_, vrfs, a, r := setup(name, "192.0.2.202")
+		a.failSource = sourceID("VRF", vrfs[0].Name)
+		reconcile(r, name)
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1))
+
+		failed := applied(vrfs[0])
+		Expect(failed.Status).To(Equal(metav1.ConditionFalse))
+		Expect(failed.Reason).To(Equal(appliedReasonFailed))
+		Expect(failed.Message).To(ContainSubstring("owned by a different UID"))
+		Expect(applied(vrfs[1])).To(HaveField("Status", metav1.ConditionTrue), "a failing entry does not hold back the others")
+
+		sc := switchConfig(name)
+		Expect(sc.Status.AppliedGeneration).To(BeZero())
+		Expect(sc.Status.AttemptedGeneration).To(Equal(sc.Generation))
+		c := meta.FindStatusCondition(sc.Status.Conditions, api.SwitchConfigConditionConfigured)
+		Expect(c).NotTo(BeNil())
+		Expect(c.Status).To(Equal(metav1.ConditionFalse))
+		Expect(c.Reason).To(Equal(switchConfigReasonFailed))
+		Expect(c.Message).To(ContainSubstring(vrfs[0].Name))
+	})
+
+	It("keeps the manager write gates: nothing is sent while writes are disabled", func() {
+		const name = "delivery-leaf-c"
+		_, vrfs, a, r := setup(name, "192.0.2.203")
+		r.Delivery.Network.AllowNetworkConfig = false
+		reconcile(r, name)
+		reconcile(r, name)
+		Expect(a.deliveries).To(BeEmpty())
+		Expect(a.requests).To(BeEmpty())
+		for _, vrf := range vrfs {
+			Expect(applied(vrf)).To(HaveField("Reason", "WritesDisabled"))
+		}
+		sc := switchConfig(name)
+		Expect(sc.Status.AppliedGeneration).To(BeZero())
+		Expect(sc.Status.AttemptedGeneration).To(BeZero(), "a gated round attempts nothing")
+	})
+
+	It("does not deliver an object whose claim conflicts", func() {
+		const name = "delivery-leaf-d"
+		_, vrfs, a, r := setup(name, "192.0.2.204")
+		// A second Switch with the same endpoint makes another VRF of the same
+		// name a conflicting claim on the same device.
+		alias := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name + "-alias"}, Spec: api.SwitchSpec{Management: api.Management{Host: "192.0.2.204", Port: "50051"}}}
+		Expect(k8sClient.Create(ctx, alias)).To(Succeed())
+		other := &api.SwitchVRF{ObjectMeta: metav1.ObjectMeta{Name: name + "-alias-vrfa"}, Spec: api.SwitchVRFSpec{
+			NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: alias.Name}, ManagementPolicy: api.NetworkManagementPolicyManage},
+			Name:                "VrfA",
+		}}
+		Expect(k8sClient.Create(ctx, other)).To(Succeed())
+		reconcile(r, name)
+		reconcile(r, name)
+		Expect(applied(vrfs[0])).To(HaveField("Reason", "ConflictingClaim"))
+		for _, d := range a.deliveries {
+			for _, e := range d.Entries {
+				Expect(e.Source).NotTo(Equal(sourceID("VRF", vrfs[0].Name)))
+			}
+		}
+		Expect(switchConfig(name).Status.AppliedGeneration).To(BeZero())
+	})
+})
+
+// Objects that keep their per-kind write path count as applied only when
+// their own reconciler reports them verified for the current generation.
+func TestPerKindApply(t *testing.T) {
+	t.Parallel()
+	vlan := &api.SwitchVLAN{ObjectMeta: metav1.ObjectMeta{Name: "v", Generation: 2}}
+	if perKindApply(compileSource{Kind: compileKindVLAN, Obj: vlan}).applied {
+		t.Fatal("VLAN without Ready applied")
+	}
+	vlan.Status.Conditions = []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue, ObservedGeneration: 1}}
+	if perKindApply(compileSource{Kind: compileKindVLAN, Obj: vlan}).applied {
+		t.Fatal("Ready for an older generation counted")
+	}
+	vlan.Status.Conditions[0].ObservedGeneration = 2
+	if !perKindApply(compileSource{Kind: compileKindVLAN, Obj: vlan}).applied {
+		t.Fatal("Ready VLAN not applied")
+	}
+
+	mlag := &api.SwitchMLAG{ObjectMeta: metav1.ObjectMeta{Name: "m", Generation: 3}}
+	mlag.Status.ObservedGeneration = 3
+	mlag.Status.Exists, mlag.Status.ConfigurationVerified = true, true
+	if s := perKindApply(compileSource{Kind: "MLAG", Obj: mlag}); s.applied || s.status != metav1.ConditionUnknown {
+		t.Fatalf("unsaved MLAG applied: %+v", s)
+	}
+	mlag.Status.PersistenceVerified = true
+	if !perKindApply(compileSource{Kind: "MLAG", Obj: mlag}).applied {
+		t.Fatal("verified MLAG not applied")
+	}
+
+	port := &api.SwitchInterface{ObjectMeta: metav1.ObjectMeta{Name: "p", Generation: 1, Annotations: map[string]string{interfaceManageAdminAnnotation: "true"}}}
+	if perKindApply(compileSource{Kind: "Port", Obj: port}).applied {
+		t.Fatal("admin state without persistence evidence applied")
+	}
+	port.Status.Conditions = []metav1.Condition{{Type: "AdminPersistenceReady", Status: metav1.ConditionTrue, ObservedGeneration: 1}}
+	if !perKindApply(compileSource{Kind: "Port", Obj: port}).applied {
+		t.Fatal("persisted admin state not applied")
+	}
+}
+
+func TestDeliveryReportSummarize(t *testing.T) {
+	t.Parallel()
+	st := &api.SwitchConfigStatus{AppliedGeneration: 4}
+	r := &deliveryReport{sources: map[string]sourceApply{
+		"VRF/a": {applied: true, configured: true, running: true, persisted: true},
+		"VRF/b": pendingApply("waiting"),
+	}}
+	r.summarize(5, st)
+	if r.applied || st.AppliedGeneration != 4 || st.AttemptedGeneration != 0 {
+		t.Fatalf("pending generation reported applied or attempted: %+v", st)
+	}
+	if c := meta.FindStatusCondition(st.Conditions, api.SwitchConfigConditionConfigured); c == nil || c.Reason != switchConfigReasonPending || c.ObservedGeneration != 5 {
+		t.Fatalf("Configured: %+v", c)
+	}
+	r.sources["VRF/b"] = failedApply(appliedReasonFailed, "boom")
+	r.summarize(5, st)
+	if c := meta.FindStatusCondition(st.Conditions, api.SwitchConfigConditionConfigured); c == nil || c.Reason != switchConfigReasonFailed || !strings.Contains(c.Message, "VRF/b") {
+		t.Fatalf("Configured: %+v", c)
+	}
+	r.sources["VRF/b"] = r.sources["VRF/a"]
+	r.summarize(5, st)
+	if !r.applied || st.AppliedGeneration != 5 || st.AttemptedGeneration != 5 || !meta.IsStatusConditionTrue(st.Conditions, api.SwitchConfigConditionPersisted) {
+		t.Fatalf("applied generation not reported: %+v", st)
+	}
+}
+
+// Unapplied rounds of one generation back off; a new or applied generation
+// starts again at the first retry.
+func TestSwitchConfigDeliveryRetryBackoff(t *testing.T) {
+	t.Parallel()
+	d := &SwitchConfigDelivery{}
+	want := []time.Duration{15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute}
+	for i, w := range want {
+		if got := d.retryAfter("leaf", 3, false); got != w {
+			t.Fatalf("round %d: got %v, want %v", i+1, got, w)
+		}
+	}
+	if got := d.retryAfter("other", 3, false); got != switchConfigDeliveryRetry {
+		t.Fatalf("backoff leaked to another switch: %v", got)
+	}
+	if got := d.retryAfter("leaf", 4, false); got != switchConfigDeliveryRetry {
+		t.Fatalf("new generation must restart the backoff: %v", got)
+	}
+	if got := d.retryAfter("leaf", 4, true); got != 0 {
+		t.Fatalf("applied generation must not retry: %v", got)
+	}
+	if got := d.retryAfter("leaf", 4, false); got != switchConfigDeliveryRetry {
+		t.Fatalf("backoff must restart after an applied round: %v", got)
+	}
+}
+
+// With delivery enabled, an object the compiler left out is reported as not
+// written instead of awaiting a delivery that never comes.
+func TestAwaitSwitchConfigReportsObjectsLeftOut(t *testing.T) {
+	t.Parallel()
+	vrf := &api.SwitchVRF{ObjectMeta: metav1.ObjectMeta{Name: "v", Generation: 2}}
+	run := func() (string, string) { return awaitSwitchConfig.run(vrf, nil, "", nil) }
+	if reason, message := run(); reason != networkReasonAwaitingSwitchConfig || !strings.Contains(message, "compile generation 2") {
+		t.Fatalf("not yet compiled: %s %s", reason, message)
+	}
+	vrf.Status.Conditions = []metav1.Condition{{Type: ConditionCompiled, Status: metav1.ConditionFalse, Reason: compiledReasonTooLarge, Message: "over budget", ObservedGeneration: 1}}
+	if reason, _ := run(); reason != networkReasonAwaitingSwitchConfig {
+		t.Fatalf("Compiled for an older generation must not count: %s", reason)
+	}
+	vrf.Status.Conditions[0].ObservedGeneration = 2
+	if reason, message := run(); reason != networkReasonNotInSwitchConfig || !strings.Contains(message, compiledReasonTooLarge) || !strings.Contains(message, "Not written") {
+		t.Fatalf("left out: %s %s", reason, message)
+	}
+	vrf.Status.Conditions[0].Status, vrf.Status.Conditions[0].Reason = metav1.ConditionTrue, compiledReasonCompiled
+	if reason, message := run(); reason != networkReasonAwaitingSwitchConfig || !strings.Contains(message, "delivered") {
+		t.Fatalf("compiled: %s %s", reason, message)
+	}
+}

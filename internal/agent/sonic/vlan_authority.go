@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironcore-dev/sonic-operator/internal/agent/artifactstate"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/artifactstate"
 
-	agenterrors "github.com/ironcore-dev/sonic-operator/internal/agent/errors"
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
+	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
 var _ agent.VLANAuthorityAgent = (*SonicAgent)(nil)

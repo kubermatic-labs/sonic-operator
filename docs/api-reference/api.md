@@ -1,10 +1,10 @@
 # API Reference
 
 ## Packages
-- [sonic.networking.metal.ironcore.dev/v1alpha1](#sonicnetworkingmetalironcoredevv1alpha1)
+- [sonic.k8c.io/v1alpha1](#sonick8ciov1alpha1)
 
 
-## sonic.networking.metal.ironcore.dev/v1alpha1
+## sonic.k8c.io/v1alpha1
 
 Package v1alpha1 contains API Schema definitions for the settings.gardener.cloud API group
 
@@ -25,6 +25,7 @@ SPDX-License-Identifier: Apache-2.0
 - [SwitchBufferPool](#switchbufferpool)
 - [SwitchBufferProfile](#switchbufferprofile)
 - [SwitchBufferQueue](#switchbufferqueue)
+- [SwitchConfig](#switchconfig)
 - [SwitchCredentials](#switchcredentials)
 - [SwitchDHCPRelay](#switchdhcprelay)
 - [SwitchEVPN](#switchevpn)
@@ -60,6 +61,7 @@ _Validation:_
 _Appears in:_
 - [ACLRule](#aclrule)
 - [SwitchACLPolicySpec](#switchaclpolicyspec)
+- [SwitchConfigACLTable](#switchconfigacltable)
 
 
 
@@ -73,6 +75,7 @@ ACLRule matches one IP family. Ports require an explicit TCP or UDP protocol.
 
 _Appears in:_
 - [SwitchACLPolicySpec](#switchaclpolicyspec)
+- [SwitchConfigACLTable](#switchconfigacltable)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -96,6 +99,12 @@ _Underlying type:_ _string_
 
 _Appears in:_
 - [SwitchBGPPeerSpec](#switchbgppeerspec)
+- [SwitchConfigBGPPeer](#switchconfigbgppeer)
+- [SwitchConfigBreakout](#switchconfigbreakout)
+- [SwitchConfigEVPNPeer](#switchconfigevpnpeer)
+- [SwitchConfigPort](#switchconfigport)
+- [SwitchConfigPortChannel](#switchconfigportchannel)
+- [SwitchConfigVXLAN](#switchconfigvxlan)
 - [SwitchEVPNPeerSpec](#switchevpnpeerspec)
 - [SwitchEVPNSpec](#switchevpnspec)
 - [SwitchInterfaceSpec](#switchinterfacespec)
@@ -281,6 +290,10 @@ _Appears in:_
 - [SwitchBufferPoolSpec](#switchbufferpoolspec)
 - [SwitchBufferProfileSpec](#switchbufferprofilespec)
 - [SwitchBufferQueueSpec](#switchbufferqueuespec)
+- [SwitchConfigBufferPool](#switchconfigbufferpool)
+- [SwitchConfigBufferProfile](#switchconfigbufferprofile)
+- [SwitchConfigPriorityGroupBuffer](#switchconfigprioritygroupbuffer)
+- [SwitchConfigQueueBuffer](#switchconfigqueuebuffer)
 
 
 
@@ -398,6 +411,7 @@ _Validation:_
 - Pattern: `^PortChannel(0|[1-9][0-9]{0,3})$`
 
 _Appears in:_
+- [SwitchConfigMLAG](#switchconfigmlag)
 - [SwitchMLAGSpec](#switchmlagspec)
 
 
@@ -429,6 +443,7 @@ _Appears in:_
 
 
 _Appears in:_
+- [SwitchConfigManagement](#switchconfigmanagement)
 - [SwitchManagementSpec](#switchmanagementspec)
 
 | Field | Description | Default | Validation |
@@ -485,6 +500,8 @@ _Appears in:_
 - [ManagementAddress](#managementaddress)
 - [StaticRouteNextHop](#staticroutenexthop)
 - [SwitchBGPPeerSpec](#switchbgppeerspec)
+- [SwitchConfigBGPPeer](#switchconfigbgppeer)
+- [SwitchConfigEVPNPeer](#switchconfigevpnpeer)
 - [SwitchEVPNPeerSpec](#switchevpnpeerspec)
 
 
@@ -500,6 +517,7 @@ _Validation:_
 
 _Appears in:_
 - [ManagementAddress](#managementaddress)
+- [SwitchConfigL3Interface](#switchconfigl3interface)
 - [SwitchL3InterfaceSpec](#switchl3interfacespec)
 
 
@@ -560,6 +578,9 @@ _Appears in:_
 - [ACLRule](#aclrule)
 - [SwitchBGPPeerSpec](#switchbgppeerspec)
 - [SwitchBGPSpec](#switchbgpspec)
+- [SwitchConfigBGP](#switchconfigbgp)
+- [SwitchConfigBGPPeer](#switchconfigbgppeer)
+- [SwitchConfigStaticRoute](#switchconfigstaticroute)
 - [SwitchStaticRouteSpec](#switchstaticroutespec)
 
 
@@ -701,6 +722,10 @@ _Validation:_
 _Appears in:_
 - [SwitchBGPPeerSpec](#switchbgppeerspec)
 - [SwitchBGPSpec](#switchbgpspec)
+- [SwitchConfigBGP](#switchconfigbgp)
+- [SwitchConfigBGPPeer](#switchconfigbgppeer)
+- [SwitchConfigL3Interface](#switchconfigl3interface)
+- [SwitchConfigStaticRoute](#switchconfigstaticroute)
 - [SwitchDHCPRelaySpec](#switchdhcprelayspec)
 - [SwitchEVPNPeerSpec](#switchevpnpeerspec)
 - [SwitchL3InterfaceSpec](#switchl3interfacespec)
@@ -745,6 +770,41 @@ _Appears in:_
 | `Unknown` |  |
 
 
+#### OwnershipKey
+
+_Underlying type:_ _string_
+
+OwnershipKey is a key within an ownership table, such as Ethernet0 or
+Vlan10|Ethernet0.
+
+_Validation:_
+- MaxLength: 256
+- MinLength: 1
+- Pattern: `^[^\s]+$`
+
+_Appears in:_
+- [SwitchConfigObservedTable](#switchconfigobservedtable)
+- [SwitchConfigSharedKey](#switchconfigsharedkey)
+
+
+
+#### OwnershipTable
+
+_Underlying type:_ _string_
+
+OwnershipTable is a table name in the driver's native key space, such as PORT.
+
+_Validation:_
+- MaxLength: 64
+- MinLength: 1
+- Pattern: `^[A-Z][A-Z0-9_]*$`
+
+_Appears in:_
+- [SwitchConfigObservedTable](#switchconfigobservedtable)
+- [SwitchConfigSharedKey](#switchconfigsharedkey)
+
+
+
 #### PortSpec
 
 
@@ -787,6 +847,7 @@ _Appears in:_
 
 
 _Appears in:_
+- [SwitchConfigQoSMap](#switchconfigqosmap)
 - [SwitchQoSMapSpec](#switchqosmapspec)
 
 | Field | Description | Default | Validation |
@@ -807,6 +868,9 @@ _Validation:_
 
 _Appears in:_
 - [QoSQueueBinding](#qosqueuebinding)
+- [SwitchConfigPortQoS](#switchconfigportqos)
+- [SwitchConfigQoSMap](#switchconfigqosmap)
+- [SwitchConfigScheduler](#switchconfigscheduler)
 - [SwitchQoSBindingSpec](#switchqosbindingspec)
 - [SwitchQoSMapSpec](#switchqosmapspec)
 - [SwitchSchedulerSpec](#switchschedulerspec)
@@ -822,6 +886,7 @@ _Appears in:_
 
 
 _Appears in:_
+- [SwitchConfigPortQoS](#switchconfigportqos)
 - [SwitchQoSBindingSpec](#switchqosbindingspec)
 
 | Field | Description | Default | Validation |
@@ -840,6 +905,8 @@ _Validation:_
 - MaxLength: 15
 
 _Appears in:_
+- [SwitchConfigMLAG](#switchconfigmlag)
+- [SwitchConfigVXLAN](#switchconfigvxlan)
 - [SwitchMLAGSpec](#switchmlagspec)
 - [SwitchVXLANTunnelSpec](#switchvxlantunnelspec)
 
@@ -857,6 +924,7 @@ _Validation:_
 - Pattern: `^[A-Za-z][A-Za-z0-9_-]*$`
 
 _Appears in:_
+- [SwitchConfigVXLAN](#switchconfigvxlan)
 - [SwitchEVPNSpec](#switchevpnspec)
 - [SwitchVLANVNISpec](#switchvlanvnispec)
 - [SwitchVXLANTunnelSpec](#switchvxlantunnelspec)
@@ -874,6 +942,8 @@ _Validation:_
 - Pattern: `^((0|[1-9][0-9]{0,9})|([0-9]{1,3}\.){3}[0-9]{1,3}):(0|[1-9][0-9]{0,9})$`
 
 _Appears in:_
+- [SwitchConfigEVPNPeer](#switchconfigevpnpeer)
+- [SwitchConfigL2VNI](#switchconfigl2vni)
 - [SwitchEVPNPeerSpec](#switchevpnpeerspec)
 - [SwitchVLANVNISpec](#switchvlanvnispec)
 
@@ -888,6 +958,7 @@ _Appears in:_
 
 
 _Appears in:_
+- [SwitchConfigStaticRoute](#switchconfigstaticroute)
 - [SwitchStaticRouteSpec](#switchstaticroutespec)
 
 | Field | Description | Default | Validation |
@@ -909,7 +980,7 @@ Switch is the Schema for the switch API
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `Switch` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchSpec](#switchspec)_ | spec defines the desired state of Switch |  |  |
@@ -928,7 +999,7 @@ Switch is the Schema for the switch API
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchACLBinding` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchACLBindingSpec](#switchaclbindingspec)_ |  |  |  |
@@ -966,7 +1037,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchACLPolicy` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchACLPolicySpec](#switchaclpolicyspec)_ |  |  |  |
@@ -1006,7 +1077,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchArtifact` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchArtifactSpec](#switchartifactspec)_ |  |  |  |
@@ -1074,7 +1145,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchBGP` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchBGPSpec](#switchbgpspec)_ |  |  |  |
@@ -1093,7 +1164,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchBGPPeer` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchBGPPeerSpec](#switchbgppeerspec)_ |  |  |  |
@@ -1159,7 +1230,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchBufferPG` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchBufferPGSpec](#switchbufferpgspec)_ |  |  |  |
@@ -1198,7 +1269,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchBufferPool` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchBufferPoolSpec](#switchbufferpoolspec)_ |  |  |  |
@@ -1239,7 +1310,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchBufferProfile` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchBufferProfileSpec](#switchbufferprofilespec)_ |  |  |  |
@@ -1283,7 +1354,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchBufferQueue` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchBufferQueueSpec](#switchbufferqueuespec)_ |  |  |  |
@@ -1310,6 +1381,749 @@ _Appears in:_
 | `profile` _[BufferName](#buffername)_ |  |  | MaxLength: 32 <br />Pattern: `^[A-Za-z0-9][-A-Za-z0-9_]\{0,31\}$` <br /> |
 
 
+#### SwitchConfig
+
+
+
+SwitchConfig is the compiled configuration of one switch. There is one per
+switch, named after the switch, in the sonic-switches namespace. It is
+written by the compiler only; metadata.generation is its version.
+
+
+
+
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
+| `kind` _string_ | `SwitchConfig` | | |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
+| `spec` _[SwitchConfigSpec](#switchconfigspec)_ | spec is the desired configuration of the switch. |  |  |
+| `status` _[SwitchConfigStatus](#switchconfigstatus)_ | status is reported by the switch. |  |  |
+
+
+#### SwitchConfigACLTable
+
+
+
+SwitchConfigACLTable is an ACL table, its rules and its bindings. Rule
+priorities must be unique; the compiler checks this.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _[TrafficPolicyName](#trafficpolicyname)_ |  |  | MaxLength: 64 <br />Pattern: `^[A-Za-z][A-Za-z0-9_-]\{0,63\}$` <br /> |
+| `family` _string_ |  |  | Enum: [IPv4 IPv6] <br /> |
+| `stage` _string_ |  |  | Enum: [Ingress Egress] <br /> |
+| `defaultAction` _[ACLAction](#aclaction)_ | DefaultAction is the action of the priority-1 catchall rule. |  | Enum: [Permit Drop] <br /> |
+| `rules` _[ACLRule](#aclrule) array_ |  |  | MaxItems: 2048 <br /> |
+| `interfaces` _string array_ | Interfaces the table is bound to. |  | MaxItems: 512 <br />items:MaxLength: 32 <br />items:Pattern: ^(Ethernet(0\|[1-9][0-9]*)\|PortChannel(0\|[1-9][0-9]\{0,3\}))$ <br /> |
+
+
+#### SwitchConfigBGP
+
+
+
+SwitchConfigBGP declares the BGP instance of one VRF.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `vrf` _[NetworkVRFName](#networkvrfname)_ |  |  | MaxLength: 15 <br />Pattern: `^(default\|Vrf[A-Za-z0-9_-]\{1,12\})$` <br /> |
+| `localASN` _integer_ |  |  | Format: int64 <br />Maximum: 4.294967295e+09 <br />Minimum: 1 <br /> |
+| `routerID` _string_ |  |  | MaxLength: 15 <br /> |
+| `prefixes` _[NetworkPrefix](#networkprefix) array_ | Prefixes is the advertisement allowlist; empty advertises nothing. |  | MaxItems: 256 <br />MaxLength: 49 <br /> |
+
+
+#### SwitchConfigBGPPeer
+
+
+
+SwitchConfigBGPPeer declares one BGP neighbor.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `vrf` _[NetworkVRFName](#networkvrfname)_ |  |  | MaxLength: 15 <br />Pattern: `^(default\|Vrf[A-Za-z0-9_-]\{1,12\})$` <br /> |
+| `address` _[NetworkIP](#networkip)_ |  |  | MaxLength: 45 <br /> |
+| `remoteASN` _integer_ |  |  | Format: int64 <br />Maximum: 4.294967295e+09 <br />Minimum: 1 <br /> |
+| `localAddress` _[NetworkIP](#networkip)_ |  |  | MaxLength: 45 <br /> |
+| `addressFamilies` _string array_ | AddressFamilies lists the unicast families. EVPN is set in evpnPeers. |  | MaxItems: 2 <br />items:Enum: [ipv4Unicast ipv6Unicast] <br /> |
+| `adminState` _[AdminState](#adminstate)_ |  |  | Enum: [Up Down] <br /> |
+| `maxPrefixes` _integer_ |  |  | Format: int64 <br />Maximum: 4.294967295e+09 <br />Minimum: 1 <br /> |
+| `importPrefixes` _[NetworkPrefix](#networkprefix) array_ | ImportPrefixes is the inbound allowlist; empty accepts nothing. |  | MaxItems: 256 <br />MaxLength: 49 <br /> |
+| `passwordSecretKey` _[SwitchSecretKey](#switchsecretkey)_ | PasswordSecretKey refers to the session password in the switch's Secret. |  | MaxLength: 253 <br />MinLength: 1 <br />Pattern: `^[-._a-zA-Z0-9]+$` <br /> |
+
+
+#### SwitchConfigBreakout
+
+
+
+SwitchConfigBreakout sets the layout of one parent port.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `port` _string_ |  |  | MaxLength: 32 <br />Pattern: `^Ethernet(0\|[1-9][0-9]*)$` <br /> |
+| `mode` _string_ | Mode is a breakout mode supported by the switch profile, e.g. 4x25G. |  | MaxLength: 128 <br />MinLength: 1 <br /> |
+| `childAdminState` _[AdminState](#adminstate)_ | ChildAdminState is the admin state given to child ports this breakout<br />creates. Child ports that already exist keep their state. |  | Enum: [Up Down] <br /> |
+
+
+#### SwitchConfigBufferPool
+
+
+
+SwitchConfigBufferPool is one buffer pool. Sizes are in bytes.
+
+
+
+_Appears in:_
+- [SwitchConfigBuffers](#switchconfigbuffers)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _[BufferName](#buffername)_ |  |  | MaxLength: 32 <br />Pattern: `^[A-Za-z0-9][-A-Za-z0-9_]\{0,31\}$` <br /> |
+| `type` _string_ |  |  | Enum: [ingress egress] <br /> |
+| `mode` _string_ |  |  | Enum: [static dynamic] <br /> |
+| `size` _integer_ |  |  | Format: int64 <br />Minimum: 1 <br /> |
+| `xoff` _integer_ | Xoff is shared headroom. |  | Format: int64 <br />Minimum: 0 <br /> |
+
+
+#### SwitchConfigBufferProfile
+
+
+
+SwitchConfigBufferProfile is one buffer profile. Sizes are in bytes.
+
+
+
+_Appears in:_
+- [SwitchConfigBuffers](#switchconfigbuffers)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _[BufferName](#buffername)_ |  |  | MaxLength: 32 <br />Pattern: `^[A-Za-z0-9][-A-Za-z0-9_]\{0,31\}$` <br /> |
+| `pool` _[BufferName](#buffername)_ |  |  | MaxLength: 32 <br />Pattern: `^[A-Za-z0-9][-A-Za-z0-9_]\{0,31\}$` <br /> |
+| `size` _integer_ | Size is reserved buffer, including an explicit zero. |  | Format: int64 <br />Minimum: 0 <br /> |
+| `dynamicThreshold` _integer_ |  |  | Maximum: 7 <br />Minimum: -8 <br /> |
+| `staticThreshold` _integer_ |  |  | Format: int64 <br />Minimum: 0 <br /> |
+| `xon` _integer_ |  |  | Format: int64 <br />Minimum: 0 <br /> |
+| `xoff` _integer_ |  |  | Format: int64 <br />Minimum: 0 <br /> |
+| `xonOffset` _integer_ |  |  | Format: int64 <br />Minimum: 0 <br /> |
+
+
+#### SwitchConfigBuffers
+
+
+
+SwitchConfigBuffers declares buffer pools and profiles.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `pools` _[SwitchConfigBufferPool](#switchconfigbufferpool) array_ |  |  | MaxItems: 16 <br /> |
+| `profiles` _[SwitchConfigBufferProfile](#switchconfigbufferprofile) array_ |  |  | MaxItems: 64 <br /> |
+
+
+#### SwitchConfigDHCPRelay
+
+
+
+SwitchConfigDHCPRelay relays DHCP requests from a VLAN interface.
+
+
+
+_Appears in:_
+- [SwitchConfigVLAN](#switchconfigvlan)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `ipv4Servers` _string array_ |  |  | MaxItems: 16 <br />items:MaxLength: 15 <br /> |
+| `ipv6Servers` _string array_ |  |  | MaxItems: 16 <br />items:MaxLength: 45 <br /> |
+
+
+#### SwitchConfigDriverStatus
+
+
+
+SwitchConfigDriverStatus describes the driver that applies the config.
+
+
+
+_Appears in:_
+- [SwitchConfigStatus](#switchconfigstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name is the driver name, such as sonic-community. |  |  |
+| `version` _string_ | Version is the driver version. |  |  |
+| `capabilities` _string array_ | Capabilities lists the driver's capabilities, such as evpn-l2vni. |  |  |
+
+
+#### SwitchConfigEVPNPeer
+
+
+
+SwitchConfigEVPNPeer enables the EVPN address family on a BGP neighbor of
+the default VRF, which must also be listed in bgpPeers.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `address` _[NetworkIP](#networkip)_ |  |  | MaxLength: 45 <br /> |
+| `localAddress` _[NetworkIP](#networkip)_ |  |  | MaxLength: 45 <br /> |
+| `role` _string_ | Role distinguishes local VTEP participation from spine transit. |  | Enum: [Leaf Transit] <br /> |
+| `adminState` _[AdminState](#adminstate)_ |  |  | Enum: [Up Down] <br /> |
+| `importRouteTargets` _[RouteIdentifier](#routeidentifier) array_ |  |  | MaxItems: 16 <br />MaxLength: 21 <br />Pattern: `^((0\|[1-9][0-9]\{0,9\})\|([0-9]\{1,3\}\.)\{3\}[0-9]\{1,3\}):(0\|[1-9][0-9]\{0,9\})$` <br /> |
+| `exportRouteTargets` _[RouteIdentifier](#routeidentifier) array_ |  |  | MaxItems: 16 <br />MaxLength: 21 <br />Pattern: `^((0\|[1-9][0-9]\{0,9\})\|([0-9]\{1,3\}\.)\{3\}[0-9]\{1,3\}):(0\|[1-9][0-9]\{0,9\})$` <br /> |
+
+
+#### SwitchConfigL2VNI
+
+
+
+SwitchConfigL2VNI maps a VLAN to an L2VNI with explicit EVPN route policy.
+
+
+
+_Appears in:_
+- [SwitchConfigVLAN](#switchconfigvlan)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `vni` _integer_ |  |  | Maximum: 1.6777215e+07 <br />Minimum: 1 <br /> |
+| `routeDistinguisher` _[RouteIdentifier](#routeidentifier)_ |  |  | MaxLength: 21 <br />Pattern: `^((0\|[1-9][0-9]\{0,9\})\|([0-9]\{1,3\}\.)\{3\}[0-9]\{1,3\}):(0\|[1-9][0-9]\{0,9\})$` <br /> |
+| `importRouteTargets` _[RouteIdentifier](#routeidentifier) array_ |  |  | MaxItems: 8 <br />MaxLength: 21 <br />MinItems: 1 <br />Pattern: `^((0\|[1-9][0-9]\{0,9\})\|([0-9]\{1,3\}\.)\{3\}[0-9]\{1,3\}):(0\|[1-9][0-9]\{0,9\})$` <br /> |
+| `exportRouteTargets` _[RouteIdentifier](#routeidentifier) array_ |  |  | MaxItems: 8 <br />MaxLength: 21 <br />MinItems: 1 <br />Pattern: `^((0\|[1-9][0-9]\{0,9\})\|([0-9]\{1,3\}\.)\{3\}[0-9]\{1,3\}):(0\|[1-9][0-9]\{0,9\})$` <br /> |
+| `advertise` _boolean_ | Advertise includes this VNI in EVPN advertisement when vxlan.evpnAdminState is Up. |  |  |
+
+
+#### SwitchConfigL3Interface
+
+
+
+SwitchConfigL3Interface binds an interface to a VRF and assigns addresses.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ |  |  | MaxLength: 32 <br />Pattern: `^(Ethernet(0\|[1-9][0-9]*)\|PortChannel(0\|[1-9][0-9]\{0,3\})\|Vlan[1-9][0-9]\{0,3\}\|Loopback(0\|[1-9][0-9]\{0,3\}))$` <br /> |
+| `vrf` _[NetworkVRFName](#networkvrfname)_ |  |  | MaxLength: 15 <br />Pattern: `^(default\|Vrf[A-Za-z0-9_-]\{1,12\})$` <br /> |
+| `addresses` _[NetworkInterfaceAddress](#networkinterfaceaddress) array_ | Addresses keep their host bits. |  | MaxItems: 64 <br />MaxLength: 49 <br /> |
+
+
+#### SwitchConfigMLAG
+
+
+
+SwitchConfigMLAG configures the MLAG domain.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `domainID` _integer_ |  |  | Maximum: 4095 <br />Minimum: 1 <br /> |
+| `localAddress` _[RedundancyIPv4](#redundancyipv4)_ |  |  | MaxLength: 15 <br /> |
+| `peerAddress` _[RedundancyIPv4](#redundancyipv4)_ |  |  | MaxLength: 15 <br /> |
+| `peerLink` _[MLAGPortChannel](#mlagportchannel)_ |  |  | MaxLength: 32 <br />Pattern: `^PortChannel(0\|[1-9][0-9]\{0,3\})$` <br /> |
+| `members` _[MLAGPortChannel](#mlagportchannel) array_ |  |  | MaxItems: 256 <br />MaxLength: 32 <br />MinItems: 1 <br />Pattern: `^PortChannel(0\|[1-9][0-9]\{0,3\})$` <br /> |
+| `keepaliveInterval` _integer_ | KeepaliveInterval is in seconds. |  | Maximum: 60 <br />Minimum: 1 <br /> |
+| `sessionTimeout` _integer_ | SessionTimeout is in seconds. |  | Maximum: 3600 <br />Minimum: 2 <br /> |
+
+
+#### SwitchConfigManagement
+
+
+
+SwitchConfigManagement configures the out-of-band management interface.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `interface` _string_ |  |  | Enum: [eth0] <br /> |
+| `addresses` _[ManagementAddress](#managementaddress) array_ |  |  | MaxItems: 8 <br />MinItems: 1 <br /> |
+| `mac` _string_ | MAC overrides the management interface MAC only. |  | Pattern: `^([0-9a-f]\{2\}:)\{5\}[0-9a-f]\{2\}$` <br /> |
+| `rollbackSeconds` _integer_ | RollbackSeconds is the commit-confirm deadline of a management change:<br />the switch rolls the change back unless it is confirmed in time. |  | Maximum: 600 <br />Minimum: 30 <br /> |
+
+
+#### SwitchConfigObservedTable
+
+
+
+SwitchConfigObservedTable marks a whole table, or some of its keys, observed.
+
+
+
+_Appears in:_
+- [SwitchConfigOwnership](#switchconfigownership)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `table` _[OwnershipTable](#ownershiptable)_ |  |  | MaxLength: 64 <br />MinLength: 1 <br />Pattern: `^[A-Z][A-Z0-9_]*$` <br /> |
+| `keys` _[OwnershipKey](#ownershipkey) array_ | Keys limits the observation to these keys. Empty means the whole table. |  | MaxItems: 4096 <br />MaxLength: 256 <br />MinLength: 1 <br />Pattern: `^[^\s]+$` <br /> |
+
+
+#### SwitchConfigOwnership
+
+
+
+SwitchConfigOwnership lists the exceptions to implied ownership. Tables and
+keys are in the driver's native key space because they also name foreign
+configuration that the model does not describe.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `observed` _[SwitchConfigObservedTable](#switchconfigobservedtable) array_ | Observed tables and keys are reported, never changed. |  | MaxItems: 128 <br /> |
+| `shared` _[SwitchConfigSharedKey](#switchconfigsharedkey) array_ | Shared keys are owned only in the listed fields; all other fields of the<br />key are foreign. |  | MaxItems: 4096 <br /> |
+
+
+#### SwitchConfigPort
+
+
+
+SwitchConfigPort configures one front-panel Ethernet interface.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name is the canonical native interface name. |  | MaxLength: 32 <br />Pattern: `^Ethernet(0\|[1-9][0-9]*)$` <br /> |
+| `adminState` _[AdminState](#adminstate)_ |  |  | Enum: [Up Down] <br /> |
+| `speed` _integer_ | Speed is in Mbit/s and must be supported by the switch profile. |  | Maximum: 1.6e+06 <br />Minimum: 1 <br /> |
+| `mtu` _integer_ |  |  | Maximum: 9216 <br />Minimum: 1280 <br /> |
+| `fec` _string_ |  |  | Enum: [none rs fc] <br /> |
+| `vlans` _[SwitchConfigVLANMembership](#switchconfigvlanmembership)_ | VLANs is the port's VLAN membership. A port that is a port channel<br />member or an L3 interface has none. |  |  |
+| `qos` _[SwitchConfigPortQoS](#switchconfigportqos)_ | QoS binds classification maps and queue schedulers. |  |  |
+| `buffers` _[SwitchConfigPortBuffers](#switchconfigportbuffers)_ | Buffers binds buffer profiles to priority groups and queues. |  |  |
+
+
+#### SwitchConfigPortBuffers
+
+
+
+SwitchConfigPortBuffers binds buffer profiles on one port.
+
+
+
+_Appears in:_
+- [SwitchConfigPort](#switchconfigport)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `priorityGroups` _[SwitchConfigPriorityGroupBuffer](#switchconfigprioritygroupbuffer) array_ | PriorityGroups binds ingress profiles to priority groups. |  | MaxItems: 8 <br /> |
+| `queues` _[SwitchConfigQueueBuffer](#switchconfigqueuebuffer) array_ | Queues binds egress profiles to queues. |  | MaxItems: 16 <br /> |
+
+
+#### SwitchConfigPortChannel
+
+
+
+SwitchConfigPortChannel configures one LACP link aggregation group.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ |  |  | MaxLength: 15 <br />Pattern: `^PortChannel(0\|[1-9][0-9]\{0,3\})$` <br /> |
+| `members` _string array_ |  |  | MaxItems: 64 <br />MinItems: 1 <br />items:MaxLength: 32 <br />items:Pattern: ^Ethernet(0\|[1-9][0-9]*)$ <br /> |
+| `minLinks` _integer_ |  |  | Maximum: 64 <br />Minimum: 1 <br /> |
+| `lacpMode` _string_ |  |  | Enum: [active] <br /> |
+| `fastRate` _boolean_ |  |  |  |
+| `mtu` _integer_ |  |  | Maximum: 9216 <br />Minimum: 1280 <br /> |
+| `adminState` _[AdminState](#adminstate)_ |  |  | Enum: [Up Down] <br /> |
+| `vlans` _[SwitchConfigVLANMembership](#switchconfigvlanmembership)_ | VLANs is the port channel's VLAN membership. |  |  |
+
+
+#### SwitchConfigPortQoS
+
+
+
+SwitchConfigPortQoS binds maps and schedulers to one port.
+
+
+
+_Appears in:_
+- [SwitchConfigPort](#switchconfigport)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `dscpToTC` _[QoSPolicyName](#qospolicyname)_ |  |  | MaxLength: 32 <br />Pattern: `^[A-Za-z0-9][-A-Za-z0-9_]\{0,31\}$` <br /> |
+| `dot1pToTC` _[QoSPolicyName](#qospolicyname)_ |  |  | MaxLength: 32 <br />Pattern: `^[A-Za-z0-9][-A-Za-z0-9_]\{0,31\}$` <br /> |
+| `tcToQueue` _[QoSPolicyName](#qospolicyname)_ |  |  | MaxLength: 32 <br />Pattern: `^[A-Za-z0-9][-A-Za-z0-9_]\{0,31\}$` <br /> |
+| `tcToPriorityGroup` _[QoSPolicyName](#qospolicyname)_ |  |  | MaxLength: 32 <br />Pattern: `^[A-Za-z0-9][-A-Za-z0-9_]\{0,31\}$` <br /> |
+| `queues` _[QoSQueueBinding](#qosqueuebinding) array_ |  |  | MaxItems: 16 <br /> |
+
+
+#### SwitchConfigPriorityGroupBuffer
+
+
+
+SwitchConfigPriorityGroupBuffer binds a profile to a priority group range.
+
+
+
+_Appears in:_
+- [SwitchConfigPortBuffers](#switchconfigportbuffers)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `range` _string_ | Range is one index or an inclusive ascending range, e.g. 3-4. |  | MaxLength: 3 <br />Pattern: `^[0-7](-[0-7])?$` <br /> |
+| `profile` _[BufferName](#buffername)_ |  |  | MaxLength: 32 <br />Pattern: `^[A-Za-z0-9][-A-Za-z0-9_]\{0,31\}$` <br /> |
+
+
+#### SwitchConfigQoS
+
+
+
+SwitchConfigQoS declares classification maps and schedulers.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `maps` _[SwitchConfigQoSMap](#switchconfigqosmap) array_ |  |  | MaxItems: 64 <br /> |
+| `schedulers` _[SwitchConfigScheduler](#switchconfigscheduler) array_ |  |  | MaxItems: 64 <br /> |
+
+
+#### SwitchConfigQoSMap
+
+
+
+SwitchConfigQoSMap is one classification or queue map.
+
+
+
+_Appears in:_
+- [SwitchConfigQoS](#switchconfigqos)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _[QoSPolicyName](#qospolicyname)_ |  |  | MaxLength: 32 <br />Pattern: `^[A-Za-z0-9][-A-Za-z0-9_]\{0,31\}$` <br /> |
+| `type` _string_ |  |  | Enum: [DSCPToTC Dot1pToTC TCToQueue TCToPriorityGroup] <br /> |
+| `entries` _[QoSMapEntry](#qosmapentry) array_ |  |  | MaxItems: 64 <br />MinItems: 1 <br /> |
+
+
+#### SwitchConfigQueueBuffer
+
+
+
+SwitchConfigQueueBuffer binds a profile to a queue range.
+
+
+
+_Appears in:_
+- [SwitchConfigPortBuffers](#switchconfigportbuffers)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `range` _string_ | Range is one index or an inclusive ascending range, e.g. 0-2. |  | MaxLength: 7 <br />Pattern: `^(0\|[1-9][0-9]\{0,2\})(-(0\|[1-9][0-9]\{0,2\}))?$` <br /> |
+| `profile` _[BufferName](#buffername)_ |  |  | MaxLength: 32 <br />Pattern: `^[A-Za-z0-9][-A-Za-z0-9_]\{0,31\}$` <br /> |
+
+
+#### SwitchConfigSNMP
+
+
+
+SwitchConfigSNMP configures the read-only SNMP agent. Secrets are referenced
+by key in the switch's own Secret.
+
+
+
+_Appears in:_
+- [SwitchConfigSystem](#switchconfigsystem)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `location` _string_ |  |  | MaxLength: 256 <br /> |
+| `contact` _string_ |  |  | MaxLength: 256 <br /> |
+| `communitySecretKey` _[SwitchSecretKey](#switchsecretkey)_ | CommunitySecretKey supplies the sole read-only community. Omission<br />declares no communities. |  | MaxLength: 253 <br />MinLength: 1 <br />Pattern: `^[-._a-zA-Z0-9]+$` <br /> |
+| `users` _[SwitchConfigSNMPUser](#switchconfigsnmpuser) array_ | Users is the complete set of read-only SNMPv3 USM users. |  | MaxItems: 8 <br /> |
+
+
+#### SwitchConfigSNMPUser
+
+
+
+SwitchConfigSNMPUser is a read-only SNMPv3 user.
+
+
+
+_Appears in:_
+- [SwitchConfigSNMP](#switchconfigsnmp)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ |  |  | MaxLength: 32 <br />MinLength: 4 <br />Pattern: `^[A-Za-z0-9._-]+$` <br /> |
+| `securityLevel` _string_ |  |  | Enum: [authNoPriv authPriv] <br /> |
+| `authProtocol` _string_ |  |  | Enum: [SHA] <br /> |
+| `authPasswordSecretKey` _[SwitchSecretKey](#switchsecretkey)_ |  |  | MaxLength: 253 <br />MinLength: 1 <br />Pattern: `^[-._a-zA-Z0-9]+$` <br /> |
+| `privProtocol` _string_ |  |  | Enum: [AES] <br /> |
+| `privPasswordSecretKey` _[SwitchSecretKey](#switchsecretkey)_ |  |  | MaxLength: 253 <br />MinLength: 1 <br />Pattern: `^[-._a-zA-Z0-9]+$` <br /> |
+
+
+#### SwitchConfigScheduler
+
+
+
+SwitchConfigScheduler configures scheduling and optional shaping. Rates and
+bursts are bytes or packets per second according to meterType.
+
+
+
+_Appears in:_
+- [SwitchConfigQoS](#switchconfigqos)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _[QoSPolicyName](#qospolicyname)_ |  |  | MaxLength: 32 <br />Pattern: `^[A-Za-z0-9][-A-Za-z0-9_]\{0,31\}$` <br /> |
+| `algorithm` _string_ |  |  | Enum: [STRICT WRR DWRR] <br /> |
+| `weight` _integer_ |  |  | Maximum: 100 <br />Minimum: 1 <br /> |
+| `meterType` _string_ |  |  | Enum: [Bytes Packets] <br /> |
+| `committedRate` _integer_ |  |  | Format: int64 <br />Minimum: 1 <br /> |
+| `peakRate` _integer_ |  |  | Format: int64 <br />Minimum: 1 <br /> |
+| `committedBurst` _integer_ |  |  | Format: int64 <br />Minimum: 1 <br /> |
+| `peakBurst` _integer_ |  |  | Format: int64 <br />Minimum: 1 <br /> |
+
+
+#### SwitchConfigSharedKey
+
+
+
+SwitchConfigSharedKey lists the owned fields of a key shared with foreign
+configuration.
+
+
+
+_Appears in:_
+- [SwitchConfigOwnership](#switchconfigownership)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `table` _[OwnershipTable](#ownershiptable)_ |  |  | MaxLength: 64 <br />MinLength: 1 <br />Pattern: `^[A-Z][A-Z0-9_]*$` <br /> |
+| `key` _[OwnershipKey](#ownershipkey)_ |  |  | MaxLength: 256 <br />MinLength: 1 <br />Pattern: `^[^\s]+$` <br /> |
+| `fields` _string array_ | Fields are the owned fields, such as mtu. |  | MaxItems: 64 <br />MinItems: 1 <br />items:MaxLength: 64 <br />items:Pattern: ^[A-Za-z0-9_.@-]+$ <br /> |
+
+
+#### SwitchConfigSpec
+
+
+
+SwitchConfigSpec is the vendor-neutral model of a whole switch, compiled from
+the device resources. Every key present in the spec is owned by the operator;
+spec.ownership lists only observed keys and shared fields.
+
+An optional field that is omitted is not written by the switch. It does not
+reset the native value.
+
+
+
+_Appears in:_
+- [SwitchConfig](#switchconfig)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `schemaVersion` _integer_ | SchemaVersion is the version of this spec's schema, set by the compiler. |  | Minimum: 1 <br /> |
+| `system` _[SwitchConfigSystem](#switchconfigsystem)_ | System holds host-level settings. |  |  |
+| `management` _[SwitchConfigManagement](#switchconfigmanagement)_ | Management configures the out-of-band management interface. |  |  |
+| `breakouts` _[SwitchConfigBreakout](#switchconfigbreakout) array_ | Breakouts set the layout of parent ports. They are applied before Ports. |  | MaxItems: 256 <br /> |
+| `ports` _[SwitchConfigPort](#switchconfigport) array_ | Ports configures front-panel Ethernet interfaces. |  | MaxItems: 512 <br /> |
+| `portChannels` _[SwitchConfigPortChannel](#switchconfigportchannel) array_ | PortChannels configures LACP link aggregation groups. |  | MaxItems: 512 <br /> |
+| `vlans` _[SwitchConfigVLAN](#switchconfigvlan) array_ | VLANs declares the VLANs on the switch. Membership is set per port and<br />port channel, as VLAN ranges. |  | MaxItems: 4094 <br /> |
+| `vrfs` _[SwitchConfigVRF](#switchconfigvrf) array_ | VRFs declares the non-default VRFs. |  | MaxItems: 512 <br /> |
+| `l3Interfaces` _[SwitchConfigL3Interface](#switchconfigl3interface) array_ | L3Interfaces binds Ethernet, PortChannel, VLAN and Loopback interfaces to<br />a VRF and assigns addresses. |  | MaxItems: 2048 <br /> |
+| `staticRoutes` _[SwitchConfigStaticRoute](#switchconfigstaticroute) array_ | StaticRoutes declares static routes per VRF. |  | MaxItems: 2048 <br /> |
+| `bgp` _[SwitchConfigBGP](#switchconfigbgp) array_ | BGP declares one BGP instance per VRF. |  | MaxItems: 256 <br /> |
+| `bgpPeers` _[SwitchConfigBGPPeer](#switchconfigbgppeer) array_ | BGPPeers declares BGP neighbors. Each refers to the BGP instance of its VRF. |  | MaxItems: 512 <br /> |
+| `vxlan` _[SwitchConfigVXLAN](#switchconfigvxlan)_ | VXLAN configures the local VTEP and global EVPN advertisement. |  |  |
+| `evpnPeers` _[SwitchConfigEVPNPeer](#switchconfigevpnpeer) array_ | EVPNPeers enables the L2VPN EVPN address family on BGP neighbors of the<br />default VRF. |  | MaxItems: 256 <br /> |
+| `mlag` _[SwitchConfigMLAG](#switchconfigmlag)_ | MLAG configures the multi-chassis LAG domain shared with one peer switch. |  |  |
+| `aclTables` _[SwitchConfigACLTable](#switchconfigacltable) array_ | ACLTables declares access control tables and the interfaces they are<br />bound to. |  | MaxItems: 64 <br /> |
+| `qos` _[SwitchConfigQoS](#switchconfigqos)_ | QoS declares classification maps and schedulers. Ports bind them. |  |  |
+| `buffers` _[SwitchConfigBuffers](#switchconfigbuffers)_ | Buffers declares buffer pools and profiles. Ports bind profiles. |  |  |
+| `ownership` _[SwitchConfigOwnership](#switchconfigownership)_ | Ownership lists the keys that are observed rather than owned, and the<br />owned fields of keys shared with foreign configuration. Every other key<br />present in this spec is owned; anything else on the device is foreign. |  |  |
+
+
+#### SwitchConfigStaticRoute
+
+
+
+SwitchConfigStaticRoute declares one static route.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `vrf` _[NetworkVRFName](#networkvrfname)_ |  |  | MaxLength: 15 <br />Pattern: `^(default\|Vrf[A-Za-z0-9_-]\{1,12\})$` <br /> |
+| `prefix` _[NetworkPrefix](#networkprefix)_ |  |  | MaxLength: 49 <br /> |
+| `nextHops` _[StaticRouteNextHop](#staticroutenexthop) array_ |  |  | MaxItems: 64 <br />MinItems: 1 <br /> |
+
+
+#### SwitchConfigStatus
+
+
+
+SwitchConfigStatus is written by the switch. It carries generations,
+conditions and slow-changing facts only; counters are exported as metrics
+and the heartbeat is the switch's Lease.
+
+
+
+_Appears in:_
+- [SwitchConfig](#switchconfig)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `appliedGeneration` _integer_ | AppliedGeneration is the last generation that was applied, verified,<br />confirmed and persisted. The switch has converged when it equals<br />metadata.generation. |  |  |
+| `attemptedGeneration` _integer_ | AttemptedGeneration is the generation the switch is applying or last<br />tried to apply. Writing it over a fresh connection confirms the apply. |  |  |
+| `failedGeneration` _integer_ | FailedGeneration is the last generation that was rolled back or crashed<br />the switch twice. It is not retried until the generation changes. |  |  |
+| `supportedSchemaVersions` _integer array_ | SupportedSchemaVersions lists the spec.schemaVersion values the switch<br />can apply. |  |  |
+| `driver` _[SwitchConfigDriverStatus](#switchconfigdriverstatus)_ | Driver describes the driver and its capabilities. |  |  |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | Conditions are Configured, Running and Persisted, each for<br />attemptedGeneration. |  |  |
+
+
+#### SwitchConfigSystem
+
+
+
+SwitchConfigSystem holds host-level settings.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `hostname` _string_ | Hostname is the switch's host name. |  | MaxLength: 253 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` <br /> |
+| `frrMode` _string_ | FRRMode is the routing configuration framework: Unified (frrcfgd) or<br />Traditional (bgpcfgd). |  | Enum: [Unified Traditional] <br /> |
+| `ntp` _[SystemNTP](#systemntp)_ | NTP configures time synchronisation. |  |  |
+| `snmp` _[SwitchConfigSNMP](#switchconfigsnmp)_ | SNMP configures the read-only SNMP agent. |  |  |
+
+
+#### SwitchConfigVLAN
+
+
+
+SwitchConfigVLAN declares one VLAN.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `id` _integer_ |  |  | Maximum: 4094 <br />Minimum: 1 <br /> |
+| `l2vni` _[SwitchConfigL2VNI](#switchconfigl2vni)_ | L2VNI maps the VLAN to a VXLAN network identifier. |  |  |
+| `dhcpRelay` _[SwitchConfigDHCPRelay](#switchconfigdhcprelay)_ | DHCPRelay relays DHCP from the VLAN interface. |  |  |
+
+
+#### SwitchConfigVLANMembership
+
+
+
+SwitchConfigVLANMembership is the VLAN membership of one port or port
+channel. Tagged membership is stored as ranges, never one entry per VLAN.
+
+
+
+_Appears in:_
+- [SwitchConfigPort](#switchconfigport)
+- [SwitchConfigPortChannel](#switchconfigportchannel)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `untagged` _integer_ | Untagged is the access or native VLAN. |  | Maximum: 4094 <br />Minimum: 1 <br /> |
+| `tagged` _[VLANRange](#vlanrange) array_ | Tagged lists VLAN IDs and ranges carried tagged. |  | MaxItems: 256 <br />MaxLength: 9 <br />Pattern: `^(409[0-4]\|40[0-8][0-9]\|[1-3][0-9]\{3\}\|[1-9][0-9]\{0,2\})(-(409[0-4]\|40[0-8][0-9]\|[1-3][0-9]\{3\}\|[1-9][0-9]\{0,2\}))?$` <br /> |
+
+
+#### SwitchConfigVRF
+
+
+
+SwitchConfigVRF declares one non-default VRF.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ |  |  | MaxLength: 15 <br />Pattern: `^Vrf[A-Za-z0-9_-]\{1,12\}$` <br /> |
+
+
+#### SwitchConfigVXLAN
+
+
+
+SwitchConfigVXLAN configures the local VTEP.
+
+
+
+_Appears in:_
+- [SwitchConfigSpec](#switchconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `tunnelName` _[RedundancyName](#redundancyname)_ |  |  | MaxLength: 32 <br />MinLength: 1 <br />Pattern: `^[A-Za-z][A-Za-z0-9_-]*$` <br /> |
+| `sourceAddress` _[RedundancyIPv4](#redundancyipv4)_ |  |  | MaxLength: 15 <br /> |
+| `evpnNVO` _[RedundancyName](#redundancyname)_ |  |  | MaxLength: 32 <br />MinLength: 1 <br />Pattern: `^[A-Za-z][A-Za-z0-9_-]*$` <br /> |
+| `evpnAdminState` _[AdminState](#adminstate)_ | EVPNAdminState enables EVPN advertisement of the VNIs marked advertise. |  | Enum: [Up Down] <br /> |
+
+
 #### SwitchCredentials
 
 
@@ -1322,7 +2136,7 @@ SwitchCredentials is the Schema for the switchcredentials API
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchCredentials` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `immutable` _boolean_ | Immutable, if set to true, ensures that data stored in the Secret cannot<br />be updated (only object metadata can be modified).<br />If not set to true, the field can be modified at any time.<br />Defaulted to nil. |  |  |
@@ -1343,7 +2157,7 @@ SwitchCredentials is the Schema for the switchcredentials API
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchDHCPRelay` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchDHCPRelaySpec](#switchdhcprelayspec)_ |  |  |  |
@@ -1383,7 +2197,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchEVPN` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchEVPNSpec](#switchevpnspec)_ |  |  |  |
@@ -1402,7 +2216,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchEVPNPeer` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchEVPNPeerSpec](#switchevpnpeerspec)_ |  |  |  |
@@ -1468,7 +2282,7 @@ Deletion orphans the framework after any pending journal operation is recovered.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchFRRMigration` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchFRRMigrationSpec](#switchfrrmigrationspec)_ |  |  |  |
@@ -1506,7 +2320,7 @@ SwitchInterface is the Schema for the switchinterfaces API
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchInterface` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchInterfaceSpec](#switchinterfacespec)_ | spec defines the desired state of SwitchInterface |  |  |
@@ -1593,7 +2407,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchL3Interface` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchL3InterfaceSpec](#switchl3interfacespec)_ |  |  |  |
@@ -1632,7 +2446,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchMLAG` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchMLAGSpec](#switchmlagspec)_ |  |  |  |
@@ -1676,7 +2490,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchManagement` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchManagementSpec](#switchmanagementspec)_ |  |  |  |
@@ -1717,7 +2531,7 @@ unchanged; this resource deliberately has no device-cleanup finalizer.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchPortBreakout` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchPortBreakoutSpec](#switchportbreakoutspec)_ |  |  |  |
@@ -1820,7 +2634,7 @@ SwitchPortChannel leaves device configuration intact on deletion.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchPortChannel` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchPortChannelSpec](#switchportchannelspec)_ |  |  |  |
@@ -1863,7 +2677,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchQoSBinding` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchQoSBindingSpec](#switchqosbindingspec)_ |  |  |  |
@@ -1905,7 +2719,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchQoSMap` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchQoSMapSpec](#switchqosmapspec)_ |  |  |  |
@@ -1944,7 +2758,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchScheduler` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchSchedulerSpec](#switchschedulerspec)_ |  |  |  |
@@ -1975,6 +2789,26 @@ _Appears in:_
 | `peakRate` _integer_ |  |  | Format: int64 <br />Minimum: 1 <br /> |
 | `committedBurst` _integer_ |  |  | Format: int64 <br />Minimum: 1 <br /> |
 | `peakBurst` _integer_ |  |  | Format: int64 <br />Minimum: 1 <br /> |
+
+
+#### SwitchSecretKey
+
+_Underlying type:_ _string_
+
+SwitchSecretKey names a key in the switch's own Secret: the Secret in the
+SwitchConfig's namespace with the SwitchConfig's name. Secret values are
+never inlined in a SwitchConfig.
+
+_Validation:_
+- MaxLength: 253
+- MinLength: 1
+- Pattern: `^[-._a-zA-Z0-9]+$`
+
+_Appears in:_
+- [SwitchConfigBGPPeer](#switchconfigbgppeer)
+- [SwitchConfigSNMP](#switchconfigsnmp)
+- [SwitchConfigSNMPUser](#switchconfigsnmpuser)
+
 
 
 #### SwitchSpec
@@ -2030,7 +2864,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchStaticRoute` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchStaticRouteSpec](#switchstaticroutespec)_ |  |  |  |
@@ -2075,6 +2909,8 @@ _Appears in:_
 | `macAddress` _string_ | MACAddress is the MAC address assigned to this switch. |  |  |
 | `firmwareVersion` _string_ | FirmwareVersion is the firmware version running on this switch. |  |  |
 | `sku` _string_ | SKU is the stock keeping unit of this switch. |  |  |
+| `switchConfigGeneration` _integer_ | SwitchConfigGeneration is the generation of the switch's SwitchConfig.<br />It is written only while SwitchConfig delivery is enabled. |  |  |
+| `appliedSwitchConfigGeneration` _integer_ | AppliedSwitchConfigGeneration is the last SwitchConfig generation the<br />switch applied completely. It is written only while SwitchConfig<br />delivery is enabled. |  |  |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | The status of each condition is one of True, False, or Unknown. |  |  |
 
 
@@ -2090,7 +2926,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchSystem` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchSystemSpec](#switchsystemspec)_ |  |  |  |
@@ -2129,7 +2965,7 @@ authoritative ownership requires explicit gates and a cleanup finalizer.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchVLAN` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchVLANSpec](#switchvlanspec)_ |  |  |  |
@@ -2245,7 +3081,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchVLANVNI` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchVLANVNISpec](#switchvlanvnispec)_ |  |  |  |
@@ -2287,7 +3123,7 @@ SwitchVRF manages a non-management VRF without a VNI.
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchVRF` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchVRFSpec](#switchvrfspec)_ |  |  |  |
@@ -2324,7 +3160,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | `sonic.networking.metal.ironcore.dev/v1alpha1` | | |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
 | `kind` _string_ | `SwitchVXLANTunnel` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[SwitchVXLANTunnelSpec](#switchvxlantunnelspec)_ |  |  |  |
@@ -2360,6 +3196,7 @@ _Appears in:_
 
 
 _Appears in:_
+- [SwitchConfigSystem](#switchconfigsystem)
 - [SwitchSystemSpec](#switchsystemspec)
 
 | Field | Description | Default | Validation |
@@ -2427,6 +3264,7 @@ _Appears in:_
 - [ACLRule](#aclrule)
 - [SwitchACLBindingSpec](#switchaclbindingspec)
 - [SwitchACLPolicySpec](#switchaclpolicyspec)
+- [SwitchConfigACLTable](#switchconfigacltable)
 
 
 
@@ -2464,6 +3302,21 @@ _Appears in:_
 | --- | --- |
 | `Observe` |  |
 | `Manage` |  |
+
+
+#### VLANRange
+
+_Underlying type:_ _string_
+
+VLANRange is one VLAN ID or an inclusive ascending range such as 100-599.
+
+_Validation:_
+- MaxLength: 9
+- Pattern: `^(409[0-4]|40[0-8][0-9]|[1-3][0-9]{3}|[1-9][0-9]{0,2})(-(409[0-4]|40[0-8][0-9]|[1-3][0-9]{3}|[1-9][0-9]{0,2}))?$`
+
+_Appears in:_
+- [SwitchConfigVLANMembership](#switchconfigvlanmembership)
+
 
 
 #### VLANReconcilePolicy

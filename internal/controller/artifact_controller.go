@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	api "github.com/ironcore-dev/sonic-operator/api/v1alpha1"
-	agentclient "github.com/ironcore-dev/sonic-operator/internal/agent/agent_client/client"
-	"github.com/ironcore-dev/sonic-operator/internal/artifact"
-	switchutil "github.com/ironcore-dev/sonic-operator/internal/switch_util"
+	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
+	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
+	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -40,8 +40,8 @@ type ArtifactReconciler struct {
 	MaxConcurrentReconciles int
 }
 
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchartifacts,verbs=get;list;watch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchartifacts/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchartifacts,verbs=get;list;watch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchartifacts/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=configmaps;secrets,verbs=get
 
 func (r *ArtifactReconciler) SetupWithManager(mgr ctrl.Manager) error {

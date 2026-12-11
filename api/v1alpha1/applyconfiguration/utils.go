@@ -6,9 +6,9 @@
 package applyconfiguration
 
 import (
-	v1alpha1 "github.com/ironcore-dev/sonic-operator/api/v1alpha1"
-	apiv1alpha1 "github.com/ironcore-dev/sonic-operator/api/v1alpha1/applyconfiguration/api/v1alpha1"
-	internal "github.com/ironcore-dev/sonic-operator/api/v1alpha1/applyconfiguration/internal"
+	v1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	apiv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1/applyconfiguration/api/v1alpha1"
+	internal "github.com/kubermatic-labs/sonic-operator/api/v1alpha1/applyconfiguration/internal"
 	runtime "k8s.io/apimachinery/pkg/runtime"
 	schema "k8s.io/apimachinery/pkg/runtime/schema"
 	managedfields "k8s.io/apimachinery/pkg/util/managedfields"
@@ -18,7 +18,7 @@ import (
 // apply configuration type exists for the given GroupVersionKind.
 func ForKind(kind schema.GroupVersionKind) interface{} {
 	switch kind {
-	// Group=sonic.networking.metal.ironcore.dev, Version=v1alpha1
+	// Group=sonic.k8c.io, Version=v1alpha1
 	case v1alpha1.SchemeGroupVersion.WithKind("ACLRule"):
 		return &apiv1alpha1.ACLRuleApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("ArtifactAgentOptions"):
@@ -93,6 +93,80 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.SwitchBufferQueueApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchBufferQueueSpec"):
 		return &apiv1alpha1.SwitchBufferQueueSpecApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfig"):
+		return &apiv1alpha1.SwitchConfigApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigACLTable"):
+		return &apiv1alpha1.SwitchConfigACLTableApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigBGP"):
+		return &apiv1alpha1.SwitchConfigBGPApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigBGPPeer"):
+		return &apiv1alpha1.SwitchConfigBGPPeerApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigBreakout"):
+		return &apiv1alpha1.SwitchConfigBreakoutApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigBufferPool"):
+		return &apiv1alpha1.SwitchConfigBufferPoolApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigBufferProfile"):
+		return &apiv1alpha1.SwitchConfigBufferProfileApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigBuffers"):
+		return &apiv1alpha1.SwitchConfigBuffersApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigDHCPRelay"):
+		return &apiv1alpha1.SwitchConfigDHCPRelayApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigDriverStatus"):
+		return &apiv1alpha1.SwitchConfigDriverStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigEVPNPeer"):
+		return &apiv1alpha1.SwitchConfigEVPNPeerApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigL2VNI"):
+		return &apiv1alpha1.SwitchConfigL2VNIApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigL3Interface"):
+		return &apiv1alpha1.SwitchConfigL3InterfaceApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigManagement"):
+		return &apiv1alpha1.SwitchConfigManagementApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigMLAG"):
+		return &apiv1alpha1.SwitchConfigMLAGApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigObservedTable"):
+		return &apiv1alpha1.SwitchConfigObservedTableApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigOwnership"):
+		return &apiv1alpha1.SwitchConfigOwnershipApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigPort"):
+		return &apiv1alpha1.SwitchConfigPortApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigPortBuffers"):
+		return &apiv1alpha1.SwitchConfigPortBuffersApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigPortChannel"):
+		return &apiv1alpha1.SwitchConfigPortChannelApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigPortQoS"):
+		return &apiv1alpha1.SwitchConfigPortQoSApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigPriorityGroupBuffer"):
+		return &apiv1alpha1.SwitchConfigPriorityGroupBufferApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigQoS"):
+		return &apiv1alpha1.SwitchConfigQoSApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigQoSMap"):
+		return &apiv1alpha1.SwitchConfigQoSMapApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigQueueBuffer"):
+		return &apiv1alpha1.SwitchConfigQueueBufferApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigScheduler"):
+		return &apiv1alpha1.SwitchConfigSchedulerApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigSharedKey"):
+		return &apiv1alpha1.SwitchConfigSharedKeyApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigSNMP"):
+		return &apiv1alpha1.SwitchConfigSNMPApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigSNMPUser"):
+		return &apiv1alpha1.SwitchConfigSNMPUserApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigSpec"):
+		return &apiv1alpha1.SwitchConfigSpecApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigStaticRoute"):
+		return &apiv1alpha1.SwitchConfigStaticRouteApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigStatus"):
+		return &apiv1alpha1.SwitchConfigStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigSystem"):
+		return &apiv1alpha1.SwitchConfigSystemApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigVLAN"):
+		return &apiv1alpha1.SwitchConfigVLANApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigVLANMembership"):
+		return &apiv1alpha1.SwitchConfigVLANMembershipApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigVRF"):
+		return &apiv1alpha1.SwitchConfigVRFApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigVXLAN"):
+		return &apiv1alpha1.SwitchConfigVXLANApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchCredentials"):
 		return &apiv1alpha1.SwitchCredentialsApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchDHCPRelay"):

@@ -25,7 +25,7 @@ Keep the controller's `--observe-only=true` and the agent's read-only mode
 enabled during adoption. The sample does not authorize device changes:
 
 ```yaml
-apiVersion: sonic.networking.metal.ironcore.dev/v1alpha1
+apiVersion: sonic.k8c.io/v1alpha1
 kind: SwitchVLAN
 metadata:
   name: switch-sample-vlan100

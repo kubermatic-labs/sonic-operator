@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
 const evpnTestMap = `{"tunnel":"vtep1","vlanID":10,"vni":100,"routeDistinguisher":"65001:100","importRouteTargets":["65001:100"],"exportRouteTargets":["65001:100","65001:101"]}`

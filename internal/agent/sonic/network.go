@@ -18,9 +18,9 @@ import (
 	"strings"
 	"time"
 
-	agenterrors "github.com/ironcore-dev/sonic-operator/internal/agent/errors"
-	"github.com/ironcore-dev/sonic-operator/internal/agent/host"
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
+	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
 type networkPlan struct {

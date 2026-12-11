@@ -23,7 +23,7 @@ When embedded in the manager, provisioning is not served while the manager runs 
 Set `--ztp-mode=configmap` to select a full ZTP script from a ConfigMap. The provisioning server matches the source address of `GET /ztp` to `spec.ztp.sourceAddress` on a `Switch`, then returns the configured ConfigMap key verbatim. A missing switch, ConfigMap, or key is an error; no generated commands are appended and the leaf/spine templates are never used in this mode.
 
 ```yaml
-apiVersion: sonic.networking.metal.ironcore.dev/v1alpha1
+apiVersion: sonic.k8c.io/v1alpha1
 kind: Switch
 metadata:
   name: leaf-01
@@ -57,7 +57,7 @@ configures the hostname, saves SONiC configuration, writes any requested global
 credential, and starts declared Docker containers.
 
 ```yaml
-apiVersion: sonic.networking.metal.ironcore.dev/v1alpha1
+apiVersion: sonic.k8c.io/v1alpha1
 kind: Switch
 metadata:
   name: switch-1

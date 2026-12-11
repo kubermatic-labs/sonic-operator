@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	api "github.com/ironcore-dev/sonic-operator/api/v1alpha1"
-	agentclient "github.com/ironcore-dev/sonic-operator/internal/agent/agent_client/client"
-	agent "github.com/ironcore-dev/sonic-operator/internal/agent/types"
-	switchutil "github.com/ironcore-dev/sonic-operator/internal/switch_util"
+	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -31,9 +31,9 @@ import (
 )
 
 const (
-	networkTargetAnnotation  = "sonic.networking.metal.ironcore.dev/network-target"
-	networkRequestAnnotation = "sonic.networking.metal.ironcore.dev/network-request"
-	networkRecoveryFinalizer = "sonic.networking.metal.ironcore.dev/network-recovery"
+	networkTargetAnnotation  = "sonic.k8c.io/network-target"
+	networkRequestAnnotation = "sonic.k8c.io/network-request"
+	networkRecoveryFinalizer = "sonic.k8c.io/network-recovery"
 )
 
 // NetworkReconciler shares safety checks but accepts only allowlisted kinds.
@@ -47,28 +47,95 @@ type NetworkReconciler struct {
 	AllowFRRMigration  bool
 	AllowTrafficPolicy bool
 	AllowRedundancy    bool
-	NewAgentClient     func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error)
+	// DeliverThroughSwitchConfig hands the write of kinds that are delivered
+	// through SwitchConfig to the SwitchConfig delivery. The reconciler still
+	// runs recovery, every check and observation, and handles deletion, but
+	// for those kinds it neither calls Ensure nor rebinds the recorded
+	// request: only the delivery does, so the recorded request always matches
+	// what was last sent. Other kinds are unaffected.
+	DeliverThroughSwitchConfig bool
+	NewAgentClient             func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error)
 }
 
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchportchannels;switchvrfs;switchl3interfaces;switchstaticroutes;switchbgps;switchbgppeers;switchdhcprelays;switchfrrmigrations,verbs=get;list;watch;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchportchannels/status;switchvrfs/status;switchl3interfaces/status;switchstaticroutes/status;switchbgps/status;switchbgppeers/status;switchdhcprelays/status;switchfrrmigrations/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchportchannels/finalizers;switchvrfs/finalizers;switchl3interfaces/finalizers;switchstaticroutes/finalizers;switchbgps/finalizers;switchbgppeers/finalizers;switchdhcprelays/finalizers;switchfrrmigrations/finalizers,verbs=update;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switches,verbs=get;list;watch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchbufferpools;switchbufferprofiles;switchbufferpgs;switchbufferqueues,verbs=get;list;watch;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchbufferpools/status;switchbufferprofiles/status;switchbufferpgs/status;switchbufferqueues/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchbufferpools/finalizers;switchbufferprofiles/finalizers;switchbufferpgs/finalizers;switchbufferqueues/finalizers,verbs=update;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchaclpolicies;switchaclbindings;switchqosmaps;switchschedulers;switchqosbindings,verbs=get;list;watch;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchaclpolicies/status;switchaclbindings/status;switchqosmaps/status;switchschedulers/status;switchqosbindings/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchaclpolicies/finalizers;switchaclbindings/finalizers;switchqosmaps/finalizers;switchschedulers/finalizers;switchqosbindings/finalizers,verbs=update;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchmlags;switchvxlantunnels;switchvlanvnis;switchevpnpeers,verbs=get;list;watch;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchmlags/status;switchvxlantunnels/status;switchvlanvnis/status;switchevpnpeers/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchmlags/finalizers;switchvxlantunnels/finalizers;switchvlanvnis/finalizers;switchevpnpeers/finalizers,verbs=update;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchevpns,verbs=get;list;watch;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchevpns/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=sonic.networking.metal.ironcore.dev,resources=switchevpns/finalizers,verbs=update;patch
+// networkStage replaces the Ensure call of one reconcile.
+type networkStage struct {
+	// bind allows the reconcile to persist the target binding, the request
+	// annotation and the recovery finalizer before run.
+	bind bool
+	// run is called only after every pre-write check passed and the binding,
+	// request annotation and recovery finalizer are persisted. It must not
+	// write to the switch. It returns the reason and message reported on the
+	// object.
+	run func(obj client.Object, sw *api.Switch, target string, desired *agent.NetworkRequest) (reason, message string)
+}
 
+// networkOutcome reports how one reconcile ended, for the SwitchConfig
+// delivery. It is filled when the reconcile returns.
+type networkOutcome struct {
+	// InSync is set when the observed configuration and persistence already
+	// match and no write was needed.
+	InSync  bool
+	Reason  string
+	Message string
+	Err     error
+	Status  api.NetworkResourceStatus
+}
+
+const (
+	networkReasonAwaitingSwitchConfig = "AwaitingSwitchConfig"
+	// networkReasonNotInSwitchConfig means the compiler left the object out
+	// of the switch's SwitchConfig, so nothing writes it.
+	networkReasonNotInSwitchConfig = "NotInSwitchConfig"
+)
+
+// awaitSwitchConfig is the stage of the per-kind reconciler for kinds that
+// SwitchConfig delivers: it leaves binding and write to the delivery. The
+// object's Compiled condition, written by the compiler, tells whether a
+// delivery will come at all: an object left out of the SwitchConfig (invalid,
+// over the size budget, or no supported schema version) is not written.
+var awaitSwitchConfig = &networkStage{run: func(obj client.Object, _ *api.Switch, _ string, _ *agent.NetworkRequest) (string, string) {
+	compiled := meta.FindStatusCondition(*compileSourceConditions(obj), ConditionCompiled)
+	switch {
+	case compiled == nil || compiled.ObservedGeneration != obj.GetGeneration():
+		return networkReasonAwaitingSwitchConfig, fmt.Sprintf("All checks passed; waiting for the SwitchConfig compiler to compile generation %d of this object", obj.GetGeneration())
+	case compiled.Status != metav1.ConditionTrue:
+		return networkReasonNotInSwitchConfig, fmt.Sprintf("Not written: the object is not part of the switch's SwitchConfig (Compiled=False, %s: %s). With SwitchConfig delivery only the delivery writes it", compiled.Reason, compiled.Message)
+	default:
+		return networkReasonAwaitingSwitchConfig, "All checks passed; the write is delivered with the switch's SwitchConfig generation"
+	}
+}}
+
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchportchannels;switchvrfs;switchl3interfaces;switchstaticroutes;switchbgps;switchbgppeers;switchdhcprelays;switchfrrmigrations,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchportchannels/status;switchvrfs/status;switchl3interfaces/status;switchstaticroutes/status;switchbgps/status;switchbgppeers/status;switchdhcprelays/status;switchfrrmigrations/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchportchannels/finalizers;switchvrfs/finalizers;switchl3interfaces/finalizers;switchstaticroutes/finalizers;switchbgps/finalizers;switchbgppeers/finalizers;switchdhcprelays/finalizers;switchfrrmigrations/finalizers,verbs=update;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches,verbs=get;list;watch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchbufferpools;switchbufferprofiles;switchbufferpgs;switchbufferqueues,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchbufferpools/status;switchbufferprofiles/status;switchbufferpgs/status;switchbufferqueues/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchbufferpools/finalizers;switchbufferprofiles/finalizers;switchbufferpgs/finalizers;switchbufferqueues/finalizers,verbs=update;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchaclpolicies;switchaclbindings;switchqosmaps;switchschedulers;switchqosbindings,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchaclpolicies/status;switchaclbindings/status;switchqosmaps/status;switchschedulers/status;switchqosbindings/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchaclpolicies/finalizers;switchaclbindings/finalizers;switchqosmaps/finalizers;switchschedulers/finalizers;switchqosbindings/finalizers,verbs=update;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchmlags;switchvxlantunnels;switchvlanvnis;switchevpnpeers,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchmlags/status;switchvxlantunnels/status;switchvlanvnis/status;switchevpnpeers/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchmlags/finalizers;switchvxlantunnels/finalizers;switchvlanvnis/finalizers;switchevpnpeers/finalizers,verbs=update;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchevpns,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchevpns/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchevpns/finalizers,verbs=update;patch
+
+func (r *NetworkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	var stage *networkStage
+	if r.DeliverThroughSwitchConfig && switchConfigDelivers(r.Kind) {
+		stage = awaitSwitchConfig
+	}
+	return r.reconcileNetwork(ctx, req, stage, nil)
+}
+
+// reconcileNetwork is the per-kind safety-check sequence. With a nil stage it
+// writes through EnsureNetworkResource; otherwise stage replaces that write.
+// out, when set, receives the outcome.
+//
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
-func (r *NetworkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ctrl.Result, retErr error) {
+func (r *NetworkReconciler) reconcileNetwork(ctx context.Context, req ctrl.Request, stage *networkStage, out *networkOutcome) (result ctrl.Result, retErr error) {
 	if r.APIReader == nil {
 		return result, fmt.Errorf("network resources require an uncached APIReader")
 	}
@@ -129,6 +196,10 @@ func (r *NetworkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (re
 			if err := r.Status().Patch(ctx, obj, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
 				retErr = errors.Join(retErr, fmt.Errorf("update network status: %w", err))
 			}
+		}
+		if out != nil {
+			out.Reason, out.Message, out.Err = reason, message, retErr
+			status.DeepCopyInto(&out.Status)
 		}
 	}()
 	result.RequeueAfter = time.Minute
@@ -233,6 +304,9 @@ func (r *NetworkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (re
 		runtimeManaged = bgp.Spec.Mode == "Traditional"
 	}
 	if !bufferRepair && current.Exists && current.ConfigurationVerified && current.PersistenceVerified && (!runtimeManaged || current.RuntimeVerified) {
+		if out != nil {
+			out.InSync = true
+		}
 		return result, nil
 	}
 	if evpn, ok := obj.(*api.SwitchEVPNPeer); ok {
@@ -261,6 +335,10 @@ func (r *NetworkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (re
 		return result, err
 	}
 	if obj.GetAnnotations()[networkTargetAnnotation] == "" || !controllerutil.ContainsFinalizer(obj, networkRecoveryFinalizer) || obj.GetAnnotations()[networkRequestAnnotation] != string(desired.Spec) {
+		if stage != nil && !stage.bind {
+			reason, message = stage.run(obj, sw, target, desired)
+			return result, nil
+		}
 		patch := client.MergeFromWithOptions(obj.DeepCopyObject().(client.Object), client.MergeFromWithOptimisticLock{})
 		annotations := obj.GetAnnotations()
 		if annotations == nil {
@@ -287,6 +365,11 @@ func (r *NetworkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (re
 			reason = "PeerChanged"
 			return result, err
 		}
+	}
+	if stage != nil {
+		// The write is delivered elsewhere; keep the fresh observation.
+		reason, message = stage.run(obj, sw, target, desired)
+		return result, nil
 	}
 	observed = false
 	status.Exists, status.ConfigurationVerified, status.RuntimeVerified, status.PersistenceVerified = false, false, false, false

@@ -36,7 +36,7 @@ All resources use the common `switchRef` and `managementPolicy` fields. Start wi
 Example mapping:
 
 ```yaml
-apiVersion: sonic.networking.metal.ironcore.dev/v1alpha1
+apiVersion: sonic.k8c.io/v1alpha1
 kind: SwitchVLANVNI
 metadata:
   name: tenant-a
@@ -59,7 +59,7 @@ The VLAN and the tunnel/NVO must exist before the mapping. VNIs and VLAN mapping
 `SwitchEVPN` owns global L2 EVPN advertisement (`advertise-all-vni`) on one switch. It lists the mappings that are allowed to exist locally. `adminState: Up` requires at least one mapping reference.
 
 ```yaml
-apiVersion: sonic.networking.metal.ironcore.dev/v1alpha1
+apiVersion: sonic.k8c.io/v1alpha1
 kind: SwitchEVPN
 metadata:
   name: leaf-01-evpn
