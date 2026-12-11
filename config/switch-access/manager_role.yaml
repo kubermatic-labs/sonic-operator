@@ -48,6 +48,22 @@ rules:
   - update
   - patch
 - apiGroups:
+  - sonic.k8c.io
+  resources:
+  - switchcommands
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - sonic.k8c.io
+  resources:
+  - switchcommands/status
+  verbs:
+  - get
+  - update
+  - patch
+- apiGroups:
   - ""
   resources:
   - secrets

@@ -33,7 +33,9 @@ const (
 	managedBySonicOperator     = "sonic-operator"
 
 	// switchAccessResync repairs drift of the Role and RoleBinding, which
-	// are not watched.
+	// are not watched, for enrolled switches, and removes for switches that
+	// are not enrolled any Role or RoleBinding a writer racing with
+	// revocation left behind.
 	switchAccessResync = 10 * time.Minute
 )
 
@@ -95,7 +97,10 @@ func (r *SwitchAccessReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, err
 	}
 	if !switchEnrolled(sw) {
-		return ctrl.Result{}, r.Revoke(ctx, sw.Name, string(sw.UID))
+		if err := r.Revoke(ctx, sw.Name, string(sw.UID)); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: switchAccessResync}, nil
 	}
 	if err := r.Grant(ctx, sw); err != nil {
 		return ctrl.Result{}, err
@@ -103,14 +108,19 @@ func (r *SwitchAccessReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	return ctrl.Result{RequeueAfter: switchAccessResync}, nil
 }
 
-// switchRules are the per-switch Role's rules. SwitchCommand is added when
-// that kind exists.
+// switchRules are the per-switch Role's rules
+// (docs/design/target-architecture-revised.md, "The switchlet"). The
+// SwitchCommand rules are written already although the kind does not exist
+// yet: a rule for a resource that is not served grants nothing, and the
+// switch's access is complete once the kind is added.
 func switchRules(name string) []rbacv1.PolicyRule {
 	names := []string{name}
 	return []rbacv1.PolicyRule{
 		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchconfigs"}, ResourceNames: names, Verbs: []string{"get", "list", "watch"}},
 		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchconfigs/status"}, ResourceNames: names, Verbs: []string{"get", "update", "patch"}},
 		{APIGroups: []string{""}, Resources: []string{"secrets"}, ResourceNames: names, Verbs: []string{"get", "list", "watch"}},
+		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchcommands"}, ResourceNames: names, Verbs: []string{"get", "list", "watch"}},
+		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchcommands/status"}, ResourceNames: names, Verbs: []string{"get", "update", "patch"}},
 		// client-go renews leases with update; patch is not needed.
 		{APIGroups: []string{coordinationv1.GroupName}, Resources: []string{"leases"}, ResourceNames: names, Verbs: []string{"get", "update"}},
 	}
@@ -169,7 +179,19 @@ func (r *SwitchAccessReconciler) ensureLease(ctx context.Context, sw *api.Switch
 		return client.IgnoreAlreadyExists(r.Create(ctx, lease))
 	case err != nil:
 		return err
-	case !ownedBy(lease, sw.Name, string(sw.UID)):
+	case ownedBy(lease, sw.Name, string(sw.UID)):
+		return nil
+	case ownedBy(lease, sw.Name, ""):
+		// Left over from an earlier Switch of the same name. Garbage
+		// collection would delete it once it sees that owner is gone, and
+		// leave this switch without a Lease until the next resync. The
+		// Lease is handed to the current Switch instead, which garbage
+		// collection checks before it deletes, and the earlier holder's
+		// record is cleared. The update is conditional on the version read.
+		lease.OwnerReferences = r.objectMeta(sw).OwnerReferences
+		lease.Spec = coordinationv1.LeaseSpec{}
+		return r.Update(ctx, lease)
+	default:
 		// The switch is granted update on it either way; the manager does
 		// not take over a Lease it did not create.
 		logf.FromContext(ctx).Info("Lease of the switch exists and is not controlled by the Switch; leaving it alone",
@@ -242,22 +264,25 @@ func (r *SwitchAccessReconciler) ensureRoleBinding(ctx context.Context, sw *api.
 // enrolled identity of the same switch uses it.
 func (r *SwitchAccessReconciler) Revoke(ctx context.Context, name string, uid string) error {
 	binding := &rbacv1.RoleBinding{}
-	if err := r.reader().Get(ctx, client.ObjectKey{Namespace: r.namespace(), Name: name}, binding); err == nil {
-		if !ownedBy(binding, name, uid) {
-			if ownedBy(binding, name, "") {
-				// A binding of an earlier Switch with the same name.
-				return r.deleteExact(ctx, binding)
-			}
-			logf.FromContext(ctx).Info("RoleBinding named after the switch is not controlled by it; leaving it alone",
-				"rolebinding", client.ObjectKeyFromObject(binding))
-		} else {
-			if err := r.deleteExact(ctx, binding); err != nil {
-				return err
-			}
-			logf.FromContext(ctx).Info("Revoked switch API access", "switch", name, "user", subjectNames(binding.Subjects))
-		}
-	} else if !apierrors.IsNotFound(err) {
+	err := r.reader().Get(ctx, client.ObjectKey{Namespace: r.namespace(), Name: name}, binding)
+	switch {
+	case apierrors.IsNotFound(err):
+	case err != nil:
 		return err
+	case ownedBy(binding, name, uid):
+		if err := r.deleteExact(ctx, binding); err != nil {
+			return err
+		}
+		logf.FromContext(ctx).Info("Revoked switch API access", "switch", name, "user", subjectNames(binding.Subjects))
+	case ownedBy(binding, name, ""):
+		// A binding of an earlier Switch with the same name. Its Role is
+		// removed below as well.
+		if err := r.deleteExact(ctx, binding); err != nil {
+			return err
+		}
+	default:
+		logf.FromContext(ctx).Info("RoleBinding named after the switch is not controlled by it; leaving it alone",
+			"rolebinding", client.ObjectKeyFromObject(binding))
 	}
 	role := &rbacv1.Role{}
 	if err := r.reader().Get(ctx, client.ObjectKey{Namespace: r.namespace(), Name: name}, role); err != nil {

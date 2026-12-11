@@ -3,6 +3,7 @@
 package controller
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -29,6 +30,7 @@ import (
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
@@ -39,7 +41,7 @@ import (
 var _ = Describe("Switch API access", Ordered, func() {
 	const managerUser = "switch-access-test-manager"
 	var (
-		managerClient client.Client
+		managerClient client.WithWatch
 		recorder      *recordedEvents
 		now           time.Time
 		clock         = func() time.Time { return now }
@@ -117,7 +119,7 @@ var _ = Describe("Switch API access", Ordered, func() {
 
 		user, err := testEnv.AddUser(envtest.User{Name: managerUser}, cfg)
 		Expect(err).NotTo(HaveOccurred())
-		managerClient, err = client.New(user.Config(), client.Options{Scheme: scheme.Scheme})
+		managerClient, err = client.NewWithWatch(user.Config(), client.Options{Scheme: scheme.Scheme})
 		Expect(err).NotTo(HaveOccurred())
 
 		// The approver compares the request's creation time, set by
@@ -513,6 +515,102 @@ var _ = Describe("Switch API access", Ordered, func() {
 		reconcileAccess(sw.Name)
 		_, err = binding(sw.Name)
 		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("does not approve, and leaves no access, when the generation is bumped while the approver grants", func() {
+		r := newSwitch("access-race", "192.0.2.35", "")
+		name := enroll(r)
+
+		// The approver has recorded the enrolled generation and is about to
+		// write the Role and RoleBinding when an operator bumps the
+		// generation. The switch access controller reconciles that before
+		// either exists and so has nothing to revoke.
+		bumped := false
+		racing := &SwitchAccessReconciler{
+			APIReader: managerClient,
+			Client: interceptor.NewClient(managerClient, interceptor.Funcs{
+				Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+					if _, ok := obj.(*rbacv1.Role); ok && !bumped {
+						bumped = true
+						sw := getSwitch(r.name)
+						Expect(sw.Status.EnrolledProvisioningGeneration).To(BeEquivalentTo(1))
+						sw.Spec.ProvisioningGeneration = 2
+						Expect(k8sClient.Update(ctx, sw)).To(Succeed())
+						reconcileAccess(r.name)
+					}
+					return c.Create(ctx, obj, opts...)
+				},
+			}),
+		}
+		racingApprover := *approver
+		racingApprover.Access = racing
+		_, err := racingApprover.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: name}})
+		Expect(err).To(MatchError(ContainSubstring("changed while access for switch:access-race:1 was granted")))
+		Expect(bumped).To(BeTrue())
+
+		// The binding the approver wrote for the old generation is gone, and
+		// the request was not approved.
+		_, err = binding(r.name)
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: r.name}, &rbacv1.Role{})).To(Satisfy(apierrors.IsNotFound))
+		Expect(getCSR(name).Status.Conditions).To(BeEmpty())
+		c1, _ := switchClient(r.name, 1)
+		Expect(c1.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: r.name}, &api.SwitchConfig{})).To(Satisfy(forbidden))
+
+		// Checked again, the request is for an earlier generation and is denied.
+		reconcileCSR(name)
+		Expect(conditionTypes(getCSR(name))).To(ConsistOf(certificatesv1.CertificateDenied))
+		_, err = binding(r.name)
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	})
+
+	It("removes the Role and replaces the Lease left over from an earlier Switch of the same name", func() {
+		const name = "access-race"
+		earlier := metav1.OwnerReference{
+			APIVersion: api.GroupVersion.String(), Kind: "Switch", Name: name,
+			UID: types.UID("00000000-0000-0000-0000-00000000dead"), Controller: ptr.To(true),
+		}
+		meta := func() metav1.ObjectMeta {
+			return metav1.ObjectMeta{
+				Name: name, Namespace: api.SwitchConfigNamespace,
+				Labels: map[string]string{
+					switchAccessLabelSwitch: name, switchAccessLabelComponent: switchAccessComponent, labelManagedBy: managedBySonicOperator,
+				},
+				OwnerReferences: []metav1.OwnerReference{earlier},
+			}
+		}
+		Expect(k8sClient.Create(ctx, &rbacv1.Role{ObjectMeta: meta(), Rules: switchRules(name)})).To(Succeed())
+		Expect(k8sClient.Create(ctx, &rbacv1.RoleBinding{
+			ObjectMeta: meta(),
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: name},
+			Subjects:   []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "switch:" + name + ":1"}},
+		})).To(Succeed())
+
+		// The Switch is not enrolled: both go, and the controller comes back
+		// to check again.
+		res, err := access.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: name}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(Equal(switchAccessResync))
+		_, err = binding(name)
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, &rbacv1.Role{})).To(Satisfy(apierrors.IsNotFound))
+
+		// A Lease of the earlier Switch, which garbage collection would
+		// delete, is replaced by one the current Switch controls.
+		lease := &coordinationv1.Lease{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, lease)).To(Succeed())
+		lease.OwnerReferences = []metav1.OwnerReference{earlier}
+		Expect(k8sClient.Update(ctx, lease)).To(Succeed())
+		now = now.Add(time.Minute)
+		csr := enroll(&fakeSwitch{handler: handler, name: name, remote: "192.0.2.35", serial: "SN-" + name, mac: "AA:BB:CC:00:01:35"})
+		reconcileCSR(csr)
+		Expect(conditionTypes(getCSR(csr))).To(ConsistOf(certificatesv1.CertificateApproved))
+		sw := getSwitch(name)
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, lease)).To(Succeed())
+		Expect(metav1.GetControllerOf(lease)).To(HaveField("UID", sw.UID))
+		c2, _ := switchClient(name, 2)
+		Expect(c2.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, lease)).To(Succeed())
+		Expect(c2.Update(ctx, lease)).To(Succeed())
 	})
 
 	It("classifies switch requests into the switch flow schema", func() {

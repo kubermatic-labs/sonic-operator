@@ -8,9 +8,11 @@
 #
 # It is a separate kustomization because the namespace transformer of
 # config/default would move the namespaced Role out of sonic-switches, and
-# because the approver's permissions must stay out of the generated
-# ClusterRole that the provisioning server runs with. The binding subjects
-# use the names config/default produces.
+# because the approver's permissions stay out of the generated ClusterRole.
+# The binding subjects use the names config/default produces; the approver
+# is bound to the manager's ServiceAccount, which also runs the provisioning
+# server, so that ServiceAccount can both create and approve CSRs until the
+# provisioning server runs under an identity of its own.
 resources:
 - manager_role.yaml
 - manager_role_binding.yaml

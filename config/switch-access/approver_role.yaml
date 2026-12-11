@@ -2,8 +2,11 @@
 # except system:masters signed by the kube-apiserver-client signer, so the
 # approver's subject checks are a security boundary
 # (docs/design/spikes/k8s-mechanics.md, Q2). It is kept out of the generated
-# ClusterRole, which the provisioning server runs with and which can create
-# CSRs but never approve them. approve is restricted to the one signer.
+# ClusterRole, which can create CSRs but never approve them. It is not yet a
+# separate identity: approver_role_binding.yaml binds it to the manager's
+# ServiceAccount, which also runs the provisioning server, so that
+# ServiceAccount holds both create and approve until the provisioning server
+# gets its own. approve is restricted to the one signer.
 # delete removes denied renewal requests at once, so that a switch cannot
 # hold a request name.
 apiVersion: rbac.authorization.k8s.io/v1

@@ -81,8 +81,11 @@ type CSRApproverReconciler struct {
 
 // The approver's own permissions (list, watch and delete of CSRs, update of
 // their approval, approve on the kube-apiserver-client signer) are in
-// config/switch-access, not in the generated ClusterRole: the provisioning
-// server, which runs with that ClusterRole, must not be able to approve.
+// config/switch-access, not in the generated ClusterRole. They are bound to
+// the manager's ServiceAccount, which also runs the provisioning server, so
+// as shipped that ServiceAccount can both create and approve; the split the
+// spike asks for (docs/design/spikes/k8s-mechanics.md, Q2) needs the
+// provisioning server under an identity of its own.
 
 func (r *CSRApproverReconciler) enrollmentNamespace() string {
 	if r.EnrollmentNamespace == "" {
@@ -223,7 +226,46 @@ func (r *CSRApproverReconciler) grant(ctx context.Context, sw *api.Switch) error
 	if err != nil {
 		return err
 	}
-	return r.Access.Grant(ctx, sw)
+	granted := sw
+	if err := r.Access.Grant(ctx, granted); err != nil {
+		return err
+	}
+	return r.confirmGrant(ctx, granted)
+}
+
+// confirmGrant re-reads the Switch after its RBAC was written for granted.
+// If the Switch was deleted, re-created or moved to another provisioning
+// generation in the meantime, the switch access controller may already have
+// revoked the old identity before the binding above was written; nothing
+// would remove that binding until the Switch changes again. confirmGrant
+// then writes the RBAC for the current state (revoking, or granting the
+// current identity) and returns an error, so the request is not approved and
+// is checked again. A change after this check reaches the switch access
+// controller as an event and finds the binding already written, so it is
+// revoked there.
+func (r *CSRApproverReconciler) confirmGrant(ctx context.Context, granted *api.Switch) error {
+	current, err := r.getSwitch(ctx, granted.Name)
+	if err != nil {
+		return err
+	}
+	if current != nil && current.UID == granted.UID && switchEnrolled(current) &&
+		current.Spec.ProvisioningGeneration == granted.Spec.ProvisioningGeneration {
+		return nil
+	}
+	switch {
+	case current == nil:
+		err = r.Access.Revoke(ctx, granted.Name, "")
+	case switchEnrolled(current):
+		err = r.Access.Grant(ctx, current)
+	default:
+		err = r.Access.Revoke(ctx, current.Name, string(current.UID))
+	}
+	if err != nil {
+		return fmt.Errorf("switch %q changed while access for %s was granted, and correcting its access failed: %w",
+			granted.Name, api.SwitchIdentityUsername(granted.Name, granted.Spec.ProvisioningGeneration), err)
+	}
+	return fmt.Errorf("switch %q changed while access for %s was granted; access follows the current Switch, the request is checked again",
+		granted.Name, api.SwitchIdentityUsername(granted.Name, granted.Spec.ProvisioningGeneration))
 }
 
 func (r *CSRApproverReconciler) reconcileRenewal(ctx context.Context, csr *certificatesv1.CertificateSigningRequest) error {

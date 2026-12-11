@@ -278,6 +278,11 @@ It holds the manager's Role in `sonic-switches`, the approver's
 ClusterRole, the switch group's `create` on CSRs for renewal, and the flow
 schema and priority level for switches. The approver's permissions are kept
 out of the generated ClusterRole, which can create CSRs but not approve them.
+They are bound to the same ServiceAccount, though: the provisioning server
+and the approver both run in the manager under
+`sonic-operator-controller-manager`, so that ServiceAccount can create and
+approve CSRs, and the approver's checks are enforced in code only. Separating
+the two needs the provisioning server under an identity of its own.
 
 **Enrollment requests** are approved when all of these hold; otherwise they
 are denied (and kept, so `GET /enroll/certificate/<name>` reports `Denied`):
@@ -307,10 +312,13 @@ restricted by `resourceNames` to the switch's name:
 | `switchconfigs/status` | get, update, patch |
 | `secrets` | get, list, watch |
 | `leases` | get, update |
+| `switchcommands` | get, list, watch |
+| `switchcommands/status` | get, update, patch |
 
 `list` and `watch` work only with the field selector `metadata.name=<name>`.
 The manager creates the Lease, because `create` cannot be restricted by name.
-`SwitchCommand` rules follow when that kind exists.
+The `SwitchCommand` rules are written already; they grant nothing until
+that kind is served.
 
 **Renewals.** Every request from the group `sonic-operator:switches` is a
 renewal. It is approved only if the requester asks for its own identity
