@@ -270,11 +270,16 @@ that floods the endpoint cannot flood the Switch's events.
 `POST /enroll` and `GET /enroll/certificate/<name>` are rate limited, per
 client address (1 request per second, bursts of 10) and for all clients
 together (50 per second, bursts of 200); beyond that they answer `429` with
-`Retry-After` and count `RateLimited`. The provisioning HTTP server closes
+`Retry-After` and count `RateLimited`. A client address is tracked only
+once the global limit let its first request through, so a client rotating
+through many addresses cannot fill the table of tracked addresses and lock
+out switches not seen before; it can only use up the global budget. With
+`--enable-enrollment`, the provisioning HTTP server closes
 connections whose request headers take longer than 10 seconds, or whose
 request takes longer than 30 seconds to read, and idle keep-alive
 connections after 2 minutes. It has no write timeout, because it also
-serves ONIE installer images.
+serves ONIE installer images. Without `--enable-enrollment` the server keeps
+its earlier settings (no timeouts).
 
 A join token Secret left over from an earlier Switch object of the same
 name (owned by a Switch with another UID, waiting for garbage collection or
