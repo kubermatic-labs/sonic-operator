@@ -122,7 +122,7 @@ The same value renders the manager's own RBAC: `bind` on `clusterroles` restrict
 | SANs | none |
 | Signer | `kubernetes.io/kube-apiserver-client` |
 | Usages | `client auth`, `digital signature`, plus `key encipherment` for RSA keys |
-| Lifetime | `expirationSeconds` = same as the switch certificate (30 days by default) |
+| Lifetime | `expirationSeconds` = same as the switch certificate (30 days by default). The signer caps it silently at `--cluster-signing-duration` and backdates `notBefore` by 5 minutes, so the switchlet schedules renewal from the issued `notBefore`/`notAfter` (spike Q2) |
 
 The group is deliberately not `sonic-operator:switches`. That group may create CSRs and falls under the switch flow schema, and a container must have neither by default. The approver rejects any request that asks for another or an additional group.
 
@@ -134,7 +134,7 @@ The switchlet requests container certificates. The container never talks to the 
 
 1. The switchlet enrolls and receives its own certificate (target architecture, steps 1 to 5).
 2. The manager reconciles the `Switch`. For each container with `apiAccess` and each allowlisted role, it writes a RoleBinding (see RBAC). It then publishes the list of containers that may get an identity in `SwitchConfig.spec.containerIdentities` (container name plus `onRotation`). The switchlet already watches that object, so it needs no new watch and no read access to `Switch`.
-3. For each listed container, the switchlet generates a key on the switch and creates a CSR with its own credential. It uses the CSR `create` it already holds for its own renewal.
+3. For each listed container, the switchlet generates a key on the switch and creates a CSR with its own credential, under a fixed name per container. It uses the CSR `create` it already holds for its own renewal. `create` alone does not let it read the CSR back to collect the certificate (measured in the [spike](spikes/k8s-mechanics.md), Q3), so the manager adds the container CSR names to the `resourceNames` of the switch's per-switch CSR-read ClusterRole (`get, list, watch, delete`) that the target architecture already writes for the switch's own renewal CSR.
 4. The approver (in the manager) approves only if all of these hold:
    - `spec.signerName` is `kubernetes.io/kube-apiserver-client`, and `spec.usages` is exactly the set above.
    - `spec.username` (set by kube-apiserver, so it cannot be forged) is `switch:<S>:<G>` in group `sonic-operator:switches`.
@@ -144,7 +144,9 @@ The switchlet requests container certificates. The container never talks to the 
    - `spec.expirationSeconds` is set and is no longer than the configured container lifetime.
    - No other CSR for the same CN is pending. This bounds the number of CSRs a misbehaving switchlet can create.
 
-   Otherwise the approver sets `Denied` with a reason that names the failed check. It does not leave the CSR pending.
+   Otherwise the approver sets `Denied` with a reason that names the failed check. It does not leave the CSR pending, and it deletes the denied CSR at once so that a CSR squatting a fixed name cannot block the real request. Because the switchlet may then see only the deletion, the approver also records the reason as an Event on the `Switch`.
+
+   `spec.username` and `spec.groups` are overwritten by kube-apiserver with the authenticated identity whatever the client sends; the spike submitted forged values and the server replaced them (Q3). The check that the switch's own RoleBinding exists is required, not optional: a revoked switch keeps the group-wide CSR `create` and can still submit CSRs (Q3).
 5. The signer issues the certificate. The switchlet installs it (next section) and starts or restarts the container as `onRotation` says.
 
 RoleBindings are written before approval. A binding for a user name that has no certificate grants nothing, so it is safe to create first. This order avoids a window where a fresh certificate gets `Forbidden`.
@@ -176,6 +178,8 @@ subjects:
 - a role pair leaves the allowlist;
 - `provisioningGeneration` changes (the user name changes, so new bindings are written);
 - the switch's own RoleBinding is removed (revoking a switch revokes its containers).
+
+**Revocation.** Deleting a binding denies every new request and write from that identity at once. It does not cut watches the container already holds: the [spike](spikes/k8s-mechanics.md) (Q4) showed that authorization runs only when a watch starts, and an open watch keeps delivering until it times out, after 30 to 60 minutes with default flags or whenever the client's own `timeoutSeconds` says. Unlike the switch's own objects, the objects a container reads belong to the container's project and are not named per switch generation, so deleting and renaming them is not available here. What bounds a revoked container's reads is the maximum connection age on the switch-facing API endpoint from the target architecture (Config delivery). That limit is an assumption to verify on the target clusters. Until it is verified, a container's read access should be treated as lasting up to the server's watch timeout after revocation, or indefinitely for a malicious client.
 
 Nothing is ever granted to the group `sonic-operator:switch-containers`. All container access comes from these per-user bindings.
 
@@ -210,7 +214,7 @@ The switchlet cannot write `Switch` (its RBAC is its own `SwitchConfig`, Secret,
 
 ### Load
 
-The flow schema for switches matches group `sonic-operator:switches`. A second rule in the same flow schema (or a sibling one at the same priority level) matches `sonic-operator:switch-containers`. Without it, container traffic would land in the cluster's default flow and could not be capped together with the switches. Renewals add one CSR per container every 20 days, which is negligible at 500 switches.
+The flow schema for switches matches group `sonic-operator:switches`. A second rule in the same flow schema (or a sibling one at the same priority level) matches `sonic-operator:switch-containers`. Without it, container traffic would land in the cluster's default flow and could not be capped together with the switches. The rule uses the same shape the spike measured for switches (Q6): `distinguisherMethod: ByUser` and `limitResponse: Queue`, so each container identity gets its own share and one cannot starve the others, and a priority level with no lending or borrowing. Renewals add one CSR per container every 20 days, which is negligible at 500 switches.
 
 ## Is name-scoped RBAC enough?
 
@@ -228,7 +232,7 @@ The proposal supports the last two and leaves fixed-name grants for later, if a 
 
 | Container runs as | Can reach | API access |
 | --- | --- | --- |
-| Non-root `runAsUser`, not privileged, no `hostPID`, no broad host mounts | Its own identity directory | Its own RoleBindings, plus what every authenticated client may do (discovery, self-subject reviews). It cannot create CSRs, cannot read the switchlet's key, and cannot read other containers' keys, which are not mounted into it. Its key is useful until it expires (at most 30 days) or until its bindings are deleted |
+| Non-root `runAsUser`, not privileged, no `hostPID`, no broad host mounts | Its own identity directory | Its own RoleBindings, plus what every authenticated client may do (discovery, OpenAPI including every CRD schema, version, health, self-subject reviews; measured on kind in the spike, Q5, and to verify on KKP, where addons may bind more to `system:authenticated`). It cannot create CSRs, cannot read the switchlet's key, and cannot read other containers' keys, which are not mounted into it. Its key is useful until it expires (at most 30 days) or until its bindings are deleted; watches it opened before the deletion keep delivering until they time out (see Revocation, under RBAC) |
 | `privileged`, `hostPID`, `runAsUser: 0` with host mounts, or any combination that amounts to root on the host | The whole switch | Everything above, **plus** the switchlet's key (unless it is held in a TPM) and every other container's key. It can also write CONFIG_DB and stop the watchdog directly. The damage is the whole switch's identity and configuration, still bounded to that one switch |
 
 The sample `wirelet` runs `privileged: true` and `hostPID: true`. For such a container, a separate identity gives clean audit and revocation, but no isolation from the switchlet. The proposal states this rather than hide it. Two mitigations are listed as open questions: refusing `apiAccess` on privileged containers, and requiring a TPM-held switchlet key on switches that run them.
@@ -239,11 +243,11 @@ The sample `wirelet` runs `privileged: true` and `hostPID: true`. For such a con
 | --- | --- | --- |
 | ZTP response captured | Cluster-wide control kubeconfig | No credential in it |
 | One container compromised | Same kubeconfig as every switch's containers | That container's bindings on one switch |
-| Revoke one container | Not possible without revoking all | Delete its RoleBindings (immediate), or remove `apiAccess` |
+| Revoke one container | Not possible without revoking all | Delete its RoleBindings, or remove `apiAccess`: new requests and writes are denied at once, open watches run until they time out (see Revocation, under RBAC) |
 | Rotation | Manual, then re-ZTP every switch | Automatic, through the switchlet |
 | Who decides the permissions | Whoever writes the `control-kubeconfig` Secret | Cluster administrator (allowlist), then the `Switch` author picks from it |
 
-**Manager compromised.** Through RBAC writing, the manager can bind only the allowlisted ClusterRoles in the allowlisted namespaces, so the container feature adds no reach there. The approver is a different matter, and this design inherits it from the target architecture rather than changing it. The `kubernetes.io/kube-apiserver-client` signer signs any approved request whatever its subject, and Kubernetes cannot restrict `approve` by subject. Whoever controls the approver can approve any pending client CSR, including one that a compromised switch created with a privileged group in its subject. The approver's subject checks are therefore the security boundary. Two consequences:
+**Manager compromised.** Through RBAC writing, the manager can bind only the allowlisted ClusterRoles in the allowlisted namespaces, so the container feature adds no reach there. The approver is a different matter, and this design inherits it from the target architecture rather than changing it. The `kubernetes.io/kube-apiserver-client` signer signs any approved request whatever its subject, and Kubernetes cannot restrict `approve` by subject. Whoever controls the approver can approve any pending client CSR, including one that a compromised switch created with a privileged group in its subject. The approver's subject checks are therefore the security boundary. The spike measured this (Q2): a CSR created by one ServiceAccount and approved by another was signed for a kubelet identity (`system:node:<node>`, `O=system:nodes`), which the node authorizer then treated as that kubelet. Only `system:masters` was refused, by the `CertificateSubjectRestriction` admission plugin, which still has to be confirmed as enabled on KKP. Two consequences:
 
 - The manager must not also hold CSR `create`. With both, it could mint certificates for itself without any switch.
 - The approver must allowlist the subject exactly (CN pattern, one fixed group, no SANs) rather than denylist known-dangerous groups.
@@ -261,7 +265,7 @@ Container identities add more requests of the same shape, not a new capability.
 | Switch offline past container cert expiry | Container's API calls fail once the switch reconnects | Switchlet requests a new certificate as soon as its own works; if its own expired too, it re-enrolls first |
 | Container does not reload and `onRotation: Reload` was set wrongly | Keeps using the old certificate until it expires, then fails | Set `Restart`. `certificateNotAfter` in status makes the coming expiry visible |
 | Switchlet crashes mid-rotation | Old `..data` target still in place and valid | Next start finds the incomplete directory, deletes it, and retries |
-| Reprovisioning (`provisioningGeneration` bumped) | All container identities of the old generation lose access immediately | New identities are issued after re-enrollment |
+| Reprovisioning (`provisioningGeneration` bumped) | All container identities of the old generation are denied new requests and writes immediately. Watches they already hold run until they time out (see Revocation) | New identities are issued after re-enrollment |
 | Long switch or container names | The user name may exceed 64 characters, the X.509 upper bound for CN in RFC 5280 | See Open questions |
 
 ## Alternatives
@@ -306,3 +310,14 @@ These need an answer from the maintainers. The proposal above does not depend on
 - [ ] Hand-over of container start from the ZTP script to the switchlet: is "start without credential and restart until present" acceptable in step 3, or must the switchlet start containers from step 3 on?
 - [ ] Name length: `switch:<name>:<generation>:<container>` can exceed 64 characters. Do we cap `Switch` and container name lengths, or rely on the signer and kube-apiserver accepting longer CNs (to be tested on the target clusters)? The same question applies to the switch identity itself.
 - [ ] ServiceAccount tokens (Alternatives) or certificates: confirm certificates, given that managed control planes without a client-certificate signer are already out of scope.
+
+## Changed after the spike
+
+Aligned with the Kubernetes mechanics spike ([spikes/k8s-mechanics.md](spikes/k8s-mechanics.md)) and the matching edits in the target architecture:
+
+- Issuance step 3: container CSRs use fixed names, and the switch's per-switch CSR-read ClusterRole covers them, because `create` alone does not let the switchlet read a CSR back (Q3).
+- Approver: denied CSRs are deleted at once and the reason is recorded on the `Switch`; the switch-RoleBinding check is required because revoked switches can still create CSRs; `spec.username`/`spec.groups` cannot be forged (Q3).
+- Lifetime: capped at `--cluster-signing-duration`, `notBefore` backdated 5 minutes, renewal scheduled from the issued certificate (Q2).
+- Revocation (new paragraph), the comparison table and failure modes: deleting bindings is no longer "immediate" for watches already open (Q4). The bound is the switch-facing endpoint's maximum connection age, an assumption to verify on the target clusters.
+- Load: the container rule uses `ByUser`, `Queue` and no lending or borrowing, as measured for switches (Q6).
+- Security: the authenticated-client baseline is listed as measured on kind and to verify on KKP (Q5); the kubelet-identity result is cited for the approver boundary (Q2).
