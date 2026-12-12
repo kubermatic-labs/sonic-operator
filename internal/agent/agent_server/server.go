@@ -14,6 +14,7 @@ import (
 
 	hp "github.com/kubermatic-labs/sonic-operator/internal/agent/hostproto"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/transport"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
 	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
@@ -51,6 +52,11 @@ type proxyServer struct {
 	pb.UnimplementedSwitchAgentServiceServer
 
 	SwitchAgent switchAgent.SwitchAgent
+	// transactions, when set, applies SwitchConfig generations through the
+	// transaction engine (--switchconfig-transactions).
+	transactions *txn.Engine
+	// inflight is the request of the transaction awaiting confirmation.
+	inflight inflightSwitchConfig
 }
 
 func (s *proxyServer) GetDeviceInfo(ctx context.Context, request *pb.GetDeviceInfoRequest) (*pb.GetDeviceInfoResponse, error) {
@@ -477,7 +483,11 @@ func StartServer() {
 		log.Fatalf("invalid network journal configuration: %v", err)
 	}
 
-	pb.RegisterSwitchAgentServiceServer(s, NewProxyServer(swAgent))
+	server := &proxyServer{SwitchAgent: swAgent}
+	if err := configureTransactions(context.Background(), swAgent, server, transactionOptions{Enabled: *switchConfigTransactions, Dir: *transactionJournalDir, Deadline: *transactionDeadline, ConfirmSettle: *transactionConfirmSettle}); err != nil {
+		log.Fatalf("invalid transaction engine configuration: %v", err)
+	}
+	pb.RegisterSwitchAgentServiceServer(s, server)
 	if err := registerHost(s, swAgent); err != nil {
 		log.Fatal("host recovery initialization failed")
 	}

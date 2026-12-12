@@ -20,6 +20,7 @@ import (
 
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
@@ -581,6 +582,9 @@ func (m *SonicAgent) networkResource(ctx context.Context, r *agent.NetworkReques
 	}
 	record := state.Records[identity]
 	if write {
+		if err := m.checkTransactionGuard(ctx); err != nil {
+			return failure(err)
+		}
 		if record != nil && record.Pending != nil {
 			ctx = context.WithValue(ctx, artifactRecoveryKey{}, true)
 		}
@@ -862,6 +866,13 @@ func (m *SonicAgent) finishRecordedNetwork(ctx context.Context, j *vlanAuthority
 	return m.finishNetwork(ctx, j, state, r, original, db, raw)
 }
 
+// networkRecordSaved reports whether the record's completed write of the
+// desired fields was saved with the current CONFIG_DB. Nothing counts as
+// saved while a transaction may hold unsaved writes.
+func (m *SonicAgent) networkRecordSaved(ctx context.Context, db vlanChangeDB, p *networkPlan, r *networkRecord) bool {
+	return r != nil && r.Pending == nil && reflect.DeepEqual(r.Fields, p.Desired) && r.Fingerprint == vlanAuthorityHash(db) && !m.transactionUnsaved(ctx)
+}
+
 func (m *SonicAgent) observeNetwork(ctx context.Context, db vlanChangeDB, p *networkPlan, r *networkRecord) (*agent.NetworkResult, *agent.Status) {
 	out := &agent.NetworkResult{ConfigurationVerified: networkSubset(db, p.Desired)}
 	for key := range p.Desired {
@@ -871,7 +882,7 @@ func (m *SonicAgent) observeNetwork(ctx context.Context, db vlanChangeDB, p *net
 		}
 	}
 	out.Observed, _ = json.Marshal(networkTarget(db, p.Desired))
-	out.PersistenceVerified = out.ConfigurationVerified && r != nil && r.Pending == nil && reflect.DeepEqual(r.Fields, p.Desired) && r.Fingerprint == vlanAuthorityHash(db)
+	out.PersistenceVerified = out.ConfigurationVerified && m.networkRecordSaved(ctx, db, p, r)
 	var probeError error
 	if p.Persisted != nil {
 		verified, err := p.Persisted(ctx, m)
@@ -1042,14 +1053,29 @@ func (m *SonicAgent) finishNetwork(ctx context.Context, j *vlanAuthorityJournal,
 	if ctx.Err() != nil {
 		return fail("network persistence pending; request canceled")
 	}
-	m.configDirty = true
-	if st := m.saveConfigLocked(ctx); st != nil && st.Code != 0 {
-		return fail("network persistence pending; save failed or outcome uncertain")
-	}
-	if plan.Persisted != nil {
-		verified, err := plan.Persisted(ctx, m)
-		if err != nil || !verified {
-			return fail("network persistence pending; saved startup inputs do not match")
+	if txn.IsWithin(ctx) {
+		// Inside a SwitchConfig transaction the startup configuration is
+		// saved only after confirmation, by the network table group
+		// (networkGroup.Persist), which also runs the saved-input check.
+		// Saving here would put an unconfirmed generation, for example one
+		// that cuts the management path, into config_db.json for the whole
+		// confirm window. The fingerprints below are still stamped: they
+		// belong to the transaction (Persist saves, Restore puts the journal
+		// back), and observeNetwork reports nothing as persisted while it is
+		// in flight (transactionUnsaved).
+		if plan.Persisted != nil {
+			m.txnPersistChecks = append(m.txnPersistChecks, plan.Persisted)
+		}
+	} else {
+		m.configDirty = true
+		if st := m.saveConfigLocked(ctx); st != nil && st.Code != 0 {
+			return fail("network persistence pending; save failed or outcome uncertain")
+		}
+		if plan.Persisted != nil {
+			verified, err := plan.Persisted(ctx, m)
+			if err != nil || !verified {
+				return fail("network persistence pending; saved startup inputs do not match")
+			}
 		}
 	}
 	db, _, err = m.vlanChangeSnapshot(ctx)

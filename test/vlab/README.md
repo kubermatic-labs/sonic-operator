@@ -89,7 +89,7 @@ the next.
 | Scenario | Status |
 | --- | --- |
 | `010-convergence` | Every lab `Switch` reports firmware, MAC, SKU and ports, matching what the switch reports over SSH, its interfaces are adopted as `SwitchInterface` objects, and it stays that way through a requeue period with the manager reaching every agent. Extended to `SwitchConfig` in migration step 1 |
-| `020-mgmt-route-cut-rollback` | Placeholder, migration step 2 |
+| `020-mgmt-route-cut-rollback` | A SwitchConfig generation that routes the replies to the lab host out of a front-panel port is rolled back by the agent's transaction engine within the deadline, reported in `status.failedGeneration` and not attempted again. Needs the agent with `-switchconfig-transactions -transaction-journal-dir /var/lib/sonic-operator-txn` (in `AGENT_ARGS`) and the manager with SwitchConfig delivery and network writes; skipped otherwise |
 | `030-rollback-agent-killed` | Placeholder, migration step 2 |
 | `040-brownfield-adoption` | Placeholder, migration step 2 |
 | `050-enrollment` | Placeholder, migration step 3 |

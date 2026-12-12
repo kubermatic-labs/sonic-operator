@@ -5,6 +5,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -82,5 +83,30 @@ func switchConfigResults(d *agent.SwitchConfigDelivery, resp *pb.ApplySwitchConf
 		}
 		out = append(out, result)
 	}
-	return out, responseError(method, resp.GetStatus())
+	if code := resp.GetStatus().GetCode(); code != 0 {
+		return out, &SwitchConfigStatusError{Code: code, Message: resp.GetStatus().GetMessage()}
+	}
+	return out, nil
+}
+
+// SwitchConfigStatusError is a non-zero generation status from the agent.
+// With the transaction engine, CONFIRMATION_REQUIRED and ROLLED_BACK carry
+// the transaction outcome.
+type SwitchConfigStatusError struct {
+	Code    uint32
+	Message string
+}
+
+func (e *SwitchConfigStatusError) Error() string {
+	return fmt.Sprintf("ApplySwitchConfig: agent status %d: %s", e.Code, e.Message)
+}
+
+// SwitchConfigStatusCode returns the generation status code carried by err,
+// or 0.
+func SwitchConfigStatusCode(err error) uint32 {
+	var s *SwitchConfigStatusError
+	if errors.As(err, &s) {
+		return s.Code
+	}
+	return 0
 }
