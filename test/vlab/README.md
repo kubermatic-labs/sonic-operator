@@ -111,3 +111,8 @@ scenarios, the topology and a runner label. The default `small` topology (two
 switches) is sized for a standard 4 vCPU / 16 GB runner; the full `clos`
 topology needs a larger runner. Artifacts are uploaded on every run, including
 failed ones.
+
+The workflow sets `AGENT_ARGS` and `VLAB_MANAGER_ARGS` (transaction engine,
+ownership record, SwitchConfig delivery and network writes) and installs the
+rollback watchdog after the lab is up, so `020`, `030` and `040` run instead
+of skipping. These flags are off by default in the product.

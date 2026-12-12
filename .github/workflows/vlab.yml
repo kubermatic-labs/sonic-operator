@@ -67,6 +67,14 @@ jobs:
             clos) echo "VLAB_TOPOLOGY=clos.clab.yml" >> "${GITHUB_ENV}" ;;
             *) echo "unknown topology ${TOPOLOGY}"; exit 1 ;;
           esac
+          # The rollback and adoption scenarios (020, 030, 040) skip unless
+          # the agent runs its transaction engine with an ownership record and
+          # the manager delivers SwitchConfig with network writes. Every flag
+          # here is off by default in the product; this is lab-only.
+          {
+            echo "AGENT_ARGS=-write-ceiling=base,network -network-journal-dir /var/lib/sonic-operator-network -switchconfig-transactions -transaction-journal-dir /var/lib/sonic-operator-txn -host-journal-dir /var/lib/sonic-operator-host-journal -switchconfig-ownership-file /var/lib/sonic-operator-txn/ownership.json"
+            echo "VLAB_MANAGER_ARGS=--observe-only=false --allow-network-config --enable-switchconfig-compiler --deliver-switchconfig --switchconfig-ownership --switchconfig-recovery-on-switch"
+          } >> "${GITHUB_ENV}"
 
       # The SONiC image download, its build and every switch's copy of it need
       # about 25 GB; a standard runner starts with less free space on /.
@@ -102,6 +110,11 @@ jobs:
 
       - name: Bring up the lab
         run: test/vlab/up.sh
+
+      # With -switchconfig-transactions the agent refuses to apply unless the
+      # independent rollback watchdog has run recently.
+      - name: Install the rollback watchdog
+        run: test/emulation/clos/install_watchdog.sh
 
       - name: Run scenarios
         env:
