@@ -381,6 +381,9 @@ It holds:
   RoleBinding and Lease, read access to join token Secrets in
   `sonic-enrollment`, and its leader election Role. None of it can create
   CSRs;
+- the admission policy that confines the approver's ClusterRole and
+  ClusterRoleBinding writes to the per-switch renewal grants (see "Per-switch
+  RBAC" below; needs Kubernetes 1.30 or later);
 - the switch group's `create` on CSRs for renewal, and the flow schema and
   priority level for switches.
 
@@ -447,7 +450,18 @@ ClusterRole and ClusterRoleBinding per switch, both named
 [sonic-switch-renewal-<name>]` and nothing else. The approver writes and
 revokes them together with the Role and RoleBinding; for that it holds
 `get, create, update, delete` on ClusterRoles and ClusterRoleBindings, and
-no `bind` or `escalate`, so it can grant only what it holds itself.
+no `bind` or `escalate`, so it can grant only what it holds itself. RBAC
+cannot restrict `create` by name, so on its own this would let a compromised
+approver bind its own ClusterRole, which approves CSRs, to an identity that
+can create them (the switch group or the manager), create ClusterRoles with
+labels an aggregating ClusterRole selects, or delete any ClusterRole or
+ClusterRoleBinding in the cluster. The ValidatingAdmissionPolicy
+`sonic-operator-csr-approver-rbac` (`config/switch-access/approver_rbac_policy.yaml`,
+Kubernetes 1.30 or later) prevents that: for the approver's ServiceAccount
+it admits only creates, updates and deletes of objects named
+`sonic-switch-renewal-<name>`, a ClusterRole only with exactly the rule
+above and the controller's labels, and a ClusterRoleBinding only from that
+ClusterRole to one user `switch:<name>:...`. It fails closed.
 The `SwitchCommand` rules are written already; they grant nothing until
 that kind is served.
 

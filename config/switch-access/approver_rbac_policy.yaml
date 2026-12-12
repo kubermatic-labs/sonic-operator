@@ -1,0 +1,101 @@
+# Limits what the CSR approver may do with ClusterRoles and
+# ClusterRoleBindings. It needs get, create, update and delete on them to
+# write, per switch, the grant to read and delete the switch's own renewal
+# request (docs/design/target-architecture-revised.md, "The switchlet").
+# RBAC cannot restrict create by name, and the names are per switch, so RBAC
+# alone would let a compromised approver
+#   - bind its own ClusterRole, which approves for the kube-apiserver-client
+#     signer, to any subject, such as the switch group or the manager's
+#     ServiceAccount, which can create CertificateSigningRequests;
+#   - create ClusterRoles with labels that an aggregating ClusterRole
+#     selects;
+#   - delete or rewrite any ClusterRole or ClusterRoleBinding in the cluster.
+# This policy confines the approver's writes to the per-switch objects, in
+# exactly the shape internal/controller/switchaccess_controller.go writes:
+#   - names start with sonic-switch-renewal-;
+#   - a ClusterRole has no aggregation rule, only the controller's labels and
+#     one rule: get, list, watch or delete on certificatesigningrequests with
+#     resourceNames exactly [its own name];
+#   - a ClusterRoleBinding binds the ClusterRole of the same name to exactly
+#     one user switch:<name>:..., the switch the name belongs to;
+#   - it deletes nothing else.
+# It matches the approver by its ServiceAccount name in any namespace. It
+# needs ValidatingAdmissionPolicy (admissionregistration.k8s.io/v1,
+# Kubernetes 1.30 or later); on an older cluster applying this kustomization
+# fails rather than running the approver without it. failurePolicy Fail: if
+# the policy cannot be evaluated, the approver's write is refused.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  labels:
+    app.kubernetes.io/name: sonic-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: sonic-operator-csr-approver-rbac
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - rbac.authorization.k8s.io
+      apiVersions:
+      - '*'
+      operations:
+      - CREATE
+      - UPDATE
+      - DELETE
+      resources:
+      - clusterroles
+      - clusterrolebindings
+  matchConditions:
+  - name: csr-approver
+    expression: >-
+      request.userInfo.username.startsWith('system:serviceaccount:') &&
+      request.userInfo.username.endsWith(':sonic-operator-csr-approver')
+  variables:
+  - name: obj
+    expression: "request.operation == 'DELETE' ? oldObject : object"
+  - name: prefix
+    expression: "'sonic-switch-renewal-'"
+  - name: write
+    expression: "request.operation != 'DELETE'"
+  validations:
+  - expression: >-
+      variables.obj.metadata.name.startsWith(variables.prefix) &&
+      size(variables.obj.metadata.name) > size(variables.prefix)
+    message: the CSR approver may write and delete only the per-switch ClusterRoles and ClusterRoleBindings named sonic-switch-renewal-<switch>
+  - expression: >-
+      !variables.write ||
+      !has(object.metadata.labels) ||
+      object.metadata.labels.all(k, k in ['sonic.k8c.io/switch', 'app.kubernetes.io/component', 'app.kubernetes.io/managed-by'])
+    message: the CSR approver may set only the switch access labels; other labels could be selected by an aggregating ClusterRole
+  - expression: >-
+      !variables.write || request.kind.kind != 'ClusterRole' || (
+        !has(object.aggregationRule) &&
+        has(object.rules) && size(object.rules) == 1 &&
+        !has(object.rules[0].nonResourceURLs) &&
+        object.rules[0].apiGroups == ['certificates.k8s.io'] &&
+        object.rules[0].resources == ['certificatesigningrequests'] &&
+        has(object.rules[0].resourceNames) && object.rules[0].resourceNames == [object.metadata.name] &&
+        object.rules[0].verbs.all(v, v in ['get', 'list', 'watch', 'delete']))
+    message: a ClusterRole written by the CSR approver may only grant get, list, watch and delete on the one renewal request of its name
+  - expression: >-
+      !variables.write || request.kind.kind != 'ClusterRoleBinding' || (
+        object.roleRef.apiGroup == 'rbac.authorization.k8s.io' &&
+        object.roleRef.kind == 'ClusterRole' &&
+        object.roleRef.name == object.metadata.name &&
+        has(object.subjects) && size(object.subjects) == 1 &&
+        object.subjects[0].kind == 'User' &&
+        object.subjects[0].name.startsWith('switch:' + object.metadata.name.substring(size(variables.prefix)) + ':'))
+    message: a ClusterRoleBinding written by the CSR approver may only bind the ClusterRole of its own name to that switch's identity
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  labels:
+    app.kubernetes.io/name: sonic-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: sonic-operator-csr-approver-rbac
+spec:
+  policyName: sonic-operator-csr-approver-rbac
+  validationActions:
+  - Deny

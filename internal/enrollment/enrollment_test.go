@@ -21,12 +21,14 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -705,6 +707,62 @@ func TestManagerCannotApproveCertificates(t *testing.T) {
 	}
 	if p := perms[approver]; !p.approve || p.createCSR || p.signOrStatus {
 		t.Errorf("approver %s: create=%v approve=%v csr status/sign=%v; want approve only", approver, p.createCSR, p.approve, p.signOrStatus)
+	}
+}
+
+// TestApproverRBACWritesAreConfined guards the admission policy that confines
+// the approver's ClusterRole and ClusterRoleBinding writes to the per-switch
+// renewal grants. RBAC cannot restrict create by name; without the policy the
+// approver could bind its own ClusterRole, which approves CSRs, to an
+// identity that can create them. The behaviour is tested against
+// kube-apiserver in internal/controller (Switch API access).
+func TestApproverRBACWritesAreConfined(t *testing.T) {
+	dir := filepath.Join("..", "..", "config", "switch-access")
+	kustomization, err := os.ReadFile(filepath.Join(dir, "kustomization.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(kustomization), "\n- approver_rbac_policy.yaml\n") {
+		t.Fatal("config/switch-access does not apply approver_rbac_policy.yaml")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "approver_rbac_policy.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(string(data), "\n---")
+	if len(parts) != 2 {
+		t.Fatalf("want a policy and its binding, got %d documents", len(parts))
+	}
+	policy := &admissionregistrationv1.ValidatingAdmissionPolicy{}
+	binding := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
+	if err := yaml.Unmarshal([]byte(parts[0]), policy); err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal([]byte(parts[1]), binding); err != nil {
+		t.Fatal(err)
+	}
+	if binding.Spec.PolicyName != policy.Name || !slices.Contains(binding.Spec.ValidationActions, admissionregistrationv1.Deny) {
+		t.Errorf("binding %s does not deny with policy %s", binding.Name, policy.Name)
+	}
+	if policy.Spec.FailurePolicy == nil || *policy.Spec.FailurePolicy != admissionregistrationv1.Fail {
+		t.Error("the policy must fail closed")
+	}
+	if len(policy.Spec.MatchConditions) != 1 || !strings.Contains(policy.Spec.MatchConditions[0].Expression, "':sonic-operator-csr-approver'") {
+		t.Errorf("the policy does not match the approver's ServiceAccount: %+v", policy.Spec.MatchConditions)
+	}
+	ops := map[admissionregistrationv1.OperationType]bool{}
+	resources := map[string]bool{}
+	for _, r := range policy.Spec.MatchConstraints.ResourceRules {
+		for _, op := range r.Operations {
+			ops[op] = true
+		}
+		for _, res := range r.Resources {
+			resources[res] = true
+		}
+	}
+	if !ops[admissionregistrationv1.Create] || !ops[admissionregistrationv1.Update] || !ops[admissionregistrationv1.Delete] ||
+		!resources["clusterroles"] || !resources["clusterrolebindings"] {
+		t.Errorf("the policy must cover create, update and delete of clusterroles and clusterrolebindings: %v %v", ops, resources)
 	}
 }
 

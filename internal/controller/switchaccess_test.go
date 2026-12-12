@@ -19,6 +19,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	certificatesv1 "k8s.io/api/certificates/v1"
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	flowcontrolv1 "k8s.io/api/flowcontrol/v1"
@@ -45,7 +46,9 @@ import (
 var _ = Describe("Switch API access", Ordered, func() {
 	const (
 		managerUser  = "switch-access-test-manager"
-		approverUser = "switch-access-test-approver"
+		// The approver's ServiceAccount user name, which the shipped
+		// admission policy on its RBAC writes matches.
+		approverUser = "system:serviceaccount:sonic-operator-system:sonic-operator-csr-approver"
 	)
 	var (
 		managerClient  client.WithWatch
@@ -151,6 +154,19 @@ var _ = Describe("Switch API access", Ordered, func() {
 		loadManifest(repoPath("config", "switch-access", "flowschema.yaml"), fs)
 		Expect(k8sClient.Create(ctx, fs)).To(Succeed())
 
+		// The admission policy that confines the approver's ClusterRole and
+		// ClusterRoleBinding writes, as shipped.
+		data, err := os.ReadFile(repoPath("config", "switch-access", "approver_rbac_policy.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		parts := strings.Split(string(data), "\n---")
+		Expect(parts).To(HaveLen(2))
+		policy := &admissionregistrationv1.ValidatingAdmissionPolicy{}
+		Expect(yaml.Unmarshal([]byte(parts[0]), policy)).To(Succeed())
+		Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+		policyBinding := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
+		Expect(yaml.Unmarshal([]byte(parts[1]), policyBinding)).To(Succeed())
+		Expect(k8sClient.Create(ctx, policyBinding)).To(Succeed())
+
 		user, err := testEnv.AddUser(envtest.User{Name: managerUser}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		managerClient, err = client.NewWithWatch(user.Config(), client.Options{Scheme: scheme.Scheme})
@@ -160,6 +176,20 @@ var _ = Describe("Switch API access", Ordered, func() {
 		approverConfig = approverIdentity.Config()
 		approverClient, err = client.NewWithWatch(approverConfig, client.Options{Scheme: scheme.Scheme})
 		Expect(err).NotTo(HaveOccurred())
+		// Wait until the policy is in force: a ClusterRole outside the
+		// per-switch names is refused.
+		Eventually(func() error {
+			probe := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "approver-policy-probe"}}
+			err := approverClient.Create(ctx, probe)
+			if err == nil {
+				Expect(k8sClient.Delete(ctx, probe)).To(Succeed())
+				return fmt.Errorf("the approver's RBAC policy is not in force yet")
+			}
+			if !strings.Contains(err.Error(), "sonic-operator-csr-approver-rbac") {
+				return err
+			}
+			return nil
+		}).Should(Succeed())
 
 		// The approver compares the request's creation time, set by
 		// kube-apiserver, with the window, so the clock starts at real time.
@@ -382,6 +412,74 @@ var _ = Describe("Switch API access", Ordered, func() {
 			Rules:      []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"delete"}}},
 		})
 		Expect(err).To(Satisfy(forbidden))
+	})
+
+	It("confines the approver's ClusterRole and ClusterRoleBinding writes to the per-switch renewal grants", func() {
+		uidA := getSwitch("access-a").UID
+		a1 := api.SwitchIdentityUsername("access-a", uidA, 1)
+		refusedByPolicy := func(err error) bool {
+			return err != nil && strings.Contains(err.Error(), "sonic-operator-csr-approver-rbac")
+		}
+		// The approver's own ClusterRole approves for the
+		// kube-apiserver-client signer. Bound to the switch group or to the
+		// manager, which can create CSRs, an identity could both create and
+		// approve.
+		approverRole := approverUser + "-sonic-operator-csr-approver"
+		for _, subject := range []rbacv1.Subject{
+			{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: api.SwitchIdentityGroup},
+			{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: managerUser},
+			{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: a1},
+		} {
+			for _, name := range []string{"approver-escape", enrollment.RenewalCSRName("access-a")} {
+				err := approverClient.Create(ctx, &rbacv1.ClusterRoleBinding{
+					ObjectMeta: metav1.ObjectMeta{Name: name},
+					RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: approverRole},
+					Subjects:   []rbacv1.Subject{subject},
+				})
+				Expect(err).To(Satisfy(refusedByPolicy), "binding %s to %v as %s", approverRole, subject, name)
+			}
+		}
+		// A per-switch name with broader rules or an aggregation label. An
+		// aggregation rule already needs cluster-admin.
+		renewalRule := rbacv1.PolicyRule{
+			APIGroups: []string{certificatesv1.GroupName}, Resources: []string{"certificatesigningrequests"},
+			ResourceNames: []string{enrollment.RenewalCSRName("access-x")}, Verbs: []string{"get"},
+		}
+		for _, cr := range []*rbacv1.ClusterRole{
+			{ObjectMeta: metav1.ObjectMeta{Name: "approver-escape"}, Rules: []rbacv1.PolicyRule{renewalRule}},
+			{ObjectMeta: metav1.ObjectMeta{Name: enrollment.RenewalCSRName("access-x")}, Rules: []rbacv1.PolicyRule{{
+				APIGroups: []string{certificatesv1.GroupName}, Resources: []string{"signers"},
+				ResourceNames: []string{certificatesv1.KubeAPIServerClientSignerName}, Verbs: []string{"approve"},
+			}}},
+			{ObjectMeta: metav1.ObjectMeta{Name: enrollment.RenewalCSRName("access-x")}, Rules: []rbacv1.PolicyRule{{
+				APIGroups: []string{certificatesv1.GroupName}, Resources: []string{"certificatesigningrequests"}, Verbs: []string{"get"},
+			}}},
+			{ObjectMeta: metav1.ObjectMeta{Name: enrollment.RenewalCSRName("access-x"),
+				Labels: map[string]string{"rbac.authorization.k8s.io/aggregate-to-admin": "true"}}, Rules: []rbacv1.PolicyRule{renewalRule}},
+		} {
+			Expect(approverClient.Create(ctx, cr)).To(Satisfy(refusedByPolicy), "%s %+v", cr.Name, cr)
+		}
+		// It cannot delete or rewrite ClusterRoles and ClusterRoleBindings
+		// it did not write.
+		unrelated := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "unrelated-role"}}
+		Expect(k8sClient.Create(ctx, unrelated)).To(Succeed())
+		Expect(approverClient.Delete(ctx, unrelated)).To(Satisfy(refusedByPolicy))
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(unrelated), unrelated)).To(Succeed())
+		unrelated.Labels = map[string]string{"x": "y"}
+		Expect(approverClient.Update(ctx, unrelated)).To(Satisfy(refusedByPolicy))
+		Expect(approverClient.Delete(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: approverRole}})).To(Satisfy(refusedByPolicy))
+		Expect(k8sClient.Delete(ctx, unrelated)).To(Succeed())
+		// A per-switch grant may not be bound to another switch.
+		grantX := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: enrollment.RenewalCSRName("access-x")}, Rules: []rbacv1.PolicyRule{renewalRule}}
+		Expect(k8sClient.Create(ctx, grantX)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, grantX)).To(Succeed()) })
+		Expect(approverClient.Create(ctx, &rbacv1.ClusterRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: enrollment.RenewalCSRName("access-x")},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: enrollment.RenewalCSRName("access-x")},
+			Subjects:   []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: a1}},
+		})).To(Satisfy(refusedByPolicy))
+		// What the controller writes passes: the switch's grant exists.
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: switchRenewalRBACName("access-a")}, &rbacv1.ClusterRoleBinding{})).To(Succeed())
 	})
 
 	It("approves a renewal of the switch's own identity and denies and deletes every other", func() {
