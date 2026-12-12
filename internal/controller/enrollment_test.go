@@ -250,9 +250,10 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 	It("enrolls a switch from first boot with no credential in the ZTP script, and refuses and reports a second redemption", func() {
 		s := newEnrollingSwitch("enroll-leaf-1", "192.0.2.11", "")
 
-		// Before the controller opened the window, no token is served.
+		// Before the controller opened the window, no token is served; the
+		// switch is told to retry.
 		rec := s.do(http.MethodGet, "/ztp", nil)
-		Expect(rec.Code).To(Equal(http.StatusForbidden), rec.Body.String())
+		Expect(rec.Code).To(Equal(http.StatusServiceUnavailable), rec.Body.String())
 
 		res := reconcile(s.name)
 		Expect(res.RequeueAfter).To(BeNumerically("~", enrollment.DefaultWindow, 2*time.Second))
@@ -342,9 +343,14 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 		Expect(rec.Code).To(Equal(http.StatusAccepted))
 
 		// A captured ZTP script is useless: no new token is served, and its
-		// token cannot be redeemed again. The attempt is refused and reported.
+		// token cannot be redeemed again. Fetching ZTP again after
+		// redemption is reported as a conflict; the rest of the script is
+		// still served, without a bootstrap.
 		rec = s.do(http.MethodGet, "/ztp", nil)
-		Expect(rec.Code).To(Equal(http.StatusConflict), rec.Body.String())
+		Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
+		Expect(rec.Body.String()).NotTo(ContainSubstring(enrollment.BootstrapPath))
+		Expect(rec.Header().Get(ztp.EnrollmentHeader)).To(Equal(enrollment.ReasonAlreadyRedeemed))
+		Expect(meta.IsStatusConditionTrue(getSwitch(s.name).Status.Conditions, api.SwitchConditionEnrollmentConflict)).To(BeTrue())
 		attacker := newSwitchKey()
 		rec = s.enroll(b, b.JoinToken, attacker)
 		Expect(rec.Code).To(Equal(http.StatusConflict), rec.Body.String())
@@ -407,7 +413,12 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 		Expect(reconcile(s.name).RequeueAfter).To(BeZero())
 		sw := getSwitch(s.name)
 		Expect(meta.FindStatusCondition(sw.Status.Conditions, api.SwitchConditionProvisioningWindowOpen).Reason).To(Equal("Expired"))
-		Expect(s.do(http.MethodGet, "/ztp", nil).Code).To(Equal(http.StatusForbidden))
+		// After the window closed, ZTP still works, without a bootstrap.
+		rec = s.do(http.MethodGet, "/ztp", nil)
+		Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
+		Expect(rec.Body.String()).To(ContainSubstring("config hostname"))
+		Expect(rec.Body.String()).NotTo(ContainSubstring(enrollment.BootstrapPath))
+		Expect(rec.Header().Get(ztp.EnrollmentHeader)).To(Equal(enrollment.ReasonWindowClosed))
 
 		// Reopening the window lets the switch re-enroll with its existing
 		// key and the same identity, without an ONIE reinstall.

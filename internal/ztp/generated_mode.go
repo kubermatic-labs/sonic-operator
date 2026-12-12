@@ -26,6 +26,8 @@ type generatedModeTemplateData struct {
 	Hostname      string
 	ConfigureONIE bool
 	Enrollment    *generatedModeEnrollmentData
+	// EnrollmentSkipped says why a switch that enrolls gets no bootstrap.
+	EnrollmentSkipped string
 	Containers    []generatedModeContainerData
 }
 

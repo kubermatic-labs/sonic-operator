@@ -450,7 +450,7 @@ func TestIssueAndRedeemRespectTheWindow(t *testing.T) {
 		t.Fatalf("issue after the window: %v", err)
 	}
 	f.sw.Spec.ProvisioningGeneration = 4
-	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusForbidden {
+	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusServiceUnavailable {
 		t.Fatalf("issue for a generation without a window: %v", err)
 	}
 }
@@ -462,12 +462,12 @@ func TestStatusAloneOpensNoWindow(t *testing.T) {
 	f := newFixture(t)
 	f.now = f.now.Add(DefaultWindow + time.Minute)
 	f.sw.Status.Enrollment.WindowExpiresAt = &metav1.Time{Time: f.now.Add(time.Hour)}
-	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusForbidden {
+	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusServiceUnavailable {
 		t.Fatalf("issued a token in a window extended through status: %v", err)
 	}
 	delete(f.sw.Annotations, WindowAnnotation)
 	f.sw.Status.Enrollment = NewWindowRecord(f.sw, f.now, DefaultWindow).Status()
-	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusForbidden {
+	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusServiceUnavailable {
 		t.Fatalf("issued a token in a window opened through status: %v", err)
 	}
 }

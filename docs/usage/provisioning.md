@@ -284,6 +284,23 @@ identity of the current generation access to the switch's objects (an
 identity that holds a certificate only if one was approved), or revoke it.
 Grant `switches/status` only to the manager and the CSR approver.
 
+**`GET /ztp` when no token can be issued.** Once the window will issue no
+further token (it closed, its token was redeemed, or it ran out of
+reissues), the generated script is served without the enrollment bootstrap
+instead of being withheld: the rest of the script (hostname, containers,
+next boot mode) still applies, the script logs `sonic-operator: no
+enrollment bootstrap: <reason>`, and the response carries
+`X-Sonic-Enrollment: WindowClosed`, `AlreadyRedeemed` or `TooManyTokens`. An
+existing bootstrap and key on the switch are left alone. A fetch after
+redemption while the window is open still raises `EnrollmentConflict`: it
+is how an attacker who won the race is noticed. A closed window raises a
+`JoinTokenRefused` event that says how to open a new one; after that, rerun
+ZTP on the switch. Before the window for the current spec has opened (just
+after the Switch was created or its generation bumped), `GET /ztp` answers
+`503` so that the switch retries. A script that carries the control
+kubeconfig (`injectControlKubeconfig`) is still refused while no token can
+be issued.
+
 To re-enroll after the certificate expired, without an ONIE reinstall, set
 `spec.enrollment.reopenWindow` to a new value (for example a timestamp). This
 opens a new window for the same generation and identity; the switch fetches a

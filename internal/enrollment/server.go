@@ -52,6 +52,7 @@ const (
 	ReasonUnknownSwitch   = "UnknownSwitch"
 	ReasonNotEnrolling    = "NotEnrolling"
 	ReasonWindowClosed    = "WindowClosed"
+	ReasonWindowNotOpen   = "WindowNotOpen"
 	ReasonNoToken         = "NoToken"
 	ReasonInvalidToken    = "InvalidToken"
 	ReasonBindingMismatch = "BindingMismatch"
@@ -98,6 +99,19 @@ func (e *Error) Error() string { return e.Msg }
 
 // HTTPStatus returns the HTTP status code for the error.
 func (e *Error) HTTPStatus() int { return e.Status }
+
+// WindowSpent reports whether the refusal means that the switch's current
+// provisioning window will issue no further token: it closed, its token was
+// redeemed, or it ran out of reissues. Only a new window (a spec change)
+// changes that, so the ZTP script is served without the bootstrap instead
+// of being withheld. A window that is not open yet is not spent.
+func (e *Error) WindowSpent() bool {
+	switch e.Reason {
+	case ReasonWindowClosed, ReasonAlreadyRedeemed, ReasonTooManyTokens:
+		return true
+	}
+	return false
+}
 
 func refuse(status int, reason, format string, args ...any) *Error {
 	enrollmentRejections.WithLabelValues(reason).Inc()
@@ -279,9 +293,14 @@ func (s *Server) IssueToken(ctx context.Context, sw *api.Switch) (string, error)
 	}
 	now := s.now()
 	if !WindowCurrent(sw) {
-		return "", refuse(http.StatusForbidden, ReasonWindowClosed, "provisioning window of switch %q is not open yet", sw.Name)
+		// The enrollment controller has not opened the window for the
+		// current spec yet; the switch should retry.
+		return "", refuse(http.StatusServiceUnavailable, ReasonWindowNotOpen, "provisioning window of switch %q is not open yet; retry", sw.Name)
 	}
 	if !WindowOpen(sw, now) {
+		s.event(sw, corev1.EventTypeWarning, "JoinTokenRefused", "IssueJoinToken",
+			"Served the ZTP script without a join token: the provisioning window closed at %s. Set spec.enrollment.reopenWindow to a new value (same identity) or bump spec.provisioningGeneration (new identity), then rerun ZTP on the switch",
+			sw.Status.Enrollment.WindowExpiresAt.UTC().Format(time.RFC3339))
 		return "", refuse(http.StatusForbidden, ReasonWindowClosed, "provisioning window of switch %q has closed; bump spec.provisioningGeneration or set spec.enrollment.reopenWindow to open a new one", sw.Name)
 	}
 	serial, mac, err := identityBinding(sw)

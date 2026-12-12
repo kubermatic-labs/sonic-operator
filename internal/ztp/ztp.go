@@ -247,7 +247,18 @@ func (h *generatedHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// broken Switch spec does not burn tokens.
 	if h.enrollment != nil && matched.Spec.ProvisioningGeneration > 0 {
 		data.Enrollment, err = h.enrollmentData(r, matched)
-		if err != nil {
+		var refusal *enrollment.Error
+		switch {
+		case err == nil:
+		case errors.As(err, &refusal) && refusal.WindowSpent() && !injectsControlKubeconfig(matched):
+			// The window issues no further token until a spec change opens
+			// a new one, so the rest of the script is served instead of
+			// being withheld. Conflicts (a fetch after redemption) were
+			// already reported by the issuer.
+			data.EnrollmentSkipped = refusal.Msg
+			w.Header().Set(EnrollmentHeader, refusal.Reason)
+			slog.Info("serving generated ZTP without enrollment bootstrap", "switch", matched.Name, "reason", refusal.Reason)
+		default:
 			handleErr(w, fmt.Errorf("enrollment bootstrap for switch %q: %w", matched.Name, err))
 			return
 		}
@@ -262,6 +273,22 @@ func (h *generatedHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if _, err := fmt.Fprint(w, script); err != nil {
 		slog.Error("failed to write generated ZTP script", "switch", matched.Name, "err", err)
 	}
+}
+
+// EnrollmentHeader carries the reason when a generated script that would
+// enroll the switch is served without the enrollment bootstrap.
+const EnrollmentHeader = "X-Sonic-Enrollment"
+
+// injectsControlKubeconfig reports whether the switch's script carries the
+// control kubeconfig. Such a script is never served without a token: a spent
+// window must not start handing out a credential it used to withhold.
+func injectsControlKubeconfig(sw *networkingv1alpha1.Switch) bool {
+	for _, c := range sw.Spec.Containers {
+		if c.InjectControlKubeconfig {
+			return true
+		}
+	}
+	return false
 }
 
 func matchingSwitch(r *http.Request, reader client.Reader) (*networkingv1alpha1.Switch, error) {
