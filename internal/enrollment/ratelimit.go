@@ -36,7 +36,9 @@ const (
 
 	// maxRateSources bounds the per-source table. A source is forgotten once
 	// its bucket is full again; while the table is full of active sources,
-	// new sources are refused.
+	// new sources are refused. Sources enter the table only within the
+	// global limit, so with the defaults it holds at most
+	// DefaultRateGlobalBurst + DefaultRateGlobal * 10 s = 700 active sources.
 	maxRateSources = 10000
 )
 
@@ -78,29 +80,39 @@ func newLimiter(cfg RateLimit, now func() time.Time) *limiter {
 	}
 }
 
-// allow reports whether a request from addr may be served now. The
-// per-source limit is checked first, so a single flooding source does not
-// use up the global budget.
+// allow reports whether a request from addr may be served now. For a known
+// source the per-source limit is checked first, so a single flooding source
+// does not use up the global budget. A new source starts with a full bucket,
+// so only the global limit decides its first request, and it is tracked only
+// once the global limit let it through. New sources therefore enter the
+// table no faster than the global rate, and a client rotating through many
+// addresses (an IPv6 /64, for example) cannot fill the table and lock out
+// switches that have not been seen yet; it can only use up the global
+// budget, which bounds every client together anyway.
 func (l *limiter) allow(addr netip.Addr) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	src, ok := l.sources[addr]
-	if !ok {
-		if len(l.sources) >= maxRateSources {
-			l.forgetIdle(now)
-		}
-		if len(l.sources) >= maxRateSources {
+	if src, ok := l.sources[addr]; ok {
+		src.seen = now
+		if !src.limiter.AllowN(now, 1) {
 			return false
 		}
-		src = &sourceLimiter{limiter: rate.NewLimiter(rate.Limit(l.cfg.PerSource), l.cfg.PerSourceBurst)}
-		l.sources[addr] = src
+		return l.global.AllowN(now, 1)
 	}
-	src.seen = now
-	if !src.limiter.AllowN(now, 1) {
+	if len(l.sources) >= maxRateSources {
+		l.forgetIdle(now)
+	}
+	if len(l.sources) >= maxRateSources {
 		return false
 	}
-	return l.global.AllowN(now, 1)
+	if !l.global.AllowN(now, 1) {
+		return false
+	}
+	src := &sourceLimiter{limiter: rate.NewLimiter(rate.Limit(l.cfg.PerSource), l.cfg.PerSourceBurst), seen: now}
+	src.limiter.AllowN(now, 1)
+	l.sources[addr] = src
+	return true
 }
 
 // forgetIdle drops sources whose bucket has refilled; they are recreated

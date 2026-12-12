@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -504,6 +505,32 @@ func TestEnrollmentEndpointsAreRateLimited(t *testing.T) {
 	}
 	if code := post("192.0.2.4"); code != http.StatusTooManyRequests {
 		t.Fatalf("global limit: %d, want 429", code)
+	}
+}
+
+// A client rotating through many source addresses must not fill the
+// per-source table and lock out switches that have not been seen yet: new
+// sources are tracked only within the global limit.
+func TestManySourcesDoNotLockOutNewSwitches(t *testing.T) {
+	start := time.Unix(1_700_000_000, 0)
+	now := start
+	l := newLimiter(RateLimit{}, func() time.Time { return now })
+	prefix := netip.MustParsePrefix("2001:db8:1:2::/64").Addr().As16()
+	// 1000 new addresses per second for 10 s, all within one /64.
+	for i := range 10_000 {
+		now = start.Add(time.Duration(i) * time.Millisecond)
+		a := prefix
+		a[14], a[15] = byte(i>>8), byte(i)
+		l.allow(netip.AddrFrom16(a))
+	}
+	if n := len(l.sources); n > DefaultRateGlobalBurst+DefaultRateGlobal*11 {
+		t.Fatalf("%d sources tracked; new sources must enter only within the global limit", n)
+	}
+	// One second later the global bucket has refilled a little; a switch
+	// that was never seen before gets through.
+	now = now.Add(time.Second)
+	if !l.allow(netip.MustParseAddr("192.0.2.77")) {
+		t.Fatal("a new switch was refused after a flood of other source addresses")
 	}
 }
 
