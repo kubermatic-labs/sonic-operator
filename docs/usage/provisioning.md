@@ -267,6 +267,14 @@ request takes longer than 30 seconds to read, and idle keep-alive
 connections after 2 minutes. It has no write timeout, because it also
 serves ONIE installer images.
 
+A join token Secret left over from an earlier Switch object of the same
+name (owned by a Switch with another UID, waiting for garbage collection or
+orphaned) is never reused: the enrollment controller and the provisioning
+server delete it, conditional on the version they read, and issue the new
+Switch's own (`JoinTokenSecretReplaced` event). A Secret under that name that
+the manager did not create is left alone; `GET /ztp` answers `409` and the
+Switch gets a `TokenSecretConflict` event until it is removed.
+
 Only a spec change opens a window. The annotation, not status, says which
 window was opened for the current spec; a status that reports anything else
 (wiped, restored from a backup without status, or written by someone else)

@@ -651,13 +651,14 @@ var _ = Describe("Switch API access", Ordered, func() {
 		Expect(old.Get(ctx, own, &api.SwitchConfig{})).To(Succeed())
 
 		// Revocation by deleting the Switch. envtest runs no garbage
-		// collector, so the test removes the join token Secret the Switch
-		// owned; the SwitchConfig and Secret stay, as the compiler would
-		// write them again for the new Switch.
+		// collector, so the join token Secret the deleted Switch owned stays,
+		// as it does until garbage collection gets to it (or for good, if
+		// it was orphaned); the new Switch's window replaces it. The
+		// SwitchConfig and Secret stay, as the compiler would write them
+		// again for the new Switch.
 		Expect(k8sClient.Delete(ctx, getSwitch(name))).To(Succeed())
 		reconcileAccess(name)
 		Expect(old.Get(ctx, own, &api.SwitchConfig{})).To(Satisfy(forbidden))
-		Expect(k8sClient.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: enrollment.DefaultNamespace, Name: name}})).To(Succeed())
 
 		// The same name again, at generation 1 again, with a new device.
 		Expect(k8sClient.Create(ctx, &api.Switch{

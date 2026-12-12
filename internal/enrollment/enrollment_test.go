@@ -538,14 +538,47 @@ func TestRefusalsDoNotFloodEvents(t *testing.T) {
 	}
 }
 
+// A join token Secret left over from an earlier Switch of the same name
+// (garbage collection has not removed it yet, or it was orphaned) is
+// replaced, not reused and not a reason to fail ZTP.
+func TestReplacesTheTokenSecretOfAnEarlierSwitch(t *testing.T) {
+	f := newFixture(t)
+	earlier := f.sw.DeepCopy()
+	earlier.UID = "uid-of-a-deleted-leaf-1"
+	old := newTokenSecret(DefaultNamespace, earlier)
+	encodeTokenSecret(old, &tokenRecord{TokenHash: hashToken("old"), ProvisioningGeneration: 3, Window: WindowKey(f.sw), RedeemedAt: f.now, CSRHash: "h", CSRName: "n"})
+	if err := f.c.Create(context.Background(), old); err != nil {
+		t.Fatal(err)
+	}
+	token, err := f.server.IssueToken(context.Background(), f.sw)
+	if err != nil {
+		t.Fatalf("ZTP blocked by the token Secret of an earlier Switch: %v", err)
+	}
+	got := &corev1.Secret{}
+	if err := f.c.Get(context.Background(), client.ObjectKeyFromObject(old), got); err != nil {
+		t.Fatal(err)
+	}
+	if !IsTokenSecret(got, f.sw) || IsTokenSecret(got, earlier) {
+		t.Fatalf("token Secret is not the current Switch's: %v", got.OwnerReferences)
+	}
+	if _, code, err := f.server.Redeem(context.Background(), f.request(t, token)); err != nil || code != http.StatusCreated {
+		t.Fatalf("redeem: %d %v", code, err)
+	}
+}
+
 func TestNeverTakesOverAForeignSecret(t *testing.T) {
 	f := newFixture(t)
+	rec := events.NewFakeRecorder(10)
+	f.server = NewServer(f.c, f.c, Options{Requester: fixtureRequester, Recorder: rec, Now: func() time.Time { return f.now }})
 	foreign := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: DefaultNamespace, Name: "leaf-1"}, Data: map[string][]byte{"x": []byte("y")}}
 	if err := f.c.Create(context.Background(), foreign); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.server.IssueToken(context.Background(), f.sw); err == nil {
-		t.Fatal("issued a token over a foreign Secret")
+	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusConflict {
+		t.Fatalf("a foreign Secret must be reported as a conflict, not an internal error: %v", err)
+	}
+	if len(rec.Events) != 1 || !strings.Contains(<-rec.Events, ReasonTokenSecretConflict) {
+		t.Error("no event tells the operator about the foreign Secret")
 	}
 	got := &corev1.Secret{}
 	if err := f.c.Get(context.Background(), client.ObjectKeyFromObject(foreign), got); err != nil || string(got.Data["x"]) != "y" {

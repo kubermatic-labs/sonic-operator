@@ -62,6 +62,9 @@ const (
 	ReasonMissingIdentity = "MissingIdentity"
 	ReasonTooManyTokens   = "TooManyTokens"
 	ReasonRateLimited     = "RateLimited"
+	// ReasonTokenSecretConflict: a Secret under the switch's join token
+	// name exists that the manager did not create for any Switch.
+	ReasonTokenSecretConflict = "TokenSecretConflict"
 )
 
 // eventInterval is how often the same event is raised at most per switch.
@@ -161,6 +164,15 @@ func (w secretWriter) Update(ctx context.Context, s *corev1.Secret) error {
 		return fmt.Errorf("refusing to write Secret outside %s", w.namespace)
 	}
 	return w.c.Update(ctx, s)
+}
+
+// DeleteExact deletes exactly the Secret that was read.
+func (w secretWriter) DeleteExact(ctx context.Context, s *corev1.Secret) error {
+	if s.Namespace != w.namespace {
+		return fmt.Errorf("refusing to delete Secret outside %s", w.namespace)
+	}
+	uid, rv := s.UID, s.ResourceVersion
+	return client.IgnoreNotFound(w.c.Delete(ctx, s, client.Preconditions{UID: &uid, ResourceVersion: &rv}))
 }
 
 // Server issues join tokens for generated ZTP scripts and redeems them at
@@ -267,13 +279,24 @@ func identityBinding(sw *api.Switch) (serial, mac string, err error) {
 	return serial, mac, nil
 }
 
+// errEarlierSwitchToken marks the join token Secret of an earlier Switch of
+// the same name.
+var errEarlierSwitchToken = errors.New("join token Secret of an earlier Switch object")
+
 func (s *Server) getTokenSecret(ctx context.Context, sw *api.Switch) (*corev1.Secret, error) {
 	secret := &corev1.Secret{}
 	if err := s.reader.Get(ctx, client.ObjectKey{Namespace: s.namespace, Name: sw.Name}, secret); err != nil {
 		return nil, err
 	}
+	if IsEarlierSwitchTokenSecret(secret, sw) {
+		return secret, errEarlierSwitchToken
+	}
 	if !IsTokenSecret(secret, sw) {
-		return nil, fmt.Errorf("secret %s/%s exists but is not this switch's join token; refusing to use it", s.namespace, sw.Name)
+		s.event(sw, corev1.EventTypeWarning, ReasonTokenSecretConflict, "IssueJoinToken",
+			"Secret %s/%s exists but is not a join token Secret the manager created for this or an earlier Switch; it is left alone and the switch cannot enroll until it is removed",
+			s.namespace, sw.Name)
+		return nil, refuse(http.StatusConflict, ReasonTokenSecretConflict,
+			"secret %s/%s exists but is not this switch's join token; refusing to use it", s.namespace, sw.Name)
 	}
 	return secret, nil
 }
@@ -321,6 +344,17 @@ func (s *Server) IssueToken(ctx context.Context, sw *api.Switch) (string, error)
 
 	reissue := false
 	existing, err := s.getTokenSecret(ctx, sw)
+	if errors.Is(err, errEarlierSwitchToken) {
+		// Left over from an earlier Switch of the same name: never reused,
+		// replaced by this Switch's. The delete is conditional on the
+		// version read.
+		s.event(sw, corev1.EventTypeNormal, "JoinTokenSecretReplaced", "IssueJoinToken",
+			"Replaced the join token Secret of an earlier Switch object named %s", sw.Name)
+		if err := s.secrets.DeleteExact(ctx, existing); err != nil {
+			return "", fmt.Errorf("removing the join token Secret of an earlier Switch %q: %w", sw.Name, err)
+		}
+		existing, err = nil, apierrors.NewNotFound(corev1.Resource("secrets"), sw.Name)
+	}
 	switch {
 	case apierrors.IsNotFound(err):
 		secret := newTokenSecret(s.namespace, sw)
@@ -449,7 +483,8 @@ func (s *Server) Redeem(ctx context.Context, req *EnrollRequest) (*EnrollRespons
 		return nil, 0, refuse(http.StatusForbidden, ReasonNotEnrolling, refused)
 	}
 	secret, err := s.getTokenSecret(ctx, sw)
-	if apierrors.IsNotFound(err) {
+	var refusal *Error
+	if apierrors.IsNotFound(err) || errors.Is(err, errEarlierSwitchToken) || errors.As(err, &refusal) {
 		return nil, 0, refuse(http.StatusForbidden, ReasonNoToken, refused)
 	}
 	if err != nil {

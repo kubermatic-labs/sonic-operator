@@ -208,6 +208,24 @@ func IsTokenSecret(s *corev1.Secret, sw *api.Switch) bool {
 	return false
 }
 
+// IsEarlierSwitchTokenSecret reports whether a Secret is the join token
+// Secret of an earlier Switch object with the same name: it carries the
+// join token type and label and is owned by a Switch of that name with
+// another UID. Switches are cluster-scoped, so that Switch was deleted; its
+// Secret waits for garbage collection, or was orphaned. It is never reused
+// for the current Switch.
+func IsEarlierSwitchTokenSecret(s *corev1.Secret, sw *api.Switch) bool {
+	if s.Type != TokenSecretType || s.Labels[tokenSecretLabel] != "true" || IsTokenSecret(s, sw) {
+		return false
+	}
+	for _, o := range s.OwnerReferences {
+		if o.Kind == "Switch" && o.APIVersion == api.GroupVersion.String() && o.Name == sw.Name && o.UID != sw.UID {
+			return true
+		}
+	}
+	return false
+}
+
 // TokenSecretWindow returns the window a join token Secret was issued for.
 func TokenSecretWindow(s *corev1.Secret) string {
 	return string(s.Data[keyWindow])

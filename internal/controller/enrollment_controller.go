@@ -231,11 +231,19 @@ func (r *EnrollmentReconciler) deleteStaleToken(ctx context.Context, sw *api.Swi
 	if err := r.reader().Get(ctx, client.ObjectKey{Namespace: r.namespace(), Name: sw.Name}, secret); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !enrollment.IsTokenSecret(secret, sw) {
+	switch {
+	case enrollment.IsEarlierSwitchTokenSecret(secret, sw):
+		// Left over from an earlier Switch of the same name, waiting for
+		// garbage collection or orphaned. It is never reused; deleting it
+		// lets the provisioning server issue this Switch's token.
+	case !enrollment.IsTokenSecret(secret, sw):
 		// Never delete a Secret this controller did not create.
+		if r.Recorder != nil {
+			r.Recorder.Eventf(sw, nil, corev1.EventTypeWarning, enrollment.ReasonTokenSecretConflict, "OpenProvisioningWindow",
+				"Secret %s/%s exists but is not a join token Secret the manager created; the switch cannot enroll until it is removed", secret.Namespace, secret.Name)
+		}
 		return fmt.Errorf("secret %s/%s exists but is not a join token of switch %q", secret.Namespace, secret.Name, sw.Name)
-	}
-	if enrollment.TokenSecretWindow(secret) == enrollment.WindowKey(sw) {
+	case enrollment.TokenSecretWindow(secret) == enrollment.WindowKey(sw):
 		return nil
 	}
 	err := r.Delete(ctx, secret, client.Preconditions{UID: &secret.UID, ResourceVersion: &secret.ResourceVersion})
