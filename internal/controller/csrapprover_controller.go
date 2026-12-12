@@ -61,6 +61,8 @@ func init() {
 //     cannot hold a request name, and a revoked switch, which keeps the
 //     group-wide create on CSRs, gets nothing
 //     (docs/design/spikes/k8s-mechanics.md, Q3).
+//   - Any other request that asks for a switch identity (CN switch:...) or a
+//     switch group (O sonic-operator:...) is denied and deleted.
 type CSRApproverReconciler struct {
 	client.Client
 	// APIReader reads Switches, join token Secrets and RoleBindings
@@ -114,6 +116,8 @@ func (r *CSRApproverReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, nil
 	}
 	switch kind {
+	case enrollment.CSRForeignSwitchIdentity:
+		return ctrl.Result{}, r.reconcileForeign(ctx, csr)
 	case enrollment.CSREnrollment:
 		return ctrl.Result{}, r.reconcileEnrollment(ctx, csr)
 	case enrollment.CSRRenewal:
@@ -123,6 +127,39 @@ func (r *CSRApproverReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, r.reconcileRenewal(ctx, csr)
 	}
 	return ctrl.Result{}, nil
+}
+
+// reconcileForeign denies and deletes a request for a switch identity or a
+// switch group that neither the provisioning server (enrollment) nor a
+// switch (renewal) created. Only those two may ask for one; left pending,
+// such a request would grant a switch's access with one mistaken manual
+// approval. Deleting it also frees its name, which may be the name of a
+// switch's enrollment request.
+func (r *CSRApproverReconciler) reconcileForeign(ctx context.Context, csr *certificatesv1.CertificateSigningRequest) error {
+	log := logf.FromContext(ctx)
+	sw, err := r.getSwitch(ctx, enrollment.RequestedSwitchName(csr.Spec.Request))
+	if err != nil {
+		return err
+	}
+	if enrollment.IsApproved(csr) {
+		// Approved by someone else; the approval cannot be undone, and the
+		// identity gets no access from it unless it is enrolled anyway.
+		log.Error(nil, "A request for a switch identity from neither the provisioning server nor a switch was approved by someone else",
+			"csr", csr.Name, "requester", csr.Spec.Username)
+		r.event(sw, corev1.EventTypeWarning, "ForeignSwitchIdentityApproved",
+			"CertificateSigningRequest %s from %s asks for a switch identity and was approved by someone else", csr.Name, csr.Spec.Username)
+		return nil
+	}
+	csrApproverDecisions.WithLabelValues(enrollment.CSRForeignSwitchIdentity.String(), "denied").Inc()
+	r.event(sw, corev1.EventTypeWarning, "ForeignSwitchIdentityDenied",
+		"Denied and deleted CertificateSigningRequest %s from %s: only the provisioning server and the switch itself may ask for a switch identity", csr.Name, csr.Spec.Username)
+	log.Info("Denying and deleting a request for a switch identity from neither the provisioning server nor a switch", "csr", csr.Name, "requester", csr.Spec.Username)
+	if err := r.setCondition(ctx, csr, certificatesv1.CertificateDenied,
+		"Only the provisioning server (enrollment) and the switch itself (renewal) may ask for a switch identity or the switch group"); err != nil {
+		return err
+	}
+	uid := csr.UID
+	return client.IgnoreNotFound(r.Delete(ctx, csr, client.Preconditions{UID: &uid}))
 }
 
 func (r *CSRApproverReconciler) getSwitch(ctx context.Context, name string) (*api.Switch, error) {

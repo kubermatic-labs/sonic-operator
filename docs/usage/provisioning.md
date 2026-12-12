@@ -371,6 +371,15 @@ Switch object it was issued for still exists (same UID tag), is still at
 that generation and enrolled, and the RoleBinding still
 binds that identity. Anything else is denied and deleted at once.
 
+**Requests from anyone else.** A request for the
+`kubernetes.io/kube-apiserver-client` signer from anyone but the
+provisioning server (with the enrollment label) or a switch, that asks for
+a switch identity (any CN starting with `switch:`) or a switch group (any O
+starting with `sonic-operator:`), is denied and deleted at once, with a
+`ForeignSwitchIdentityDenied` event on the Switch it names. Left pending, it
+would grant a switch's access with one mistaken `kubectl certificate
+approve`.
+
 **Revocation.** Bumping `spec.provisioningGeneration` or deleting the Switch
 deletes the RoleBinding. Every new request of the old identity, and every
 write, is denied from then on, and an identity of an earlier generation, or

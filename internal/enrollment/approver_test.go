@@ -92,6 +92,35 @@ func TestClassifyCSR(t *testing.T) {
 	if got := ClassifyCSR(mk(client, "", nil, true), ""); got != CSRNotOurs {
 		t.Errorf("an empty requester must never match enrollment, got %v", got)
 	}
+
+	// Anyone else who asks for a switch identity, or for the switch group,
+	// is denied: one mistaken manual approval would grant a switch's access.
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	withRequest := func(csr *certificatesv1.CertificateSigningRequest, subject pkix.Name) *certificatesv1.CertificateSigningRequest {
+		csr.Spec.Request = []byte(csrPEM(t, key, &x509.CertificateRequest{Subject: subject}))
+		return csr
+	}
+	a1 := api.SwitchIdentityUsername("a", "uid-a", 1)
+	alice := []string{"system:authenticated"}
+	for _, tc := range []struct {
+		name string
+		csr  *certificatesv1.CertificateSigningRequest
+		want CSRKind
+	}{
+		{"switch CN from a user", withRequest(mk(client, "alice", alice, false), pkix.Name{CommonName: a1}), CSRForeignSwitchIdentity},
+		{"switch group from a user", withRequest(mk(client, "alice", alice, false), pkix.Name{CommonName: "alice", Organization: []string{api.SwitchIdentityGroup}}), CSRForeignSwitchIdentity},
+		{"switch identity with the label from a user", withRequest(mk(client, "alice", alice, true), pkix.Name{CommonName: a1, Organization: []string{api.SwitchIdentityGroup}}), CSRForeignSwitchIdentity},
+		{"container identity from a user", withRequest(mk(client, "alice", alice, false), pkix.Name{CommonName: a1 + ":wirelet", Organization: []string{"sonic-operator:switch-containers"}}), CSRForeignSwitchIdentity},
+		{"switch identity from the provisioning server without the label", withRequest(mk(client, prov, nil, false), pkix.Name{CommonName: a1, Organization: []string{api.SwitchIdentityGroup}}), CSRForeignSwitchIdentity},
+		{"enrollment", withRequest(mk(client, prov, nil, true), pkix.Name{CommonName: a1, Organization: []string{api.SwitchIdentityGroup}}), CSREnrollment},
+		{"renewal", withRequest(mk(client, a1, []string{api.SwitchIdentityGroup}, false), pkix.Name{CommonName: a1, Organization: []string{api.SwitchIdentityGroup}}), CSRRenewal},
+		{"unrelated user request", withRequest(mk(client, "alice", alice, false), pkix.Name{CommonName: "alice", Organization: []string{"devs"}}), CSRNotOurs},
+		{"switch identity for another signer", withRequest(mk("example.com/other", "alice", alice, false), pkix.Name{CommonName: a1}), CSRNotOurs},
+	} {
+		if got := ClassifyCSR(tc.csr, prov); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }
 
 func renewalCSR(t *testing.T, requester, cn string, orgs ...string) *certificatesv1.CertificateSigningRequest {

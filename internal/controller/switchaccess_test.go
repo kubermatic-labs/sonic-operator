@@ -455,6 +455,39 @@ var _ = Describe("Switch API access", Ordered, func() {
 		})).To(Satisfy(forbidden))
 	})
 
+	It("denies and deletes a request for a switch identity from anyone but the provisioning server and the switch", func() {
+		a1 := api.SwitchIdentityUsername("access-a", getSwitch("access-a").UID, 1)
+		// A user who can create CSRs asks for a switch's identity, with and
+		// without the switch group and the enrollment label. Left pending,
+		// one mistaken manual approval would grant the switch's access.
+		for _, tc := range []struct {
+			name, cn string
+			orgs     []string
+			label    bool
+		}{
+			{"foreign-switch-identity", a1, []string{api.SwitchIdentityGroup}, false},
+			{"foreign-switch-cn", a1, nil, false},
+			{"foreign-switch-group", "alice", []string{api.SwitchIdentityGroup}, false},
+			{"foreign-enrollment-label", a1, []string{api.SwitchIdentityGroup}, true},
+		} {
+			name := createRenewal(k8sClient, tc.name, tc.cn, tc.orgs...)
+			if tc.label {
+				csr := getCSR(name)
+				csr.Labels = map[string]string{enrollment.CSRLabelEnrollment: "true"}
+				csr.Annotations = map[string]string{enrollment.CSRAnnotationSwitch: "access-a"}
+				Expect(k8sClient.Update(ctx, csr)).To(Succeed())
+			}
+			reconcileCSR(name)
+			Expect(csrGone(name)).To(BeTrue(), "%s must be denied and deleted", tc.name)
+		}
+		Expect(recorder.has("access-a", "ForeignSwitchIdentityDenied")).To(BeTrue())
+		// A request for anything else is still left alone.
+		other := createRenewal(k8sClient, "foreign-unrelated", "alice", "devs")
+		reconcileCSR(other)
+		Expect(getCSR(other).Status.Conditions).To(BeEmpty())
+		Expect(k8sClient.Delete(ctx, getCSR(other))).To(Succeed())
+	})
+
 	It("cuts the old identity off at once when the provisioning generation is bumped, and never lets it back", func() {
 		uidA := getSwitch("access-a").UID
 		ca, _ := switchClient("access-a", uidA, 1)
