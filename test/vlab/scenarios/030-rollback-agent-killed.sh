@@ -105,6 +105,8 @@ fi
 saved_config_sum() {
   vlab::ssh "${ip}" "sha256sum /etc/sonic/config_db.json" | awk '{print $1}'
 }
+# Start from a saved configuration that matches the running one.
+vlab::sync_saved_config "${ip}"
 saved_before="$(saved_config_sum)"
 [[ -n "${saved_before}" ]] || vlab::die "${sw}: cannot read the saved configuration"
 watchdog_since="$(vlab::ssh "${ip}" "date '+%Y-%m-%d %H:%M:%S'" | tr -d '\r')"
