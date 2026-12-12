@@ -252,8 +252,11 @@ useless. A window issues at most 33 tokens. Refused requests are counted in
 
 To re-enroll after the certificate expired, without an ONIE reinstall, set
 `spec.enrollment.reopenWindow` to a new value (for example a timestamp). This
-opens a new window for the same generation and identity; the switch fetches a
-new token and enrolls with its existing key.
+opens a new window for the same generation and identity. Then run ZTP on the
+switch again while the window is open: it fetches the new window's token and
+rewrites the bootstrap, and the switch enrolls with its existing key. The
+token in the old bootstrap belongs to the earlier window and is refused; the
+switchlet does not fetch a new one by itself (`docs/usage/switchlet.md`).
 
 Enrollment flags:
 

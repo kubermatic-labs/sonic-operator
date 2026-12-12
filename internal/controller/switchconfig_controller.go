@@ -13,6 +13,7 @@ import (
 	"time"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -296,7 +297,10 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 	requeue := resyncAfter(result)
 	var report *deliveryReport
-	if r.Delivery != nil {
+	switchlet := switchutil.DeliveredBySwitchlet(sw)
+	if r.Delivery != nil && !switchlet {
+		// A switchlet watches its SwitchConfig and writes its status
+		// itself; the manager never dials it.
 		report, err = r.Delivery.deliver(ctx, written, sources, result)
 		if err != nil {
 			return ctrl.Result{}, err
@@ -306,7 +310,7 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		}
 	}
 	var errs []error
-	if report != nil {
+	if report != nil || switchlet {
 		errs = append(errs, r.setSwitchGenerations(ctx, sw, written))
 	}
 	errs = append(errs, r.setSwitchCompiled(ctx, sw, metav1.ConditionTrue, compiledReasonCompiled,
@@ -624,8 +628,9 @@ func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			r.Delivery.Network.APIReader = mgr.GetAPIReader()
 		}
 		// The delivery writes the SwitchConfig status itself; only changes
-		// that affect compilation retrigger it.
-		switchConfigPredicates = append(switchConfigPredicates, switchConfigCompileInputChanged)
+		// that affect compilation retrigger it, and status that a switchlet
+		// wrote.
+		switchConfigPredicates = append(switchConfigPredicates, predicate.Or(switchConfigCompileInputChanged, switchletStatusChanged(mgr.GetClient())))
 	}
 	b := ctrl.NewControllerManagedBy(mgr).Named("switchconfig").
 		For(&api.Switch{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
@@ -646,4 +651,27 @@ func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		b = b.Watches(obj, toSwitch, builder.WithPredicates(sourceChangedPredicate))
 	}
 	return b.Complete(r)
+}
+
+// switchletStatusChanged passes SwitchConfig status changes of switches in
+// ConfigDelivery Switchlet: the switchlet writes them, and the compiler
+// reports them on the Switch and the source objects.
+func switchletStatusChanged(reader client.Reader) predicate.Funcs {
+	return predicate.Funcs{
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			before, ok1 := e.ObjectOld.(*api.SwitchConfig)
+			after, ok2 := e.ObjectNew.(*api.SwitchConfig)
+			if !ok1 || !ok2 || reflect.DeepEqual(before.Status, after.Status) {
+				return false
+			}
+			sw := &api.Switch{}
+			if err := reader.Get(context.Background(), client.ObjectKey{Name: after.Name}, sw); err != nil {
+				return false
+			}
+			return switchutil.DeliveredBySwitchlet(sw)
+		},
+		CreateFunc:  func(event.CreateEvent) bool { return false },
+		DeleteFunc:  func(event.DeleteEvent) bool { return false },
+		GenericFunc: func(event.GenericEvent) bool { return false },
+	}
 }

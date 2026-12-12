@@ -1,0 +1,224 @@
+# Switchlet mode
+
+In switchlet mode the agent on the switch fetches its configuration from
+kube-apiserver, the way a kubelet does, instead of waiting for the manager to
+push it over gRPC. The manager opens no connection to such a switch. The
+design is in `docs/design/target-architecture-revised.md`, "The switchlet".
+Switchlet mode is off by default: the agent flag `--switchlet`, the manager
+flag `--enable-switchlet-delivery` and the Switch field
+`spec.configDelivery: Switchlet` all have to be set.
+
+## Requirements
+
+- Enrollment (`docs/usage/provisioning.md`, "Enrollment"): the ZTP script
+  writes `/etc/sonic-operator/enrollment/bootstrap.json` and the switch
+  redeems its join token for a client certificate.
+- The CSR approver (`config/switch-access`) running as its own Deployment
+  and ServiceAccount. It approves the certificate and creates the per-switch
+  Role, RoleBinding and Lease.
+- The agent with `--switchconfig-transactions` and the rollback watchdog.
+  Every generation goes through the transaction engine.
+
+## The Switch
+
+```yaml
+apiVersion: sonic.k8c.io/v1alpha1
+kind: Switch
+metadata:
+  name: leaf-01
+spec:
+  macAddress: "aa:bb:cc:00:00:01"
+  serialNumber: "ABC1234567"
+  provisioningGeneration: 1
+  configDelivery: Switchlet   # default Push
+```
+
+The manager honours the field only when it runs with
+`--enable-switchlet-delivery` (default `false`). Without the flag every
+Switch is delivered by push as before, whatever the field says, so that
+editing a Switch alone cannot stop push delivery to it. A Switch that asks
+for `Switchlet` then reports `SwitchletConnected` `False` with reason
+`SwitchletDeliveryDisabled`.
+
+With the flag, for a `Switchlet` switch the manager:
+
+- never dials the agent. The shared client refuses with `ErrSwitchlet`,
+  whatever controller asks for it;
+- skips SwitchConfig delivery. It still compiles the SwitchConfig and copies
+  `status.appliedGeneration` into the Switch status;
+- sets the `SwitchletConnected` condition from the switch's Lease:
+
+  | Reason | Meaning |
+  |--------|---------|
+  | `LeaseRenewed` | The switchlet renewed its Lease within the lease duration. |
+  | `LeaseMissing` | The Lease does not exist or cannot be read. The switch has not enrolled yet. |
+  | `LeaseNeverRenewed` | The approver created the Lease, but the switchlet has not renewed it yet. |
+  | `LeaseExpired` | The switchlet is down or cannot reach kube-apiserver. It keeps its last applied configuration. |
+  | `CertificateExpired` | The client certificate expired. Set `spec.enrollment.reopenWindow` to a new value and run ZTP on the switch again while the window is open; see [Re-enrollment after expiry](#re-enrollment-after-expiry). |
+
+The manager reads Leases in `sonic-switches` with the Role
+`sonic-operator-switchconfig-compiler` from `config/switchconfig`
+(`get` only), so apply `config/switchconfig` for a Switchlet switch. Without
+it every Switchlet switch reports `LeaseMissing` with a `forbidden` message.
+
+Per-kind objects (`SwitchVRF` and so on) are still written by dialing the
+switch. Do not combine them with a `Switchlet` switch. The push path is
+unchanged for every other switch.
+
+## The agent
+
+```sh
+agent --switchlet --switchconfig-transactions \
+  --transaction-journal-dir=... --network-journal-dir=... \
+  --write-ceiling=base,network \
+  --switchlet-serial-number=ABC1234567
+```
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--switchlet` | `false` | Run as switchlet. The gRPC `ApplySwitchConfig` is then refused with `FailedPrecondition`. Without `--tls-cert-file` no gRPC server is started. |
+| `--switchlet-bootstrap-file` | `/etc/sonic-operator/enrollment/bootstrap.json` | Bootstrap written by the ZTP script. Must be mode `0600`. |
+| `--switchlet-credentials-dir` | `/var/lib/sonic-operator/switchlet` | Directory (mode `0700`, created by the operator) for the switch's private key and certificate. |
+| `--switchlet-serial-number` | | Serial number the join token is bound to. |
+| `--switchlet-mac-address` | | MAC address the join token is bound to. If empty, it is read from `--switchlet-mac-address-file`. |
+| `--switchlet-mac-address-file` | `/sys/class/net/eth0/address` | File holding the MAC address. |
+| `--switchlet-renew-certificate` | `true` | Rotate the certificate through the CSR API. |
+
+The write ceiling, the per-kind gates and observe-only mode apply to
+switchlet generations exactly as they apply to gRPC requests.
+
+### What it does
+
+1. **Enrollment.** If the credential directory holds no valid certificate
+   for the bootstrap's identity, the switchlet generates an ECDSA P-256 key
+   in `client.pem` (mode `0600`). It sends a request for that key with the
+   join token to `POST /enroll` and polls for the certificate. The key never
+   leaves the switch. The request is stored in `enrollment.csr` and every
+   attempt sends the same bytes, also after the agent restarts: the
+   provisioning server accepts a redeemed token again only with the
+   identical request and reports any other as `EnrollmentConflict`.
+2. **Watch.** An informer watches
+   `switchconfigs.sonic.k8c.io` in `sonic-switches` with the field selector
+   `metadata.name=<switch>`. This is all the per-switch Role allows. A
+   deleted SwitchConfig is not an instruction to remove configuration.
+3. **Apply.** Each new generation is translated into the same delivery the
+   gRPC path receives and is applied through the same handler and transaction
+   engine: snapshot, journal, arm, apply, verify, confirm, persist, report.
+   Before it applies a generation, the switchlet reads the SwitchConfig
+   again over a new connection. If kube-apiserver cannot be reached, the
+   generation is not started.
+4. **Confirm.** The engine confirms a generation by writing
+   `status.attemptedGeneration` over a new TLS connection. The write must
+   succeed before the deadline. Every status write first reads the
+   SwitchConfig, compares its UID with the object the generation belongs
+   to, and sends the `resourceVersion` it read with the patch, so
+   kube-apiserver refuses it with a Conflict if the object changed in
+   between. kube-apiserver ignores `metadata.uid` in a merge patch of a
+   CRD's status, so the UID alone would not be a precondition. A
+   SwitchConfig that was deleted, or deleted and created again under the
+   same name, is never written with the old object's status, and a
+   generation of the old object is not confirmed. If the applied
+   configuration broke the switch's path to kube-apiserver or its
+   credentials, the write fails, and the engine (or the watchdog, if the
+   agent dies) rolls the generation back and latches it. The watchdog and
+   the latch are unchanged.
+5. **Report.** The switchlet patches `status` only when it differs, with
+   the same UID and `resourceVersion` check. It sets
+   `appliedGeneration`, `failedGeneration`, the `Configured`, `Running` and
+   `Persisted` conditions, `supportedSchemaVersions` and `driver` (name,
+   version, capabilities).
+6. **Heartbeat.** The switchlet renews the Lease `sonic-switches/<switch>`
+   every 10 seconds (GET, then update; 40-second duration). It records the
+   certificate expiry in the annotation
+   `sonic.k8c.io/client-certificate-not-after`.
+7. **Offline.** If kube-apiserver cannot be reached, the switch keeps the
+   last applied generation and retries with backoff (2 seconds to 5
+   minutes). It never reverts a confirmed configuration because the API is
+   unreachable.
+8. **Rotation.** At two thirds of the certificate's lifetime (from its
+   notBefore and notAfter), the switchlet creates a
+   `CertificateSigningRequest` under a fixed name derived from its identity,
+   for a new key. See [Known gaps](#known-gaps). After expiry it re-enrolls
+   with its existing key; see
+   [Re-enrollment after expiry](#re-enrollment-after-expiry).
+
+### What it applies
+
+Schema version 1, these sections only:
+
+- `portChannels` (without `vlans`)
+- `vrfs`
+- `l3Interfaces`
+- `staticRoutes`
+- `bgp`
+- `bgpPeers` (without `passwordSecretKey`)
+
+A generation with any other section (`system`, `management`, `breakouts`,
+`ports`, `vlans`, `vxlan`, `evpnPeers`, `mlag`, `aclTables`, `qos`,
+`buffers`) is refused as a whole with reason `NotSupportedBySwitchlet`, and
+nothing of it is applied. Records carry owner IDs derived from the kind and
+key (`switchlet-<hash>`). Every delivered kind the switchlet does not write
+is claimed as a kind, so a switchlet generation never deletes configuration
+of such a kind.
+
+A switch whose journals hold records written by the manager's push delivery
+is refused with reason `PushDeliveryState`. Moving a pushed switch to
+switchlet mode is not supported yet: reprovision it.
+
+Referenced Secret keys are read from the switch's own Secret
+`sonic-switches/<switch>`. A missing key is reported as `SecretMissing`.
+
+### Lost ownership record
+
+With `--switchconfig-ownership-file`, a switch that lost its ownership
+record deletes nothing and reports `Configured` with reason
+`OwnershipUnknown` on every pass. The message names the annotation that
+confirms the claims of the applied generation, for example
+`sonic.k8c.io/confirm-ownership=4`. The switchlet then sends that generation
+once more with the confirmation, and the agent records its claims.
+
+If that transaction rolls back, the rollback restores the generation, so it
+stays reported as applied: `appliedGeneration` is unchanged,
+`failedGeneration` is not set and `Running` and `Persisted` stay `True`.
+`Configured` keeps reason `OwnershipUnknown` and says that the confirmation
+was rolled back. The engine latches the generation number, so the switchlet
+does not send it again; confirm the claims of the next generation instead.
+
+### Re-enrollment after expiry
+
+Once the certificate expired, the switchlet cannot reach kube-apiserver and
+the Switch reports `CertificateExpired`. The switchlet then retries
+enrollment every minute with the join token in its bootstrap. That token
+belongs to the window the switch first enrolled in and is refused. To
+re-enroll:
+
+1. Set `spec.enrollment.reopenWindow` on the Switch to a new value (for
+   example a timestamp). This opens a new window for the same generation and
+   identity.
+2. Run ZTP on the switch again while the window is open. The generated
+   script fetches the new window's join token and rewrites
+   `bootstrap.json`.
+3. The switchlet reads the bootstrap again on its next attempt and enrolls
+   with its existing key and its stored request. With manual approval, an
+   operator approves the request as for the first enrollment.
+
+The switchlet does not fetch a join token itself. If the switch is
+re-enrolled under a new identity (a bumped `spec.provisioningGeneration`),
+the switchlet renews its Lease and requests renewals as the identity of the
+new certificate.
+
+## Known gaps
+
+- **Renewal cannot be collected.** The per-switch grant lets the switch
+  group create CertificateSigningRequests but not read them, so the switch
+  cannot fetch its renewed certificate. The switchlet logs
+  `ErrRenewalUnreadable`, keeps its current certificate and retries hourly.
+  When the certificate expires, the Switch reports `CertificateExpired`, and
+  an operator re-enrolls the switch (see
+  [Re-enrollment after expiry](#re-enrollment-after-expiry)). The switch needs `get` on its own renewal
+  request, by name, before rotation works end to end.
+- **Re-enrollment needs a ZTP run.** After expiry the switchlet uses the
+  join token of its bootstrap and does not fetch a new one. An operator has
+  to reopen the window and run ZTP on the switch again.
+- The key is a file. A TPM-backed key is not implemented.
+- OpenTelemetry tracing is not implemented.
