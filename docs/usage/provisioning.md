@@ -407,8 +407,13 @@ With `spec.enrollment.approval: Manual` a request that passes these checks
 waits for an operator (`kubectl certificate approve <name>`). Before
 approving, the approver sets `status.enrolledProvisioningGeneration` and
 writes the switch's Lease, Role and RoleBinding in `sonic-switches`, so the
-new certificate works at once. An operator's approval is followed by the
-same RBAC only if the request passes the same checks.
+new certificate works at once; if writing the RBAC fails, it takes the
+generation back and leaves the request pending to try again. An operator's
+approval is followed by the same RBAC only if the request passes the same
+checks. A pending request is checked again whenever its Switch's spec or
+annotations change, so bumping `spec.provisioningGeneration`, reopening the
+window or deleting the Switch denies a request still waiting for an
+operator at once.
 
 **Per-switch RBAC.** The Role and RoleBinding are named after the switch and
 bind the user `switch:<name>:<tag>:<provisioningGeneration>`. Every rule is

@@ -32,7 +32,9 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/yaml"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
@@ -48,6 +50,7 @@ var _ = Describe("Switch API access", Ordered, func() {
 	var (
 		managerClient  client.WithWatch
 		approverClient client.WithWatch
+		approverConfig *rest.Config
 		recorder       *recordedEvents
 		now            time.Time
 		clock          = func() time.Time { return now }
@@ -154,7 +157,8 @@ var _ = Describe("Switch API access", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		approverIdentity, err := testEnv.AddUser(envtest.User{Name: approverUser}, cfg)
 		Expect(err).NotTo(HaveOccurred())
-		approverClient, err = client.NewWithWatch(approverIdentity.Config(), client.Options{Scheme: scheme.Scheme})
+		approverConfig = approverIdentity.Config()
+		approverClient, err = client.NewWithWatch(approverConfig, client.Options{Scheme: scheme.Scheme})
 		Expect(err).NotTo(HaveOccurred())
 
 		// The approver compares the request's creation time, set by
@@ -586,6 +590,67 @@ var _ = Describe("Switch API access", Ordered, func() {
 		Expect(getSwitch(m.name).Status.EnrolledProvisioningGeneration).To(BeEquivalentTo(1))
 		_, err = binding(m.name)
 		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("denies a pending manual request as soon as the provisioning generation is bumped", func() {
+		// The running approver: it must react to the Switch change, not
+		// only to changes of the request.
+		mgr, err := ctrl.NewManager(approverConfig, ctrl.Options{
+			Scheme:     scheme.Scheme,
+			Metrics:    metricsserver.Options{BindAddress: "0"},
+			Controller: ctrlconfig.Controller{SkipNameValidation: ptr.To(true)},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		running := *approver
+		running.Client, running.APIReader = mgr.GetClient(), mgr.GetAPIReader()
+		Expect(running.SetupWithManager(mgr)).To(Succeed())
+		mgrCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		go func() {
+			defer GinkgoRecover()
+			Expect(mgr.Start(mgrCtx)).To(Succeed())
+		}()
+
+		m := newSwitch("access-manual-bump", "192.0.2.37", api.EnrollmentApprovalManual)
+		name := enroll(m)
+		Eventually(func() bool { return recorder.has(m.name, "EnrollmentAwaitsApproval") }).Should(BeTrue())
+		Expect(getCSR(name).Status.Conditions).To(BeEmpty())
+
+		sw := getSwitch(m.name)
+		sw.Spec.ProvisioningGeneration = 2
+		Expect(k8sClient.Update(ctx, sw)).To(Succeed())
+		// Left pending, an operator could still approve the old identity's
+		// certificate.
+		Eventually(func() []certificatesv1.RequestConditionType { return conditionTypes(getCSR(name)) }).
+			Should(ConsistOf(certificatesv1.CertificateDenied))
+	})
+
+	It("does not record the enrolled generation when writing the switch's access fails", func() {
+		f := newSwitch("access-grant-fails", "192.0.2.38", "")
+		name := enroll(f)
+		failing := &SwitchAccessReconciler{
+			APIReader: approverClient,
+			Client: interceptor.NewClient(approverClient, interceptor.Funcs{
+				Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+					if _, ok := obj.(*rbacv1.RoleBinding); ok {
+						return apierrors.NewServiceUnavailable("injected")
+					}
+					return c.Create(ctx, obj, opts...)
+				},
+			}),
+		}
+		failingApprover := *approver
+		failingApprover.Access = failing
+		_, err := failingApprover.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: name}})
+		Expect(err).To(HaveOccurred())
+		Expect(getCSR(name).Status.Conditions).To(BeEmpty())
+		Expect(getSwitch(f.name).Status.EnrolledProvisioningGeneration).To(BeZero())
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: f.name}, &rbacv1.Role{})).To(Satisfy(apierrors.IsNotFound))
+
+		// Once writing works, the request is approved and recorded.
+		reconcileCSR(name)
+		Expect(conditionTypes(getCSR(name))).To(ConsistOf(certificatesv1.CertificateApproved))
+		Expect(getSwitch(f.name).Status.EnrolledProvisioningGeneration).To(BeEquivalentTo(1))
 	})
 
 	It("denies an enrollment request that is not the one the join token was redeemed for, and does not approve after the window", func() {

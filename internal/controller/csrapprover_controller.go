@@ -19,9 +19,11 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
@@ -258,8 +260,12 @@ func (r *CSRApproverReconciler) reconcileEnrollment(ctx context.Context, csr *ce
 }
 
 // grant records the enrolled generation on the Switch and writes its RBAC.
+// If writing the RBAC fails, the recorded generation is taken back, so the
+// Switch never reports an enrollment whose access was not granted.
 func (r *CSRApproverReconciler) grant(ctx context.Context, sw *api.Switch) error {
 	gen := sw.Spec.ProvisioningGeneration
+	var recorded bool
+	var previous int64
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		current := &api.Switch{}
 		if err := r.APIReader.Get(ctx, client.ObjectKeyFromObject(sw), current); err != nil {
@@ -273,10 +279,12 @@ func (r *CSRApproverReconciler) grant(ctx context.Context, sw *api.Switch) error
 			return nil
 		}
 		original := current.DeepCopy()
+		previous = current.Status.EnrolledProvisioningGeneration
 		current.Status.EnrolledProvisioningGeneration = gen
 		if err := r.Status().Patch(ctx, current, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
 			return err
 		}
+		recorded = true
 		sw = current
 		return nil
 	})
@@ -285,9 +293,38 @@ func (r *CSRApproverReconciler) grant(ctx context.Context, sw *api.Switch) error
 	}
 	granted := sw
 	if err := r.Access.Grant(ctx, granted); err != nil {
+		if recorded {
+			return errors.Join(err, r.ungrant(ctx, granted, previous))
+		}
 		return err
 	}
 	return r.confirmGrant(ctx, granted)
+}
+
+// ungrant takes back a recorded enrolled generation after writing the
+// switch's RBAC failed, and removes what was written of it. The request
+// stays unapproved and is checked again.
+func (r *CSRApproverReconciler) ungrant(ctx context.Context, granted *api.Switch, previous int64) error {
+	gen := granted.Spec.ProvisioningGeneration
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current := &api.Switch{}
+		if err := r.APIReader.Get(ctx, client.ObjectKeyFromObject(granted), current); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		if current.UID != granted.UID || current.Status.EnrolledProvisioningGeneration != gen {
+			return nil
+		}
+		original := current.DeepCopy()
+		current.Status.EnrolledProvisioningGeneration = previous
+		return r.Status().Patch(ctx, current, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{}))
+	})
+	if err != nil {
+		return fmt.Errorf("taking back the enrolled generation of switch %q after granting its access failed: %w", granted.Name, err)
+	}
+	if err := r.Access.Revoke(ctx, granted.Name, string(granted.UID)); err != nil {
+		return fmt.Errorf("removing the partly written access of switch %q: %w", granted.Name, err)
+	}
+	return nil
 }
 
 // confirmGrant re-reads the Switch after its RBAC was written for granted.
@@ -419,6 +456,31 @@ func (r *CSRApproverReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	})
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&certificatesv1.CertificateSigningRequest{}, builder.WithPredicates(signer)).
+		// A pending request must be checked again when its Switch changes:
+		// a bumped generation, a reopened window or a deletion denies it at
+		// once, before an operator could approve it (spec.enrollment.approval:
+		// Manual) for an identity that is no longer current.
+		Watches(&api.Switch{}, handler.EnqueueRequestsFromMapFunc(r.pendingEnrollmentsOf),
+			builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}))).
 		Named("csrapprover").
 		Complete(r)
+}
+
+// pendingEnrollmentsOf returns the pending enrollment requests of a Switch.
+func (r *CSRApproverReconciler) pendingEnrollmentsOf(ctx context.Context, obj client.Object) []reconcile.Request {
+	csrs := &certificatesv1.CertificateSigningRequestList{}
+	if err := r.List(ctx, csrs, client.MatchingLabels{enrollment.CSRLabelEnrollment: "true"}); err != nil {
+		logf.FromContext(ctx).Error(err, "listing enrollment requests of a changed Switch", "switch", obj.GetName())
+		return nil
+	}
+	var out []reconcile.Request
+	for i := range csrs.Items {
+		csr := &csrs.Items[i]
+		if csr.Annotations[enrollment.CSRAnnotationSwitch] != obj.GetName() ||
+			enrollment.IsApproved(csr) || enrollment.IsDenied(csr) || enrollment.IsFailed(csr) {
+			continue
+		}
+		out = append(out, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(csr)})
+	}
+	return out
 }
