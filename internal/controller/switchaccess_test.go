@@ -162,7 +162,7 @@ var _ = Describe("Switch API access", Ordered, func() {
 		now = time.Now().Truncate(time.Second)
 		recorder = &recordedEvents{}
 		windows = &EnrollmentReconciler{Client: managerClient, APIReader: managerClient, Recorder: recorder, Now: clock}
-		server := enrollment.NewServer(managerClient, managerClient, enrollment.Options{Recorder: recorder, Now: clock})
+		server := enrollment.NewServer(managerClient, managerClient, enrollment.Options{Recorder: recorder, Requester: managerUser, Now: clock})
 		mux := http.NewServeMux()
 		ztp.RegisterGenerated(mux, managerClient, ztp.GeneratedOptions{Enrollment: &ztp.EnrollmentOptions{
 			Issuer: server, APIServer: "https://api.fabric.example:6443", APIServerCABundle: cfg.CAData,

@@ -382,9 +382,17 @@ func main() {
 			os.Exit(1)
 		}
 		if !disableProvisionsingServer {
+			// The server answers only requests it created itself, which
+			// kube-apiserver marks with its user name.
+			self, err := selfUsername(context.Background(), mgr.GetConfig())
+			if err != nil {
+				setupLog.Error(err, "determining the provisioning server's user name")
+				os.Exit(1)
+			}
 			enrollmentServer = enrollment.NewServer(mgr.GetClient(), mgr.GetAPIReader(), enrollment.Options{
 				Namespace: enrollmentOpts.namespace,
 				Recorder:  mgr.GetEventRecorder("sonic-provisioning-server"),
+				Requester: self,
 			})
 		}
 	}

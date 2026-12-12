@@ -17,6 +17,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,6 +127,7 @@ func TestTokenHashing(t *testing.T) {
 // window is open.
 type fixture struct {
 	c      client.Client
+	raw    client.Client
 	server *Server
 	sw     *api.Switch
 	now    time.Time
@@ -149,11 +151,23 @@ func newFixture(t *testing.T) *fixture {
 			WindowExpiresAt:        &metav1.Time{Time: now.Add(DefaultWindow)},
 		}},
 	}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sw).WithStatusSubresource(&api.Switch{}).Build()
-	f := &fixture{c: c, sw: sw, now: now}
-	f.server = NewServer(c, c, Options{Now: func() time.Time { return f.now }})
+	// kube-apiserver sets spec.username to the creator; the fake client
+	// does not, so the fixture plays the provisioning server's identity.
+	raw := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sw).WithStatusSubresource(&api.Switch{}).Build()
+	c := interceptor.NewClient(raw, interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if csr, ok := obj.(*certificatesv1.CertificateSigningRequest); ok {
+				csr.Spec.Username = fixtureRequester
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	f := &fixture{c: c, raw: raw, sw: sw, now: now}
+	f.server = NewServer(c, c, Options{Requester: fixtureRequester, Now: func() time.Time { return f.now }})
 	return f
 }
+
+const fixtureRequester = "system:serviceaccount:sonic-operator-system:sonic-operator-controller-manager"
 
 func (f *fixture) request(t *testing.T, token string) *EnrollRequest {
 	t.Helper()
@@ -385,7 +399,7 @@ func TestCSRReadsBypassTheCache(t *testing.T) {
 			return c.Get(ctx, key, obj, opts...)
 		},
 	})
-	f.server = NewServer(cached, f.c, Options{Now: func() time.Time { return f.now }})
+	f.server = NewServer(cached, f.c, Options{Requester: fixtureRequester, Now: func() time.Time { return f.now }})
 	req := f.request(t, f.issue(t))
 	if _, code, err := f.server.Redeem(context.Background(), req); err != nil || code != http.StatusCreated {
 		t.Fatalf("redeem: %d %v", code, err)
@@ -427,6 +441,58 @@ func TestNeverTakesOverAForeignSecret(t *testing.T) {
 	got := &corev1.Secret{}
 	if err := f.c.Get(context.Background(), client.ObjectKeyFromObject(foreign), got); err != nil || string(got.Data["x"]) != "y" {
 		t.Fatalf("foreign Secret changed: %v %v", got.Data, err)
+	}
+}
+
+// A CertificateSigningRequest that someone else created under the name the
+// redemption uses is never answered as the switch's request, whatever its
+// labels and annotations say.
+func TestForeignRequestUnderTheEnrollmentNameIsNotAnswered(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(csr *certificatesv1.CertificateSigningRequest, other []byte)
+	}{
+		{"created by someone else", func(csr *certificatesv1.CertificateSigningRequest, _ []byte) { csr.Spec.Username = "mallory" }},
+		{"another request", func(csr *certificatesv1.CertificateSigningRequest, other []byte) { csr.Spec.Request = other }},
+		{"another signer", func(csr *certificatesv1.CertificateSigningRequest, _ []byte) { csr.Spec.SignerName = "example.com/other" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			req := f.request(t, f.issue(t))
+			der, err := parseSwitchCSR(req.CertificateSigningRequest, leaf1Identity)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The squatter copies labels and annotations; only the server's
+			// identity and the request itself tell it apart.
+			name := csrName("leaf-1", 3, WindowKey(f.sw), csrHash(der))
+			squat := newCSR(f.sw, name, der, *f.sw.Status.Enrollment.WindowExpiresAt)
+			squat.Spec.Username = fixtureRequester
+			other := f.request(t, "x").CertificateSigningRequest
+			tc.mutate(squat, []byte(other))
+			// Bypass the interceptor, which would set the server's identity.
+			if err := f.raw.Create(context.Background(), squat); err != nil {
+				t.Fatal(err)
+			}
+			resp, code, err := f.server.Redeem(context.Background(), req)
+			if err == nil {
+				t.Fatalf("answered a foreign request as the switch's: %d %+v", code, resp)
+			}
+			if status(err) != http.StatusConflict {
+				t.Fatalf("got %v, want a conflict", err)
+			}
+			if !f.conflictSet(t) {
+				t.Error("EnrollmentConflict is not set")
+			}
+			// Nor is its status served as the switch's certificate.
+			mux := http.NewServeMux()
+			f.server.Register(mux)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, CertificatePath+name, nil))
+			if tc.name == "created by someone else" && rec.Code != http.StatusNotFound {
+				t.Errorf("served a foreign request's status: %d %s", rec.Code, rec.Body)
+			}
+		})
 	}
 }
 

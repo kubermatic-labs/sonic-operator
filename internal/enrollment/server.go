@@ -3,6 +3,7 @@
 package enrollment
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -150,6 +151,7 @@ type Server struct {
 	csrs      CSRCreator
 	recorder  events.EventRecorder
 	namespace string
+	requester string
 	now       func() time.Time
 }
 
@@ -159,6 +161,10 @@ type Options struct {
 	Namespace string
 	// Recorder emits events on Switches. Optional.
 	Recorder events.EventRecorder
+	// Requester is the provisioning server's own user name, which
+	// kube-apiserver records as spec.username of every request it creates.
+	// Requests by anyone else are never answered as a switch's.
+	Requester string
 	// Now overrides the clock in tests.
 	Now func() time.Time
 }
@@ -176,7 +182,7 @@ func NewServer(c client.Client, reader client.Reader, o Options) *Server {
 	}
 	return &Server{
 		reader: reader, secrets: secretWriter{c: c, namespace: ns}, status: c.Status(),
-		csrs: csrCreator{c: c, r: reader}, recorder: o.Recorder, namespace: ns, now: now,
+		csrs: csrCreator{c: c, r: reader}, recorder: o.Recorder, namespace: ns, requester: o.Requester, now: now,
 	}
 }
 
@@ -487,7 +493,8 @@ func (s *Server) ensureCSR(ctx context.Context, sw *api.Switch, name string, der
 		Username:                      api.SwitchIdentityUsername(sw.Name, sw.UID, sw.Spec.ProvisioningGeneration),
 		Approval:                      Approval(sw),
 	}
-	err := s.csrs.Create(ctx, newCSR(sw, name, der, *sw.Status.Enrollment.WindowExpiresAt))
+	want := newCSR(sw, name, der, *sw.Status.Enrollment.WindowExpiresAt)
+	err := s.csrs.Create(ctx, want.DeepCopy())
 	switch {
 	case err == nil:
 		return resp, http.StatusCreated, nil
@@ -496,13 +503,25 @@ func (s *Server) ensureCSR(ctx context.Context, sw *api.Switch, name string, der
 		if err != nil {
 			return nil, 0, err
 		}
-		if existing.Annotations[CSRAnnotationSwitch] != sw.Name || existing.Labels[CSRLabelEnrollment] != labelTrue {
-			return nil, 0, fmt.Errorf("CertificateSigningRequest %s exists but was not created for switch %q", name, sw.Name)
+		// Labels and annotations are the creator's to choose. Only
+		// spec.username, which kube-apiserver sets, and the request itself
+		// show that this is the object the server created for this request.
+		if !s.createdByUs(existing) || !bytes.Equal(existing.Spec.Request, want.Spec.Request) ||
+			existing.Spec.SignerName != want.Spec.SignerName || existing.Annotations[CSRAnnotationSwitch] != sw.Name {
+			s.reportConflict(ctx, sw, WindowKey(sw), conflictForeignRequest)
+			return nil, 0, refuse(http.StatusConflict, ReasonConflict,
+				"CertificateSigningRequest %s exists but is not the request the provisioning server created for switch %q", name, sw.Name)
 		}
 		return resp, http.StatusOK, nil
 	default:
 		return nil, 0, fmt.Errorf("creating CertificateSigningRequest for switch %q: %w", sw.Name, err)
 	}
+}
+
+// createdByUs reports whether the provisioning server created a request.
+// Without its own user name it trusts no existing request.
+func (s *Server) createdByUs(csr *certificatesv1.CertificateSigningRequest) bool {
+	return s.requester != "" && csr.Spec.Username == s.requester
 }
 
 // Causes of an EnrollmentConflict.
@@ -512,6 +531,7 @@ const (
 	conflictRedeemedTwice conflictCause = iota
 	conflictSupersededToken
 	conflictIssueAfterRedemption
+	conflictForeignRequest
 )
 
 func (c conflictCause) describe() string {
@@ -520,6 +540,8 @@ func (c conflictCause) describe() string {
 		return "A join token that a later ZTP response of this provisioning window replaced was presented"
 	case conflictIssueAfterRedemption:
 		return "The ZTP script was requested again after this provisioning window's join token had been redeemed"
+	case conflictForeignRequest:
+		return "Someone else created a CertificateSigningRequest under the name of this provisioning window's enrollment request"
 	default:
 		return "A join token of this provisioning window was presented again after it had been redeemed"
 	}
@@ -588,7 +610,7 @@ func (s *Server) updateStatus(ctx context.Context, name, window string, mutate f
 func (s *Server) serveCertificate(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	csr, err := s.csrs.Get(r.Context(), name)
-	if apierrors.IsNotFound(err) || (err == nil && csr.Labels[CSRLabelEnrollment] != labelTrue) {
+	if apierrors.IsNotFound(err) || (err == nil && (csr.Labels[CSRLabelEnrollment] != labelTrue || !s.createdByUs(csr))) {
 		writeError(w, &Error{Status: http.StatusNotFound, Msg: "no such enrollment request"})
 		return
 	}

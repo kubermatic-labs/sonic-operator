@@ -200,7 +200,7 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 		now = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 		recorder = &recordedEvents{}
 		reconciler = &EnrollmentReconciler{Client: managerClient, APIReader: managerClient, Recorder: recorder, Now: clock}
-		server := enrollment.NewServer(managerClient, managerClient, enrollment.Options{Recorder: recorder, Now: clock})
+		server := enrollment.NewServer(managerClient, managerClient, enrollment.Options{Recorder: recorder, Requester: managerUser, Now: clock})
 		mux := http.NewServeMux()
 		ztp.RegisterGenerated(mux, managerClient, ztp.GeneratedOptions{Enrollment: &ztp.EnrollmentOptions{
 			Issuer:            server,

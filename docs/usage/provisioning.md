@@ -224,7 +224,12 @@ spec:
    them. The `sonic.k8c.io/enrollment-approval` annotation carries
    `spec.enrollment.approval`.
 4. The switch polls `GET /enroll/certificate/<name>` until the certificate is
-   issued (`202` pending, `200` issued, `403` denied or failed).
+   issued (`202` pending, `200` issued, `403` denied or failed). The server
+   answers only for requests it created itself: an object under that name
+   whose `spec.username` is not the provisioning server's (kube-apiserver
+   sets it from the creator), or whose request differs from the one the
+   token was redeemed for, is never reported as the switch's; the
+   redemption is refused with `409` and raises `EnrollmentConflict`.
 
 A token can be redeemed once. Each of the following means that a second
 party holds a token of the window. It is refused with `409`, sets the
