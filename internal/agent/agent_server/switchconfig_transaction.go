@@ -148,8 +148,8 @@ func (s *proxyServer) switchConfigPlan(request *pb.ApplySwitchConfigRequest, dig
 // connection before the deadline is the confirmation: it is verified again,
 // persisted and answered with status 0. Otherwise the engine rolls the
 // generation back at the deadline and latches it: it is answered with
-// ROLLED_BACK and not attempted again until the generation or its entries
-// change.
+// ROLLED_BACK and not attempted again until the generation changes, with any
+// entry set.
 //
 // The controller sends only the entries that are not in sync yet, so after
 // it restarts during the confirm window it can send the same generation
@@ -227,7 +227,7 @@ func switchConfigTransactionResponse(out *pb.ApplySwitchConfigResponse, request 
 		}
 		out.Status = &pb.Status{Code: agenterrors.CONFIRMATION_REQUIRED, Message: message}
 	case txn.OutcomeRolledBack:
-		message := fmt.Sprintf("generation %d rolled back: %s; not attempted again until the generation or its entries change", request.GetGeneration(), report.Reason)
+		message := fmt.Sprintf("generation %d rolled back: %s; not attempted again until the generation changes", request.GetGeneration(), report.Reason)
 		if err != nil {
 			message += fmt.Sprintf(" (rollback incomplete, retrying; writes stay frozen: %v)", err)
 		}

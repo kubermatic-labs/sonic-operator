@@ -7,8 +7,7 @@
 // boot-relative clock is restored from its snapshot. An entry that never
 // reached persist is rolled back when the agent starts, and a generation that
 // was rolled back, or that the agent crashed on twice, is latched as failed
-// and not attempted again until the generation or its content (digest)
-// changes.
+// and not attempted again until the generation changes.
 //
 // Restore is per table group (Group). CONFIG_DB is not transactional, so the
 // engine only owns the sequence; each group owns how its state is captured
@@ -563,8 +562,17 @@ func (e *Engine) Apply(ctx context.Context, plan Plan, conn string) (Report, err
 			return e.confirmInFlight(inner, st, plan, conn, left)
 		}
 	}
-	if f := st.Failed; f != nil && f.Generation.Same(plan.Generation) {
-		return rolledBack(f.Generation, "", f.Reason, nil)
+	if f := st.Failed; f != nil && f.Generation.SameNumber(plan.Generation) {
+		// The latch holds for every new transaction of the generation number,
+		// whatever its entry set: one number names one desired configuration,
+		// and the entry set differs only by what the caller found in sync and
+		// by who owns an entry. A transaction already in flight is handled
+		// above and still confirms.
+		reason := f.Reason
+		if !f.Generation.Same(plan.Generation) {
+			reason = "an earlier transaction of this generation was rolled back: " + reason
+		}
+		return rolledBack(plan.Generation, "", reason, nil)
 	}
 	if e.opts.Watchdog != nil {
 		if err := e.opts.Watchdog.Ready(ctx); err != nil {

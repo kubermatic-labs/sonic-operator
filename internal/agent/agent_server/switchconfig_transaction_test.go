@@ -5,6 +5,7 @@ package agent_server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -293,7 +294,7 @@ func TestSwitchConfigTransactionConfirmedByARequestWithMoreEntries(t *testing.T)
 
 // A request of the in-flight generation that drops or changes one of its
 // entries does not confirm it; the transaction is rolled back at the
-// deadline, which latches only that entry set.
+// deadline, which latches the generation for every entry set.
 func TestSwitchConfigTransactionDifferentEntriesDoNotConfirm(t *testing.T) {
 	s, b, clock := txServer(t)
 	first := switchConfigRequest([2]string{"VRF", "a"}, [2]string{"VRF", "b"})
@@ -317,7 +318,61 @@ func TestSwitchConfigTransactionDifferentEntriesDoNotConfirm(t *testing.T) {
 	if out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c2"), first); out.GetStatus().GetCode() != agenterrors.ROLLED_BACK {
 		t.Fatalf("rolled back entry set: %+v", out.GetStatus())
 	}
-	if out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c2"), switchConfigRequest([2]string{"VRF", "a"})); out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED || len(b.ensured) != 3 {
-		t.Fatalf("other entry set of the generation: %+v ensured=%v", out.GetStatus(), b.ensured)
+	if out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c2"), switchConfigRequest([2]string{"VRF", "a"})); out.GetStatus().GetCode() != agenterrors.ROLLED_BACK || len(b.ensured) != 2 {
+		t.Fatalf("other entry set of the rolled back generation: %+v ensured=%v", out.GetStatus(), b.ensured)
+	}
+}
+
+// txServerAt opens a server on the journal in dir, as a (re)started agent.
+func txServerAt(t *testing.T, dir string, b *txBackend, clock *txClock) *proxyServer {
+	t.Helper()
+	e, err := txn.Open(dir, []txn.Group{txGroup{b}}, txn.Options{Clock: clock, Logf: t.Logf, ConfirmSettle: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	b.guard = e.Guard
+	return &proxyServer{SwitchAgent: b, transactions: e}
+}
+
+// A generation rolled back at its deadline while the controller could not
+// reach the switch: the controller never saw ROLLED_BACK and has no
+// failedGeneration. A replacement object with the same content (and so the
+// same generation) but another owner, sent by that controller or by one that
+// restarted, is not applied: the agent answers ROLLED_BACK, also after the
+// agent restarts, and nothing is written.
+func TestSwitchConfigTransactionReplacementAfterAnUnseenRollbackIsNotApplied(t *testing.T) {
+	b := &txBackend{applied: map[string]bool{}, saved: map[string]bool{}}
+	dir := filepath.Join(t.TempDir(), "txn")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	clock := &txClock{sec: 10}
+	s := txServerAt(t, dir, b, clock)
+	cut := switchConfigRequest([2]string{"L3Interface", "owner-020"})
+	if out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), cut); out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED {
+		t.Fatal(out.GetStatus())
+	}
+	clock.mu.Lock()
+	clock.sec += txn.DefaultDeadline.Seconds()
+	clock.mu.Unlock()
+	if done, err := s.transactions.Expire(t.Context()); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	replacement := switchConfigRequest([2]string{"L3Interface", "owner-030"})
+	replacement.Entries[0].Network.SpecJson = cut.Entries[0].Network.SpecJson
+	for i, server := range []*proxyServer{s, txServerAt(t, dir, b, clock)} {
+		out, _ := server.ApplySwitchConfig(onConnection(t.Context(), fmt.Sprintf("r%d", i)), replacement)
+		if out.GetStatus().GetCode() != agenterrors.ROLLED_BACK || !strings.Contains(out.GetStatus().GetMessage(), "deadline") {
+			t.Fatalf("replacement (agent restarted: %t): %+v", i == 1, out.GetStatus())
+		}
+		if r := out.GetResults()[0]; r.GetStatus().GetCode() != agenterrors.ROLLED_BACK || r.GetNetwork().GetExists() {
+			t.Fatalf("replacement entry (agent restarted: %t): %+v", i == 1, r)
+		}
+		if len(b.ensured) != 1 || b.applied["owner-030"] {
+			t.Fatalf("replacement written (agent restarted: %t): ensured=%v", i == 1, b.ensured)
+		}
 	}
 }

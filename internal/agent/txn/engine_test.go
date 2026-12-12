@@ -850,10 +850,12 @@ func TestPersistIsDetachedFromTheRequest(t *testing.T) {
 	}
 }
 
-// The latch and the crash counter use the same identity as the in-flight
-// check: UID, number and digest. One generation number sent with a
-// different entry set is not latched by the failure of another.
-func TestLatchAndCrashCountAreIdentifiedByDigest(t *testing.T) {
+// The latch holds for the generation number with any entry set: after a
+// rollback, a request of the same generation with other entries (a
+// replacement object with the same content and another owner, or a caller
+// that never saw the rollback) applies nothing, also after a restart. The
+// next generation is applied.
+func TestLatchHoldsForEveryEntrySetOfTheGeneration(t *testing.T) {
 	f := newFixture(t)
 	p := f.plan(1, "a")
 	if r, err := f.e.Apply(t.Context(), p, "c1"); err != nil || r.Outcome != OutcomeAwaitingConfirmation {
@@ -866,15 +868,69 @@ func TestLatchAndCrashCountAreIdentifiedByDigest(t *testing.T) {
 	if r, err := f.e.Apply(t.Context(), p, "c2"); err != nil || r.Outcome != OutcomeRolledBack {
 		t.Fatalf("latched content retried: %+v %v", r, err)
 	}
+	applied := false
 	other := f.plan(1, "b")
-	if r, err := f.e.Apply(t.Context(), other, "c2"); err != nil || r.Outcome != OutcomeAwaitingConfirmation {
-		t.Fatalf("same number with other content latched by the failure of the first: %+v %v", r, err)
+	other.Apply = func(context.Context) error { applied = true; return nil }
+	r, err := f.e.Apply(t.Context(), other, "c2")
+	if err != nil || r.Outcome != OutcomeRolledBack || applied || !strings.Contains(r.Reason, "earlier transaction of this generation") || !strings.Contains(r.Reason, "deadline") {
+		t.Fatalf("other entry set of a rolled back generation: %+v %v applied=%v", r, err, applied)
 	}
-	if r, err := f.e.Apply(t.Context(), other, "c3"); err != nil || r.Outcome != OutcomeApplied {
-		t.Fatalf("confirm: %+v %v", r, err)
+	if _, ok := f.dev.get("VRF"); ok || len(snapshotFiles(t, f.dir)) != 0 {
+		t.Fatal("a refused transaction wrote or snapshotted")
 	}
 
-	// An interruption of one content is not counted for another.
+	// The latch is journaled: a restarted agent keeps it.
+	f.e = f.open(t, Options{})
+	if r, err := f.e.Apply(t.Context(), other, "c3"); err != nil || r.Outcome != OutcomeRolledBack || applied {
+		t.Fatalf("after a restart: %+v %v applied=%v", r, err, applied)
+	}
+	// Another SwitchConfig object with the same number is not latched.
+	foreign := f.plan(1, "c")
+	foreign.Generation.UID = "other-uid"
+	if r, err := f.e.Apply(t.Context(), foreign, "c3"); err != nil || r.Outcome != OutcomeAwaitingConfirmation {
+		t.Fatalf("other SwitchConfig: %+v %v", r, err)
+	}
+	if r, err := f.e.Apply(t.Context(), foreign, "c4"); err != nil || r.Outcome != OutcomeApplied {
+		t.Fatalf("confirm other SwitchConfig: %+v %v", r, err)
+	}
+	if r, err := f.e.Apply(t.Context(), f.plan(2, "b"), "c3"); err != nil || r.Outcome != OutcomeAwaitingConfirmation {
+		t.Fatalf("next generation: %+v %v", r, err)
+	}
+}
+
+// A transaction that is in flight when its generation number is latched (a
+// journal written by an agent that latched by digest) still confirms: the
+// latch only refuses new transactions.
+func TestInFlightTransactionOfALatchedGenerationStillConfirms(t *testing.T) {
+	f := newFixture(t)
+	p := f.plan(1, "a")
+	if r, err := f.e.Apply(t.Context(), p, "c1"); err != nil || r.Outcome != OutcomeAwaitingConfirmation {
+		t.Fatal(r, err)
+	}
+	st, err := f.e.store.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Failed = &Failure{Generation: gen(1, "VRF=b"), Reason: "deadline expired before confirmation"}
+	if err := f.e.store.save(st); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := f.e.Apply(t.Context(), p, "c1"); err != nil || r.Outcome != OutcomeAwaitingConfirmation {
+		t.Fatalf("same connection: %+v %v", r, err)
+	}
+	if r, err := f.e.Apply(t.Context(), p, "c2"); err != nil || r.Outcome != OutcomeApplied {
+		t.Fatalf("confirmation of the in-flight transaction: %+v %v", r, err)
+	}
+	if v := f.dev.savedValue("VRF"); v != "a" {
+		t.Fatal("not persisted")
+	}
+}
+
+// The crash counter uses the same identity as the in-flight check: UID,
+// number and digest. An interruption of one entry set is not counted for
+// another.
+func TestCrashCountIsIdentifiedByDigest(t *testing.T) {
+	f := newFixture(t)
 	for _, value := range []string{"x", "y"} {
 		ctx, cancel := context.WithCancel(t.Context())
 		p := f.plan(2, value)
