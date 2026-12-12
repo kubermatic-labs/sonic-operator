@@ -104,7 +104,13 @@ type CSRCreator interface {
 	Get(ctx context.Context, name string) (*certificatesv1.CertificateSigningRequest, error)
 }
 
-type csrCreator struct{ c client.Client }
+// csrCreator creates through the client and reads through an uncached
+// reader: the provisioning server holds get on CSRs, not list or watch, so
+// a cached read would wait for an informer that can never sync.
+type csrCreator struct {
+	c client.Client
+	r client.Reader
+}
 
 func (c csrCreator) Create(ctx context.Context, csr *certificatesv1.CertificateSigningRequest) error {
 	return c.c.Create(ctx, csr)
@@ -112,7 +118,7 @@ func (c csrCreator) Create(ctx context.Context, csr *certificatesv1.CertificateS
 
 func (c csrCreator) Get(ctx context.Context, name string) (*certificatesv1.CertificateSigningRequest, error) {
 	csr := &certificatesv1.CertificateSigningRequest{}
-	return csr, c.c.Get(ctx, client.ObjectKey{Name: name}, csr)
+	return csr, c.r.Get(ctx, client.ObjectKey{Name: name}, csr)
 }
 
 // secretWriter writes join token Secrets in one namespace only.
@@ -170,7 +176,7 @@ func NewServer(c client.Client, reader client.Reader, o Options) *Server {
 	}
 	return &Server{
 		reader: reader, secrets: secretWriter{c: c, namespace: ns}, status: c.Status(),
-		csrs: csrCreator{c: c}, recorder: o.Recorder, namespace: ns, now: now,
+		csrs: csrCreator{c: c, r: reader}, recorder: o.Recorder, namespace: ns, now: now,
 	}
 }
 
