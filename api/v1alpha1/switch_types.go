@@ -173,10 +173,12 @@ const (
 	// SwitchConditionProvisioningWindowOpen is True while the switch can
 	// fetch and redeem a join token.
 	SwitchConditionProvisioningWindowOpen = "ProvisioningWindowOpen"
-	// SwitchConditionEnrollmentConflict is True when a join token of the
-	// current window was presented again after it had been redeemed. Either
-	// the switch retried with a new key, or someone else enrolled in its
-	// place. It is cleared when a new window opens.
+	// SwitchConditionEnrollmentConflict is True when a second party holds a
+	// join token of the current window: the redeemed token was presented
+	// again with a different request, a token a later ZTP response replaced
+	// was presented, or the ZTP script was requested again after redemption.
+	// Either the switch retried or lost its key, or someone else tried to
+	// enroll in its place. It is cleared when a new window opens.
 	SwitchConditionEnrollmentConflict = "EnrollmentConflict"
 
 	// SwitchIdentityGroup is the group of every switch client certificate.
