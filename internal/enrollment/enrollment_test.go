@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/yaml"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
@@ -368,6 +369,30 @@ func TestReissueIsBounded(t *testing.T) {
 	}
 	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusForbidden {
 		t.Fatalf("issue beyond the reissue bound: %v", err)
+	}
+}
+
+// The provisioning server holds get on CSRs, not list or watch, so it must
+// read them through the uncached reader: a cached read through the client
+// would wait for an informer that never syncs.
+func TestCSRReadsBypassTheCache(t *testing.T) {
+	f := newFixture(t)
+	cached := interceptor.NewClient(f.c.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*certificatesv1.CertificateSigningRequest); ok {
+				return errors.New("cached CSR read: informer never syncs without list and watch")
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
+	f.server = NewServer(cached, f.c, Options{Now: func() time.Time { return f.now }})
+	req := f.request(t, f.issue(t))
+	if _, code, err := f.server.Redeem(context.Background(), req); err != nil || code != http.StatusCreated {
+		t.Fatalf("redeem: %d %v", code, err)
+	}
+	// The identical retry reads the existing request.
+	if _, code, err := f.server.Redeem(context.Background(), req); err != nil || code != http.StatusOK {
+		t.Fatalf("retry: %d %v", code, err)
 	}
 }
 
