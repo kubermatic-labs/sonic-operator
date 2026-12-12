@@ -343,16 +343,17 @@ func (h *generatedHandler) enrollmentData(r *http.Request, sw *networkingv1alpha
 		return nil, err
 	}
 	bootstrap := enrollment.Bootstrap{
-		Switch:                 sw.Name,
-		ProvisioningGeneration: sw.Spec.ProvisioningGeneration,
-		Username:               networkingv1alpha1.SwitchIdentityUsername(sw.Name, sw.UID, sw.Spec.ProvisioningGeneration),
-		Group:                  networkingv1alpha1.SwitchIdentityGroup,
-		JoinToken:              token,
-		EnrollURL:              base + enrollment.EnrollPath,
-		CertificateURL:         base + enrollment.CertificatePath,
-		APIServer:              h.enrollment.APIServer,
-		APIServerCABundle:      string(h.enrollment.APIServerCABundle),
-		Switchlet:              h.enrollment.Switchlet,
+		Switch:                           sw.Name,
+		ProvisioningGeneration:           sw.Spec.ProvisioningGeneration,
+		Username:                         networkingv1alpha1.SwitchIdentityUsername(sw.Name, sw.UID, sw.Spec.ProvisioningGeneration),
+		Group:                            networkingv1alpha1.SwitchIdentityGroup,
+		JoinToken:                        token,
+		EnrollURL:                        base + enrollment.EnrollPath,
+		CertificateURL:                   base + enrollment.CertificatePath,
+		RenewalCertificateSigningRequest: enrollment.RenewalCSRName(sw.Name),
+		APIServer:                        h.enrollment.APIServer,
+		APIServerCABundle:                string(h.enrollment.APIServerCABundle),
+		Switchlet:                        h.enrollment.Switchlet,
 	}
 	encoded, err := json.Marshal(bootstrap)
 	if err != nil {

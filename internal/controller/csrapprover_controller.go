@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
 	certificatesv1 "k8s.io/api/certificates/v1"
@@ -137,9 +138,22 @@ func (r *CSRApproverReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 // switch's enrollment request.
 func (r *CSRApproverReconciler) reconcileForeign(ctx context.Context, csr *certificatesv1.CertificateSigningRequest) error {
 	log := logf.FromContext(ctx)
-	sw, err := r.getSwitch(ctx, enrollment.RequestedSwitchName(csr.Spec.Request))
+	name := enrollment.RequestedSwitchName(csr.Spec.Request)
+	if n, ok := strings.CutPrefix(csr.Name, enrollment.RenewalCSRPrefix); ok && name == "" {
+		name = n
+	}
+	sw, err := r.getSwitch(ctx, name)
 	if err != nil {
 		return err
+	}
+	if csr.Spec.SignerName != certificatesv1.KubeAPIServerClientSignerName {
+		// Squats a switch's renewal name with another signer, which the
+		// approver cannot deny; deleting frees the name.
+		log.Info("Deleting a request under a switch's renewal name that no switch created", "csr", csr.Name, "requester", csr.Spec.Username)
+		r.event(sw, corev1.EventTypeWarning, "ForeignSwitchIdentityDenied",
+			"Deleted CertificateSigningRequest %s from %s: renewal request names are reserved for switches", csr.Name, csr.Spec.Username)
+		uid := csr.UID
+		return client.IgnoreNotFound(r.Delete(ctx, csr, client.Preconditions{UID: &uid}))
 	}
 	if enrollment.IsApproved(csr) {
 		// Approved by someone else; the approval cannot be undone, and the
@@ -401,7 +415,7 @@ func (r *CSRApproverReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	signer := predicate.NewPredicateFuncs(func(o client.Object) bool {
 		csr, ok := o.(*certificatesv1.CertificateSigningRequest)
-		return ok && csr.Spec.SignerName == certificatesv1.KubeAPIServerClientSignerName
+		return ok && (csr.Spec.SignerName == certificatesv1.KubeAPIServerClientSignerName || enrollment.IsRenewalCSRName(csr.Name))
 	})
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&certificatesv1.CertificateSigningRequest{}, builder.WithPredicates(signer)).

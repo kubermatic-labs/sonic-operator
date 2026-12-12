@@ -116,6 +116,11 @@ func TestClassifyCSR(t *testing.T) {
 		{"renewal", withRequest(mk(client, a1, []string{api.SwitchIdentityGroup}, false), pkix.Name{CommonName: a1, Organization: []string{api.SwitchIdentityGroup}}), CSRRenewal},
 		{"unrelated user request", withRequest(mk(client, "alice", alice, false), pkix.Name{CommonName: "alice", Organization: []string{"devs"}}), CSRNotOurs},
 		{"switch identity for another signer", withRequest(mk("example.com/other", "alice", alice, false), pkix.Name{CommonName: a1}), CSRNotOurs},
+		{"renewal name from a user", func() *certificatesv1.CertificateSigningRequest {
+			c := withRequest(mk("example.com/other", "alice", alice, false), pkix.Name{CommonName: "alice"})
+			c.Name = RenewalCSRName("a")
+			return c
+		}(), CSRForeignSwitchIdentity},
 	} {
 		if got := ClassifyCSR(tc.csr, prov); got != tc.want {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
@@ -127,7 +132,7 @@ func renewalCSR(t *testing.T, requester, cn string, orgs ...string) *certificate
 	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	return &certificatesv1.CertificateSigningRequest{
-		ObjectMeta: metav1.ObjectMeta{Name: "renew"},
+		ObjectMeta: metav1.ObjectMeta{Name: RenewalCSRName("a")},
 		Spec: certificatesv1.CertificateSigningRequestSpec{
 			Request:           []byte(csrPEM(t, key, &x509.CertificateRequest{Subject: pkix.Name{CommonName: cn, Organization: orgs}})),
 			SignerName:        certificatesv1.KubeAPIServerClientSignerName,
@@ -169,6 +174,16 @@ func TestCheckRenewal(t *testing.T) {
 		{"container identity as requester", func() *certificatesv1.CertificateSigningRequest {
 			return renewalCSR(t, a1+":wirelet", a1+":wirelet", g)
 		}, "not a switch identity"},
+		{"not under the switch's renewal name", func() *certificatesv1.CertificateSigningRequest {
+			c := renewalCSR(t, a1, a1, g)
+			c.Name = "renew-a"
+			return c
+		}, "not named"},
+		{"under another switch's renewal name", func() *certificatesv1.CertificateSigningRequest {
+			c := renewalCSR(t, a1, a1, g)
+			c.Name = RenewalCSRName("b")
+			return c
+		}, "not named"},
 		{"no lifetime", func() *certificatesv1.CertificateSigningRequest {
 			c := renewalCSR(t, a1, a1, g)
 			c.Spec.ExpirationSeconds = nil

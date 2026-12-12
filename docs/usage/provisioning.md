@@ -417,11 +417,24 @@ restricted by `resourceNames` to the switch's name:
 
 `list` and `watch` work only with the field selector `metadata.name=<name>`.
 The approver creates the Lease, because `create` cannot be restricted by name.
+
+CSRs are cluster-scoped, so the switch's renewal request is read through a
+ClusterRole and ClusterRoleBinding per switch, both named
+`sonic-switch-renewal-<name>`, that grant `get, list, watch, delete` on
+`certificatesigningrequests` with `resourceNames:
+[sonic-switch-renewal-<name>]` and nothing else. The approver writes and
+revokes them together with the Role and RoleBinding; for that it holds
+`get, create, update, delete` on ClusterRoles and ClusterRoleBindings, and
+no `bind` or `escalate`, so it can grant only what it holds itself.
 The `SwitchCommand` rules are written already; they grant nothing until
 that kind is served.
 
 **Renewals.** Every request from the group `sonic-operator:switches` is a
-renewal. It is approved only if the requester asks for its own identity
+renewal. The switch creates it with its current certificate under its fixed
+name `sonic-switch-renewal-<name>` (the bootstrap's
+`renewalCertificateSigningRequest`), reads it back to collect the issued
+certificate from `status.certificate`, and deletes it before it renews
+again. It is approved only if it has that name, the requester asks for its own identity
 (CN equal to its user name, O exactly `sonic-operator:switches`), the
 Switch object it was issued for still exists (same UID tag), is still at
 that generation and enrolled, and the RoleBinding still
@@ -434,7 +447,9 @@ a switch identity (any CN starting with `switch:`) or a switch group (any O
 starting with `sonic-operator:`), is denied and deleted at once, with a
 `ForeignSwitchIdentityDenied` event on the Switch it names. Left pending, it
 would grant a switch's access with one mistaken `kubectl certificate
-approve`.
+approve`. Renewal names (`sonic-switch-renewal-*`) are reserved for
+switches: a request under one from anyone else is deleted whatever its
+signer, so it cannot block a switch's renewal.
 
 **Revocation.** Bumping `spec.provisioningGeneration` or deleting the Switch
 deletes the RoleBinding. Every new request of the old identity, and every

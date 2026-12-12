@@ -386,10 +386,38 @@ var _ = Describe("Switch API access", Ordered, func() {
 		b1 := api.SwitchIdentityUsername("access-b", uidB, 1)
 		ca, _ := switchClient("access-a", uidA, 1)
 
-		own := createRenewal(ca, "renew-access-a", a1, api.SwitchIdentityGroup)
+		own := createRenewal(ca, enrollment.RenewalCSRName("access-a"), a1, api.SwitchIdentityGroup)
 		reconcileCSR(own)
 		Expect(conditionTypes(getCSR(own))).To(ConsistOf(certificatesv1.CertificateApproved))
 		Expect(getCSR(own).Spec.Username).To(Equal(a1))
+
+		// The switch collects the issued certificate itself: it can read its
+		// own renewal request, and nothing else. envtest has no signer, so
+		// the test writes the certificate.
+		issued := getCSR(own)
+		issued.Status.Certificate = cfg.CAData
+		Expect(k8sClient.Status().Update(ctx, issued)).To(Succeed())
+		mine := &certificatesv1.CertificateSigningRequest{}
+		Expect(ca.Get(ctx, client.ObjectKey{Name: own}, mine)).To(Succeed())
+		Expect(mine.Status.Certificate).To(Equal(cfg.CAData))
+		w, err := ca.Watch(ctx, &certificatesv1.CertificateSigningRequestList{}, client.MatchingFields{"metadata.name": own})
+		Expect(err).NotTo(HaveOccurred())
+		w.Stop()
+		Expect(ca.List(ctx, &certificatesv1.CertificateSigningRequestList{})).To(Satisfy(forbidden))
+		Expect(ca.Get(ctx, client.ObjectKey{Name: enrollment.RenewalCSRName("access-b")}, &certificatesv1.CertificateSigningRequest{})).To(Satisfy(forbidden))
+		Expect(ca.Get(ctx, client.ObjectKey{Name: getSwitch("access-a").Status.Enrollment.CertificateSigningRequest}, &certificatesv1.CertificateSigningRequest{})).To(Satisfy(forbidden))
+		// It deletes it to renew again under the same name.
+		Expect(ca.Delete(ctx, mine)).To(Succeed())
+		again := createRenewal(ca, enrollment.RenewalCSRName("access-a"), a1, api.SwitchIdentityGroup)
+		reconcileCSR(again)
+		Expect(conditionTypes(getCSR(again))).To(ConsistOf(certificatesv1.CertificateApproved))
+		Expect(k8sClient.Delete(ctx, getCSR(again))).To(Succeed())
+		// The grant is a ClusterRole and ClusterRoleBinding per switch,
+		// restricted to that one name.
+		cr := &rbacv1.ClusterRole{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: switchRenewalRBACName("access-a")}, cr)).To(Succeed())
+		Expect(cr.Rules).To(HaveLen(1))
+		Expect(cr.Rules[0].ResourceNames).To(Equal([]string{enrollment.RenewalCSRName("access-a")}))
 
 		for _, tc := range []struct {
 			name, cn string
@@ -400,6 +428,11 @@ var _ = Describe("Switch API access", Ordered, func() {
 			{"renew-nodes-group", a1, []string{"system:nodes"}},
 			{"renew-next-gen", api.SwitchIdentityUsername("access-a", uidA, 2), []string{api.SwitchIdentityGroup}},
 			{"renew-without-tag", "switch:access-a:1", []string{api.SwitchIdentityGroup}},
+			// Its own identity, but not under its renewal name, which is
+			// the only request it can read back.
+			{"renew-access-a", a1, []string{api.SwitchIdentityGroup}},
+			// Another switch's renewal name.
+			{enrollment.RenewalCSRName("access-b"), a1, []string{api.SwitchIdentityGroup}},
 		} {
 			name := createRenewal(ca, tc.name, tc.cn, tc.orgs...)
 			reconcileCSR(name)
@@ -422,7 +455,7 @@ var _ = Describe("Switch API access", Ordered, func() {
 		rb, err := binding("access-a")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(k8sClient.Delete(ctx, rb)).To(Succeed())
-		unbound := createRenewal(ca, "renew-unbound-a", a1, api.SwitchIdentityGroup)
+		unbound := createRenewal(ca, enrollment.RenewalCSRName("access-a"), a1, api.SwitchIdentityGroup)
 		reconcileCSR(unbound)
 		Expect(csrGone(unbound)).To(BeTrue())
 		reconcileAccess("access-a")
@@ -510,7 +543,8 @@ var _ = Describe("Switch API access", Ordered, func() {
 
 		// A revoked identity keeps create on CSRs, but its renewal is
 		// denied and deleted.
-		renewal := createRenewal(ca, "renew-revoked-a", api.SwitchIdentityUsername("access-a", uidA, 1), api.SwitchIdentityGroup)
+		renewal := createRenewal(ca, enrollment.RenewalCSRName("access-a"), api.SwitchIdentityUsername("access-a", uidA, 1), api.SwitchIdentityGroup)
+		Expect(ca.Get(ctx, client.ObjectKey{Name: renewal}, &certificatesv1.CertificateSigningRequest{})).To(Satisfy(forbidden))
 		reconcileCSR(renewal)
 		Expect(csrGone(renewal)).To(BeTrue())
 		// The old approved enrollment request grants nothing again.
@@ -652,15 +686,17 @@ var _ = Describe("Switch API access", Ordered, func() {
 		Expect(old.Get(ctx, own, &corev1.Secret{})).To(Satisfy(forbidden))
 		Expect(old.Update(ctx, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: api.SwitchConfigNamespace}})).To(Satisfy(forbidden))
 		// ... and its renewal is denied and deleted.
-		renewal := createRenewal(old, "renew-reborn-old", oldIdentity, api.SwitchIdentityGroup)
+		renewal := createRenewal(old, enrollment.RenewalCSRName(name), oldIdentity, api.SwitchIdentityGroup)
 		Expect(getCSR(renewal).Spec.Username).To(Equal(oldIdentity))
 		reconcileCSR(renewal)
 		Expect(csrGone(renewal)).To(BeTrue())
 		Expect(recorder.has(name, "RenewalDenied")).To(BeTrue())
 		// The new device renews.
-		renewal = createRenewal(current, "renew-reborn-new", newIdentity, api.SwitchIdentityGroup)
+		renewal = createRenewal(current, enrollment.RenewalCSRName(name), newIdentity, api.SwitchIdentityGroup)
 		reconcileCSR(renewal)
 		Expect(conditionTypes(getCSR(renewal))).To(ConsistOf(certificatesv1.CertificateApproved))
+		Expect(current.Get(ctx, client.ObjectKey{Name: renewal}, &certificatesv1.CertificateSigningRequest{})).To(Succeed())
+		Expect(old.Get(ctx, client.ObjectKey{Name: renewal}, &certificatesv1.CertificateSigningRequest{})).To(Satisfy(forbidden))
 	})
 
 	It("refuses to take over RBAC objects it did not create", func() {

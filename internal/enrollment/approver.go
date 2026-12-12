@@ -73,10 +73,16 @@ func (k CSRKind) String() string {
 // cannot be forged by the client. enrollmentRequester is the user name of the
 // provisioning server.
 func ClassifyCSR(csr *certificatesv1.CertificateSigningRequest, enrollmentRequester string) CSRKind {
+	fromSwitch := slices.Contains(csr.Spec.Groups, api.SwitchIdentityGroup)
+	if !fromSwitch && IsRenewalCSRName(csr.Name) {
+		// Renewal names are reserved for switches, whatever the signer: a
+		// request of anyone else under one would block a switch's renewal.
+		return CSRForeignSwitchIdentity
+	}
 	if csr.Spec.SignerName != certificatesv1.KubeAPIServerClientSignerName {
 		return CSRNotOurs
 	}
-	if slices.Contains(csr.Spec.Groups, api.SwitchIdentityGroup) {
+	if fromSwitch {
 		return CSRRenewal
 	}
 	if enrollmentRequester != "" && csr.Spec.Username == enrollmentRequester && csr.Labels[CSRLabelEnrollment] == labelTrue {
@@ -248,15 +254,34 @@ func checkSpec(csr *certificatesv1.CertificateSigningRequest) error {
 	return nil
 }
 
+// RenewalCSRPrefix starts the fixed name of every switch's renewal request.
+const RenewalCSRPrefix = "sonic-switch-renewal-"
+
+// RenewalCSRName is the fixed name under which a switch creates its renewal
+// request. It is the only CertificateSigningRequest the switch can read
+// back and delete (per-switch ClusterRole, resourceNames), so it can collect
+// the issued certificate and renew again under the same name.
+func RenewalCSRName(switchName string) string {
+	return RenewalCSRPrefix + switchName
+}
+
+// IsRenewalCSRName reports whether a request name is reserved for renewals.
+func IsRenewalCSRName(name string) bool {
+	return strings.HasPrefix(name, RenewalCSRPrefix)
+}
+
 // CheckRenewal checks a renewal request against the requester's identity:
-// the requester must be a switch identity, and the request must ask for
-// exactly that identity. Whether the identity still has access (Switch at
+// the requester must be a switch identity, the request must ask for exactly
+// that identity, under the switch's renewal name. Whether the identity still has access (Switch at
 // that generation, RoleBinding present) is checked by the caller. It returns
 // the requester's identity.
 func CheckRenewal(csr *certificatesv1.CertificateSigningRequest) (SwitchIdentity, error) {
 	id, ok := ParseSwitchUsername(csr.Spec.Username)
 	if !ok {
 		return SwitchIdentity{}, fmt.Errorf("requester %q in group %s is not a switch identity switch:<name>:<tag>:<generation>", csr.Spec.Username, api.SwitchIdentityGroup)
+	}
+	if csr.Name != RenewalCSRName(id.Name) {
+		return id, fmt.Errorf("renewal request %s is not named %s, the only request switch %q can read back", csr.Name, RenewalCSRName(id.Name), id.Name)
 	}
 	if err := checkSpec(csr); err != nil {
 		return id, err
