@@ -209,8 +209,11 @@ spec:
    token is redeemed replaces the token and raises a `JoinTokenReissued`
    event.
 3. The switch posts its serial number, MAC address, join token and a PKCS#10
-   request for `CN=switch:<name>:<provisioningGeneration>,
-   O=sonic-operator:switches` to `POST /enroll`. The provisioning server checks
+   request for `CN=switch:<name>:<tag>:<provisioningGeneration>,
+   O=sonic-operator:switches` to `POST /enroll`; the bootstrap's `username`
+   carries the exact CN. `<tag>` is the first 12 hex characters of the
+   SHA-256 of the Switch's UID, so a Switch deleted and created again under
+   the same name has a different identity. The provisioning server checks
    the token, the binding and the request, consumes the token and creates a
    `CertificateSigningRequest` for the `kubernetes.io/kube-apiserver-client`
    signer with a 30-day lifetime. It can create requests but not approve
@@ -219,13 +222,28 @@ spec:
 4. The switch polls `GET /enroll/certificate/<name>` until the certificate is
    issued (`202` pending, `200` issued, `403` denied or failed).
 
-A token can be redeemed once. Presenting it again with a different request
-is refused with `409`, sets the `EnrollmentConflict` condition on the Switch,
-raises an event and increments `sonic_enrollment_conflicts_total`. Either
-the switch lost its key or someone else enrolled in its place; check which
-device holds the identity and bump `spec.provisioningGeneration` to replace
-it. Once redeemed, the window serves no further token, so a captured ZTP
-script is useless. Refused requests are counted in
+A token can be redeemed once. Each of the following means that a second
+party holds a token of the window. It is refused with `409`, sets the
+`EnrollmentConflict` condition on the Switch, raises an event and increments
+`sonic_enrollment_conflicts_total`:
+
+- the redeemed token is presented again with a different request;
+- a token that a later `GET /ztp` of the same window replaced is presented,
+  before or after the window's token was redeemed. The provisioning server
+  keeps the hashes of replaced tokens for the rest of the window. If this
+  happens before redemption, the window's current token is refused as well,
+  so neither party enrolls until a new window opens;
+- `GET /ztp` is requested again after the window's token was redeemed.
+
+A switch uses the token of its latest ZTP run, so a plain ZTP retry before
+redemption (fetch again, then enroll with the new token) raises no conflict.
+Two ZTP runs of the same switch that overlap, or a ZTP rerun after the switch
+enrolled, do raise one: the provisioning server cannot tell them from a
+second device. Either the switch lost its key or ran ZTP twice, or someone
+else tried to enroll in its place; check which device holds the identity and
+bump `spec.provisioningGeneration` (or reopen the window) to replace it. Once
+redeemed, the window serves no further token, so a captured ZTP script is
+useless. A window issues at most 33 tokens. Refused requests are counted in
 `sonic_enrollment_rejections_total` by reason.
 
 To re-enroll after the certificate expired, without an ONIE reinstall, set

@@ -318,7 +318,7 @@ func (h *generatedHandler) enrollmentData(r *http.Request, sw *networkingv1alpha
 	bootstrap := enrollment.Bootstrap{
 		Switch:                 sw.Name,
 		ProvisioningGeneration: sw.Spec.ProvisioningGeneration,
-		Username:               networkingv1alpha1.SwitchIdentityUsername(sw.Name, sw.Spec.ProvisioningGeneration),
+		Username:               networkingv1alpha1.SwitchIdentityUsername(sw.Name, sw.UID, sw.Spec.ProvisioningGeneration),
 		Group:                  networkingv1alpha1.SwitchIdentityGroup,
 		JoinToken:              token,
 		EnrollURL:              base + enrollment.EnrollPath,

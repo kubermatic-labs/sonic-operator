@@ -46,12 +46,27 @@ func csrPEM(t *testing.T, key crypto.Signer, tmpl *x509.CertificateRequest) stri
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))
 }
 
+// leaf1Identity is the identity of the fixture's switch leaf-1 (UID
+// uid-leaf-1) at provisioning generation 3.
+var leaf1Identity = api.SwitchIdentityUsername("leaf-1", "uid-leaf-1", 3)
+
+func TestSwitchIdentityIsUniquePerObject(t *testing.T) {
+	a := api.SwitchIdentityUsername("leaf-1", "6f1c1f0e-0000-4000-8000-000000000001", 1)
+	b := api.SwitchIdentityUsername("leaf-1", "6f1c1f0e-0000-4000-8000-000000000002", 1)
+	if a == b {
+		t.Fatalf("two Switch objects named leaf-1 share the identity %s", a)
+	}
+	if !strings.HasPrefix(a, "switch:leaf-1:") || !strings.HasSuffix(a, ":1") || len(a) != len("switch:leaf-1::1")+api.SwitchIdentityTagLength {
+		t.Fatalf("unexpected identity format %q", a)
+	}
+}
+
 func TestParseSwitchCSR(t *testing.T) {
 	p256, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	p224, _ := ecdsa.GenerateKey(elliptic.P224(), rand.Reader)
 	_, ed, _ := ed25519.GenerateKey(rand.Reader)
 	rsa1024, _ := rsa.GenerateKey(rand.Reader, 1024)
-	subject := pkix.Name{CommonName: "switch:leaf-1:3", Organization: []string{api.SwitchIdentityGroup}}
+	subject := pkix.Name{CommonName: leaf1Identity, Organization: []string{api.SwitchIdentityGroup}}
 	good := csrPEM(t, p256, &x509.CertificateRequest{Subject: subject})
 
 	for _, tc := range []struct {
@@ -61,11 +76,13 @@ func TestParseSwitchCSR(t *testing.T) {
 	}{
 		{"p256", good, true},
 		{"ed25519", csrPEM(t, ed, &x509.CertificateRequest{Subject: subject}), true},
-		{"other switch", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:leaf-2:3", Organization: []string{api.SwitchIdentityGroup}}}), false},
-		{"other generation", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:leaf-1:2", Organization: []string{api.SwitchIdentityGroup}}}), false},
-		{"masters", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:leaf-1:3", Organization: []string{"system:masters"}}}), false},
-		{"extra group", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:leaf-1:3", Organization: []string{api.SwitchIdentityGroup, "system:masters"}}}), false},
-		{"extra subject field", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:leaf-1:3", Organization: []string{api.SwitchIdentityGroup}, OrganizationalUnit: []string{"x"}}}), false},
+		{"other switch", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: api.SwitchIdentityUsername("leaf-2", "uid-leaf-1", 3), Organization: []string{api.SwitchIdentityGroup}}}), false},
+		{"other generation", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: api.SwitchIdentityUsername("leaf-1", "uid-leaf-1", 2), Organization: []string{api.SwitchIdentityGroup}}}), false},
+		{"earlier Switch object", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: api.SwitchIdentityUsername("leaf-1", "uid-of-a-deleted-leaf-1", 3), Organization: []string{api.SwitchIdentityGroup}}}), false},
+		{"no object tag", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:leaf-1:3", Organization: []string{api.SwitchIdentityGroup}}}), false},
+		{"masters", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: leaf1Identity, Organization: []string{"system:masters"}}}), false},
+		{"extra group", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: leaf1Identity, Organization: []string{api.SwitchIdentityGroup, "system:masters"}}}), false},
+		{"extra subject field", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: leaf1Identity, Organization: []string{api.SwitchIdentityGroup}, OrganizationalUnit: []string{"x"}}}), false},
 		{"dns san", csrPEM(t, p256, &x509.CertificateRequest{Subject: subject, DNSNames: []string{"kubernetes"}}), false},
 		{"ip san", csrPEM(t, p256, &x509.CertificateRequest{Subject: subject, IPAddresses: []net.IP{net.ParseIP("10.0.0.1")}}), false},
 		{"extension", csrPEM(t, p256, &x509.CertificateRequest{Subject: subject, ExtraExtensions: []pkix.Extension{{Id: asn1.ObjectIdentifier{1, 2, 3, 4}, Value: []byte{5, 0}}}}), false},
@@ -76,7 +93,7 @@ func TestParseSwitchCSR(t *testing.T) {
 		{"wrong block", strings.Replace(good, "CERTIFICATE REQUEST", "CERTIFICATE", 2), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := parseSwitchCSR(tc.pem, "leaf-1", 3)
+			_, err := parseSwitchCSR(tc.pem, leaf1Identity)
 			if tc.valid && err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -142,7 +159,7 @@ func (f *fixture) request(t *testing.T, token string) *EnrollRequest {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	return &EnrollRequest{
 		Switch: "leaf-1", Token: token, SerialNumber: "SN1", MACAddress: "aa:bb:cc:dd:ee:01",
-		CertificateSigningRequest: csrPEM(t, key, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:leaf-1:3", Organization: []string{api.SwitchIdentityGroup}}}),
+		CertificateSigningRequest: csrPEM(t, key, &x509.CertificateRequest{Subject: pkix.Name{CommonName: leaf1Identity, Organization: []string{api.SwitchIdentityGroup}}}),
 	}
 }
 
@@ -210,6 +227,147 @@ func TestConcurrentRedemptionsSucceedOnce(t *testing.T) {
 	}
 	if !found {
 		t.Error("EnrollmentConflict is not set on the Switch")
+	}
+}
+
+func (f *fixture) conflictSet(t *testing.T) bool {
+	t.Helper()
+	sw := &api.Switch{}
+	if err := f.c.Get(context.Background(), client.ObjectKey{Name: "leaf-1"}, sw); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range sw.Status.Conditions {
+		if c.Type == api.SwitchConditionEnrollmentConflict && c.Status == metav1.ConditionTrue {
+			return true
+		}
+	}
+	return false
+}
+
+func conflictCount() float64 {
+	return testutil.ToFloat64(enrollmentConflicts.WithLabelValues("leaf-1"))
+}
+
+func (f *fixture) issue(t *testing.T) string {
+	t.Helper()
+	token, err := f.server.IssueToken(context.Background(), f.sw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+// A ZTP retry before redemption replaces the token; redeeming the latest
+// token is the normal case and raises no alarm.
+func TestReissueBeforeRedemptionIsNoConflict(t *testing.T) {
+	f := newFixture(t)
+	before := conflictCount()
+	f.issue(t)
+	f.issue(t)
+	latest := f.issue(t)
+	if _, code, err := f.server.Redeem(context.Background(), f.request(t, latest)); err != nil || code != http.StatusCreated {
+		t.Fatalf("redeeming the latest token: %d %v", code, err)
+	}
+	if got := conflictCount() - before; got != 0 {
+		t.Errorf("conflict metric rose by %v on a plain retry", got)
+	}
+	if f.conflictSet(t) {
+		t.Error("EnrollmentConflict set on a plain retry")
+	}
+}
+
+// Order 1: the switch fetches T1, an attacker fetches T2 (T1 superseded) and
+// redeems it first; the switch then presents T1.
+func TestSupersededTokenAfterRedemptionIsConflict(t *testing.T) {
+	f := newFixture(t)
+	before := conflictCount()
+	t1 := f.issue(t)
+	t2 := f.issue(t)
+	if _, code, err := f.server.Redeem(context.Background(), f.request(t, t2)); err != nil || code != http.StatusCreated {
+		t.Fatalf("attacker redeem: %d %v", code, err)
+	}
+	if _, _, err := f.server.Redeem(context.Background(), f.request(t, t1)); status(err) != http.StatusConflict {
+		t.Fatalf("superseded token after redemption: %v", err)
+	}
+	if got := conflictCount() - before; got != 1 {
+		t.Errorf("conflict metric rose by %v, want 1", got)
+	}
+	if !f.conflictSet(t) {
+		t.Error("EnrollmentConflict is not set")
+	}
+}
+
+// Order 1b: the superseded token is presented before the current one is
+// redeemed. That is reported, and the current token is then refused too.
+func TestSupersededTokenBeforeRedemptionBlocksTheWindow(t *testing.T) {
+	f := newFixture(t)
+	before := conflictCount()
+	t1 := f.issue(t)
+	t2 := f.issue(t)
+	if _, _, err := f.server.Redeem(context.Background(), f.request(t, t1)); status(err) != http.StatusConflict {
+		t.Fatalf("superseded token: %v", err)
+	}
+	if _, _, err := f.server.Redeem(context.Background(), f.request(t, t2)); status(err) != http.StatusConflict {
+		t.Fatalf("current token after a superseded one was presented: %v", err)
+	}
+	// A reissue keeps the window blocked.
+	t3 := f.issue(t)
+	if _, _, err := f.server.Redeem(context.Background(), f.request(t, t3)); status(err) != http.StatusConflict {
+		t.Fatalf("reissued token after a superseded one was presented: %v", err)
+	}
+	if got := conflictCount() - before; got != 3 {
+		t.Errorf("conflict metric rose by %v, want 3", got)
+	}
+	if !f.conflictSet(t) {
+		t.Error("EnrollmentConflict is not set")
+	}
+	csrs := &certificatesv1.CertificateSigningRequestList{}
+	if err := f.c.List(context.Background(), csrs); err != nil || len(csrs.Items) != 0 {
+		t.Fatalf("%d CertificateSigningRequests created, want 0 (%v)", len(csrs.Items), err)
+	}
+}
+
+// Order 2: the attacker fetches and redeems first; the switch's ZTP request
+// is then refused and reported.
+func TestIssueAfterRedemptionIsConflict(t *testing.T) {
+	f := newFixture(t)
+	before := conflictCount()
+	t1 := f.issue(t)
+	if _, code, err := f.server.Redeem(context.Background(), f.request(t, t1)); err != nil || code != http.StatusCreated {
+		t.Fatalf("redeem: %d %v", code, err)
+	}
+	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusConflict {
+		t.Fatalf("issue after redemption: %v", err)
+	}
+	if got := conflictCount() - before; got != 1 {
+		t.Errorf("conflict metric rose by %v, want 1", got)
+	}
+	if !f.conflictSet(t) {
+		t.Error("EnrollmentConflict is not set")
+	}
+}
+
+// An unknown token still gets the uniform refusal and no conflict.
+func TestUnknownTokenIsNoConflict(t *testing.T) {
+	f := newFixture(t)
+	before := conflictCount()
+	f.issue(t)
+	_, _, err := f.server.Redeem(context.Background(), f.request(t, "not-a-token"))
+	if status(err) != http.StatusForbidden || err.Error() != "enrollment refused" {
+		t.Fatalf("unknown token: %v", err)
+	}
+	if conflictCount() != before || f.conflictSet(t) {
+		t.Error("an unknown token was reported as a conflict")
+	}
+}
+
+func TestReissueIsBounded(t *testing.T) {
+	f := newFixture(t)
+	for range maxSupersededTokens + 1 {
+		f.issue(t)
+	}
+	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusForbidden {
+		t.Fatalf("issue beyond the reissue bound: %v", err)
 	}
 }
 

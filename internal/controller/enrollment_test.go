@@ -264,7 +264,8 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 
 		script, b := s.fetchBootstrap()
 		Expect(b.Switch).To(Equal(s.name))
-		Expect(b.Username).To(Equal("switch:enroll-leaf-1:1"))
+		Expect(b.Username).To(Equal(api.SwitchIdentityUsername(s.name, getSwitch(s.name).UID, 1)))
+		Expect(b.Username).To(MatchRegexp(`^switch:enroll-leaf-1:[0-9a-f]{12}:1$`))
 		Expect(b.Group).To(Equal(api.SwitchIdentityGroup))
 		Expect(b.APIServer).To(Equal("https://api.fabric.example:6443"))
 		Expect(b.APIServerCABundle).To(Equal(string(caBundle)))
@@ -388,14 +389,18 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 		_, b := s.fetchBootstrap()
 		key := newSwitchKey()
 
-		// A refetch before redemption replaces the token and reports it.
+		// A ZTP retry before redemption replaces the token and reports it as
+		// an event; redeeming the latest token is not a conflict.
 		_, b2 := s.fetchBootstrap()
 		Expect(b2.JoinToken).NotTo(Equal(b.JoinToken))
 		Expect(recorder.has(s.name, "JoinTokenReissued")).To(BeTrue())
-		Expect(s.enroll(b, b.JoinToken, key).Code).To(Equal(http.StatusForbidden))
 		rec := s.enroll(b2, b2.JoinToken, key)
 		Expect(rec.Code).To(Equal(http.StatusCreated), rec.Body.String())
 		first := enrolledCSRName(rec)
+		Expect(meta.IsStatusConditionTrue(getSwitch(s.name).Status.Conditions, api.SwitchConditionEnrollmentConflict)).To(BeFalse())
+		// The replaced token, presented afterwards, is a conflict.
+		Expect(s.enroll(b, b.JoinToken, newSwitchKey()).Code).To(Equal(http.StatusConflict))
+		Expect(meta.IsStatusConditionTrue(getSwitch(s.name).Status.Conditions, api.SwitchConditionEnrollmentConflict)).To(BeTrue())
 
 		// The window closes.
 		now = now.Add(enrollment.DefaultWindow + time.Second)
@@ -411,7 +416,7 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 		})
 		reconcile(s.name)
 		_, b3 := s.fetchBootstrap()
-		Expect(b3.Username).To(Equal("switch:enroll-leaf-2:1"))
+		Expect(b3.Username).To(Equal(api.SwitchIdentityUsername(s.name, getSwitch(s.name).UID, 1)))
 		rec = s.enroll(b3, b3.JoinToken, key)
 		Expect(rec.Code).To(Equal(http.StatusCreated), rec.Body.String())
 		second := enrolledCSRName(rec)
@@ -433,7 +438,7 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 		Expect(rec.Code).To(Equal(http.StatusForbidden), rec.Body.String())
 		Expect(meta.IsStatusConditionTrue(getSwitch(s.name).Status.Conditions, api.SwitchConditionEnrollmentConflict)).To(BeFalse())
 		_, b4 := s.fetchBootstrap()
-		Expect(b4.Username).To(Equal("switch:enroll-leaf-2:2"))
+		Expect(b4.Username).To(Equal(api.SwitchIdentityUsername(s.name, getSwitch(s.name).UID, 2)))
 
 		// The generation must not decrease.
 		sw = getSwitch(s.name)

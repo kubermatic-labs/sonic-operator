@@ -4,11 +4,14 @@
 package v1alpha1
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 var (
@@ -180,10 +183,26 @@ const (
 	SwitchIdentityGroup = "sonic-operator:switches"
 )
 
-// SwitchIdentityUsername is the client certificate user name of a switch in
-// a provisioning generation.
-func SwitchIdentityUsername(switchName string, provisioningGeneration int64) string {
-	return fmt.Sprintf("switch:%s:%d", switchName, provisioningGeneration)
+// SwitchIdentityTagLength is the length of the object tag in a switch identity.
+const SwitchIdentityTagLength = 12
+
+// SwitchIdentityTag returns the tag of a Switch object in its identity: the
+// first 12 hex characters of the SHA-256 of its UID. kube-apiserver assigns a
+// new UID to every object, so a Switch that is deleted and created again
+// under the same name gets a different tag, and no certificate of the earlier
+// object matches an identity of the later one.
+func SwitchIdentityTag(uid types.UID) string {
+	sum := sha256.Sum256([]byte(uid))
+	return hex.EncodeToString(sum[:])[:SwitchIdentityTagLength]
+}
+
+// SwitchIdentityUsername is the client certificate user name of a switch:
+// switch:<name>:<tag>:<provisioningGeneration>, where tag is
+// SwitchIdentityTag of the Switch's UID. The name keeps it readable, the tag
+// makes it unique per Switch object, and the generation per enrollment of
+// that object.
+func SwitchIdentityUsername(switchName string, uid types.UID, provisioningGeneration int64) string {
+	return fmt.Sprintf("switch:%s:%s:%d", switchName, SwitchIdentityTag(uid), provisioningGeneration)
 }
 
 // SwitchEnrollment configures how a switch enrolls.
@@ -255,7 +274,9 @@ type SwitchSpec struct {
 	// ProvisioningGeneration identifies the switch's current enrolled
 	// identity. Setting it to a positive value, or increasing it, opens a
 	// provisioning window in which the switch can redeem a single-use join
-	// token for a client certificate named switch:<name>:<generation>. Zero,
+	// token for a client certificate named switch:<name>:<tag>:<generation>,
+	// where tag is derived from the Switch's UID (see SwitchIdentityTag), so
+	// an identity never outlives the Switch object it was issued for. Zero,
 	// the default, leaves the switch out of enrollment. It must not decrease.
 	// Enrollment is active only when the manager runs with --enable-enrollment.
 	// +optional
