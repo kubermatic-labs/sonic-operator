@@ -128,6 +128,23 @@ vlab::ssh() {
     "${VLAB_SSH_USER}@${ip}" "$@"
 }
 
+# vlab::sync_saved_config IP saves the running configuration of the switch at
+# IP when it differs from /etc/sonic/config_db.json. A confirmed transaction
+# saves the whole running configuration, and the manager can deliver one
+# SwitchConfig generation in more than one transaction. A difference left
+# behind by the lab deployment or an earlier scenario would then reach
+# config_db.json through an earlier transaction of the generation under test,
+# and a check that the saved configuration did not change could not tell the
+# two apart.
+vlab::sync_saved_config() {
+  local ip="$1"
+  if vlab::ssh "${ip}" 'sonic-cfggen -d --print-data | python3 -c "import json, sys; sys.exit(0 if json.load(sys.stdin) == json.load(open(\"/etc/sonic/config_db.json\")) else 1)"'; then
+    return 0
+  fi
+  vlab::log "${ip}: the running configuration differs from config_db.json; saving it before the scenario"
+  vlab::ssh "${ip}" "sudo config save -y" >/dev/null
+}
+
 # vlab::agent_tls_ok IP checks that the agent at IP presents a certificate from
 # the CA in VLAB_TLS_DIR for VLAB_TLS_SERVER_NAME.
 vlab::agent_tls_ok() {

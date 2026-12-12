@@ -9,11 +9,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	switchAgent "github.com/kubermatic-labs/sonic-operator/internal/agent/interface"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
@@ -437,5 +439,219 @@ func TestSwitchConfigTransactionRefusedWithoutWatchdog(t *testing.T) {
 func TestConfigureTransactionsAllowWithoutWatchdogNeedsTransactions(t *testing.T) {
 	if err := configureTransactions(t.Context(), &txBackend{}, &proxyServer{}, transactionOptions{AllowWithoutWatchdog: true}); err == nil {
 		t.Fatal("--allow-transactions-without-watchdog without --switchconfig-transactions accepted")
+	}
+}
+
+// A delivery that requires the transaction engine is refused by an agent
+// without it, and nothing is written. With the engine the response says that
+// the generation went through it.
+func TestSwitchConfigRequireTransaction(t *testing.T) {
+	t.Parallel()
+	b := &switchConfigBackend{}
+	request := switchConfigRequest([2]string{"VRF", "a"}, [2]string{"VRF", "b"})
+	request.RequireTransaction = true
+	out, err := NewProxyServer(b).ApplySwitchConfig(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.GetStatus().GetCode() != agenterrors.TRANSACTION_REQUIRED || out.GetTransactional() || len(out.GetResults()) != 2 || out.GetGeneration() != 3 {
+		t.Fatalf("response: %+v", out)
+	}
+	for _, r := range out.GetResults() {
+		if r.GetAttempted() || r.GetStatus().GetCode() != agenterrors.TRANSACTION_REQUIRED {
+			t.Fatalf("entry: %+v", r)
+		}
+	}
+	if len(b.ensured) != 0 {
+		t.Fatalf("nothing may be written: %v", b.ensured)
+	}
+
+	request.RequireTransaction = false
+	out, _ = NewProxyServer(b).ApplySwitchConfig(t.Context(), request)
+	if out.GetStatus().GetCode() != 0 || out.GetTransactional() || len(b.ensured) != 2 {
+		t.Fatalf("without the requirement the generation is dispatched without the engine: %+v ensured=%v", out, b.ensured)
+	}
+
+	s, tb, _ := txServer(t)
+	request.RequireTransaction = true
+	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
+	if out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED || !out.GetTransactional() || len(tb.ensured) != 2 {
+		t.Fatalf("apply through the engine: %+v ensured=%v", out, tb.ensured)
+	}
+	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c2"), request)
+	if out.GetStatus().GetCode() != 0 || !out.GetTransactional() {
+		t.Fatalf("confirm: %+v", out)
+	}
+}
+
+// pendingTxBackend has pending network journal records; recovering one
+// completes it.
+type pendingTxBackend struct {
+	*txBackend
+	pending   []agent.NetworkRequest
+	recovered []string
+}
+
+func (b *pendingTxBackend) PendingNetworkRequests(context.Context) ([]agent.NetworkRequest, error) {
+	return append([]agent.NetworkRequest(nil), b.pending...), nil
+}
+
+func (b *pendingTxBackend) RecoverNetworkResource(_ context.Context, r *agent.NetworkRequest) (*agent.NetworkResult, *agent.Status) {
+	b.recovered = append(b.recovered, r.Kind+"/"+r.OwnerID)
+	kept := b.pending[:0]
+	for _, p := range b.pending {
+		if p.OwnerID != r.OwnerID {
+			kept = append(kept, p)
+		}
+	}
+	b.pending = kept
+	return &agent.NetworkResult{Message: "recovered"}, nil
+}
+
+// With a generation that requires the transaction engine, the switch
+// completes a pending network journal record before the transaction only
+// when the delivery authorises it: the record's kind is delivered through
+// SwitchConfig and the delivery carries an entry for the same object and
+// target, which the manager stages only with every write gate of the object
+// open. Without the requirement nothing is completed here.
+func TestSwitchConfigRequireTransactionCompletesAuthorisedPendingNetwork(t *testing.T) {
+	t.Parallel()
+	writes, err := ceiling.Parse("base,network")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := []agent.NetworkRequest{{Kind: "VRF", OwnerID: "a", Spec: json.RawMessage(`{"name":"Vrfa"}`)}}
+
+	s, tb, _ := txServer(t)
+	b := &pendingTxBackend{txBackend: tb, pending: slices.Clone(pending)}
+	s.SwitchAgent, s.writes = b, writes
+	request := switchConfigRequest([2]string{"VRF", "a"}, [2]string{"VRF", "b"})
+	out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
+	if len(b.recovered) != 0 {
+		t.Fatalf("without the requirement nothing is completed here: %v", b.recovered)
+	}
+	if out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED {
+		t.Fatalf("apply: %+v", out.GetStatus())
+	}
+
+	s, tb, _ = txServer(t)
+	b = &pendingTxBackend{txBackend: tb, pending: slices.Clone(pending)}
+	s.SwitchAgent, s.writes = b, writes
+	request.RequireTransaction = true
+	out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
+	if len(b.recovered) != 1 || b.recovered[0] != "VRF/a" || len(b.pending) != 0 {
+		t.Fatalf("the record of a carried object is completed: recovered %v, pending %v", b.recovered, b.pending)
+	}
+	if out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED || !out.GetTransactional() {
+		t.Fatalf("apply: %+v", out)
+	}
+}
+
+// A pending record that the delivery does not authorise is left to its own
+// recovery driver, and the transaction does not start: the delivery fails
+// closed with NETWORK_OPERATION_PENDING, naming the record and why it stays,
+// and nothing is attempted.
+func TestSwitchConfigRequireTransactionLeavesUnauthorisedPendingNetwork(t *testing.T) {
+	t.Parallel()
+	writes, err := ceiling.Parse("base,network,redundancy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		record  agent.NetworkRequest
+		entries [][2]string
+		why     string
+	}{{
+		// A per-kind kind: its controller's recovery finalizer, under the
+		// manager's gates (--allow-redundancy), is the only driver.
+		name:    "per-kind kind",
+		record:  agent.NetworkRequest{Kind: "MLAG", OwnerID: "m", Spec: json.RawMessage(`{"domainID":1}`)},
+		entries: [][2]string{{"VRF", "a"}},
+		why:     "MLAG/m: its kind is not delivered through SwitchConfig",
+	}, {
+		// A delivered kind whose object the manager did not stage: a closed
+		// manager gate or ManagementPolicy Observe keeps it out of the
+		// delivery.
+		name:    "object not delivered",
+		record:  agent.NetworkRequest{Kind: "VRF", OwnerID: "gated", Spec: json.RawMessage(`{"name":"Vrfgated"}`)},
+		entries: [][2]string{{"VRF", "a"}},
+		why:     "VRF/gated: this delivery does not carry its object",
+	}, {
+		// The same object, but the delivery selects another target.
+		name:    "other target",
+		record:  agent.NetworkRequest{Kind: "VRF", OwnerID: "a", Spec: json.RawMessage(`{"name":"VrfOld"}`)},
+		entries: [][2]string{{"VRF", "a"}},
+		why:     "VRF/a: this delivery does not carry its object for the same target",
+	}, {
+		name:    "outside the local write ceiling",
+		record:  agent.NetworkRequest{Kind: "ACLPolicy", OwnerID: "acl", Spec: json.RawMessage(`{"name":"acl"}`)},
+		entries: [][2]string{{"ACLPolicy", "acl"}},
+		why:     "ACLPolicy/acl: its kind is outside the local write ceiling",
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, tb, _ := txServer(t)
+			b := &pendingTxBackend{txBackend: tb, pending: []agent.NetworkRequest{tc.record}}
+			s.SwitchAgent, s.writes = b, writes
+			request := switchConfigRequest(tc.entries...)
+			request.RequireTransaction = true
+			out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
+			if len(b.recovered) != 0 || len(b.pending) != 1 {
+				t.Fatalf("the record must stay pending: recovered %v, pending %v", b.recovered, b.pending)
+			}
+			if len(tb.ensured) != 0 {
+				t.Fatalf("nothing may be attempted: %v", tb.ensured)
+			}
+			if out.GetStatus().GetCode() != agenterrors.NETWORK_OPERATION_PENDING || !out.GetTransactional() || !strings.Contains(out.GetStatus().GetMessage(), tc.why) {
+				t.Fatalf("status: %+v", out)
+			}
+			for _, r := range out.GetResults() {
+				if r.GetAttempted() || r.GetStatus().GetCode() != agenterrors.NETWORK_OPERATION_PENDING {
+					t.Fatalf("entry: %+v", r)
+				}
+			}
+		})
+	}
+}
+
+// A generation latched after a rollback the manager did not see is answered
+// ROLLED_BACK before pending records are looked at: a pending record that
+// the delivery would otherwise authorise is not completed for it, and the
+// manager learns the rollback instead of NETWORK_OPERATION_PENDING.
+func TestSwitchConfigRequireTransactionLatchedGenerationCompletesNothing(t *testing.T) {
+	t.Parallel()
+	writes, err := ceiling.Parse("base,network")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, tb, clock := txServer(t)
+	b := &pendingTxBackend{txBackend: tb}
+	s.SwitchAgent, s.writes = b, writes
+	cut := switchConfigRequest([2]string{"VRF", "a"})
+	cut.RequireTransaction = true
+	if out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), cut); out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED {
+		t.Fatal(out.GetStatus())
+	}
+	clock.mu.Lock()
+	clock.sec += txn.DefaultDeadline.Seconds()
+	clock.mu.Unlock()
+	if done, err := s.transactions.Expire(t.Context()); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	b.pending = []agent.NetworkRequest{{Kind: "VRF", OwnerID: "b", Spec: json.RawMessage(`{"name":"Vrfb"}`)}}
+	replacement := switchConfigRequest([2]string{"VRF", "b"})
+	replacement.RequireTransaction = true
+	out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c2"), replacement)
+	if out.GetStatus().GetCode() != agenterrors.ROLLED_BACK || !out.GetTransactional() {
+		t.Fatalf("latched generation: %+v", out.GetStatus())
+	}
+	if len(b.recovered) != 0 || len(b.pending) != 1 || len(tb.ensured) != 1 {
+		t.Fatalf("a latched generation wrote: recovered %v, pending %v, ensured %v", b.recovered, b.pending, tb.ensured)
+	}
+	// The next generation completes the record it carries as before.
+	replacement.Generation++
+	if out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c2"), replacement); out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED || len(b.recovered) != 1 {
+		t.Fatalf("next generation: %+v recovered %v", out.GetStatus(), b.recovered)
 	}
 }

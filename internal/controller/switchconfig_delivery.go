@@ -21,15 +21,18 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// switchConfigDeliveredKinds are the kinds whose writes go through
-// SwitchConfig delivery when it is enabled. Each is a network kind whose
-// complete pre-write check sequence (NetworkReconciler) runs for the
-// delivery and whose last checks can be repeated immediately before the
-// generation is sent.
+// switchConfigDelivers reports whether writes of kind go through
+// SwitchConfig delivery when it is enabled (agent.SwitchConfigDeliveredKind).
+// Each such kind is a network kind whose complete pre-write check sequence
+// (NetworkReconciler) runs for the delivery and whose last checks can be
+// repeated immediately before the generation is sent. The agent uses the
+// same list to decide which pending network operations a delivery may
+// complete.
 //
 // Kinds that stay on their per-kind write path:
 //   - Port: SwitchInterface also carries admin state, written by the
@@ -42,14 +45,7 @@ import (
 //     same reconcile.
 //   - VLAN, PortBreakout, Management and System: they use their own agent
 //     RPCs, journals and recovery, not EnsureNetworkResource.
-var switchConfigDeliveredKinds = map[string]bool{
-	"PortChannel": true, "VRF": true, "L3Interface": true, "StaticRoute": true, "BGP": true, "BGPPeer": true, "DHCPRelay": true,
-	"ACLPolicy": true, "ACLBinding": true, "QoSMap": true, "Scheduler": true, "QoSBinding": true,
-	"BufferPool": true, "BufferProfile": true, "BufferPG": true, "BufferQueue": true,
-	"VXLANTunnel": true, "VLANVNI": true,
-}
-
-func switchConfigDelivers(kind string) bool { return switchConfigDeliveredKinds[kind] }
+func switchConfigDelivers(kind string) bool { return agent.SwitchConfigDeliveredKind(kind) }
 
 // Reasons of the Applied condition and the SwitchConfig conditions written by
 // the delivery.
@@ -57,6 +53,15 @@ const (
 	appliedReasonFailed         = "ApplyFailed"
 	appliedReasonOutcomeUnknown = "WriteOutcomeUnknown"
 	appliedReasonNotVerified    = "NotVerified"
+	// appliedReasonNotTransactional: the manager leaves recovery to the
+	// switch, and the switch's agent does not apply through its
+	// transaction engine.
+	appliedReasonNotTransactional = "NotTransactional"
+	// appliedReasonOperationPending: a pending network operation on the
+	// switch that this delivery may not complete blocks the transaction,
+	// for example one of a per-kind kind or of an object whose write gates
+	// are closed. Its own recovery has to complete it first.
+	appliedReasonOperationPending = "NetworkOperationPending"
 
 	networkReasonSwitchConfigStaged  = "SwitchConfigStaged"
 	networkReasonSwitchConfigPending = "SwitchConfigPending"
@@ -148,6 +153,17 @@ func applySwitchConfig(ctx context.Context, deliverer agentclient.SwitchConfigCl
 type SwitchConfigDelivery struct {
 	// Network carries the manager write gates and the agent client factory
 	// for the per-kind checks. Its Kind is set per object.
+	//
+	// Network.RecoveryOnSwitch (--switchconfig-recovery-on-switch) is the
+	// single setting that leaves recovery of the delivered kinds to the
+	// switch's transaction engine: the per-kind checks then persist no
+	// recorded request and no recovery finalizer, and every delivery
+	// requires the transaction engine. The delivery reads it only from
+	// here, so binding without recovery state and requiring the engine
+	// cannot be configured apart. An agent without --switchconfig-transactions
+	// refuses such a delivery and writes nothing. An agent that answers
+	// without the transaction engine (one that predates the requirement) is
+	// not sent to again until the manager restarts.
 	Network NetworkReconciler
 
 	// ConfirmInterval and ConfirmTimeout override
@@ -174,6 +190,10 @@ type SwitchConfigDelivery struct {
 	// switchReports keeps the agent's last ownership report per switch, so
 	// that rounds that send nothing still report it.
 	switchReports map[string]generationReport
+	// notTransactional holds, per switch name, the UID of a switch whose
+	// agent applied a delivery without its transaction engine although
+	// Network.RecoveryOnSwitch required it.
+	notTransactional map[string]types.UID
 }
 
 // ownershipSent is the generation and confirmation an agent accepted.
@@ -426,6 +446,12 @@ type stagedEntry struct {
 	request *agent.NetworkRequest
 }
 
+// recoveryOnSwitch reports whether the manager leaves recovery of the
+// delivered kinds to the switch's transaction engine.
+func (d *SwitchConfigDelivery) recoveryOnSwitch() bool {
+	return d.Network.RecoveryOnSwitch
+}
+
 func (d *SwitchConfigDelivery) network(kind string) *NetworkReconciler {
 	r := d.Network
 	r.Kind = kind
@@ -571,6 +597,10 @@ func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, s
 			return
 		}
 	}
+	if message := d.notTransactionalBlock(sw); message != "" {
+		fail(appliedReasonNotTransactional, message)
+		return
+	}
 	factory := d.Network.NewAgentClient
 	if factory == nil {
 		factory = switchutil.NewAgentClientFromSwitchRef
@@ -611,12 +641,16 @@ func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, s
 		fail(appliedReasonFailed, problem)
 		return
 	}
-	delivery := &agent.SwitchConfigDelivery{SwitchConfigUID: string(sc.UID), Generation: sc.Generation, Ownership: ownership}
+	delivery := &agent.SwitchConfigDelivery{SwitchConfigUID: string(sc.UID), Generation: sc.Generation, Ownership: ownership, RequireTransaction: d.recoveryOnSwitch()}
 	for _, e := range staged {
 		delivery.Entries = append(delivery.Entries, agent.SwitchConfigEntry{Source: e.id, Network: e.request})
 	}
 	results, switchReport, err := applySwitchConfig(ctx, deliverer, delivery)
 	results, switchReport, problem, err = d.confirm(ctx, connect, delivery, results, switchReport, err)
+	if message := d.appliedWithoutEngine(sw, sc.Generation, results, switchReport, err); message != "" {
+		fail(appliedReasonNotTransactional, message)
+		return
+	}
 	if ownership != nil {
 		report.switchReport = switchReport
 		if err == nil && problem == "" {
@@ -636,6 +670,12 @@ func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, s
 		return
 	}
 	switch agentclient.SwitchConfigStatusCode(err) {
+	case agenterrors.TRANSACTION_REQUIRED:
+		fail(appliedReasonNotTransactional, err.Error())
+		return
+	case agenterrors.NETWORK_OPERATION_PENDING:
+		fail(appliedReasonOperationPending, err.Error())
+		return
 	case agenterrors.CONFIRMATION_REQUIRED:
 		for _, e := range staged {
 			report.sources[e.id] = pendingApply(fmt.Sprintf("Applied by the switch, not confirmed: %v", err))
@@ -679,6 +719,48 @@ func entryApply(r agent.SwitchConfigEntryResult, obj client.Object) sourceApply 
 	default:
 		return networkApply(api.NetworkResourceStatus{Exists: r.Network.Exists, ConfigurationVerified: r.Network.ConfigurationVerified, RuntimeVerified: r.Network.RuntimeVerified, PersistenceVerified: r.Network.PersistenceVerified}, networkRuntimeManaged(obj))
 	}
+}
+
+// notTransactionalBlock returns why nothing is sent to this switch: with
+// Network.RecoveryOnSwitch, its agent applied an earlier delivery without its
+// transaction engine. It is empty otherwise.
+func (d *SwitchConfigDelivery) notTransactionalBlock(sw *api.Switch) string {
+	if !d.recoveryOnSwitch() || !d.isNotTransactional(sw) {
+		return ""
+	}
+	return "The switch's agent applied an earlier delivery without its transaction engine, and the manager does not recover delivered kinds (--switchconfig-recovery-on-switch). Nothing is sent to it until the manager restarts; run the agent with --switchconfig-transactions"
+}
+
+// appliedWithoutEngine checks an answered delivery with
+// Network.RecoveryOnSwitch: an agent that answered with results, did not
+// refuse the requirement and did not report its transaction engine predates
+// the requirement and applied the generation without the engine. Nothing
+// recovers such a write, so the switch is marked and not sent to again. It
+// returns the message to report, or empty.
+func (d *SwitchConfigDelivery) appliedWithoutEngine(sw *api.Switch, generation int64, results []agent.SwitchConfigEntryResult, report *agent.SwitchConfigReport, err error) string {
+	if !d.recoveryOnSwitch() || results == nil || agentclient.SwitchConfigStatusCode(err) == agenterrors.TRANSACTION_REQUIRED || (report != nil && report.Transactional) {
+		return ""
+	}
+	d.markNotTransactional(sw)
+	return fmt.Sprintf("The switch's agent applied generation %d without its transaction engine, and the manager does not recover delivered kinds (--switchconfig-recovery-on-switch). Nothing is sent to it until the manager restarts; run an agent with --switchconfig-transactions", generation)
+}
+
+// isNotTransactional reports whether this switch's agent applied a delivery
+// without its transaction engine.
+func (d *SwitchConfigDelivery) isNotTransactional(sw *api.Switch) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	uid, ok := d.notTransactional[sw.Name]
+	return ok && uid == sw.UID
+}
+
+func (d *SwitchConfigDelivery) markNotTransactional(sw *api.Switch) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.notTransactional == nil {
+		d.notTransactional = map[string]types.UID{}
+	}
+	d.notTransactional[sw.Name] = sw.UID
 }
 
 // networkRuntimeManaged mirrors the in-sync rule of the per-kind reconciler:

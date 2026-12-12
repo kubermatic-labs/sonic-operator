@@ -54,7 +54,20 @@ type NetworkReconciler struct {
 	// request: only the delivery does, so the recorded request always matches
 	// what was last sent. Other kinds are unaffected.
 	DeliverThroughSwitchConfig bool
-	NewAgentClient             func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error)
+	// RecoveryOnSwitch leaves recovery of the kinds that SwitchConfig
+	// delivers to the switch's transaction engine, which completes or rolls
+	// back its own journal (--switchconfig-recovery-on-switch). For those
+	// kinds, in a reconcile that does not write (the SwitchConfig stage),
+	// the reconciler then persists only the target binding: no recorded
+	// request and no recovery finalizer, and it calls no recovery RPC. An
+	// object that still carries the recovery finalizer from the per-kind
+	// path is drained once: its recorded operation is recovered, then the
+	// finalizer and the recorded request are removed. The delivery requires
+	// every generation to go through the switch's transaction engine. Every
+	// other kind, and every reconcile that writes through Ensure, keeps the
+	// controller-driven recovery.
+	RecoveryOnSwitch bool
+	NewAgentClient   func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error)
 }
 
 // networkStage replaces the Ensure call of one reconcile.
@@ -203,12 +216,31 @@ func (r *NetworkReconciler) reconcileNetwork(ctx context.Context, req ctrl.Reque
 		}
 	}()
 	result.RequeueAfter = time.Minute
+	onSwitch := r.recoveryOnSwitch(stage)
 	// Resolve the recorded operation before validating a newer desired spec.
 	// Recovery never applies that newer spec or replaces durable ownership.
 	if controllerutil.ContainsFinalizer(obj, networkRecoveryFinalizer) {
 		if err := r.recoverNetwork(ctx, obj); err != nil {
 			reason = "RecoveryBlocked"
 			return result, err
+		}
+		if onSwitch {
+			// Drain: the operation recorded by the per-kind path is
+			// complete. From now on the switch's transaction engine
+			// recovers this object's writes. A pending record left behind
+			// would block every transaction on the switch, so the
+			// finalizer goes only after the recovery succeeded.
+			patch := client.MergeFromWithOptions(obj.DeepCopyObject().(client.Object), client.MergeFromWithOptimisticLock{})
+			annotations := obj.GetAnnotations()
+			delete(annotations, networkRequestAnnotation)
+			obj.SetAnnotations(annotations)
+			controllerutil.RemoveFinalizer(obj, networkRecoveryFinalizer)
+			if err := r.Patch(ctx, obj, patch); err != nil {
+				return result, err
+			}
+			original.SetResourceVersion(obj.GetResourceVersion())
+			reason, message = "RecoveryDrained", "Recorded operation recovered; recovery finalizer removed, the switch's transaction engine recovers further writes"
+			return ctrl.Result{RequeueAfter: time.Second}, nil
 		}
 	}
 	desired, target, err := networkDesired(r.Kind, obj)
@@ -334,7 +366,13 @@ func (r *NetworkReconciler) reconcileNetwork(ctx context.Context, req ctrl.Reque
 		reason = "TargetChanged"
 		return result, err
 	}
-	if obj.GetAnnotations()[networkTargetAnnotation] == "" || !controllerutil.ContainsFinalizer(obj, networkRecoveryFinalizer) || obj.GetAnnotations()[networkRequestAnnotation] != string(desired.Spec) {
+	unbound := obj.GetAnnotations()[networkTargetAnnotation] == "" || !controllerutil.ContainsFinalizer(obj, networkRecoveryFinalizer) || obj.GetAnnotations()[networkRequestAnnotation] != string(desired.Spec)
+	if onSwitch {
+		// The switch's transaction engine recovers the write: only the
+		// target binding is persisted.
+		unbound = obj.GetAnnotations()[networkTargetAnnotation] == ""
+	}
+	if unbound {
 		if stage != nil && !stage.bind {
 			reason, message = stage.run(obj, sw, target, desired)
 			return result, nil
@@ -345,14 +383,18 @@ func (r *NetworkReconciler) reconcileNetwork(ctx context.Context, req ctrl.Reque
 			annotations = map[string]string{}
 		}
 		annotations[networkTargetAnnotation] = binding
-		annotations[networkRequestAnnotation] = string(desired.Spec)
+		reason, message = "TargetBound", "Target, request and recovery finalizer persisted; retry before writing"
+		if onSwitch {
+			reason, message = "TargetBound", "Target persisted; retry before writing"
+		} else {
+			annotations[networkRequestAnnotation] = string(desired.Spec)
+			controllerutil.AddFinalizer(obj, networkRecoveryFinalizer)
+		}
 		obj.SetAnnotations(annotations)
-		controllerutil.AddFinalizer(obj, networkRecoveryFinalizer)
 		if err := r.Patch(ctx, obj, patch); err != nil {
 			return result, err
 		}
 		original.SetResourceVersion(obj.GetResourceVersion())
-		reason, message = "TargetBound", "Target, request and recovery finalizer persisted; retry before writing"
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 	// Once Ensure starts, the pre-write snapshot no longer proves current state.
@@ -393,6 +435,13 @@ func (r *NetworkReconciler) reconcileNetwork(ctx context.Context, req ctrl.Reque
 		message = "Agent completed additive reconciliation; verification results are independent"
 	}
 	return result, nil
+}
+
+// recoveryOnSwitch reports whether this reconcile leaves recovery to the
+// switch's transaction engine: RecoveryOnSwitch is set, the kind is delivered
+// through SwitchConfig and the reconcile does not write (it has a stage).
+func (r *NetworkReconciler) recoveryOnSwitch(stage *networkStage) bool {
+	return r.RecoveryOnSwitch && stage != nil && switchConfigDelivers(r.Kind)
 }
 
 func observeNetwork(status *api.NetworkResourceStatus, result *agent.NetworkResult) error {

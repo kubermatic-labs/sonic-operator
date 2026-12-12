@@ -229,3 +229,58 @@ start unless that configuration names exactly its own journals, including
 The fleet recovery layout (`FleetRecoveryConfig`) does not set
 `transactionJournalDir` yet; the lab installs the watchdog with
 `test/emulation/clos/install_watchdog.sh`.
+
+### Recovery without the controller
+
+With the manager flag `--switchconfig-recovery-on-switch` (off by default,
+needs `--deliver-switchconfig`), the manager no longer drives recovery of the
+kinds that SwitchConfig delivers. The agent's transaction engine and the
+watchdog complete or roll back those writes:
+
+- The manager binds only the target of a delivered object. It adds no
+  `sonic.k8c.io/network-recovery` finalizer and no
+  `sonic.k8c.io/network-request` annotation, and it calls no
+  `RecoverNetworkResource` for these objects.
+- An object that still carries the finalizer from the per-kind path is
+  recovered once. Then the finalizer and the recorded request are removed.
+  A pending network journal record would otherwise block every transaction
+  on the switch ("network operation ... is pending").
+- Every delivery sets `require_transaction`. An agent without
+  `--switchconfig-transactions` refuses it with `TRANSACTION_REQUIRED` (304)
+  and writes nothing. The objects report `Applied=False`, reason
+  `NotTransactional`. An agent that answers without `transactional` (one
+  built before this field) has applied the generation without the engine.
+  The manager reports `NotTransactional` and sends nothing more to that
+  switch until it restarts. That block is kept in memory, so after a manager
+  restart such an agent gets one more generation without the engine.
+- Before a generation that sets `require_transaction`, an agent with
+  `--switchconfig-transactions` looks at its pending network journal
+  records. A record can be left by an earlier write that crashed, for example
+  one of an agent without the engine. The agent completes a record, with
+  `RecoverNetworkResource` and the request the record holds, only when the
+  delivery authorises it. Three conditions must all hold:
+  - the record's kind is delivered through SwitchConfig;
+  - the kind is inside the local write ceiling;
+  - the delivery carries an entry for the same kind, owner and target.
+
+  The manager stages an entry only when every manager and resource write gate
+  of its object is open (including `ManagementPolicy: Manage`), its recovery
+  finalizer is drained, and its target and claims are checked. So completing
+  that object's recorded operation needs no authority the manager did not
+  give. Every other record stays pending for its own recovery: the
+  controller's recovery finalizer, under the gates of the per-kind recovery,
+  or a later delivery that carries the object. Examples are a record of a
+  per-kind kind such as MLAG, or one of an object the manager did not stage
+  because of `--allow-redundancy=false` or `Observe`. In that case, or when
+  completion fails, the agent does not start the transaction and writes
+  nothing. It answers `NETWORK_OPERATION_PENDING` (305) and names each record
+  and why it stays. The objects report `Applied=False`, reason
+  `NetworkOperationPending`, and the manager sends the generation again on
+  its next round. A generation that is latched as failed is answered
+  `ROLLED_BACK` before pending records are looked at: no record is completed
+  for it.
+
+Kinds that stay on their per-kind write path (Port, MLAG, EVPN, EVPNPeer,
+FRRMigration, VLAN, breakout, management and system) and every per-kind
+`Ensure` write keep controller-driven recovery, finalizers and their own
+journals.

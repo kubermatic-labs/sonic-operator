@@ -11,6 +11,21 @@ import (
 // what a switch carries and only stops a malformed request early.
 const MaxSwitchConfigEntries = 4096
 
+// switchConfigDeliveredKinds are the network kinds the manager writes
+// through SwitchConfig delivery when it is enabled. Every other network kind
+// (Port, MLAG, EVPN, EVPNPeer, FRRMigration) stays on its per-kind write
+// path, whose controller also drives recovery of its journaled operations.
+var switchConfigDeliveredKinds = map[string]bool{
+	"PortChannel": true, "VRF": true, "L3Interface": true, "StaticRoute": true, "BGP": true, "BGPPeer": true, "DHCPRelay": true,
+	"ACLPolicy": true, "ACLBinding": true, "QoSMap": true, "Scheduler": true, "QoSBinding": true,
+	"BufferPool": true, "BufferProfile": true, "BufferPG": true, "BufferQueue": true,
+	"VXLANTunnel": true, "VLANVNI": true,
+}
+
+// SwitchConfigDeliveredKind reports whether kind is written through
+// SwitchConfig delivery.
+func SwitchConfigDeliveredKind(kind string) bool { return switchConfigDeliveredKinds[kind] }
+
 // SwitchConfigDelivery is one SwitchConfig generation sent to the agent. Each
 // entry is a request the per-kind Ensure RPC accepts, so the agent dispatches
 // it to the same backend, gates and journal as that RPC.
@@ -21,6 +36,9 @@ type SwitchConfigDelivery struct {
 	// Ownership carries the generation's claims; nil sends none, and the
 	// agent then neither deletes nor checks observed keys.
 	Ownership *SwitchConfigOwnership
+	// RequireTransaction makes the agent refuse the delivery unless it
+	// applies it through its transaction engine.
+	RequireTransaction bool
 }
 
 // SwitchConfigOwnership is the ownership section of a delivery.
@@ -84,6 +102,9 @@ type SwitchConfigReport struct {
 	Deleted []string
 	// DeleteBlocked lists claims that were not deleted, each with its reason.
 	DeleteBlocked []string
+	// Transactional is set when the agent applied the delivery through its
+	// transaction engine.
+	Transactional bool
 }
 
 // GetDeleted returns Deleted; nil-safe.
