@@ -15,6 +15,7 @@ SPDX-License-Identifier: Apache-2.0
 SPDX-License-Identifier: Apache-2.0
 
 ### Resource Types
+- [Fabric](#fabric)
 - [Switch](#switch)
 - [SwitchACLBinding](#switchaclbinding)
 - [SwitchACLPolicy](#switchaclpolicy)
@@ -356,6 +357,166 @@ _Appears in:_
 | --- | --- |
 | `Automatic` | EnrollmentApprovalAutomatic lets the manager's approver approve the<br />request while the provisioning window is open.<br /> |
 | `Manual` | EnrollmentApprovalManual holds the request until an operator approves<br />it, for sites that do not trust the provisioning network.<br /> |
+
+
+#### Fabric
+
+
+
+Fabric groups switches for fabric-wide operations, today the staged
+rollout of SwitchConfig revisions. A Switch belongs to the Fabric named by
+its label sonic.k8c.io/fabric.
+
+
+
+
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `sonic.k8c.io/v1alpha1` | | |
+| `kind` _string_ | `Fabric` | | |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
+| `spec` _[FabricSpec](#fabricspec)_ | spec defines the desired state of the Fabric. |  |  |
+| `status` _[FabricStatus](#fabricstatus)_ | status defines the observed state of the Fabric. |  |  |
+
+
+#### FabricRollout
+
+
+
+FabricRollout releases new SwitchConfig revisions to the switches of a
+fabric in batches. A switch whose batch is not released keeps its current
+SwitchConfig.
+
+
+
+_Appears in:_
+- [FabricSpec](#fabricspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `batchSize` _integer_ | BatchSize is the largest number of switches released together. | 1 | Maximum: 500 <br />Minimum: 1 <br /> |
+| `stages` _[FabricRolloutStage](#fabricrolloutstage) array_ | Stages orders the rollout. Every switch of a stage is updated before<br />any switch of a later stage; switches that no stage selects come last.<br />Within a stage, switches are released in name order. The two members<br />of an MLAG pair (from SwitchMLAG objects) are never released in the<br />same batch. |  | MaxItems: 16 <br /> |
+| `spineSelector` _[LabelSelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#labelselector-v1-meta)_ | SpineSelector selects the spines. At most one of them is released per<br />batch. |  |  |
+| `pauseOnFailure` _boolean_ | PauseOnFailure pauses the rollout when a switch of the batch rolls<br />back its new revision (failedGeneration). Later batches then keep<br />their previous SwitchConfig until an operator resumes the rollout.<br />Without it a failed switch is recorded and the rollout continues. | true |  |
+| `progressDeadlineSeconds` _integer_ | ProgressDeadlineSeconds is how long a batch may take to converge. A<br />batch that has not converged by then, for example because a switch is<br />unreachable, pauses the rollout with reason ProgressDeadlineExceeded<br />and lists the switches in status.rollout.stalled. | 600 | Maximum: 86400 <br />Minimum: 1 <br /> |
+| `paused` _boolean_ | Paused stops the release of further batches while it is true. A batch<br />that is already released still converges. |  |  |
+| `resume` _string_ | Resume continues a rollout paused by a failure or the progress<br />deadline, and releases revisions held by an abort, when it is set to a<br />new value, for example a timestamp. The failed and stalled switches of<br />the current batch are left as they are. |  | MaxLength: 63 <br /> |
+| `abort` _string_ | Abort stops the rollout when it is set to a new value. No further<br />batch is released, and every revision pending at that moment is held<br />until the switch's compiled revision changes again or the rollout is<br />resumed. Switches that were already updated keep their new revision;<br />to undo it, revert the change. |  | MaxLength: 63 <br /> |
+
+
+#### FabricRolloutPhase
+
+_Underlying type:_ _string_
+
+FabricRolloutPhase is the state of a Fabric's staged rollout.
+
+
+
+_Appears in:_
+- [FabricRolloutStatus](#fabricrolloutstatus)
+
+| Field | Description |
+| --- | --- |
+| `Complete` | FabricRolloutComplete means no switch of the fabric waits for a newer<br />SwitchConfig revision.<br /> |
+| `Progressing` | FabricRolloutProgressing means a batch is released or the next batch<br />is about to be.<br /> |
+| `Paused` | FabricRolloutPaused means no further batch is released until the<br />cause clears (Manual) or an operator resumes the rollout (Failed,<br />ProgressDeadlineExceeded).<br /> |
+| `Aborted` | FabricRolloutAborted means an operator aborted the rollout: every<br />revision that was pending then is held until it changes or the rollout<br />is resumed.<br /> |
+
+
+#### FabricRolloutRelease
+
+
+
+FabricRolloutRelease names one switch and one revision of its SwitchConfig.
+
+
+
+_Appears in:_
+- [FabricRolloutStatus](#fabricrolloutstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `switch` _string_ | Switch is the name of the Switch. |  | MaxLength: 253 <br /> |
+| `revision` _string_ | Revision is the SwitchConfig revision (see Switch<br />status.switchConfigRevision). |  | MaxLength: 64 <br /> |
+
+
+#### FabricRolloutStage
+
+
+
+FabricRolloutStage selects the switches of one rollout stage.
+
+
+
+_Appears in:_
+- [FabricRollout](#fabricrollout)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name identifies the stage in status and events. |  | MaxLength: 63 <br />MinLength: 1 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br /> |
+| `selector` _[LabelSelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#labelselector-v1-meta)_ | Selector selects the switches of this stage by label. A switch belongs<br />to the first stage whose selector matches it. |  |  |
+
+
+#### FabricRolloutStatus
+
+
+
+FabricRolloutStatus is the state of a Fabric's staged rollout. It is all
+the state the rollout has: a restarted manager continues from it.
+
+
+
+_Appears in:_
+- [FabricStatus](#fabricstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `phase` _[FabricRolloutPhase](#fabricrolloutphase)_ | Phase is Complete, Progressing, Paused or Aborted. |  |  |
+| `reason` _string_ | Reason explains the phase. |  |  |
+| `message` _string_ | Message describes the phase for humans. |  |  |
+| `batch` _[FabricRolloutRelease](#fabricrolloutrelease) array_ | Batch lists the switches and revisions of the current batch. The<br />compiler writes a held revision only while it is listed here. A<br />switch leaves the batch when it has applied the revision with<br />healthy conditions, when a newer revision supersedes it, or when it<br />leaves the fabric. |  | MaxItems: 500 <br /> |
+| `batchNumber` _integer_ | BatchNumber counts the batches released by this Fabric. |  |  |
+| `batchStartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | BatchStartedAt is when the current batch was released, or resumed. |  |  |
+| `pendingSwitches` _integer_ | PendingSwitches counts the switches that wait for a newer revision,<br />including held ones. |  |  |
+| `failed` _[FabricRolloutRelease](#fabricrolloutrelease) array_ | Failed lists switches that rolled back the revision they were<br />released with, until the switch's revision changes. |  | MaxItems: 5000 <br /> |
+| `stalled` _string array_ | Stalled lists the switches of the batch that had not converged when<br />the progress deadline passed. |  | MaxItems: 500 <br /> |
+| `held` _[FabricRolloutRelease](#fabricrolloutrelease) array_ | Held lists the revisions an abort holds back. |  | MaxItems: 5000 <br /> |
+| `observedResume` _string_ | ObservedResume is the spec.rollout.resume value last acted on. |  |  |
+| `observedAbort` _string_ | ObservedAbort is the spec.rollout.abort value last acted on. |  |  |
+
+
+#### FabricSpec
+
+
+
+FabricSpec defines the desired state of a Fabric. Switches join a Fabric
+with the label sonic.k8c.io/fabric=<fabric name>.
+
+
+
+_Appears in:_
+- [Fabric](#fabric)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `rollout` _[FabricRollout](#fabricrollout)_ | Rollout releases new SwitchConfig revisions in batches. Without it,<br />each switch gets a new revision as soon as it is compiled. It takes<br />effect only while the manager runs with --switchconfig-staged-rollout. |  |  |
+
+
+#### FabricStatus
+
+
+
+FabricStatus defines the observed state of a Fabric.
+
+
+
+_Appears in:_
+- [Fabric](#fabric)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `rollout` _[FabricRolloutStatus](#fabricrolloutstatus)_ | Rollout reports the staged rollout. It is written only while the<br />manager runs with --switchconfig-staged-rollout and spec.rollout is set. |  |  |
 
 
 #### HostPathVolumeSource
@@ -821,6 +982,25 @@ _Appears in:_
 - [SwitchConfigObservedTable](#switchconfigobservedtable)
 - [SwitchConfigSharedKey](#switchconfigsharedkey)
 
+
+
+#### PendingSwitchConfig
+
+
+
+PendingSwitchConfig describes a SwitchConfig revision that waits for its
+rollout batch.
+
+
+
+_Appears in:_
+- [SwitchStatus](#switchstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `revision` _string_ | Revision is the held revision. |  | MaxLength: 64 <br /> |
+| `fabric` _string_ | Fabric is the Fabric whose rollout holds it. |  | MaxLength: 253 <br /> |
+| `since` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | Since is when the compiler first held this revision. |  |  |
 
 
 #### PortSpec
@@ -2972,6 +3152,8 @@ _Appears in:_
 | `sku` _string_ | SKU is the stock keeping unit of this switch. |  |  |
 | `switchConfigGeneration` _integer_ | SwitchConfigGeneration is the generation of the switch's SwitchConfig.<br />It is written only while SwitchConfig delivery is enabled. |  |  |
 | `appliedSwitchConfigGeneration` _integer_ | AppliedSwitchConfigGeneration is the last SwitchConfig generation the<br />switch applied completely. It is written only while SwitchConfig<br />delivery is enabled. |  |  |
+| `switchConfigRevision` _string_ | SwitchConfigRevision is the revision of the spec of the switch's<br />SwitchConfig: a hash the staged rollout uses to track releases. It is<br />written only while the switch belongs to a Fabric with spec.rollout and<br />the manager runs with --switchconfig-staged-rollout. |  | MaxLength: 64 <br /> |
+| `pendingSwitchConfig` _[PendingSwitchConfig](#pendingswitchconfig)_ | PendingSwitchConfig is set while the compiler holds back a newer<br />revision of the switch's SwitchConfig until the switch's batch of the<br />Fabric's staged rollout is released. The switch keeps its current<br />SwitchConfig meanwhile. |  |  |
 | `enrollment` _[SwitchEnrollmentStatus](#switchenrollmentstatus)_ | Enrollment reports the provisioning window and enrollment of the<br />current provisioning generation. It is written only while enrollment<br />is enabled. |  |  |
 | `enrolledProvisioningGeneration` _integer_ | EnrolledProvisioningGeneration is the provisioning generation whose<br />enrollment certificate request was approved, by the manager's approver<br />or by an operator. While it equals spec.provisioningGeneration, the<br />manager grants the identity switch:<name>:<generation> access to the<br />switch's own objects in sonic-switches. Bumping<br />spec.provisioningGeneration or deleting the Switch removes that access.<br />It is written only while the CSR approver is enabled. |  |  |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | The status of each condition is one of True, False, or Unknown. |  |  |
