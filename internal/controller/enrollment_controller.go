@@ -52,7 +52,8 @@ type EnrollmentReconciler struct {
 
 // Join token Secrets of earlier windows are deleted in their namespace only,
 // by the Role in config/enrollment.
-// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches,verbs=get;list;watch
+// The window annotation is written with patch on switches.
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
@@ -96,11 +97,47 @@ func (r *EnrollmentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	now := r.now()
 
-	if !enrollment.WindowCurrent(sw) {
+	// The window annotation, not status, says whether a window was opened
+	// for the current spec: a status wipe, a restore without status, or a
+	// writer of switches/status must neither reopen nor extend a window.
+	rec, recorded := enrollment.RecordedWindow(sw)
+	switch {
+	case recorded && rec.ForSpec(sw):
+	case !recorded && legacyWindowCurrent(sw):
+		// Opened by a version that kept the window in status only. Record
+		// it, but never longer than a window lasts.
+		rec = enrollment.WindowRecord{
+			ProvisioningGeneration: sw.Status.Enrollment.ProvisioningGeneration, ReopenWindow: sw.Status.Enrollment.ReopenWindow,
+			OpenedAt: sw.Status.Enrollment.WindowOpenedAt.UTC(), ExpiresAt: sw.Status.Enrollment.WindowExpiresAt.UTC(),
+		}
+		if limit := rec.OpenedAt.Add(r.window()); rec.ExpiresAt.After(limit) {
+			rec.ExpiresAt = limit
+		}
+		if err := r.recordWindow(ctx, sw, rec); err != nil {
+			return ctrl.Result{}, err
+		}
+	default:
 		return r.openWindow(ctx, sw, now)
 	}
 
-	expires := sw.Status.Enrollment.WindowExpiresAt.Time
+	var restored *api.SwitchEnrollmentStatus
+	if !rec.Reported(sw.Status.Enrollment) {
+		// Status was wiped, restored from elsewhere or written by someone
+		// else: report the recorded window again, never a new one.
+		restored = rec.Status()
+		if old := sw.Status.Enrollment; old != nil && old.ProvisioningGeneration == rec.ProvisioningGeneration && old.ReopenWindow == rec.ReopenWindow &&
+			old.WindowOpenedAt != nil && old.WindowOpenedAt.Unix() == rec.OpenedAt.Unix() {
+			restored.TokenIssuedAt, restored.RedeemedAt, restored.CertificateSigningRequest = old.TokenIssuedAt, old.RedeemedAt, old.CertificateSigningRequest
+		}
+		logf.FromContext(ctx).Info("Switch status does not report its recorded provisioning window; restoring it", "provisioningGeneration", rec.ProvisioningGeneration, "expires", rec.ExpiresAt)
+		if r.Recorder != nil {
+			r.Recorder.Eventf(sw, nil, corev1.EventTypeWarning, "ProvisioningWindowRestored", "RestoreProvisioningWindow",
+				"status.enrollment did not report the provisioning window opened at %s; restored it. A status wipe or write never opens or extends a window",
+				rec.OpenedAt.Format(time.RFC3339))
+		}
+	}
+
+	expires := rec.ExpiresAt
 	cond := metav1.Condition{
 		Type: api.SwitchConditionProvisioningWindowOpen, Status: metav1.ConditionTrue, Reason: windowReasonOpened,
 		ObservedGeneration: sw.Generation,
@@ -111,10 +148,31 @@ func (r *EnrollmentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		cond.Status, cond.Reason, result = metav1.ConditionFalse, windowReasonExpired, ctrl.Result{}
 		cond.Message = fmt.Sprintf("The provisioning window closed at %s. Set spec.enrollment.reopenWindow to a new value to re-enroll with the same identity, or bump spec.provisioningGeneration to replace it", expires.UTC().Format(time.RFC3339))
 	}
-	if err := r.setConditions(ctx, sw, nil, cond); err != nil {
+	if err := r.setConditions(ctx, sw, restored, cond); err != nil {
 		return ctrl.Result{}, err
 	}
+	if restored != nil {
+		// Completes an opening whose status write failed.
+		if err := r.deleteStaleToken(ctx, sw); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 	return result, nil
+}
+
+// legacyWindowCurrent reports whether status alone describes a window for
+// the current spec, as written before the window annotation existed.
+func legacyWindowCurrent(sw *api.Switch) bool {
+	st := sw.Status.Enrollment
+	return st != nil && st.ProvisioningGeneration == sw.Spec.ProvisioningGeneration && st.ReopenWindow == enrollment.ReopenWindow(sw) &&
+		st.WindowOpenedAt != nil && st.WindowExpiresAt != nil
+}
+
+// recordWindow writes the window annotation, conditional on the version read.
+func (r *EnrollmentReconciler) recordWindow(ctx context.Context, sw *api.Switch, rec enrollment.WindowRecord) error {
+	original := sw.DeepCopy()
+	rec.Annotate(sw)
+	return r.Patch(ctx, sw, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{}))
 }
 
 func (r *EnrollmentReconciler) openWindow(ctx context.Context, sw *api.Switch, now time.Time) (ctrl.Result, error) {
@@ -134,16 +192,14 @@ func (r *EnrollmentReconciler) openWindow(ctx context.Context, sw *api.Switch, n
 		})
 	}
 
-	// metav1.Time is serialized in whole seconds.
-	opened := now.Truncate(time.Second)
-	expires := opened.Add(r.window())
-	st := &api.SwitchEnrollmentStatus{
-		ProvisioningGeneration: sw.Spec.ProvisioningGeneration,
-		ReopenWindow:           enrollment.ReopenWindow(sw),
-		WindowOpenedAt:         &metav1.Time{Time: opened},
-		WindowExpiresAt:        &metav1.Time{Time: expires},
+	// The annotation first: once it is written, a failed status write is
+	// completed from it and never opens a second window.
+	rec := enrollment.NewWindowRecord(sw, now, r.window())
+	if err := r.recordWindow(ctx, sw, rec); err != nil {
+		return ctrl.Result{}, err
 	}
-	err := r.setConditions(ctx, sw, st,
+	expires := rec.ExpiresAt
+	err := r.setConditions(ctx, sw, rec.Status(),
 		metav1.Condition{
 			Type: api.SwitchConditionProvisioningWindowOpen, Status: metav1.ConditionTrue, Reason: windowReasonOpened,
 			ObservedGeneration: sw.Generation,

@@ -446,6 +446,50 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 		Expect(apierrors.IsInvalid(k8sClient.Update(ctx, sw))).To(BeTrue())
 	})
 
+	It("does not reopen or extend a window when the Switch's status is wiped or forged", func() {
+		s := newEnrollingSwitch("enroll-leaf-wipe", "192.0.2.16", "")
+		reconcile(s.name)
+		opened := getSwitch(s.name).Status.Enrollment.WindowOpenedAt
+		expires := getSwitch(s.name).Status.Enrollment.WindowExpiresAt
+		now = now.Add(enrollment.DefaultWindow + time.Second)
+		reconcile(s.name)
+
+		// A status wipe, or a restore from a backup without status, leaves
+		// the closed window closed.
+		sw := getSwitch(s.name)
+		sw.Status = api.SwitchStatus{}
+		Expect(k8sClient.Status().Update(ctx, sw)).To(Succeed())
+		reconcile(s.name)
+		got := getSwitch(s.name)
+		Expect(got.Status.Enrollment).NotTo(BeNil())
+		Expect(got.Status.Enrollment.WindowOpenedAt.Equal(opened)).To(BeTrue(), "window reopened at %v", got.Status.Enrollment.WindowOpenedAt)
+		Expect(got.Status.Enrollment.WindowExpiresAt.Equal(expires)).To(BeTrue())
+		Expect(meta.FindStatusCondition(got.Status.Conditions, api.SwitchConditionProvisioningWindowOpen).Reason).To(Equal("Expired"))
+		Expect(s.do(http.MethodGet, "/ztp", nil).Body.String()).NotTo(ContainSubstring(enrollment.BootstrapPath))
+
+		// A writer of switches/status cannot extend the window either.
+		sw = getSwitch(s.name)
+		sw.Status.Enrollment.WindowExpiresAt = &metav1.Time{Time: now.Add(time.Hour)}
+		Expect(k8sClient.Status().Update(ctx, sw)).To(Succeed())
+		Expect(s.do(http.MethodGet, "/ztp", nil).Body.String()).NotTo(ContainSubstring(enrollment.BootstrapPath))
+		reconcile(s.name)
+		Expect(getSwitch(s.name).Status.Enrollment.WindowExpiresAt.Equal(expires)).To(BeTrue())
+		Expect(recorder.has(s.name, "ProvisioningWindowRestored")).To(BeTrue())
+
+		// A window an earlier version kept in status only is recorded as it
+		// is, but never longer than a window lasts.
+		legacy := newEnrollingSwitch("enroll-leaf-legacywin", "192.0.2.17", "")
+		sw = getSwitch(legacy.name)
+		sw.Status.Enrollment = &api.SwitchEnrollmentStatus{ProvisioningGeneration: 1,
+			WindowOpenedAt: &metav1.Time{Time: now}, WindowExpiresAt: &metav1.Time{Time: now.Add(24 * time.Hour)}}
+		Expect(k8sClient.Status().Update(ctx, sw)).To(Succeed())
+		reconcile(legacy.name)
+		got = getSwitch(legacy.name)
+		Expect(got.Annotations).To(HaveKey(enrollment.WindowAnnotation))
+		Expect(got.Status.Enrollment.WindowOpenedAt.Unix()).To(Equal(now.Unix()))
+		Expect(got.Status.Enrollment.WindowExpiresAt.Unix()).To(Equal(now.Add(enrollment.DefaultWindow).Unix()))
+	})
+
 	It("does not open a window without serial number and MAC address, and leaves non-enrolling switches alone", func() {
 		sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "enroll-leaf-noserial"}, Spec: api.SwitchSpec{
 			MacAddress: "aa:bb:cc:00:00:14", ZTP: &api.ZTP{SourceAddress: "192.0.2.14"}, ProvisioningGeneration: 1,

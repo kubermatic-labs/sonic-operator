@@ -172,12 +172,10 @@ func newFixture(t *testing.T) *fixture {
 	sw := &api.Switch{
 		ObjectMeta: metav1.ObjectMeta{Name: "leaf-1", UID: "uid-leaf-1"},
 		Spec:       api.SwitchSpec{MacAddress: "AA:BB:CC:DD:EE:01", SerialNumber: "SN1", ProvisioningGeneration: 3},
-		Status: api.SwitchStatus{Enrollment: &api.SwitchEnrollmentStatus{
-			ProvisioningGeneration: 3,
-			WindowOpenedAt:         &metav1.Time{Time: now},
-			WindowExpiresAt:        &metav1.Time{Time: now.Add(DefaultWindow)},
-		}},
 	}
+	window := NewWindowRecord(sw, now, DefaultWindow)
+	window.Annotate(sw)
+	sw.Status.Enrollment = window.Status()
 	// kube-apiserver sets spec.username to the creator; the fake client
 	// does not, so the fixture plays the provisioning server's identity.
 	raw := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sw).WithStatusSubresource(&api.Switch{}).Build()
@@ -453,6 +451,23 @@ func TestIssueAndRedeemRespectTheWindow(t *testing.T) {
 	f.sw.Spec.ProvisioningGeneration = 4
 	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusForbidden {
 		t.Fatalf("issue for a generation without a window: %v", err)
+	}
+}
+
+// Only the window recorded on the Switch counts. A status that reports
+// another one (forged by a writer of switches/status, or wiped) opens and
+// extends nothing.
+func TestStatusAloneOpensNoWindow(t *testing.T) {
+	f := newFixture(t)
+	f.now = f.now.Add(DefaultWindow + time.Minute)
+	f.sw.Status.Enrollment.WindowExpiresAt = &metav1.Time{Time: f.now.Add(time.Hour)}
+	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusForbidden {
+		t.Fatalf("issued a token in a window extended through status: %v", err)
+	}
+	delete(f.sw.Annotations, WindowAnnotation)
+	f.sw.Status.Enrollment = NewWindowRecord(f.sw, f.now, DefaultWindow).Status()
+	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusForbidden {
+		t.Fatalf("issued a token in a window opened through status: %v", err)
 	}
 }
 

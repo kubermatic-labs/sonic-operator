@@ -200,9 +200,10 @@ spec:
 
 1. Setting `spec.provisioningGeneration` to a positive value, or increasing
    it, opens a provisioning window (`--provisioning-window`, default 30
-   minutes). The Switch reports it in `status.enrollment` and the
-   `ProvisioningWindowOpen` condition. Zero leaves the switch out of
-   enrollment. The generation cannot decrease.
+   minutes). The manager records the window in the Switch's
+   `sonic.k8c.io/provisioning-window` annotation, and the Switch reports it
+   in `status.enrollment` and the `ProvisioningWindowOpen` condition. Zero
+   leaves the switch out of enrollment. The generation cannot decrease.
 2. While the window is open, `GET /ztp` in generated mode issues a random join
    token, stores its SHA-256 in a Secret named after the switch in
    `sonic-enrollment` (bound to `spec.serialNumber`, `spec.macAddress` and the
@@ -254,6 +255,23 @@ bump `spec.provisioningGeneration` (or reopen the window) to replace it. Once
 redeemed, the window serves no further token, so a captured ZTP script is
 useless. A window issues at most 33 tokens. Refused requests are counted in
 `sonic_enrollment_rejections_total` by reason.
+
+Only a spec change opens a window. The annotation, not status, says which
+window was opened for the current spec; a status that reports anything else
+(wiped, restored from a backup without status, or written by someone else)
+opens and extends nothing. The manager restores it from the annotation and
+raises a `ProvisioningWindowRestored` event. A window that an earlier
+version recorded in status only is adopted once, capped at
+`--provisioning-window`. Removing the annotation needs write access to the
+Switch itself, which can open a window through `spec.enrollment.reopenWindow`
+anyway.
+
+Write access to `switches/status` is security-relevant. Besides the window
+report it holds `status.enrolledProvisioningGeneration`, which the per-switch
+RBAC controller grants access from: whoever can write it can grant an
+identity of the current generation access to the switch's objects (an
+identity that holds a certificate only if one was approved), or revoke it.
+Grant `switches/status` only to the manager and the CSR approver.
 
 To re-enroll after the certificate expired, without an ONIE reinstall, set
 `spec.enrollment.reopenWindow` to a new value (for example a timestamp). This

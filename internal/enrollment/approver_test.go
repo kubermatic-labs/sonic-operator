@@ -205,14 +205,14 @@ func TestCheckRenewal(t *testing.T) {
 func TestCheckEnrollment(t *testing.T) {
 	opened := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	newSwitch := func() *api.Switch {
-		return &api.Switch{
+		sw := &api.Switch{
 			ObjectMeta: metav1.ObjectMeta{Name: "a", UID: "uid-a"},
 			Spec:       api.SwitchSpec{ProvisioningGeneration: 2, SerialNumber: "SN", MacAddress: "aa:bb:cc:00:00:01"},
-			Status: api.SwitchStatus{Enrollment: &api.SwitchEnrollmentStatus{
-				ProvisioningGeneration: 2,
-				WindowOpenedAt:         &metav1.Time{Time: opened}, WindowExpiresAt: &metav1.Time{Time: opened.Add(DefaultWindow)},
-			}},
 		}
+		w := NewWindowRecord(sw, opened, DefaultWindow)
+		w.Annotate(sw)
+		sw.Status.Enrollment = w.Status()
+		return sw
 	}
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	reqPEM := csrPEM(t, key, &x509.CertificateRequest{Subject: pkix.Name{CommonName: api.SwitchIdentityUsername("a", "uid-a", 2), Organization: []string{api.SwitchIdentityGroup}}})
@@ -256,9 +256,14 @@ func TestCheckEnrollment(t *testing.T) {
 	}{
 		{"generation bumped since", func(f *fixture) { f.sw.Spec.ProvisioningGeneration = 3 }, "no provisioning window"},
 		{"window reopened since", func(f *fixture) {
-			f.sw.Status.Enrollment.WindowOpenedAt = &metav1.Time{Time: opened.Add(time.Hour)}
-			f.sw.Status.Enrollment.WindowExpiresAt = &metav1.Time{Time: opened.Add(time.Hour + DefaultWindow)}
+			w := NewWindowRecord(f.sw, opened.Add(time.Hour), DefaultWindow)
+			w.Annotate(f.sw)
+			f.sw.Status.Enrollment = w.Status()
 		}, "earlier provisioning window"},
+		{"window only in status", func(f *fixture) { delete(f.sw.Annotations, WindowAnnotation) }, "no provisioning window"},
+		{"window extended through status", func(f *fixture) {
+			f.sw.Status.Enrollment.WindowExpiresAt = &metav1.Time{Time: opened.Add(time.Hour)}
+		}, "no provisioning window"},
 		{"created after the window", func(f *fixture) {
 			f.csr.CreationTimestamp = metav1.Time{Time: opened.Add(DefaultWindow + time.Second)}
 		}, "after the provisioning window"},
