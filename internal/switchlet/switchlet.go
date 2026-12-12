@@ -287,13 +287,27 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 	if a := engine.Applied; a != nil && a.UID == string(sc.UID) && a.Number > st.AppliedGeneration {
 		st.AppliedGeneration = a.Number
 	}
+	// resend is set when the applied generation is sent again with the
+	// operator's confirmation of its claims. It stays running whatever
+	// becomes of that: a refusal or a rollback is reported next to it, never
+	// as the generation not being applied.
+	resend := false
+	notApplied := func(reason, message string) {
+		if resend {
+			markApplied(st, gen, ownershipUnknownNote(gen)+"; sending it again with the confirmation did not succeed: "+message)
+			return
+		}
+		markNotApplied(st, gen, reason, message)
+	}
 	switch {
 	case gen <= 0:
 		return s.write(ctx, sc, st, 0)
 	case engine.Applied != nil && engine.Applied.UID == string(sc.UID) && engine.Applied.Number == gen:
-		if retry, done := s.syncApplied(ctx, sc, st); done {
+		retry, done := s.syncApplied(ctx, sc, st, engine)
+		if done {
 			return retry
 		}
+		resend = true
 	case engine.Failed != nil && engine.Failed.Generation.UID == string(sc.UID) && engine.Failed.Generation.Number == gen && engine.Entry == nil:
 		markFailed(st, gen, engine.Failed.Reason)
 		return s.write(ctx, sc, st, 0)
@@ -307,14 +321,14 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 		return retryBackoff
 	}
 	if push := PushDeliveryClaims(claims); len(push) > 0 {
-		markNotApplied(st, gen, ReasonPushDeliveryState, fmt.Sprintf("the switch holds configuration written by the manager's push delivery (%s); the switchlet does not take it over. Reprovision the switch, or deliver this switch by push", truncate(fmt.Sprint(push), 512)))
+		notApplied(ReasonPushDeliveryState, fmt.Sprintf("the switch holds configuration written by the manager's push delivery (%s); the switchlet does not take it over. Reprovision the switch, or deliver this switch by push", truncate(fmt.Sprint(push), 512)))
 		return s.write(ctx, sc, st, 5*time.Minute)
 	}
 	var secrets map[string][]byte
 	if keys := ReferencedSecretKeys(&sc.Spec); len(keys) > 0 {
 		secrets, err = s.secretValues(ctx, keys)
 		if err != nil {
-			markNotApplied(st, gen, ReasonSecretMissing, err.Error())
+			notApplied(ReasonSecretMissing, err.Error())
 			if r := s.write(ctx, sc, st, 0); r != 0 {
 				return r
 			}
@@ -328,7 +342,7 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 		if errors.As(err, &unsupported) {
 			reason = ReasonNotSupportedBySwitchlet
 		}
-		markNotApplied(st, gen, reason, err.Error())
+		notApplied(reason, err.Error())
 		return s.write(ctx, sc, st, 0)
 	}
 	// The generation is applied only when it is still current and the API
@@ -344,7 +358,7 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 	s.cfg.Logf("applying SwitchConfig %s/%s generation %d (%d entries)", sc.Namespace, sc.Name, gen, len(d.Entries))
 	res, err := s.cfg.Applier.ApplySwitchConfig(ctx, d)
 	if err != nil {
-		markNotApplied(st, gen, ReasonNotApplied, err.Error())
+		notApplied(ReasonNotApplied, err.Error())
 		_ = s.write(ctx, sc, st, 0)
 		return retryBackoff
 	}
@@ -359,13 +373,19 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 		s.cfg.Logf("generation %d applied, confirmed and persisted", gen)
 		return s.write(ctx, sc, st, 0)
 	case agenterrors.ROLLED_BACK:
+		if resend {
+			// The rollback restored the generation, which stays applied.
+			markApplied(st, gen, confirmationRolledBackNote(gen, res.Message))
+			s.cfg.Logf("sending generation %d again with the confirmation of its claims rolled back: %s", gen, res.Message)
+			return s.write(ctx, sc, st, 0)
+		}
 		markFailed(st, gen, res.Message)
 		s.cfg.Logf("generation %d rolled back: %s", gen, res.Message)
 		return s.write(ctx, sc, st, 0)
 	case agenterrors.NETWORK_OPERATION_PENDING:
-		markNotApplied(st, gen, ReasonOperationPending, res.Message)
+		notApplied(ReasonOperationPending, res.Message)
 	default:
-		markNotApplied(st, gen, ReasonNotApplied, res.Message)
+		notApplied(ReasonNotApplied, res.Message)
 	}
 	s.cfg.Logf("generation %d not applied: %s", gen, res.Message)
 	_ = s.write(ctx, sc, st, 0)
@@ -378,7 +398,13 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 // generation, so that the agent records them and deletes dropped claims
 // again from the next generation. Until then the OwnershipUnknown warning
 // stays on every pass.
-func (s *Switchlet) syncApplied(ctx context.Context, sc *api.SwitchConfig, st *api.SwitchConfigStatus) (time.Duration, bool) {
+//
+// The generation is sent again at most once. If that transaction rolled
+// back, the engine latched the generation number although the generation
+// itself stays applied: the rollback restored it. It is then reported as
+// applied with the warning and the reason, not as rolled back, and not sent
+// again; the claims can be confirmed with the next generation.
+func (s *Switchlet) syncApplied(ctx context.Context, sc *api.SwitchConfig, st *api.SwitchConfigStatus, engine txn.Status) (time.Duration, bool) {
 	gen := sc.Generation
 	unknown, err := s.cfg.Applier.OwnershipUnknown(ctx)
 	switch {
@@ -391,9 +417,22 @@ func (s *Switchlet) syncApplied(ctx context.Context, sc *api.SwitchConfig, st *a
 	case confirmedOwnership(sc) != gen:
 		markApplied(st, gen, ownershipUnknownNote(gen))
 		return s.write(ctx, sc, st, 0), true
+	case engine.Failed != nil && engine.Failed.Generation.UID == string(sc.UID) && engine.Failed.Generation.Number == gen:
+		markApplied(st, gen, confirmationRolledBackNote(gen, engine.Failed.Reason))
+		return s.write(ctx, sc, st, 0), true
+	case engine.Entry != nil:
+		// The confirmation's transaction is still in flight (or rolling
+		// back); the engine reports its outcome on a later pass.
+		return retryBackoff, true
 	}
 	s.cfg.Logf("the operator confirmed the claims of generation %d; sending it again with the confirmation", gen)
 	return 0, false
+}
+
+// confirmationRolledBackNote tells the operator that sending gen again with
+// the confirmation of its claims rolled back.
+func confirmationRolledBackNote(gen int64, why string) string {
+	return fmt.Sprintf("the switch lost its record of owned configuration and deletes nothing. Sending generation %d again with the operator's confirmation of its claims was rolled back (%s); generation %d stays applied, and it is not sent again. Confirm the claims of the next generation instead: change the SwitchConfig and annotate it with %s=<new generation>", gen, why, gen, ConfirmOwnershipAnnotation)
 }
 
 // base sets what the switchlet reports about itself.

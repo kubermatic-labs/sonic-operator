@@ -503,3 +503,83 @@ func TestSwitchletOwnershipUnknownUntilConfirmed(t *testing.T) {
 		t.Fatalf("deletes after confirmation: %v", own.deletes)
 	}
 }
+
+// When the operator's confirmation of the applied generation is sent again
+// and that transaction rolls back, the generation that is running stays
+// reported as applied: the rollback restored it. It is neither reported as
+// failed nor sent again on every pass; the warning says that the claims can
+// be confirmed with the next generation.
+func TestSwitchletOwnershipConfirmationRolledBack(t *testing.T) {
+	e := newSwitchletEnv(t, "sl-own-rb")
+	ctx := t.Context()
+	own := &ownBackend{txBackend: e.backend, blocked: map[string]bool{}}
+	e.server.SwitchAgent = own
+	writes, err := ceiling.Parse("base,network")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.server.writes = writes
+	dir := filepath.Join(t.TempDir(), "own")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "ownership.json")
+	if err := configureOwnership(ctx, e.server, path, true); err != nil {
+		t.Fatal(err)
+	}
+	red := switchlet.OwnerID("VRF", "Vrf-red")
+	configured := func(gen int64, reason string) bool {
+		sc := e.switchConfig()
+		c := condition(sc, api.SwitchConfigConditionConfigured)
+		return sc.Status.AppliedGeneration == gen && c != nil && c.ObservedGeneration == gen && c.Status == metav1.ConditionTrue && c.Reason == reason
+	}
+	gen1 := e.setSpec(vrfs("Vrf-red"))
+	e.run()
+	eventually(t, "generation 1 applied", func() bool { return configured(gen1, switchlet.ReasonApplied) })
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	gen2 := e.setSpec(vrfs("Vrf-red", "Vrf-blue"))
+	eventually(t, "generation 2 reported OwnershipUnknown", func() bool { return configured(gen2, switchlet.ReasonOwnershipUnknown) })
+
+	// The confirmation's transaction fails and rolls back.
+	e.backend.mu.Lock()
+	e.backend.failOwn = red
+	e.backend.mu.Unlock()
+	sc := e.switchConfig()
+	sc.Annotations = map[string]string{switchlet.ConfirmOwnershipAnnotation: fmt.Sprint(gen2)}
+	if err := e.admin.Update(ctx, sc); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the confirmation rolled back", func() bool {
+		st, err := e.server.transactions.Status(ctx)
+		return err == nil && st.Entry == nil && st.Failed != nil && st.Failed.Generation.UID == string(sc.UID) && st.Failed.Generation.Number == gen2
+	})
+	eventually(t, "the rollback reported", func() bool {
+		c := condition(e.switchConfig(), api.SwitchConfigConditionConfigured)
+		return c != nil && strings.Contains(c.Message, "rolled back")
+	})
+	time.Sleep(time.Second)
+	e.backend.mu.Lock()
+	attempts := len(e.backend.ensured)
+	e.backend.mu.Unlock()
+	for range 3 {
+		if r := e.sl.Sync(ctx); r != 0 {
+			t.Fatalf("sync: %v", r)
+		}
+	}
+	got := e.switchConfig()
+	if !configured(gen2, switchlet.ReasonOwnershipUnknown) || got.Status.FailedGeneration == gen2 {
+		t.Fatalf("the running generation is reported as rolled back: %+v", got.Status)
+	}
+	for _, typ := range []string{api.SwitchConfigConditionRunning, api.SwitchConfigConditionPersisted} {
+		if c := condition(got, typ); c == nil || c.Status != metav1.ConditionTrue {
+			t.Fatalf("%s: %+v", typ, c)
+		}
+	}
+	e.backend.mu.Lock()
+	defer e.backend.mu.Unlock()
+	if len(e.backend.ensured) != attempts || !e.backend.applied[red] || !e.backend.applied[switchlet.OwnerID("VRF", "Vrf-blue")] {
+		t.Fatalf("after the rolled-back confirmation: ensured %v applied %v", e.backend.ensured[attempts:], e.backend.applied)
+	}
+}

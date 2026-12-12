@@ -160,6 +160,22 @@ switchlet mode is not supported yet: reprovision it.
 Referenced Secret keys are read from the switch's own Secret
 `sonic-switches/<switch>`. A missing key is reported as `SecretMissing`.
 
+### Lost ownership record
+
+With `--switchconfig-ownership-file`, a switch that lost its ownership
+record deletes nothing and reports `Configured` with reason
+`OwnershipUnknown` on every pass. The message names the annotation that
+confirms the claims of the applied generation, for example
+`sonic.k8c.io/confirm-ownership=4`. The switchlet then sends that generation
+once more with the confirmation, and the agent records its claims.
+
+If that transaction rolls back, the rollback restores the generation, so it
+stays reported as applied: `appliedGeneration` is unchanged,
+`failedGeneration` is not set and `Running` and `Persisted` stay `True`.
+`Configured` keeps reason `OwnershipUnknown` and says that the confirmation
+was rolled back. The engine latches the generation number, so the switchlet
+does not send it again; confirm the claims of the next generation instead.
+
 ### Re-enrollment after expiry
 
 Once the certificate expired, the switchlet cannot reach kube-apiserver and
