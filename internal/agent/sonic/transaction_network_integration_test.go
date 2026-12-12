@@ -251,6 +251,80 @@ func TestNetworkTransactionManyEntriesSaveOnce(t *testing.T) {
 	}
 }
 
+// The independent watchdog (cmd/host-recovery) restores an unconfirmed
+// generation at the deadline with its own SonicAgent on the same journals,
+// while the agent that applied it is gone.
+func TestNetworkTransactionWatchdogRollbackWithoutAgent(t *testing.T) {
+	m, db, req, saves := networkEngineFixture(t)
+	withSavedFile(m, saves)
+	ctx := t.Context()
+	group, err := m.NetworkTransactionGroup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "txn")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	clock := &transactionClock{seconds: 100}
+	engine, err := txn.Open(dir, []txn.Group{group}, txn.Options{Clock: clock, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	m.SetTransactionGuard(engine.Guard)
+	sum := sha256.Sum256(req.Spec)
+	plan := txn.Plan{
+		Generation: txn.Generation{UID: "sc", Number: 1, Digest: hex.EncodeToString(sum[:])},
+		Groups:     []string{NetworkTableGroup},
+		Apply: func(ctx context.Context) error {
+			if _, st := m.EnsureNetworkResource(ctx, req); st != nil {
+				return errors.New(st.Message)
+			}
+			return nil
+		},
+		Verify: func(context.Context) error { return nil },
+	}
+	if r, err := engine.Apply(ctx, plan, "c1"); err != nil || r.Outcome != txn.OutcomeAwaitingConfirmation {
+		t.Fatalf("%+v %v", r, err)
+	}
+	// The agent is gone. The watchdog has its own backend on the same
+	// Redis and journal directories.
+	wsaves := 0
+	w := &SonicAgent{networkJournalDir: m.networkJournalDir, clientPool: m.clientPool, saveConfig: func(context.Context) *agent.Status { wsaves++; return nil }}
+	withSavedFile(w, saves)
+	wgroup, err := w.NetworkTransactionGroup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	watchdog, err := txn.Open(dir, []txn.Group{wgroup}, txn.Options{Clock: clock, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, err := watchdog.Watch(ctx); done || err != nil {
+		t.Fatalf("watch before the deadline: %v %v", done, err)
+	}
+	if db.Exists(ctx, "VRF|VrfTest").Val() != 1 {
+		t.Fatal("rolled back before the deadline")
+	}
+	clock.seconds += (txn.DefaultDeadline + txn.WatchdogGrace).Seconds()
+	if done, err := watchdog.Watch(ctx); !done || err != nil {
+		t.Fatalf("watch: %v %v", done, err)
+	}
+	if db.Exists(ctx, "VRF|VrfTest").Val() != 0 {
+		t.Fatal("not rolled back by the watchdog")
+	}
+	if *saves != 0 || wsaves != 0 {
+		t.Fatalf("the rollback saved although the saved configuration never changed (%d/%d saves)", *saves, wsaves)
+	}
+	st, err := watchdog.Status(ctx)
+	if err != nil || st.Entry != nil || st.Failed == nil || st.Failed.Generation.Number != 1 {
+		t.Fatalf("not latched: %+v %v", st, err)
+	}
+}
+
 // While a transaction is in flight nothing is saved, so no network resource
 // is reported as persisted: neither the entry it wrote nor one that was
 // saved before. Persist after confirmation makes both persisted again.

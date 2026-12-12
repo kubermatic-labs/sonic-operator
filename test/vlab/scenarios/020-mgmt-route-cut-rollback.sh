@@ -15,8 +15,9 @@
 # panel and the manager cannot confirm the generation. The agent's
 # transaction engine rolls it back at the deadline.
 #
-# Needs the agent with -switchconfig-transactions and the manager with
-# SwitchConfig delivery and network writes:
+# Needs the agent with -switchconfig-transactions, the rollback watchdog
+# (test/emulation/clos/install_watchdog.sh) and the manager with SwitchConfig
+# delivery and network writes:
 #
 #   AGENT_ARGS="-read-only=false -allow-network-config \
 #     -network-journal-dir /var/lib/sonic-operator-network \
@@ -55,6 +56,12 @@ ip="$(kubectl get switch "${sw}" -o jsonpath='{.spec.management.host}')"
 
 vlab::ssh "${ip}" "docker inspect -f '{{.Args}}' ${VLAB_AGENT_CONTAINER}" | grep -q -- '-switchconfig-transactions' ||
   vlab::skip "the agent on ${sw} runs without -switchconfig-transactions (set AGENT_ARGS for redeploy_agent.sh)"
+# The agent applies only while the independent rollback watchdog runs, unless
+# it was started with -allow-transactions-without-watchdog.
+if ! vlab::ssh "${ip}" "docker inspect -f '{{.Args}}' ${VLAB_AGENT_CONTAINER}" | grep -q -- '-allow-transactions-without-watchdog'; then
+  [[ "$(vlab::ssh "${ip}" "systemctl is-active sonic-operator-host-recovery.timer" | tr -d '\r')" == "active" ]] ||
+    vlab::skip "the rollback watchdog is not installed on ${sw} (test/emulation/clos/install_watchdog.sh)"
+fi
 
 cleanup() {
   kubectl delete switchl3interface "${OBJECT}" --ignore-not-found --wait=false >/dev/null 2>&1 || true

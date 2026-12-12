@@ -445,16 +445,11 @@ func (e *Engine) Recover(ctx context.Context) error {
 		if sameBoot && left == 0 {
 			ent.Reason, ent.Latch = reasonDeadline, true
 		} else {
-			if st.Crashes == nil || !st.Crashes.Generation.Same(ent.Generation) {
-				st.Crashes = &Crashes{Generation: ent.Generation}
-			}
-			st.Crashes.Count++
-			ent.Latch = st.Crashes.Count >= e.opts.MaxCrashes
 			cause := "agent restarted"
 			if !sameBoot {
 				cause = "switch rebooted"
 			}
-			ent.Reason = fmt.Sprintf("%s during phase %s (attempt %d of %d)", cause, ent.Phase, st.Crashes.Count, e.opts.MaxCrashes)
+			e.countCrash(st, ent, cause)
 		}
 		ent.Phase = PhaseRollingBack
 		if err := e.save(st); err != nil {
@@ -822,10 +817,13 @@ func (e *Engine) Expire(ctx context.Context) (bool, error) {
 	}
 	ent := st.Entry
 	if ent == nil {
+		// The independent watchdog may have rolled it back.
+		e.setCurrent(nil)
 		return false, nil
 	}
 	if ent.Phase != PhaseRollingBack {
 		if left, sameBoot := e.remaining(ent); sameBoot && left > 0 {
+			e.setCurrent(ent)
 			return false, nil
 		}
 	}

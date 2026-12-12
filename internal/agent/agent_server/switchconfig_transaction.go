@@ -21,10 +21,11 @@ import (
 )
 
 var (
-	switchConfigTransactions = flag.Bool("switchconfig-transactions", false, "Apply SwitchConfig generations through the transaction engine: snapshot, journal, commit-confirm with rollback at the deadline, and a failed-generation latch. Requires --transaction-journal-dir and --network-journal-dir")
-	transactionJournalDir    = flag.String("transaction-journal-dir", "", "Private persistent absolute directory of the transaction journal; required with --switchconfig-transactions")
-	transactionDeadline      = flag.Duration("transaction-deadline", txn.DefaultDeadline, "Commit-confirm deadline of a SwitchConfig generation on the boot-relative clock")
-	transactionConfirmSettle = flag.Duration("transaction-confirm-settle", txn.DefaultConfirmSettle, "How long after verification a confirmation of a SwitchConfig generation is refused as too early, so that a delayed cut of the management path shows first; capped at half the confirm window (a quarter of the deadline)")
+	switchConfigTransactions         = flag.Bool("switchconfig-transactions", false, "Apply SwitchConfig generations through the transaction engine: snapshot, journal, commit-confirm with rollback at the deadline, and a failed-generation latch. Requires --transaction-journal-dir and --network-journal-dir")
+	transactionJournalDir            = flag.String("transaction-journal-dir", "", "Private persistent absolute directory of the transaction journal; required with --switchconfig-transactions")
+	transactionDeadline              = flag.Duration("transaction-deadline", txn.DefaultDeadline, "Commit-confirm deadline of a SwitchConfig generation on the boot-relative clock")
+	allowTransactionsWithoutWatchdog = flag.Bool("allow-transactions-without-watchdog", false, "Apply SwitchConfig generations although the independent rollback watchdog (sonic-operator-host-recovery with transactionJournalDir) is not running. Then only the agent's own deadline timer rolls back, and a crashed or hung agent cannot. Lab use only")
+	transactionConfirmSettle         = flag.Duration("transaction-confirm-settle", txn.DefaultConfirmSettle, "How long after verification a confirmation of a SwitchConfig generation is refused as too early, so that a delayed cut of the management path shows first; capped at half the confirm window (a quarter of the deadline)")
 )
 
 // transactionOptions configure the transaction engine of SwitchConfig
@@ -34,6 +35,9 @@ type transactionOptions struct {
 	Dir           string
 	Deadline      time.Duration
 	ConfirmSettle time.Duration
+	// AllowWithoutWatchdog skips the check that the independent rollback
+	// watchdog runs (--allow-transactions-without-watchdog).
+	AllowWithoutWatchdog bool
 }
 
 // switchConfigDigest binds a generation to its exact entries.
@@ -250,6 +254,9 @@ func configureTransactions(ctx context.Context, backend any, server *proxyServer
 		if o.Dir != "" {
 			return fmt.Errorf("--transaction-journal-dir requires --switchconfig-transactions")
 		}
+		if o.AllowWithoutWatchdog {
+			return fmt.Errorf("--allow-transactions-without-watchdog requires --switchconfig-transactions")
+		}
 		return nil
 	}
 	if o.Dir == "" {
@@ -266,7 +273,15 @@ func configureTransactions(ctx context.Context, backend any, server *proxyServer
 	if err != nil {
 		return err
 	}
-	engine, err := txn.Open(o.Dir, []txn.Group{group}, txn.Options{Deadline: o.Deadline, ConfirmSettle: o.ConfirmSettle})
+	opts := txn.Options{Deadline: o.Deadline, ConfirmSettle: o.ConfirmSettle}
+	if o.AllowWithoutWatchdog {
+		log.Printf("WARNING: --allow-transactions-without-watchdog: SwitchConfig generations are applied without the independent rollback watchdog")
+	} else {
+		// The engine refuses to apply unless the independent watchdog has
+		// recently completed a pass over this journal.
+		opts.Watchdog = &txn.HeartbeatWatchdog{Dir: o.Dir, Groups: []string{group.Name()}}
+	}
+	engine, err := txn.Open(o.Dir, []txn.Group{group}, opts)
 	if err != nil {
 		return err
 	}

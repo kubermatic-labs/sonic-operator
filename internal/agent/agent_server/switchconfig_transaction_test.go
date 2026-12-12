@@ -376,3 +376,66 @@ func TestSwitchConfigTransactionReplacementAfterAnUnseenRollbackIsNotApplied(t *
 		}
 	}
 }
+
+// txConfigBackend supports transactions like the SONiC backend.
+type txConfigBackend struct{ *txBackend }
+
+func (b txConfigBackend) NetworkTransactionGroup() (txn.Group, error) {
+	return txGroup{b.txBackend}, nil
+}
+func (b txConfigBackend) SetTransactionGuard(g func(context.Context) error) {
+	b.guard = g
+}
+
+func TestSwitchConfigTransactionRefusedWithoutWatchdog(t *testing.T) {
+	if _, err := (txn.SystemClock{}).Now(); err != nil {
+		t.Skip("no boot clock:", err)
+	}
+	b := txConfigBackend{&txBackend{applied: map[string]bool{}}}
+	dir := filepath.Join(t.TempDir(), "txn")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s := &proxyServer{SwitchAgent: b}
+	if err := configureTransactions(t.Context(), b, s, transactionOptions{Enabled: true, Dir: dir, Deadline: time.Minute, ConfirmSettle: -1}); err != nil {
+		t.Fatal(err)
+	}
+	request := switchConfigRequest([2]string{"VRF", "a"})
+	apply := func() *pb.ApplySwitchConfigResponse {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			out, err := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.GetStatus().GetMessage(), "not recovered") || time.Now().After(deadline) {
+				return out
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	// The watchdog unit is not active: it never wrote a heartbeat.
+	out := apply()
+	if out.GetStatus().GetCode() != agenterrors.SERVER_ERROR || !strings.Contains(out.GetStatus().GetMessage(), "watchdog") || len(b.ensured) != 0 {
+		t.Fatalf("apply without the watchdog: %+v ensured=%v", out.GetStatus(), b.ensured)
+	}
+	// One pass of the independent watchdog, as cmd/host-recovery runs it.
+	wd, err := txn.Open(dir, []txn.Group{txGroup{b.txBackend}}, txn.Options{Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wd.Watch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	out = apply()
+	if out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED || len(b.ensured) != 1 {
+		t.Fatalf("apply with the watchdog: %+v ensured=%v", out.GetStatus(), b.ensured)
+	}
+}
+
+func TestConfigureTransactionsAllowWithoutWatchdogNeedsTransactions(t *testing.T) {
+	if err := configureTransactions(t.Context(), &txBackend{}, &proxyServer{}, transactionOptions{AllowWithoutWatchdog: true}); err == nil {
+		t.Fatal("--allow-transactions-without-watchdog without --switchconfig-transactions accepted")
+	}
+}
