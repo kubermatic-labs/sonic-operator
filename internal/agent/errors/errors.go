@@ -18,6 +18,28 @@ const (
 	REDIS_HSET_FAIL      = 203
 	REDIS_HGET_FAIL      = 204
 	REDIS_KEY_CHECK_FAIL = 205
+
+	// Transaction outcomes of a SwitchConfig generation.
+	// CONFIRMATION_REQUIRED: applied and verified; send the same generation
+	// again over a new connection before the deadline to confirm it.
+	CONFIRMATION_REQUIRED = 301
+	// ROLLED_BACK: the generation was rolled back and is latched as failed
+	// until the generation changes.
+	ROLLED_BACK = 302
+	// OWNERSHIP_REFUSED: the switch's ownership rules refused the entry: it
+	// writes an observed key or a field of a shared key that is not owned.
+	OWNERSHIP_REFUSED = 303
+	// TRANSACTION_REQUIRED: the request requires the transaction engine
+	// (require_transaction) and the agent runs without
+	// --switchconfig-transactions. Nothing was written.
+	TRANSACTION_REQUIRED = 304
+	// NETWORK_OPERATION_PENDING: a pending network journal record that this
+	// delivery may not complete blocks the transaction (require_transaction).
+	// The agent completes only records of delivered kinds whose object the
+	// delivery carries; any other record is left to the recovery of its
+	// object (the controller's recovery finalizer, or a later delivery that
+	// carries the object). Nothing was written.
+	NETWORK_OPERATION_PENDING = 305
 )
 
 func NewErrorStatus(code uint32, message string) *agent.Status {

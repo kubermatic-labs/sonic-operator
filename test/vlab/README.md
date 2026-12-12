@@ -89,9 +89,9 @@ the next.
 | Scenario | Status |
 | --- | --- |
 | `010-convergence` | Every lab `Switch` reports firmware, MAC, SKU and ports, matching what the switch reports over SSH, its interfaces are adopted as `SwitchInterface` objects, and it stays that way through a requeue period with the manager reaching every agent. Extended to `SwitchConfig` in migration step 1 |
-| `020-mgmt-route-cut-rollback` | Placeholder, migration step 2 |
-| `030-rollback-agent-killed` | Placeholder, migration step 2 |
-| `040-brownfield-adoption` | Placeholder, migration step 2 |
+| `020-mgmt-route-cut-rollback` | A SwitchConfig generation that routes the replies to the lab host out of a front-panel port is rolled back by the agent's transaction engine within the deadline, reported in `status.failedGeneration` and not attempted again. Needs the agent with `-switchconfig-transactions -transaction-journal-dir /var/lib/sonic-operator-txn` (in `AGENT_ARGS`), the rollback watchdog (`test/emulation/clos/install_watchdog.sh`; the agent refuses to apply without it) and the manager with SwitchConfig delivery and network writes; skipped otherwise |
+| `030-rollback-agent-killed` | The same management-path cut as `020`, but the agent container is killed (from a loop on the switch) as soon as it has applied and verified the generation. The independent rollback watchdog restores the switch within the deadline without the agent, the saved configuration stays unchanged, and once the agent is back the generation is reported in `status.failedGeneration` and not retried. Needs what `020` needs and the watchdog installed with `test/emulation/clos/install_watchdog.sh`; skipped otherwise. With the watchdog installed, the agent must also run with `-host-journal-dir /var/lib/sonic-operator-host-journal` (in `AGENT_ARGS`), or it does not start again after the kill |
+| `040-brownfield-adoption` | Seeds foreign CONFIG_DB keys and a foreign field on a VRF, then adopts that VRF, creates a VRF and an address on a port that already has the lab's interface configuration, adds a second address (the network engine writes additively, so a change cannot remove an owned address) and deletes all three: created keys go, the adopted keys keep their foreign fields, and every other key stays exactly as before. Wiping the agent's ownership record gives `OwnershipUnknown` on `Configured` and no deletes; with the record back the dropped VRF is deleted, and the annotation `sonic.k8c.io/confirm-ownership` rebuilds a lost record. Restarting the agent with `-write-ceiling=observe-only` refuses and reports a generation with owned keys. Needs the agent with `-switchconfig-transactions` and `-switchconfig-ownership-file` and the manager with `--switchconfig-ownership` (see the scenario header); skipped otherwise |
 | `050-enrollment` | Placeholder, migration step 3 |
 | `060-revocation` | Placeholder, migration step 3 |
 | `070-certificate-rotation` | Placeholder, migration step 3 |
@@ -111,3 +111,8 @@ scenarios, the topology and a runner label. The default `small` topology (two
 switches) is sized for a standard 4 vCPU / 16 GB runner; the full `clos`
 topology needs a larger runner. Artifacts are uploaded on every run, including
 failed ones.
+
+The workflow sets `AGENT_ARGS` and `VLAB_MANAGER_ARGS` (transaction engine,
+ownership record, SwitchConfig delivery and network writes) and installs the
+rollback watchdog after the lab is up, so `020`, `030` and `040` run instead
+of skipping. These flags are off by default in the product.

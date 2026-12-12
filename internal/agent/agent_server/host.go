@@ -20,7 +20,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-var allowHostConfig = flag.Bool("allow-host-config", false, "Allow typed host management/system configuration when read-only is disabled")
+var allowHostConfig = flag.Bool("allow-host-config", false, "Deprecated: use the write ceiling group host. Allow typed host management/system configuration when read-only is disabled")
 var hostJournalDir = flag.String("host-journal-dir", "", "Persistent private host recovery directory; keep configured after first use")
 
 type hostConnectionKey struct{}
@@ -111,7 +111,7 @@ func (s *hostServer) Get(ctx context.Context, q *hp.HostRequest) (*hp.HostResult
 }
 func (s *hostServer) Ensure(ctx context.Context, q *hp.HostRequest) (*hp.HostResult, error) {
 	if !s.writes {
-		return nil, status.Error(codes.PermissionDenied, "host writes require explicit host capability and read-only=false")
+		return nil, status.Error(codes.PermissionDenied, "host writes require the host group in the local write ceiling (deprecated: --allow-host-config=true and --read-only=false)")
 	}
 	r, e := host.DecodeRequest(q.GetConfigurationJson())
 	if e != nil {
@@ -131,7 +131,7 @@ func (s *hostServer) Ensure(ctx context.Context, q *hp.HostRequest) (*hp.HostRes
 }
 func (s *hostServer) Confirm(ctx context.Context, q *hp.HostConfirmation) (*hp.HostResult, error) {
 	if !s.writes {
-		return nil, status.Error(codes.PermissionDenied, "host writes require explicit host capability and read-only=false")
+		return nil, status.Error(codes.PermissionDenied, "host writes require the host group in the local write ceiling (deprecated: --allow-host-config=true and --read-only=false)")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -148,8 +148,21 @@ func (s *hostServer) Confirm(ctx context.Context, q *hp.HostConfirmation) (*hp.H
 	}
 	return hostResponse(out), nil
 }
-func registerHost(s *grpc.Server, backend *sonic.SonicAgent) error {
-	server := &hostServer{writes: *allowHostConfig && !*readOnly}
+
+// watchdogTransactionJournalDir is the transaction journal the installed
+// rollback watchdog must watch: the agent's own, when it applies through the
+// transaction engine.
+func watchdogTransactionJournalDir() string {
+	if !*switchConfigTransactions {
+		return ""
+	}
+	return *transactionJournalDir
+}
+
+// registerHost registers the host service; writes is whether the local
+// write ceiling permits host configuration.
+func registerHost(s *grpc.Server, backend *sonic.SonicAgent, writes bool) error {
+	server := &hostServer{writes: writes}
 	if _, err := os.Lstat(host.RecoveryBootstrapDir); err == nil {
 		if *hostJournalDir != host.FleetRecoveryConfig().JournalDir {
 			return host.ErrStorage
@@ -161,7 +174,7 @@ func registerHost(s *grpc.Server, backend *sonic.SonicAgent) error {
 		}
 		server.loadEngine = func(ctx context.Context) (*host.Engine, error) {
 			cfg, err := host.ReadRecoveryConfig()
-			if err != nil || cfg != host.FleetRecoveryConfig() || cfg != (host.RecoveryConfig{JournalDir: *hostJournalDir, RedisAddress: *redisAddr, VLANJournalDir: *vlanAuthorityJournalDir, BreakoutJournalDir: *breakoutJournalDir, NetworkJournalDir: *networkJournalDir}) {
+			if err != nil || cfg != host.FleetRecoveryConfig() || cfg != (host.RecoveryConfig{JournalDir: *hostJournalDir, RedisAddress: *redisAddr, VLANJournalDir: *vlanAuthorityJournalDir, BreakoutJournalDir: *breakoutJournalDir, NetworkJournalDir: *networkJournalDir, TransactionJournalDir: watchdogTransactionJournalDir()}) {
 				return nil, host.ErrStorage
 			}
 			if _, err := (&host.Native{}).InstallationReceipt(true); err != nil {
@@ -191,7 +204,7 @@ func registerHost(s *grpc.Server, backend *sonic.SonicAgent) error {
 	}
 	if server.writes || configErr == nil {
 		installed, err := host.ReadRecoveryConfig()
-		if err != nil || installed != (host.RecoveryConfig{JournalDir: *hostJournalDir, RedisAddress: *redisAddr, VLANJournalDir: *vlanAuthorityJournalDir, BreakoutJournalDir: *breakoutJournalDir, NetworkJournalDir: *networkJournalDir}) {
+		if err != nil || installed != (host.RecoveryConfig{JournalDir: *hostJournalDir, RedisAddress: *redisAddr, VLANJournalDir: *vlanAuthorityJournalDir, BreakoutJournalDir: *breakoutJournalDir, NetworkJournalDir: *networkJournalDir, TransactionJournalDir: watchdogTransactionJournalDir()}) {
 			return host.ErrStorage
 		}
 		cfg = &installed
