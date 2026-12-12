@@ -28,6 +28,7 @@ import (
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -200,7 +201,7 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 		now = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 		recorder = &recordedEvents{}
 		reconciler = &EnrollmentReconciler{Client: managerClient, APIReader: managerClient, Recorder: recorder, Now: clock}
-		server := enrollment.NewServer(managerClient, managerClient, enrollment.Options{Recorder: recorder, Now: clock})
+		server := enrollment.NewServer(managerClient, managerClient, enrollment.Options{Recorder: recorder, Requester: managerUser, Now: clock})
 		mux := http.NewServeMux()
 		ztp.RegisterGenerated(mux, managerClient, ztp.GeneratedOptions{Enrollment: &ztp.EnrollmentOptions{
 			Issuer:            server,
@@ -250,9 +251,10 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 	It("enrolls a switch from first boot with no credential in the ZTP script, and refuses and reports a second redemption", func() {
 		s := newEnrollingSwitch("enroll-leaf-1", "192.0.2.11", "")
 
-		// Before the controller opened the window, no token is served.
+		// Before the controller opened the window, no token is served; the
+		// switch is told to retry.
 		rec := s.do(http.MethodGet, "/ztp", nil)
-		Expect(rec.Code).To(Equal(http.StatusForbidden), rec.Body.String())
+		Expect(rec.Code).To(Equal(http.StatusServiceUnavailable), rec.Body.String())
 
 		res := reconcile(s.name)
 		Expect(res.RequeueAfter).To(BeNumerically("~", enrollment.DefaultWindow, 2*time.Second))
@@ -342,9 +344,14 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 		Expect(rec.Code).To(Equal(http.StatusAccepted))
 
 		// A captured ZTP script is useless: no new token is served, and its
-		// token cannot be redeemed again. The attempt is refused and reported.
+		// token cannot be redeemed again. Fetching ZTP again after
+		// redemption is reported as a conflict; the rest of the script is
+		// still served, without a bootstrap.
 		rec = s.do(http.MethodGet, "/ztp", nil)
-		Expect(rec.Code).To(Equal(http.StatusConflict), rec.Body.String())
+		Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
+		Expect(rec.Body.String()).NotTo(ContainSubstring(enrollment.BootstrapPath))
+		Expect(rec.Header().Get(ztp.EnrollmentHeader)).To(Equal(enrollment.ReasonAlreadyRedeemed))
+		Expect(meta.IsStatusConditionTrue(getSwitch(s.name).Status.Conditions, api.SwitchConditionEnrollmentConflict)).To(BeTrue())
 		attacker := newSwitchKey()
 		rec = s.enroll(b, b.JoinToken, attacker)
 		Expect(rec.Code).To(Equal(http.StatusConflict), rec.Body.String())
@@ -407,7 +414,12 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 		Expect(reconcile(s.name).RequeueAfter).To(BeZero())
 		sw := getSwitch(s.name)
 		Expect(meta.FindStatusCondition(sw.Status.Conditions, api.SwitchConditionProvisioningWindowOpen).Reason).To(Equal("Expired"))
-		Expect(s.do(http.MethodGet, "/ztp", nil).Code).To(Equal(http.StatusForbidden))
+		// After the window closed, ZTP still works, without a bootstrap.
+		rec = s.do(http.MethodGet, "/ztp", nil)
+		Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
+		Expect(rec.Body.String()).To(ContainSubstring("config hostname"))
+		Expect(rec.Body.String()).NotTo(ContainSubstring(enrollment.BootstrapPath))
+		Expect(rec.Header().Get(ztp.EnrollmentHeader)).To(Equal(enrollment.ReasonWindowClosed))
 
 		// Reopening the window lets the switch re-enroll with its existing
 		// key and the same identity, without an ONIE reinstall.
@@ -444,6 +456,151 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 		sw = getSwitch(s.name)
 		sw.Spec.ProvisioningGeneration = 1
 		Expect(apierrors.IsInvalid(k8sClient.Update(ctx, sw))).To(BeTrue())
+	})
+
+	It("does not reopen or extend a window when the Switch's status is wiped or forged", func() {
+		s := newEnrollingSwitch("enroll-leaf-wipe", "192.0.2.16", "")
+		reconcile(s.name)
+		opened := getSwitch(s.name).Status.Enrollment.WindowOpenedAt
+		expires := getSwitch(s.name).Status.Enrollment.WindowExpiresAt
+		now = now.Add(enrollment.DefaultWindow + time.Second)
+		reconcile(s.name)
+
+		// A status wipe, or a restore from a backup without status, leaves
+		// the closed window closed.
+		sw := getSwitch(s.name)
+		sw.Status = api.SwitchStatus{}
+		Expect(k8sClient.Status().Update(ctx, sw)).To(Succeed())
+		reconcile(s.name)
+		got := getSwitch(s.name)
+		Expect(got.Status.Enrollment).NotTo(BeNil())
+		Expect(got.Status.Enrollment.WindowOpenedAt.Equal(opened)).To(BeTrue(), "window reopened at %v", got.Status.Enrollment.WindowOpenedAt)
+		Expect(got.Status.Enrollment.WindowExpiresAt.Equal(expires)).To(BeTrue())
+		Expect(meta.FindStatusCondition(got.Status.Conditions, api.SwitchConditionProvisioningWindowOpen).Reason).To(Equal("Expired"))
+		Expect(s.do(http.MethodGet, "/ztp", nil).Body.String()).NotTo(ContainSubstring(enrollment.BootstrapPath))
+
+		// A writer of switches/status cannot extend the window either.
+		sw = getSwitch(s.name)
+		sw.Status.Enrollment.WindowExpiresAt = &metav1.Time{Time: now.Add(time.Hour)}
+		Expect(k8sClient.Status().Update(ctx, sw)).To(Succeed())
+		Expect(s.do(http.MethodGet, "/ztp", nil).Body.String()).NotTo(ContainSubstring(enrollment.BootstrapPath))
+		reconcile(s.name)
+		Expect(getSwitch(s.name).Status.Enrollment.WindowExpiresAt.Equal(expires)).To(BeTrue())
+		Expect(recorder.has(s.name, "ProvisioningWindowRestored")).To(BeTrue())
+
+		// A window an earlier version kept in status only is recorded as it
+		// is, but never longer than a window lasts.
+		legacy := newEnrollingSwitch("enroll-leaf-legacywin", "192.0.2.17", "")
+		sw = getSwitch(legacy.name)
+		sw.Status.Enrollment = &api.SwitchEnrollmentStatus{ProvisioningGeneration: 1,
+			WindowOpenedAt: &metav1.Time{Time: now}, WindowExpiresAt: &metav1.Time{Time: now.Add(24 * time.Hour)}}
+		Expect(k8sClient.Status().Update(ctx, sw)).To(Succeed())
+		reconcile(legacy.name)
+		got = getSwitch(legacy.name)
+		Expect(got.Annotations).To(HaveKey(enrollment.WindowAnnotation))
+		Expect(got.Status.Enrollment.WindowOpenedAt.Unix()).To(Equal(now.Unix()))
+		Expect(got.Status.Enrollment.WindowExpiresAt.Unix()).To(Equal(now.Add(enrollment.DefaultWindow).Unix()))
+	})
+
+	It("rejects a Switch whose identity would not fit a certificate common name", func() {
+		// switch:<name>:<12-character tag>:<generation> has at most 64
+		// characters, so name and generation digits share 43.
+		mk := func(name string, gen int64) *api.Switch {
+			return &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchSpec{MacAddress: "aa:bb:cc:00:00:20", ProvisioningGeneration: gen}}
+		}
+		name42, name43 := strings.Repeat("a", 42), strings.Repeat("b", 43)
+		Expect(api.SwitchIdentityUsername(name42, "uid", 9)).To(HaveLen(api.SwitchIdentityMaxLength))
+
+		err := k8sClient.Create(ctx, mk(name43, 1))
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%v", err)
+		Expect(err.Error()).To(ContainSubstring("64"))
+		Expect(k8sClient.Create(ctx, mk(name42, 9))).To(Succeed())
+		// Names of switches that do not enroll are not limited.
+		Expect(k8sClient.Create(ctx, mk(name43, 0))).To(Succeed())
+		// Neither enrolling a long name nor a generation that grows by a
+		// digit is accepted.
+		sw := getSwitch(name43)
+		sw.Spec.ProvisioningGeneration = 1
+		Expect(apierrors.IsInvalid(k8sClient.Update(ctx, sw))).To(BeTrue())
+		sw = getSwitch(name42)
+		sw.Spec.ProvisioningGeneration = 10
+		Expect(apierrors.IsInvalid(k8sClient.Update(ctx, sw))).To(BeTrue())
+	})
+
+	It("keeps a Switch that predates the CN rule writable and deletable", func() {
+		// The CN-length rule must not lock out a Switch created before it
+		// existed: status, label and finalizer writes and the deletion
+		// must still work, or every reconciler fails and the Switch stays
+		// Terminating. Only a change of spec.provisioningGeneration is
+		// checked again.
+		crdScheme := runtime.NewScheme()
+		Expect(apiextensionsv1.AddToScheme(crdScheme)).To(Succeed())
+		crdClient, err := client.New(cfg, client.Options{Scheme: crdScheme})
+		Expect(err).NotTo(HaveOccurred())
+		crdKey := client.ObjectKey{Name: "switches." + api.GroupVersion.Group}
+		setRootRules := func(rules apiextensionsv1.ValidationRules) {
+			GinkgoHelper()
+			Eventually(func() error {
+				crd := &apiextensionsv1.CustomResourceDefinition{}
+				if err := crdClient.Get(ctx, crdKey, crd); err != nil {
+					return err
+				}
+				crd.Spec.Versions[0].Schema.OpenAPIV3Schema.XValidations = rules
+				return crdClient.Update(ctx, crd)
+			}).Should(Succeed())
+		}
+		crd := &apiextensionsv1.CustomResourceDefinition{}
+		Expect(crdClient.Get(ctx, crdKey, crd)).To(Succeed())
+		Expect(crd.Spec.Versions).To(HaveLen(1))
+		shipped := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.XValidations
+		Expect(shipped).NotTo(BeEmpty())
+		DeferCleanup(func() { setRootRules(shipped) })
+
+		// A Switch created under a CRD without the rule.
+		setRootRules(nil)
+		legacy := "leaf-rack01-row02-pod03-dc-frankfurt-north1"
+		Expect(legacy).To(HaveLen(43))
+		mk := func(name string) *api.Switch {
+			return &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name, Finalizers: []string{"sonic.k8c.io/test"}},
+				Spec: api.SwitchSpec{MacAddress: "aa:bb:cc:00:00:21", ProvisioningGeneration: 1}}
+		}
+		Eventually(func() error { return k8sClient.Create(ctx, mk(legacy)) }).Should(Succeed())
+
+		// The rule is back: a new Switch like it is refused.
+		setRootRules(shipped)
+		Eventually(func() bool {
+			probe := mk(strings.Repeat("c", 43))
+			probe.Finalizers = nil
+			err := k8sClient.Create(ctx, probe)
+			if err == nil {
+				Expect(k8sClient.Delete(ctx, probe)).To(Succeed())
+			}
+			return apierrors.IsInvalid(err)
+		}).Should(BeTrue())
+
+		// The existing one still takes status, label and finalizer writes.
+		sw := getSwitch(legacy)
+		patched := sw.DeepCopy()
+		patched.Status.SwitchConfigGeneration = 7
+		Expect(k8sClient.Status().Patch(ctx, patched, client.MergeFrom(sw))).To(Succeed())
+		sw = getSwitch(legacy)
+		patched = sw.DeepCopy()
+		patched.Labels = map[string]string{"rack": "01"}
+		Expect(k8sClient.Patch(ctx, patched, client.MergeFrom(sw))).To(Succeed())
+		// A generation bump is checked again and refused.
+		sw = getSwitch(legacy)
+		sw.Spec.ProvisioningGeneration = 2
+		err = k8sClient.Update(ctx, sw)
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%v", err)
+		Expect(err.Error()).To(ContainSubstring("64"))
+		// It can be deleted.
+		Expect(k8sClient.Delete(ctx, getSwitch(legacy))).To(Succeed())
+		sw = getSwitch(legacy)
+		sw.Finalizers = nil
+		Expect(k8sClient.Update(ctx, sw)).To(Succeed())
+		Eventually(func() bool {
+			return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: legacy}, &api.Switch{}))
+		}).Should(BeTrue())
 	})
 
 	It("does not open a window without serial number and MAC address, and leaves non-enrolling switches alone", func() {

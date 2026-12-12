@@ -200,9 +200,10 @@ spec:
 
 1. Setting `spec.provisioningGeneration` to a positive value, or increasing
    it, opens a provisioning window (`--provisioning-window`, default 30
-   minutes). The Switch reports it in `status.enrollment` and the
-   `ProvisioningWindowOpen` condition. Zero leaves the switch out of
-   enrollment. The generation cannot decrease.
+   minutes). The manager records the window in the Switch's
+   `sonic.k8c.io/provisioning-window` annotation, and the Switch reports it
+   in `status.enrollment` and the `ProvisioningWindowOpen` condition. Zero
+   leaves the switch out of enrollment. The generation cannot decrease.
 2. While the window is open, `GET /ztp` in generated mode issues a random join
    token, stores its SHA-256 in a Secret named after the switch in
    `sonic-enrollment` (bound to `spec.serialNumber`, `spec.macAddress` and the
@@ -217,14 +218,28 @@ spec:
    O=sonic-operator:switches` to `POST /enroll`; the bootstrap's `username`
    carries the exact CN. `<tag>` is the first 12 hex characters of the
    SHA-256 of the Switch's UID, so a Switch deleted and created again under
-   the same name has a different identity. The provisioning server checks
+   the same name has a different identity. The CN is limited to 64
+   characters, so admission rejects an enrolling Switch
+   (`spec.provisioningGeneration > 0`) whose name and generation digits have
+   more than 43 characters together: at most 42 characters of name for
+   generations 1 to 9, 41 for 10 to 99. Switches that do not enroll keep
+   the usual name limit. The rule is checked on create and when
+   `spec.provisioningGeneration` changes, not on other updates, so a Switch
+   created before the rule existed still takes status, label and finalizer
+   writes and can be deleted; only enrolling it again is refused. The
+   provisioning server checks
    the token, the binding and the request, consumes the token and creates a
    `CertificateSigningRequest` for the `kubernetes.io/kube-apiserver-client`
    signer with a 30-day lifetime. It can create requests but not approve
    them. The `sonic.k8c.io/enrollment-approval` annotation carries
    `spec.enrollment.approval`.
 4. The switch polls `GET /enroll/certificate/<name>` until the certificate is
-   issued (`202` pending, `200` issued, `403` denied or failed).
+   issued (`202` pending, `200` issued, `403` denied or failed). The server
+   answers only for requests it created itself: an object under that name
+   whose `spec.username` is not the provisioning server's (kube-apiserver
+   sets it from the creator), or whose request differs from the one the
+   token was redeemed for, is never reported as the switch's; the
+   redemption is refused with `409` and raises `EnrollmentConflict`.
 
 A token can be redeemed once. Each of the following means that a second
 party holds a token of the window. It is refused with `409`, sets the
@@ -248,7 +263,65 @@ else tried to enroll in its place; check which device holds the identity and
 bump `spec.provisioningGeneration` (or reopen the window) to replace it. Once
 redeemed, the window serves no further token, so a captured ZTP script is
 useless. A window issues at most 33 tokens. Refused requests are counted in
-`sonic_enrollment_rejections_total` by reason.
+`sonic_enrollment_rejections_total` by reason; the events they raise on the
+Switch are limited to one per minute per Switch and reason, so a client
+that floods the endpoint cannot flood the Switch's events.
+
+`POST /enroll` and `GET /enroll/certificate/<name>` are rate limited, per
+client address (1 request per second, bursts of 10) and for all clients
+together (50 per second, bursts of 200); beyond that they answer `429` with
+`Retry-After` and count `RateLimited`. A client address is tracked only
+once the global limit let its first request through, so a client rotating
+through many addresses cannot fill the table of tracked addresses and lock
+out switches not seen before; it can only use up the global budget. With
+`--enable-enrollment`, the provisioning HTTP server closes
+connections whose request headers take longer than 10 seconds, or whose
+request takes longer than 30 seconds to read, and idle keep-alive
+connections after 2 minutes. It has no write timeout, because it also
+serves ONIE installer images. Without `--enable-enrollment` the server keeps
+its earlier settings (no timeouts).
+
+A join token Secret left over from an earlier Switch object of the same
+name (owned by a Switch with another UID, waiting for garbage collection or
+orphaned) is never reused: the enrollment controller and the provisioning
+server delete it, conditional on the version they read, and issue the new
+Switch's own (`JoinTokenSecretReplaced` event). A Secret under that name that
+the manager did not create is left alone; `GET /ztp` answers `409` and the
+Switch gets a `TokenSecretConflict` event until it is removed.
+
+Only a spec change opens a window. The annotation, not status, says which
+window was opened for the current spec; a status that reports anything else
+(wiped, restored from a backup without status, or written by someone else)
+opens and extends nothing. The manager restores it from the annotation and
+raises a `ProvisioningWindowRestored` event. A window that an earlier
+version recorded in status only is adopted once, capped at
+`--provisioning-window`. Removing the annotation needs write access to the
+Switch itself, which can open a window through `spec.enrollment.reopenWindow`
+anyway.
+
+Write access to `switches/status` is security-relevant. Besides the window
+report it holds `status.enrolledProvisioningGeneration`, which the per-switch
+RBAC controller grants access from: whoever can write it can grant an
+identity of the current generation access to the switch's objects (an
+identity that holds a certificate only if one was approved), or revoke it.
+Grant `switches/status` only to the manager and the CSR approver.
+
+**`GET /ztp` when no token can be issued.** Once the window will issue no
+further token (it closed, its token was redeemed, or it ran out of
+reissues), the generated script is served without the enrollment bootstrap
+instead of being withheld: the rest of the script (hostname, containers,
+next boot mode) still applies, the script logs `sonic-operator: no
+enrollment bootstrap: <reason>`, and the response carries
+`X-Sonic-Enrollment: WindowClosed`, `AlreadyRedeemed` or `TooManyTokens`. An
+existing bootstrap and key on the switch are left alone. A fetch after
+redemption while the window is open still raises `EnrollmentConflict`: it
+is how an attacker who won the race is noticed. A closed window raises a
+`JoinTokenRefused` event that says how to open a new one; after that, rerun
+ZTP on the switch. Before the window for the current spec has opened (just
+after the Switch was created or its generation bumped), `GET /ztp` answers
+`503` so that the switch retries. A script that carries the control
+kubeconfig (`injectControlKubeconfig`) is still refused while no token can
+be issued.
 
 To re-enroll after the certificate expired, without an ONIE reinstall, set
 `spec.enrollment.reopenWindow` to a new value (for example a timestamp). This
@@ -313,6 +386,9 @@ It holds:
   RoleBinding and Lease, read access to join token Secrets in
   `sonic-enrollment`, and its leader election Role. None of it can create
   CSRs;
+- the admission policy that confines the approver's ClusterRole and
+  ClusterRoleBinding writes to the per-switch renewal grants (see "Per-switch
+  RBAC" below; needs Kubernetes 1.30 or later);
 - the switch group's `create` on CSRs for renewal, and the flow schema and
   priority level for switches.
 
@@ -337,14 +413,24 @@ are denied (and kept, so `GET /enroll/certificate/<name>` reports `Denied`):
 - the subject is `CN=switch:<name>:<tag>:<provisioningGeneration>,
   O=sonic-operator:switches` for the current Switch object (`<tag>` from its
   UID) at its current generation, with no
-  SANs or extensions, client authentication only, and at most 30 days.
+  SANs or extensions, client authentication only, and at most 30 days. The
+  raw subject must be exactly these two single-valued attributes, one CN and
+  one O, in either order; any other subject attribute (also one Go's parser
+  does not know), a second CN or O, a multi-valued RDN, or a CSR attribute
+  other than `extensionRequest` (such as `challengePassword`) is refused.
+  Renewals are checked the same way.
 
 With `spec.enrollment.approval: Manual` a request that passes these checks
 waits for an operator (`kubectl certificate approve <name>`). Before
 approving, the approver sets `status.enrolledProvisioningGeneration` and
 writes the switch's Lease, Role and RoleBinding in `sonic-switches`, so the
-new certificate works at once. An operator's approval is followed by the
-same RBAC only if the request passes the same checks.
+new certificate works at once; if writing the RBAC fails, it takes the
+generation back and leaves the request pending to try again. An operator's
+approval is followed by the same RBAC only if the request passes the same
+checks. A pending request is checked again whenever its Switch's spec or
+annotations change, so bumping `spec.provisioningGeneration`, reopening the
+window or deleting the Switch denies a request still waiting for an
+operator at once.
 
 **Per-switch RBAC.** The Role and RoleBinding are named after the switch and
 bind the user `switch:<name>:<tag>:<provisioningGeneration>`. Every rule is
@@ -361,15 +447,50 @@ restricted by `resourceNames` to the switch's name:
 
 `list` and `watch` work only with the field selector `metadata.name=<name>`.
 The approver creates the Lease, because `create` cannot be restricted by name.
+
+CSRs are cluster-scoped, so the switch's renewal request is read through a
+ClusterRole and ClusterRoleBinding per switch, both named
+`sonic-switch-renewal-<name>`, that grant `get, list, watch, delete` on
+`certificatesigningrequests` with `resourceNames:
+[sonic-switch-renewal-<name>]` and nothing else. The approver writes and
+revokes them together with the Role and RoleBinding; for that it holds
+`get, create, update, delete` on ClusterRoles and ClusterRoleBindings, and
+no `bind` or `escalate`, so it can grant only what it holds itself. RBAC
+cannot restrict `create` by name, so on its own this would let a compromised
+approver bind its own ClusterRole, which approves CSRs, to an identity that
+can create them (the switch group or the manager), create ClusterRoles with
+labels an aggregating ClusterRole selects, or delete any ClusterRole or
+ClusterRoleBinding in the cluster. The ValidatingAdmissionPolicy
+`sonic-operator-csr-approver-rbac` (`config/switch-access/approver_rbac_policy.yaml`,
+Kubernetes 1.30 or later) prevents that: for the approver's ServiceAccount
+it admits only creates, updates and deletes of objects named
+`sonic-switch-renewal-<name>`, a ClusterRole only with exactly the rule
+above and the controller's labels, and a ClusterRoleBinding only from that
+ClusterRole to one user `switch:<name>:...`. It fails closed.
 The `SwitchCommand` rules are written already; they grant nothing until
 that kind is served.
 
 **Renewals.** Every request from the group `sonic-operator:switches` is a
-renewal. It is approved only if the requester asks for its own identity
+renewal. The switch creates it with its current certificate under its fixed
+name `sonic-switch-renewal-<name>` (the bootstrap's
+`renewalCertificateSigningRequest`), reads it back to collect the issued
+certificate from `status.certificate`, and deletes it before it renews
+again. It is approved only if it has that name, the requester asks for its own identity
 (CN equal to its user name, O exactly `sonic-operator:switches`), the
 Switch object it was issued for still exists (same UID tag), is still at
 that generation and enrolled, and the RoleBinding still
 binds that identity. Anything else is denied and deleted at once.
+
+**Requests from anyone else.** A request for the
+`kubernetes.io/kube-apiserver-client` signer from anyone but the
+provisioning server (with the enrollment label) or a switch, that asks for
+a switch identity (any CN starting with `switch:`) or a switch group (any O
+starting with `sonic-operator:`), is denied and deleted at once, with a
+`ForeignSwitchIdentityDenied` event on the Switch it names. Left pending, it
+would grant a switch's access with one mistaken `kubectl certificate
+approve`. Renewal names (`sonic-switch-renewal-*`) are reserved for
+switches: a request under one from anyone else is deleted whatever its
+signer, so it cannot block a switch's renewal.
 
 **Revocation.** Bumping `spec.provisioningGeneration` or deleting the Switch
 deletes the RoleBinding. Every new request of the old identity, and every

@@ -18,6 +18,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	certificatesv1 "k8s.io/api/certificates/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -32,7 +33,9 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/yaml"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
@@ -42,12 +45,15 @@ import (
 
 var _ = Describe("Switch API access", Ordered, func() {
 	const (
-		managerUser  = "switch-access-test-manager"
-		approverUser = "switch-access-test-approver"
+		managerUser = "switch-access-test-manager"
+		// The approver's ServiceAccount user name, which the shipped
+		// admission policy on its RBAC writes matches.
+		approverUser = "system:serviceaccount:sonic-operator-system:sonic-operator-csr-approver"
 	)
 	var (
 		managerClient  client.WithWatch
 		approverClient client.WithWatch
+		approverConfig *rest.Config
 		recorder       *recordedEvents
 		now            time.Time
 		clock          = func() time.Time { return now }
@@ -148,21 +154,49 @@ var _ = Describe("Switch API access", Ordered, func() {
 		loadManifest(repoPath("config", "switch-access", "flowschema.yaml"), fs)
 		Expect(k8sClient.Create(ctx, fs)).To(Succeed())
 
+		// The admission policy that confines the approver's ClusterRole and
+		// ClusterRoleBinding writes, as shipped.
+		data, err := os.ReadFile(repoPath("config", "switch-access", "approver_rbac_policy.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		parts := strings.Split(string(data), "\n---")
+		Expect(parts).To(HaveLen(2))
+		policy := &admissionregistrationv1.ValidatingAdmissionPolicy{}
+		Expect(yaml.Unmarshal([]byte(parts[0]), policy)).To(Succeed())
+		Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+		policyBinding := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
+		Expect(yaml.Unmarshal([]byte(parts[1]), policyBinding)).To(Succeed())
+		Expect(k8sClient.Create(ctx, policyBinding)).To(Succeed())
+
 		user, err := testEnv.AddUser(envtest.User{Name: managerUser}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		managerClient, err = client.NewWithWatch(user.Config(), client.Options{Scheme: scheme.Scheme})
 		Expect(err).NotTo(HaveOccurred())
 		approverIdentity, err := testEnv.AddUser(envtest.User{Name: approverUser}, cfg)
 		Expect(err).NotTo(HaveOccurred())
-		approverClient, err = client.NewWithWatch(approverIdentity.Config(), client.Options{Scheme: scheme.Scheme})
+		approverConfig = approverIdentity.Config()
+		approverClient, err = client.NewWithWatch(approverConfig, client.Options{Scheme: scheme.Scheme})
 		Expect(err).NotTo(HaveOccurred())
+		// Wait until the policy is in force: a ClusterRole outside the
+		// per-switch names is refused.
+		Eventually(func() error {
+			probe := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "approver-policy-probe"}}
+			err := approverClient.Create(ctx, probe)
+			if err == nil {
+				Expect(k8sClient.Delete(ctx, probe)).To(Succeed())
+				return fmt.Errorf("the approver's RBAC policy is not in force yet")
+			}
+			if !strings.Contains(err.Error(), "sonic-operator-csr-approver-rbac") {
+				return err
+			}
+			return nil
+		}).Should(Succeed())
 
 		// The approver compares the request's creation time, set by
 		// kube-apiserver, with the window, so the clock starts at real time.
 		now = time.Now().Truncate(time.Second)
 		recorder = &recordedEvents{}
 		windows = &EnrollmentReconciler{Client: managerClient, APIReader: managerClient, Recorder: recorder, Now: clock}
-		server := enrollment.NewServer(managerClient, managerClient, enrollment.Options{Recorder: recorder, Now: clock})
+		server := enrollment.NewServer(managerClient, managerClient, enrollment.Options{Recorder: recorder, Requester: managerUser, Now: clock})
 		mux := http.NewServeMux()
 		ztp.RegisterGenerated(mux, managerClient, ztp.GeneratedOptions{Enrollment: &ztp.EnrollmentOptions{
 			Issuer: server, APIServer: "https://api.fabric.example:6443", APIServerCABundle: cfg.CAData,
@@ -380,16 +414,112 @@ var _ = Describe("Switch API access", Ordered, func() {
 		Expect(err).To(Satisfy(forbidden))
 	})
 
+	It("confines the approver's ClusterRole and ClusterRoleBinding writes to the per-switch renewal grants", func() {
+		uidA := getSwitch("access-a").UID
+		a1 := api.SwitchIdentityUsername("access-a", uidA, 1)
+		refusedByPolicy := func(err error) bool {
+			return err != nil && strings.Contains(err.Error(), "sonic-operator-csr-approver-rbac")
+		}
+		// The approver's own ClusterRole approves for the
+		// kube-apiserver-client signer. Bound to the switch group or to the
+		// manager, which can create CSRs, an identity could both create and
+		// approve.
+		approverRole := approverUser + "-sonic-operator-csr-approver"
+		for _, subject := range []rbacv1.Subject{
+			{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: api.SwitchIdentityGroup},
+			{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: managerUser},
+			{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: a1},
+		} {
+			for _, name := range []string{"approver-escape", enrollment.RenewalCSRName("access-a")} {
+				err := approverClient.Create(ctx, &rbacv1.ClusterRoleBinding{
+					ObjectMeta: metav1.ObjectMeta{Name: name},
+					RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: approverRole},
+					Subjects:   []rbacv1.Subject{subject},
+				})
+				Expect(err).To(Satisfy(refusedByPolicy), "binding %s to %v as %s", approverRole, subject, name)
+			}
+		}
+		// A per-switch name with broader rules or an aggregation label. An
+		// aggregation rule already needs cluster-admin.
+		renewalRule := rbacv1.PolicyRule{
+			APIGroups: []string{certificatesv1.GroupName}, Resources: []string{"certificatesigningrequests"},
+			ResourceNames: []string{enrollment.RenewalCSRName("access-x")}, Verbs: []string{"get"},
+		}
+		for _, cr := range []*rbacv1.ClusterRole{
+			{ObjectMeta: metav1.ObjectMeta{Name: "approver-escape"}, Rules: []rbacv1.PolicyRule{renewalRule}},
+			{ObjectMeta: metav1.ObjectMeta{Name: enrollment.RenewalCSRName("access-x")}, Rules: []rbacv1.PolicyRule{{
+				APIGroups: []string{certificatesv1.GroupName}, Resources: []string{"signers"},
+				ResourceNames: []string{certificatesv1.KubeAPIServerClientSignerName}, Verbs: []string{"approve"},
+			}}},
+			{ObjectMeta: metav1.ObjectMeta{Name: enrollment.RenewalCSRName("access-x")}, Rules: []rbacv1.PolicyRule{{
+				APIGroups: []string{certificatesv1.GroupName}, Resources: []string{"certificatesigningrequests"}, Verbs: []string{"get"},
+			}}},
+			{ObjectMeta: metav1.ObjectMeta{Name: enrollment.RenewalCSRName("access-x"),
+				Labels: map[string]string{"rbac.authorization.k8s.io/aggregate-to-admin": "true"}}, Rules: []rbacv1.PolicyRule{renewalRule}},
+		} {
+			Expect(approverClient.Create(ctx, cr)).To(Satisfy(refusedByPolicy), "%s %+v", cr.Name, cr)
+		}
+		// It cannot delete or rewrite ClusterRoles and ClusterRoleBindings
+		// it did not write.
+		unrelated := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "unrelated-role"}}
+		Expect(k8sClient.Create(ctx, unrelated)).To(Succeed())
+		Expect(approverClient.Delete(ctx, unrelated)).To(Satisfy(refusedByPolicy))
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(unrelated), unrelated)).To(Succeed())
+		unrelated.Labels = map[string]string{"x": "y"}
+		Expect(approverClient.Update(ctx, unrelated)).To(Satisfy(refusedByPolicy))
+		Expect(approverClient.Delete(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: approverRole}})).To(Satisfy(refusedByPolicy))
+		Expect(k8sClient.Delete(ctx, unrelated)).To(Succeed())
+		// A per-switch grant may not be bound to another switch.
+		grantX := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: enrollment.RenewalCSRName("access-x")}, Rules: []rbacv1.PolicyRule{renewalRule}}
+		Expect(k8sClient.Create(ctx, grantX)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, grantX)).To(Succeed()) })
+		Expect(approverClient.Create(ctx, &rbacv1.ClusterRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: enrollment.RenewalCSRName("access-x")},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: enrollment.RenewalCSRName("access-x")},
+			Subjects:   []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: a1}},
+		})).To(Satisfy(refusedByPolicy))
+		// What the controller writes passes: the switch's grant exists.
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: switchRenewalRBACName("access-a")}, &rbacv1.ClusterRoleBinding{})).To(Succeed())
+	})
+
 	It("approves a renewal of the switch's own identity and denies and deletes every other", func() {
 		uidA, uidB := getSwitch("access-a").UID, getSwitch("access-b").UID
 		a1 := api.SwitchIdentityUsername("access-a", uidA, 1)
 		b1 := api.SwitchIdentityUsername("access-b", uidB, 1)
 		ca, _ := switchClient("access-a", uidA, 1)
 
-		own := createRenewal(ca, "renew-access-a", a1, api.SwitchIdentityGroup)
+		own := createRenewal(ca, enrollment.RenewalCSRName("access-a"), a1, api.SwitchIdentityGroup)
 		reconcileCSR(own)
 		Expect(conditionTypes(getCSR(own))).To(ConsistOf(certificatesv1.CertificateApproved))
 		Expect(getCSR(own).Spec.Username).To(Equal(a1))
+
+		// The switch collects the issued certificate itself: it can read its
+		// own renewal request, and nothing else. envtest has no signer, so
+		// the test writes the certificate.
+		issued := getCSR(own)
+		issued.Status.Certificate = cfg.CAData
+		Expect(k8sClient.Status().Update(ctx, issued)).To(Succeed())
+		mine := &certificatesv1.CertificateSigningRequest{}
+		Expect(ca.Get(ctx, client.ObjectKey{Name: own}, mine)).To(Succeed())
+		Expect(mine.Status.Certificate).To(Equal(cfg.CAData))
+		w, err := ca.Watch(ctx, &certificatesv1.CertificateSigningRequestList{}, client.MatchingFields{"metadata.name": own})
+		Expect(err).NotTo(HaveOccurred())
+		w.Stop()
+		Expect(ca.List(ctx, &certificatesv1.CertificateSigningRequestList{})).To(Satisfy(forbidden))
+		Expect(ca.Get(ctx, client.ObjectKey{Name: enrollment.RenewalCSRName("access-b")}, &certificatesv1.CertificateSigningRequest{})).To(Satisfy(forbidden))
+		Expect(ca.Get(ctx, client.ObjectKey{Name: getSwitch("access-a").Status.Enrollment.CertificateSigningRequest}, &certificatesv1.CertificateSigningRequest{})).To(Satisfy(forbidden))
+		// It deletes it to renew again under the same name.
+		Expect(ca.Delete(ctx, mine)).To(Succeed())
+		again := createRenewal(ca, enrollment.RenewalCSRName("access-a"), a1, api.SwitchIdentityGroup)
+		reconcileCSR(again)
+		Expect(conditionTypes(getCSR(again))).To(ConsistOf(certificatesv1.CertificateApproved))
+		Expect(k8sClient.Delete(ctx, getCSR(again))).To(Succeed())
+		// The grant is a ClusterRole and ClusterRoleBinding per switch,
+		// restricted to that one name.
+		cr := &rbacv1.ClusterRole{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: switchRenewalRBACName("access-a")}, cr)).To(Succeed())
+		Expect(cr.Rules).To(HaveLen(1))
+		Expect(cr.Rules[0].ResourceNames).To(Equal([]string{enrollment.RenewalCSRName("access-a")}))
 
 		for _, tc := range []struct {
 			name, cn string
@@ -400,6 +530,11 @@ var _ = Describe("Switch API access", Ordered, func() {
 			{"renew-nodes-group", a1, []string{"system:nodes"}},
 			{"renew-next-gen", api.SwitchIdentityUsername("access-a", uidA, 2), []string{api.SwitchIdentityGroup}},
 			{"renew-without-tag", "switch:access-a:1", []string{api.SwitchIdentityGroup}},
+			// Its own identity, but not under its renewal name, which is
+			// the only request it can read back.
+			{"renew-access-a", a1, []string{api.SwitchIdentityGroup}},
+			// Another switch's renewal name.
+			{enrollment.RenewalCSRName("access-b"), a1, []string{api.SwitchIdentityGroup}},
 		} {
 			name := createRenewal(ca, tc.name, tc.cn, tc.orgs...)
 			reconcileCSR(name)
@@ -407,10 +542,43 @@ var _ = Describe("Switch API access", Ordered, func() {
 		}
 		Expect(recorder.has("access-a", "RenewalDenied")).To(BeTrue())
 
+		// A switch that squats a renewal name, another switch's or its own,
+		// with a signer the approver cannot deny: deleted all the same, or
+		// the other switch's renewal would fail with AlreadyExists.
+		for _, tc := range []struct{ name, signer string }{
+			{enrollment.RenewalCSRName("access-b"), "example.com/squat"},
+			{enrollment.RenewalCSRName("access-b"), "kubernetes.io/kubelet-serving"},
+			{enrollment.RenewalCSRName("access-a"), "example.com/squat"},
+		} {
+			key := newSwitchKey()
+			der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: a1}}, key)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ca.Create(ctx, &certificatesv1.CertificateSigningRequest{
+				ObjectMeta: metav1.ObjectMeta{Name: tc.name},
+				Spec: certificatesv1.CertificateSigningRequestSpec{
+					Request:    pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}),
+					SignerName: tc.signer,
+					Usages:     []certificatesv1.KeyUsage{certificatesv1.UsageDigitalSignature, certificatesv1.UsageServerAuth},
+				},
+			})).To(Succeed())
+			reconcileCSR(tc.name)
+			Expect(csrGone(tc.name)).To(BeTrue(), "%s for %s must be deleted", tc.name, tc.signer)
+		}
+		// A switch's squat that someone else denied first still holds the
+		// name; it is deleted as well.
+		squat := createRenewal(ca, enrollment.RenewalCSRName("access-b"), a1, api.SwitchIdentityGroup)
+		csr := getCSR(squat)
+		csr.Status.Conditions = []certificatesv1.CertificateSigningRequestCondition{{
+			Type: certificatesv1.CertificateDenied, Status: corev1.ConditionTrue, Reason: "Test", LastUpdateTime: metav1.Now(),
+		}}
+		Expect(k8sClient.SubResource("approval").Update(ctx, csr)).To(Succeed())
+		reconcileCSR(squat)
+		Expect(csrGone(squat)).To(BeTrue())
+
 		// A request that only pretends to be an enrollment is a switch
 		// request, and is denied.
 		fake := createRenewal(ca, "fake-enrollment", b1, api.SwitchIdentityGroup)
-		csr := getCSR(fake)
+		csr = getCSR(fake)
 		csr.Labels = map[string]string{enrollment.CSRLabelEnrollment: "true"}
 		Expect(k8sClient.Update(ctx, csr)).To(Succeed())
 		reconcileCSR(fake)
@@ -422,7 +590,7 @@ var _ = Describe("Switch API access", Ordered, func() {
 		rb, err := binding("access-a")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(k8sClient.Delete(ctx, rb)).To(Succeed())
-		unbound := createRenewal(ca, "renew-unbound-a", a1, api.SwitchIdentityGroup)
+		unbound := createRenewal(ca, enrollment.RenewalCSRName("access-a"), a1, api.SwitchIdentityGroup)
 		reconcileCSR(unbound)
 		Expect(csrGone(unbound)).To(BeTrue())
 		reconcileAccess("access-a")
@@ -455,6 +623,39 @@ var _ = Describe("Switch API access", Ordered, func() {
 		})).To(Satisfy(forbidden))
 	})
 
+	It("denies and deletes a request for a switch identity from anyone but the provisioning server and the switch", func() {
+		a1 := api.SwitchIdentityUsername("access-a", getSwitch("access-a").UID, 1)
+		// A user who can create CSRs asks for a switch's identity, with and
+		// without the switch group and the enrollment label. Left pending,
+		// one mistaken manual approval would grant the switch's access.
+		for _, tc := range []struct {
+			name, cn string
+			orgs     []string
+			label    bool
+		}{
+			{"foreign-switch-identity", a1, []string{api.SwitchIdentityGroup}, false},
+			{"foreign-switch-cn", a1, nil, false},
+			{"foreign-switch-group", "alice", []string{api.SwitchIdentityGroup}, false},
+			{"foreign-enrollment-label", a1, []string{api.SwitchIdentityGroup}, true},
+		} {
+			name := createRenewal(k8sClient, tc.name, tc.cn, tc.orgs...)
+			if tc.label {
+				csr := getCSR(name)
+				csr.Labels = map[string]string{enrollment.CSRLabelEnrollment: "true"}
+				csr.Annotations = map[string]string{enrollment.CSRAnnotationSwitch: "access-a"}
+				Expect(k8sClient.Update(ctx, csr)).To(Succeed())
+			}
+			reconcileCSR(name)
+			Expect(csrGone(name)).To(BeTrue(), "%s must be denied and deleted", tc.name)
+		}
+		Expect(recorder.has("access-a", "ForeignSwitchIdentityDenied")).To(BeTrue())
+		// A request for anything else is still left alone.
+		other := createRenewal(k8sClient, "foreign-unrelated", "alice", "devs")
+		reconcileCSR(other)
+		Expect(getCSR(other).Status.Conditions).To(BeEmpty())
+		Expect(k8sClient.Delete(ctx, getCSR(other))).To(Succeed())
+	})
+
 	It("cuts the old identity off at once when the provisioning generation is bumped, and never lets it back", func() {
 		uidA := getSwitch("access-a").UID
 		ca, _ := switchClient("access-a", uidA, 1)
@@ -477,7 +678,8 @@ var _ = Describe("Switch API access", Ordered, func() {
 
 		// A revoked identity keeps create on CSRs, but its renewal is
 		// denied and deleted.
-		renewal := createRenewal(ca, "renew-revoked-a", api.SwitchIdentityUsername("access-a", uidA, 1), api.SwitchIdentityGroup)
+		renewal := createRenewal(ca, enrollment.RenewalCSRName("access-a"), api.SwitchIdentityUsername("access-a", uidA, 1), api.SwitchIdentityGroup)
+		Expect(ca.Get(ctx, client.ObjectKey{Name: renewal}, &certificatesv1.CertificateSigningRequest{})).To(Satisfy(forbidden))
 		reconcileCSR(renewal)
 		Expect(csrGone(renewal)).To(BeTrue())
 		// The old approved enrollment request grants nothing again.
@@ -519,6 +721,67 @@ var _ = Describe("Switch API access", Ordered, func() {
 		Expect(getSwitch(m.name).Status.EnrolledProvisioningGeneration).To(BeEquivalentTo(1))
 		_, err = binding(m.name)
 		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("denies a pending manual request as soon as the provisioning generation is bumped", func() {
+		// The running approver: it must react to the Switch change, not
+		// only to changes of the request.
+		mgr, err := ctrl.NewManager(approverConfig, ctrl.Options{
+			Scheme:     scheme.Scheme,
+			Metrics:    metricsserver.Options{BindAddress: "0"},
+			Controller: ctrlconfig.Controller{SkipNameValidation: ptr.To(true)},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		running := *approver
+		running.Client, running.APIReader = mgr.GetClient(), mgr.GetAPIReader()
+		Expect(running.SetupWithManager(mgr)).To(Succeed())
+		mgrCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		go func() {
+			defer GinkgoRecover()
+			Expect(mgr.Start(mgrCtx)).To(Succeed())
+		}()
+
+		m := newSwitch("access-manual-bump", "192.0.2.37", api.EnrollmentApprovalManual)
+		name := enroll(m)
+		Eventually(func() bool { return recorder.has(m.name, "EnrollmentAwaitsApproval") }).Should(BeTrue())
+		Expect(getCSR(name).Status.Conditions).To(BeEmpty())
+
+		sw := getSwitch(m.name)
+		sw.Spec.ProvisioningGeneration = 2
+		Expect(k8sClient.Update(ctx, sw)).To(Succeed())
+		// Left pending, an operator could still approve the old identity's
+		// certificate.
+		Eventually(func() []certificatesv1.RequestConditionType { return conditionTypes(getCSR(name)) }).
+			Should(ConsistOf(certificatesv1.CertificateDenied))
+	})
+
+	It("does not record the enrolled generation when writing the switch's access fails", func() {
+		f := newSwitch("access-grant-fails", "192.0.2.38", "")
+		name := enroll(f)
+		failing := &SwitchAccessReconciler{
+			APIReader: approverClient,
+			Client: interceptor.NewClient(approverClient, interceptor.Funcs{
+				Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+					if _, ok := obj.(*rbacv1.RoleBinding); ok {
+						return apierrors.NewServiceUnavailable("injected")
+					}
+					return c.Create(ctx, obj, opts...)
+				},
+			}),
+		}
+		failingApprover := *approver
+		failingApprover.Access = failing
+		_, err := failingApprover.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: name}})
+		Expect(err).To(HaveOccurred())
+		Expect(getCSR(name).Status.Conditions).To(BeEmpty())
+		Expect(getSwitch(f.name).Status.EnrolledProvisioningGeneration).To(BeZero())
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: f.name}, &rbacv1.Role{})).To(Satisfy(apierrors.IsNotFound))
+
+		// Once writing works, the request is approved and recorded.
+		reconcileCSR(name)
+		Expect(conditionTypes(getCSR(name))).To(ConsistOf(certificatesv1.CertificateApproved))
+		Expect(getSwitch(f.name).Status.EnrolledProvisioningGeneration).To(BeEquivalentTo(1))
 	})
 
 	It("denies an enrollment request that is not the one the join token was redeemed for, and does not approve after the window", func() {
@@ -584,13 +847,14 @@ var _ = Describe("Switch API access", Ordered, func() {
 		Expect(old.Get(ctx, own, &api.SwitchConfig{})).To(Succeed())
 
 		// Revocation by deleting the Switch. envtest runs no garbage
-		// collector, so the test removes the join token Secret the Switch
-		// owned; the SwitchConfig and Secret stay, as the compiler would
-		// write them again for the new Switch.
+		// collector, so the join token Secret the deleted Switch owned stays,
+		// as it does until garbage collection gets to it (or for good, if
+		// it was orphaned); the new Switch's window replaces it. The
+		// SwitchConfig and Secret stay, as the compiler would write them
+		// again for the new Switch.
 		Expect(k8sClient.Delete(ctx, getSwitch(name))).To(Succeed())
 		reconcileAccess(name)
 		Expect(old.Get(ctx, own, &api.SwitchConfig{})).To(Satisfy(forbidden))
-		Expect(k8sClient.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: enrollment.DefaultNamespace, Name: name}})).To(Succeed())
 
 		// The same name again, at generation 1 again, with a new device.
 		Expect(k8sClient.Create(ctx, &api.Switch{
@@ -619,15 +883,17 @@ var _ = Describe("Switch API access", Ordered, func() {
 		Expect(old.Get(ctx, own, &corev1.Secret{})).To(Satisfy(forbidden))
 		Expect(old.Update(ctx, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: api.SwitchConfigNamespace}})).To(Satisfy(forbidden))
 		// ... and its renewal is denied and deleted.
-		renewal := createRenewal(old, "renew-reborn-old", oldIdentity, api.SwitchIdentityGroup)
+		renewal := createRenewal(old, enrollment.RenewalCSRName(name), oldIdentity, api.SwitchIdentityGroup)
 		Expect(getCSR(renewal).Spec.Username).To(Equal(oldIdentity))
 		reconcileCSR(renewal)
 		Expect(csrGone(renewal)).To(BeTrue())
 		Expect(recorder.has(name, "RenewalDenied")).To(BeTrue())
 		// The new device renews.
-		renewal = createRenewal(current, "renew-reborn-new", newIdentity, api.SwitchIdentityGroup)
+		renewal = createRenewal(current, enrollment.RenewalCSRName(name), newIdentity, api.SwitchIdentityGroup)
 		reconcileCSR(renewal)
 		Expect(conditionTypes(getCSR(renewal))).To(ConsistOf(certificatesv1.CertificateApproved))
+		Expect(current.Get(ctx, client.ObjectKey{Name: renewal}, &certificatesv1.CertificateSigningRequest{})).To(Succeed())
+		Expect(old.Get(ctx, client.ObjectKey{Name: renewal}, &certificatesv1.CertificateSigningRequest{})).To(Satisfy(forbidden))
 	})
 
 	It("refuses to take over RBAC objects it did not create", func() {

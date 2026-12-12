@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 
@@ -382,9 +383,17 @@ func main() {
 			os.Exit(1)
 		}
 		if !disableProvisionsingServer {
+			// The server answers only requests it created itself, which
+			// kube-apiserver marks with its user name.
+			self, err := selfUsername(context.Background(), mgr.GetConfig())
+			if err != nil {
+				setupLog.Error(err, "determining the provisioning server's user name")
+				os.Exit(1)
+			}
 			enrollmentServer = enrollment.NewServer(mgr.GetClient(), mgr.GetAPIReader(), enrollment.Options{
 				Namespace: enrollmentOpts.namespace,
 				Recorder:  mgr.GetEventRecorder("sonic-provisioning-server"),
+				Requester: self,
 			})
 		}
 	}
@@ -482,8 +491,16 @@ func setupProvisioningServer(addr string, onieImagesDir string, onieConfigPath s
 		enrollmentServer.Register(mux)
 	}
 
-	return &http.Server{
-		Addr:    addr,
-		Handler: mux,
-	}, nil
+	srv := &http.Server{Addr: addr, Handler: mux}
+	if enrollmentServer != nil {
+		// With enrollment the server issues credentials to unauthenticated
+		// clients, so a client that sends its headers or body slowly must
+		// not hold a connection forever. There is no WriteTimeout: the
+		// server also serves ONIE installer images, whose download may take
+		// long. Without enrollment the server keeps its earlier settings.
+		srv.ReadHeaderTimeout = 10 * time.Second
+		srv.ReadTimeout = 30 * time.Second
+		srv.IdleTimeout = 2 * time.Minute
+	}
+	return srv, nil
 }
