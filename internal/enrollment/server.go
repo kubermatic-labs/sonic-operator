@@ -464,6 +464,27 @@ func (s *Server) serveEnroll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, resp)
 }
 
+// windowToken returns the join token Secret of the switch's current window
+// and its record, or refuses with ReasonNoToken.
+func (s *Server) windowToken(ctx context.Context, sw *api.Switch, refused string) (*corev1.Secret, *tokenRecord, error) {
+	secret, err := s.getTokenSecret(ctx, sw)
+	var refusal *Error
+	if apierrors.IsNotFound(err) || errors.Is(err, errEarlierSwitchToken) || errors.As(err, &refusal) {
+		return nil, nil, refuse(http.StatusForbidden, ReasonNoToken, "%s", refused)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	record, err := decodeTokenSecret(secret)
+	if err != nil {
+		return nil, nil, err
+	}
+	if record.Window != WindowKey(sw) || record.ProvisioningGeneration != sw.Spec.ProvisioningGeneration {
+		return nil, nil, refuse(http.StatusForbidden, ReasonNoToken, "%s", refused)
+	}
+	return secret, record, nil
+}
+
 // Redeem validates a join token and creates the switch's
 // CertificateSigningRequest. Every token can be redeemed once. Presenting a
 // redeemed token again with a different request is refused and reported as
@@ -486,22 +507,11 @@ func (s *Server) Redeem(ctx context.Context, req *EnrollRequest) (*EnrollRespons
 	if sw.Spec.ProvisioningGeneration <= 0 || !WindowCurrent(sw) {
 		return nil, 0, refuse(http.StatusForbidden, ReasonNotEnrolling, refused)
 	}
-	secret, err := s.getTokenSecret(ctx, sw)
-	var refusal *Error
-	if apierrors.IsNotFound(err) || errors.Is(err, errEarlierSwitchToken) || errors.As(err, &refusal) {
-		return nil, 0, refuse(http.StatusForbidden, ReasonNoToken, refused)
-	}
-	if err != nil {
-		return nil, 0, err
-	}
-	record, err := decodeTokenSecret(secret)
+	secret, record, err := s.windowToken(ctx, sw, refused)
 	if err != nil {
 		return nil, 0, err
 	}
 	window := WindowKey(sw)
-	if record.Window != window || record.ProvisioningGeneration != sw.Spec.ProvisioningGeneration {
-		return nil, 0, refuse(http.StatusForbidden, ReasonNoToken, refused)
-	}
 	if !tokenMatches(req.Token, record.TokenHash) {
 		if record.superseded(req.Token) {
 			// A token this window's ZTP handed out and a later ZTP response

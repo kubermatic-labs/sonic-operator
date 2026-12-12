@@ -508,7 +508,7 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 			return &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchSpec{MacAddress: "aa:bb:cc:00:00:20", ProvisioningGeneration: gen}}
 		}
 		name42, name43 := strings.Repeat("a", 42), strings.Repeat("b", 43)
-		Expect(len(api.SwitchIdentityUsername(name42, "uid", 9))).To(Equal(api.SwitchIdentityMaxLength))
+		Expect(api.SwitchIdentityUsername(name42, "uid", 9)).To(HaveLen(api.SwitchIdentityMaxLength))
 
 		err := k8sClient.Create(ctx, mk(name43, 1))
 		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%v", err)
