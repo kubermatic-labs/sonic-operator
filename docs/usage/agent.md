@@ -109,10 +109,14 @@ Apply and verify must finish within the deadline minus the confirm window
 - **Failed-generation latch.** A generation that is rolled back, or that the
   agent restarted on twice, is answered with `ROLLED_BACK` (302). The
   controller records it in `status.failedGeneration` and neither side tries
-  it again until the generation changes. The agent's latch and its crash
-  counter apply to the generation with its exact entry set (the request
-  digest), the same identity a confirmation must match; a request of the
-  same generation number with a different entry set is applied on its own.
+  it again until the generation changes. The latch holds for the generation
+  number with any entry set: a later request of that generation with other
+  entries, for example after a replacement object with the same content and
+  a different owner, or from a controller that restarted before it saw the
+  rollback, is answered `ROLLED_BACK` and applies nothing. A transaction
+  that is already in flight still confirms. The crash counter and a
+  confirmation use the generation with its exact entry set (the request
+  digest).
 
 ### Independent rollback watchdog
 
