@@ -7,7 +7,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	crcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -70,6 +73,31 @@ const (
 	intentRetry = time.Minute
 )
 
+// SwitchVLAN members are still written by the per-kind VLAN reconciler,
+// which only adds members (reconcile policy Additive) and never deletes a
+// VLAN (deletion policy Orphan). A member the intent layer wrote therefore
+// stays on the switch until someone removes it there. The intent layer keeps
+// such a VLAN visible instead of losing track of it:
+//
+//   - a member is never taken out of a produced SwitchVLAN, so that the port
+//     cannot be attached to another tenant's Subnet while it is still in this
+//     one on the switch;
+//   - a produced SwitchVLAN with members that is no longer needed (Subnet
+//     deleted, switch left the VPC) is released instead of deleted: it loses
+//     its owner reference and intent labels, is set to Observe and is
+//     annotated. As a device object outside the intent layer it keeps its
+//     VLAN ID from being allocated again and its ports from being attached to
+//     another Subnet, until an administrator has cleaned up the switch and
+//     deletes it.
+const (
+	// intentSubnetFinalizer holds a Subnet's deletion until its SwitchVLANs
+	// with members are released.
+	intentSubnetFinalizer = "sonic.k8c.io/intent-subnet"
+	// IntentReleasedAnnotation marks a SwitchVLAN that the intent layer
+	// released. Its value names the former owner and what to do.
+	IntentReleasedAnnotation = "sonic.k8c.io/intent-released"
+)
+
 // IntentCompiler turns the intent kinds VPC, Subnet, VPCPeering and External
 // into device objects (SwitchVRF, SwitchVLAN, SwitchVLANVNI,
 // SwitchL3Interface, SwitchBGP, SwitchBGPPeer), which the SwitchConfig
@@ -99,10 +127,11 @@ type IntentCompiler struct {
 }
 
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=vpcs;subnets;vpcpeerings;externals,verbs=get;list;watch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=subnets,verbs=update
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=vpcs/status;subnets/status;vpcpeerings/status;externals/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=vpcs/finalizers;subnets/finalizers;externals/finalizers,verbs=update
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchvrfs;switchvlans;switchvlanvnis;switchl3interfaces;switchbgps;switchbgppeers,verbs=get;list;watch;create;update;delete
-// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchvxlantunnels;switches,verbs=get;list;watch
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchvxlantunnels;switches;switchportchannels,verbs=get;list;watch
 
 func (c *IntentCompiler) reader() client.Reader {
 	if c.APIReader != nil {
@@ -333,8 +362,8 @@ func (c *IntentCompiler) writeProducts(ctx context.Context, owner intentOwner, k
 			problems = append(problems, intentProblem{intentReasonConflict, blocked})
 			if mine != nil {
 				// Ours would make the SwitchConfig compiler drop both claims.
-				if err := c.Delete(ctx, mine, client.Preconditions{UID: ptrTo(mine.GetUID())}); client.IgnoreNotFound(err) != nil {
-					return nil, nil, fmt.Errorf("delete conflicting %s %s: %w", p.kind, mine.GetName(), err)
+				if err := c.removeProduct(ctx, owner, p.kind, mine); err != nil {
+					return nil, nil, fmt.Errorf("remove conflicting %s %s: %w", p.kind, mine.GetName(), err)
 				}
 			}
 			results = append(results, writeResult{product: p})
@@ -380,12 +409,53 @@ func (c *IntentCompiler) writeProducts(ctx context.Context, owner intentOwner, k
 			if _, uid := intentControllerOf(obj); uid != owner.obj.GetUID() || want[kind+"/"+obj.GetName()] || !obj.GetDeletionTimestamp().IsZero() {
 				continue
 			}
-			if err := c.Delete(ctx, obj, client.Preconditions{UID: ptrTo(obj.GetUID())}); client.IgnoreNotFound(err) != nil {
-				return nil, nil, fmt.Errorf("delete %s %s: %w", kind, obj.GetName(), err)
+			if err := c.removeProduct(ctx, owner, kind, obj); err != nil {
+				return nil, nil, fmt.Errorf("remove %s %s: %w", kind, obj.GetName(), err)
 			}
 		}
 	}
 	return results, problems, nil
+}
+
+// removeProduct deletes a product the owner no longer needs. A SwitchVLAN
+// with members is released instead, because the per-kind VLAN write path
+// leaves its members on the switch.
+func (c *IntentCompiler) removeProduct(ctx context.Context, owner intentOwner, kind string, obj client.Object) error {
+	if v, ok := obj.(*api.SwitchVLAN); ok && len(v.Spec.Members) > 0 {
+		return c.releaseVLAN(ctx, owner, v)
+	}
+	return client.IgnoreNotFound(c.Delete(ctx, obj, client.Preconditions{UID: ptrTo(obj.GetUID())}))
+}
+
+// releaseVLAN turns a produced SwitchVLAN into a device object outside the
+// intent layer: no owner reference, no intent labels, Observe policy, and an
+// annotation that says why it is kept.
+func (c *IntentCompiler) releaseVLAN(ctx context.Context, owner intentOwner, v *api.SwitchVLAN) error {
+	released := v.DeepCopy()
+	var refs []metav1.OwnerReference
+	for _, ref := range released.OwnerReferences {
+		if ref.UID != owner.obj.GetUID() {
+			refs = append(refs, ref)
+		}
+	}
+	released.OwnerReferences = refs
+	delete(released.Labels, api.IntentKindLabel)
+	delete(released.Labels, api.IntentNameLabel)
+	if released.Annotations == nil {
+		released.Annotations = map[string]string{}
+	}
+	members := make([]string, 0, len(v.Spec.Members))
+	for _, m := range v.Spec.Members {
+		members = append(members, m.InterfaceName)
+	}
+	released.Annotations[IntentReleasedAnnotation] = fmt.Sprintf("released by %s %s: VLAN %d with members %s stays on switch %s, because the per-kind VLAN reconciler never removes members or VLANs. "+
+		"Remove the VLAN from the switch, then delete this object; until then its VLAN ID is not allocated again and its ports cannot be attached to another Subnet",
+		owner.kind, owner.obj.GetName(), v.Spec.VLANID, strings.Join(members, ","), v.Spec.SwitchRef.Name)
+	released.Spec.ManagementPolicy = api.VLANManagementPolicyObserve
+	if err := c.Update(ctx, released); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	return nil
 }
 
 // aggregate derives the intent object's Compiled and Applied conditions from
@@ -702,10 +772,18 @@ func (r *SubnetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	if err := r.Get(ctx, req.NamespacedName, subnet); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	if !subnet.DeletionTimestamp.IsZero() {
-		return ctrl.Result{}, nil
-	}
 	owner := intentOwner{kind: intentKindSubnet, obj: subnet}
+	if !subnet.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, r.finalizeSubnet(ctx, owner, subnet)
+	}
+	if !controllerutil.ContainsFinalizer(subnet, intentSubnetFinalizer) {
+		// Set before the first SwitchVLAN exists, so that a deleted Subnet's
+		// VLAN members are released, not lost.
+		controllerutil.AddFinalizer(subnet, intentSubnetFinalizer)
+		if err := r.Update(ctx, subnet); err != nil {
+			return ctrl.Result{}, fmt.Errorf("add Subnet finalizer: %w", err)
+		}
+	}
 	var problems []intentProblem
 	if subnet.Status.VLANID == 0 || subnet.Status.VNI == 0 || subnet.Status.RouteTarget == "" {
 		vlan, vni, rt, err := r.allocate(ctx, subnet)
@@ -730,6 +808,16 @@ func (r *SubnetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		}
 		if dup != "" {
 			problems = append(problems, intentProblem{intentReasonConflict, dup})
+			allocated = false
+		}
+	}
+	if allocated {
+		overlap, err := r.overlap(ctx, subnet)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if overlap != "" {
+			problems = append(problems, intentProblem{intentReasonConflict, overlap})
 			allocated = false
 		}
 	}
@@ -761,6 +849,11 @@ func (r *SubnetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 			keep = true
 		}
 		members, attachProblems := subnetMembers(subnet, switches)
+		problems = append(problems, attachProblems...)
+		members, attachProblems, err = r.checkMembers(ctx, subnet, vpc, switches, members)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
 		problems = append(problems, attachProblems...)
 		tunnels, err := r.tunnels(ctx)
 		if err != nil {
@@ -893,6 +986,208 @@ func subnetMembers(subnet *api.Subnet, switches []string) (map[string][]api.Swit
 		sort.Slice(members[sw], func(i, j int) bool { return members[sw][i].InterfaceName < members[sw][j].InterfaceName })
 	}
 	return members, problems
+}
+
+// finalizeSubnet releases the deleted Subnet's SwitchVLANs that have
+// members, then lets the Subnet go. The garbage collector deletes the rest.
+func (r *SubnetReconciler) finalizeSubnet(ctx context.Context, owner intentOwner, subnet *api.Subnet) error {
+	if !controllerutil.ContainsFinalizer(subnet, intentSubnetFinalizer) {
+		return nil
+	}
+	vlans := &api.SwitchVLANList{}
+	if err := r.reader().List(ctx, vlans); err != nil {
+		return err
+	}
+	for i := range vlans.Items {
+		v := &vlans.Items[i]
+		if _, uid := intentControllerOf(v); uid != subnet.UID || len(v.Spec.Members) == 0 {
+			continue
+		}
+		if err := r.releaseVLAN(ctx, owner, v); err != nil {
+			return fmt.Errorf("release SwitchVLAN %s: %w", v.Name, err)
+		}
+	}
+	controllerutil.RemoveFinalizer(subnet, intentSubnetFinalizer)
+	if err := r.Update(ctx, subnet); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	return nil
+}
+
+// overlap names an older Subnet of the same VPC whose prefix overlaps this
+// one's: both gateways would be in the same VRF.
+func (r *SubnetReconciler) overlap(ctx context.Context, subnet *api.Subnet) (string, error) {
+	prefix, err := netip.ParsePrefix(string(subnet.Spec.Prefix))
+	if err != nil {
+		return "", nil // reported as an invalid prefix
+	}
+	list := &api.SubnetList{}
+	if err := r.reader().List(ctx, list); err != nil {
+		return "", err
+	}
+	for i := range list.Items {
+		o := &list.Items[i]
+		if o.UID == subnet.UID || o.Spec.VPC != subnet.Spec.VPC || !o.DeletionTimestamp.IsZero() || !olderThan(o, subnet) {
+			continue
+		}
+		if other, err := netip.ParsePrefix(string(o.Spec.Prefix)); err == nil && other.Overlaps(prefix) {
+			return fmt.Sprintf("prefix %s overlaps prefix %s of the older Subnet %s in the same VPC", prefix, other, o.Name), nil
+		}
+	}
+	return "", nil
+}
+
+// portUse is what else uses the ports of the switches.
+type portUse struct {
+	vlans []api.SwitchVLAN
+	pcs   []api.SwitchPortChannel
+	l3s   []api.SwitchL3Interface
+	vpcOf map[types.UID]string // Subnet UID to VPC name
+}
+
+func (c *IntentCompiler) portUse(ctx context.Context) (*portUse, error) {
+	u := &portUse{vpcOf: map[types.UID]string{}}
+	vlans := &api.SwitchVLANList{}
+	if err := c.reader().List(ctx, vlans); err != nil {
+		return nil, err
+	}
+	pcs := &api.SwitchPortChannelList{}
+	if err := c.reader().List(ctx, pcs); err != nil {
+		return nil, err
+	}
+	l3s := &api.SwitchL3InterfaceList{}
+	if err := c.reader().List(ctx, l3s); err != nil {
+		return nil, err
+	}
+	subnets := &api.SubnetList{}
+	if err := c.reader().List(ctx, subnets); err != nil {
+		return nil, err
+	}
+	u.vlans, u.pcs, u.l3s = vlans.Items, pcs.Items, l3s.Items
+	for i := range subnets.Items {
+		u.vpcOf[subnets.Items[i].UID] = subnets.Items[i].Spec.VPC
+	}
+	return u, nil
+}
+
+// routes reports whether the owner already has a routed interface named
+// port on the switch.
+func (u *portUse) routes(owner types.UID, sw, port string) bool {
+	for i := range u.l3s {
+		l3 := &u.l3s[i]
+		if _, uid := intentControllerOf(l3); uid == owner && l3.Spec.SwitchRef.Name == sw && l3.Spec.Name == port {
+			return true
+		}
+	}
+	return false
+}
+
+// conflict says why a port of a switch cannot be given to the owner, or "".
+// vpc is the VPC of the owner; untagged is whether the port would be an
+// untagged VLAN member (Subnet) and routed is whether it would become a
+// routed port (External). An object of the owner itself is ignored.
+func (u *portUse) conflict(owner types.UID, vpc, sw, port string, untagged, routed bool) string {
+	for i := range u.l3s {
+		l3 := &u.l3s[i]
+		if _, uid := intentControllerOf(l3); uid == owner || l3.Spec.SwitchRef.Name != sw || l3.Spec.Name != port {
+			continue
+		}
+		return fmt.Sprintf("%s is a routed interface (SwitchL3Interface %s)", port, l3.Name)
+	}
+	for i := range u.pcs {
+		pc := &u.pcs[i]
+		if pc.Spec.SwitchRef.Name == sw && slices.Contains(pc.Spec.Members, port) {
+			return fmt.Sprintf("%s is a member of %s (SwitchPortChannel %s)", port, pc.Spec.Name, pc.Name)
+		}
+	}
+	for i := range u.vlans {
+		v := &u.vlans[i]
+		kind, uid := intentControllerOf(v)
+		if uid == owner || v.Spec.SwitchRef.Name != sw {
+			continue
+		}
+		for _, m := range v.Spec.Members {
+			if m.InterfaceName != port {
+				continue
+			}
+			otherVPC, known := u.vpcOf[uid]
+			switch {
+			case routed:
+				return fmt.Sprintf("%s is a member of VLAN %d (SwitchVLAN %s)", port, v.Spec.VLANID, v.Name)
+			case kind != intentKindSubnet:
+				return fmt.Sprintf("%s is a member of VLAN %d (SwitchVLAN %s), which the intent layer does not manage", port, v.Spec.VLANID, v.Name)
+			case !known || otherVPC != vpc:
+				return fmt.Sprintf("%s is a member of VLAN %d (SwitchVLAN %s) of another VPC", port, v.Spec.VLANID, v.Name)
+			case untagged && m.TaggingMode == "untagged":
+				return fmt.Sprintf("%s is already the untagged member of VLAN %d (SwitchVLAN %s)", port, v.Spec.VLANID, v.Name)
+			}
+		}
+	}
+	return ""
+}
+
+// checkMembers keeps every member that the Subnet's SwitchVLANs already have,
+// because the per-kind VLAN write path cannot remove a member or change its
+// tagging mode, and leaves out a new attachment whose port something else on
+// the switch uses: another VPC's or a foreign VLAN, a port channel, a routed
+// interface, or the untagged VLAN of another Subnet.
+func (r *SubnetReconciler) checkMembers(ctx context.Context, subnet *api.Subnet, vpc *api.VPC, switches []string, desired map[string][]api.SwitchVLANMember) (map[string][]api.SwitchVLANMember, []intentProblem, error) {
+	use, err := r.portUse(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	current := map[string]map[string]string{}
+	for i := range use.vlans {
+		v := &use.vlans[i]
+		if _, uid := intentControllerOf(v); uid != subnet.UID {
+			continue
+		}
+		if current[v.Spec.SwitchRef.Name] == nil {
+			current[v.Spec.SwitchRef.Name] = map[string]string{}
+		}
+		for _, m := range v.Spec.Members {
+			current[v.Spec.SwitchRef.Name][m.InterfaceName] = m.TaggingMode
+		}
+	}
+	var problems []intentProblem
+	out := map[string][]api.SwitchVLANMember{}
+	for _, sw := range sortedStrings(slices.Collect(maps.Keys(desired))) {
+		for _, m := range desired[sw] {
+			if mode, ok := current[sw][m.InterfaceName]; ok {
+				if mode != m.TaggingMode {
+					problems = append(problems, intentProblem{intentReasonNotRepresentable, fmt.Sprintf(
+						"attachment %s/%s: the per-kind VLAN write path cannot change a member's tagging mode; it stays %s", sw, m.InterfaceName, mode)})
+					m.TaggingMode = mode
+				}
+				out[sw] = append(out[sw], m)
+				continue
+			}
+			if reason := use.conflict(subnet.UID, vpc.Name, sw, m.InterfaceName, m.TaggingMode == "untagged", false); reason != "" {
+				problems = append(problems, intentProblem{intentReasonConflict, fmt.Sprintf("attachment %s/%s is left out: %s", sw, m.InterfaceName, reason)})
+				continue
+			}
+			out[sw] = append(out[sw], m)
+		}
+	}
+	for _, sw := range sortedStrings(slices.Collect(maps.Keys(current))) {
+		if !slices.Contains(switches, sw) {
+			continue // the switch left the VPC; its SwitchVLAN is released
+		}
+		listed := map[string]bool{}
+		for _, m := range out[sw] {
+			listed[m.InterfaceName] = true
+		}
+		for _, port := range sortedStrings(slices.Collect(maps.Keys(current[sw]))) {
+			if listed[port] {
+				continue
+			}
+			out[sw] = append(out[sw], api.SwitchVLANMember{InterfaceName: port, TaggingMode: current[sw][port]})
+			problems = append(problems, intentProblem{intentReasonNotRepresentable, fmt.Sprintf(
+				"attachment %s/%s was removed, but the per-kind VLAN write path cannot remove a VLAN member: the port stays in VLAN %d on the switch and in its SwitchVLAN", sw, port, subnet.Status.VLANID)})
+		}
+		sort.Slice(out[sw], func(i, j int) bool { return out[sw][i].InterfaceName < out[sw][j].InterfaceName })
+	}
+	return out, problems, nil
 }
 
 // tunnels returns the single managed VXLAN tunnel of each switch.
@@ -1032,6 +1327,17 @@ func (r *ExternalReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		} else if dup != "" {
 			problems = append(problems, intentProblem{intentReasonConflict, dup})
 			break
+		}
+		use, err := r.portUse(ctx)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		// Checked only before the routed port exists: the first claim stays.
+		if !use.routes(ext.UID, sw, ext.Spec.InterfaceName) {
+			if reason := use.conflict(ext.UID, vpc.Name, sw, ext.Spec.InterfaceName, false, true); reason != "" {
+				problems = append(problems, intentProblem{intentReasonConflict, reason})
+				break
+			}
 		}
 		underlay, err := r.defaultBGP(ctx, sw)
 		if err != nil {
@@ -1270,6 +1576,12 @@ func (c *IntentCompiler) SetupWithManager(mgr ctrl.Manager) error {
 			return !e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp())
 		},
 	}))
+	// A Subnet with a finalizer must be seen when its deletion starts.
+	deletionStarted := predicate.Funcs{
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			return !e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp())
+		},
+	}
 	one := crcontroller.Options{MaxConcurrentReconciles: 1}
 	if err := ctrl.NewControllerManagedBy(mgr).Named("intent-vpc").WithOptions(one).
 		For(&api.VPC{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
@@ -1280,7 +1592,7 @@ func (c *IntentCompiler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	subnetOfVPC := func(o runtime.Object) string { return o.(*api.Subnet).Spec.VPC }
 	if err := ctrl.NewControllerManagedBy(mgr).Named("intent-subnet").WithOptions(one).
-		For(&api.Subnet{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&api.Subnet{}, builder.WithPredicates(predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, deletionStarted))).
 		Owns(&api.SwitchVLAN{}).Owns(&api.SwitchVLANVNI{}).Owns(&api.SwitchL3Interface{}).
 		Watches(&api.VPC{}, byVPC(&api.SubnetList{}, subnetOfVPC)).
 		Watches(&api.Switch{}, all(&api.SubnetList{}), switchMembership).

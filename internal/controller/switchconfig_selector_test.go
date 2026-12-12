@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -111,6 +112,44 @@ func TestSwitchConfigCompileMappingSelectorOverflowDropsMappingNotPeer(t *testin
 	}
 	if o := r.Outcomes["VLANVNI/subnet-14"]; !o.Compiled {
 		t.Fatalf("mappings that fit stay compiled: %+v", o)
+	}
+}
+
+func TestSwitchConfigCompileMappingSelectorOverflowKeepsOlderMappings(t *testing.T) {
+	// One platform route target plus 15 running Subnet mappings on VLANs
+	// 1001-1015 fill the peer. A Subnet created later gets the freed VLAN
+	// 1000 again: it must be the one left out, not the running mapping in
+	// the highest VLAN.
+	f := selectorFixture(16, true)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, s := range f.sources {
+		m, ok := s.Obj.(*api.SwitchVLANVNI)
+		if !ok || !strings.HasPrefix(m.Name, "subnet-") || m.Name == "subnet-broken" {
+			continue
+		}
+		created := base.Add(time.Duration(m.Spec.VLANID-1000) * time.Hour)
+		if m.Spec.VLANID == 1000 {
+			created = base.Add(100 * time.Hour)
+		}
+		m.CreationTimestamp = metav1.NewTime(created)
+	}
+	r := compileSwitchConfig(1, f.sources, fixtureResolver)
+	if o := r.Outcomes["EVPNPeer/spine-evpn"]; !o.Compiled {
+		t.Fatalf("the peer must stay compiled: %+v", o)
+	}
+	if o := r.Outcomes["VLANVNI/subnet-15"]; !o.Compiled {
+		t.Fatalf("the running mapping on VLAN 1015 was displaced by a newer one: %+v", o)
+	}
+	if o := r.Outcomes["VLANVNI/subnet-00"]; o.Compiled || o.Reason != compiledReasonNotRepresentable {
+		t.Fatalf("the newest mapping must be left out: %+v", o)
+	}
+	for _, v := range r.Spec.VLANs {
+		if v.ID == 1015 && v.L2VNI == nil {
+			t.Fatalf("the running mapping's L2VNI was removed")
+		}
+		if v.ID == 1000 && v.L2VNI != nil {
+			t.Fatalf("the newest mapping's L2VNI is in the spec")
+		}
 	}
 }
 

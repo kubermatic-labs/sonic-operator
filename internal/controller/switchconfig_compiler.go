@@ -1110,7 +1110,7 @@ func (c *compiler) addEVPNPeer(s *api.SwitchEVPNPeerSpec) error {
 		if err != nil {
 			return err
 		}
-		// Selected mappings are added in VLAN order while they fit. One that
+		// Selected mappings are added oldest first while they fit. One that
 		// does not fit is left out of the whole generation (see run), never
 		// the peer: a new tenant mapping must not take down the fabric's peer.
 		for _, name := range selected {
@@ -1132,7 +1132,7 @@ func (c *compiler) addEVPNPeer(s *api.SwitchEVPNPeerSpec) error {
 }
 
 // selectedMappings returns the compiled SwitchVLANVNIs of the switch that a
-// mappingSelector selects, other than those in refs, in VLAN order. Selected
+// mappingSelector selects, other than those in refs, oldest first. Selected
 // mappings that are not compiled, or not in Manage policy, are left out
 // without error: a selector must not let one broken mapping exclude the
 // EVPN object that every other mapping of the switch relies on.
@@ -1149,14 +1149,23 @@ func (c *compiler) selectedMappings(selector *metav1.LabelSelector, refs []api.N
 		explicit[ref.Name] = true
 	}
 	var names []string
+	created := map[string]metav1.Time{}
 	for _, src := range c.sources["VLANVNI"] {
 		name := src.Obj.GetName()
 		if explicit[name] || c.vniObjects[name] == nil || c.dropped[name] != "" || !sel.Matches(labels.Set(src.Obj.GetLabels())) {
 			continue
 		}
 		names = append(names, name)
+		created[name] = src.Obj.GetCreationTimestamp()
 	}
+	// Oldest first: when a peer runs out of route targets, the mapping
+	// created last is the one left out. Ordering by VLAN would let a new
+	// Subnet that is handed a freed low VLAN ID displace a running one.
 	sort.Slice(names, func(i, j int) bool {
+		ta, tb := created[names[i]], created[names[j]]
+		if !ta.Equal(&tb) {
+			return ta.Before(&tb)
+		}
 		a, b := c.vniObjects[names[i]], c.vniObjects[names[j]]
 		if a.VLANID != b.VLANID {
 			return a.VLANID < b.VLANID

@@ -347,9 +347,116 @@ var _ = Describe("Intent compiler", func() {
 		Expect(k8sClient.Update(ctx, sw2)).To(Succeed())
 		reconcileAll(c)
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: intentObjectName("vpc", "tenant-b", leaf2)}, &api.SwitchVRF{})).NotTo(Succeed())
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: intentObjectName("subnet", "b-web", leaf2)}, &api.SwitchVLAN{})).NotTo(Succeed())
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: intentObjectName("subnet", "a-db", leaf2)}, &api.SwitchVLAN{})).NotTo(Succeed(), "a SwitchVLAN without members is deleted")
+		released := get(&api.SwitchVLAN{}, intentObjectName("subnet", "b-web", leaf2)).(*api.SwitchVLAN)
+		Expect(metav1.GetControllerOf(released)).To(BeNil(), "a SwitchVLAN with members is released, not deleted: its members stay on the switch")
+		Expect(released.Labels).NotTo(HaveKey(api.IntentKindLabel))
+		Expect(released.Spec.ManagementPolicy).To(Equal(api.VLANManagementPolicyObserve))
+		Expect(released.Spec.Members).To(Equal([]api.SwitchVLANMember{{InterfaceName: "Ethernet4", TaggingMode: "tagged"}}))
+		Expect(released.Annotations).To(HaveKeyWithValue(IntentReleasedAnnotation, ContainSubstring("Remove the VLAN from the switch")))
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: intentObjectName("subnet", "b-web", leaf2)}, &api.SwitchVLANVNI{})).NotTo(Succeed())
 		Expect(get(&api.Subnet{}, "b-web").(*api.Subnet).Status.Switches).To(Equal([]string{leaf1}))
 		Expect(condition(get(&api.Subnet{}, "b-web").(*api.Subnet).Status.Conditions, api.IntentConditionCompiled)).To(HaveField("Reason", intentReasonInvalid), "the leaf2 attachment is no longer in the VPC")
+	})
+
+	It("keeps tenant ports isolated on the per-kind VLAN write path", func() {
+		const sw = "isolation-leaf"
+		labels := map[string]string{"intent-test": "isolation"}
+		Expect(k8sClient.Create(ctx, &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: sw, Labels: labels}})).To(Succeed())
+		for _, obj := range []client.Object{
+			&api.SwitchVXLANTunnel{ObjectMeta: metav1.ObjectMeta{Name: sw + "-vtep"}, Spec: api.SwitchVXLANTunnelSpec{NetworkResourceSpec: manage(sw), Name: "vtep", SourceAddress: "10.255.9.1", EVPNNVO: "nvo"}},
+			&api.SwitchPortChannel{ObjectMeta: metav1.ObjectMeta{Name: sw + "-uplink"}, Spec: api.SwitchPortChannelSpec{NetworkResourceSpec: manage(sw), Name: "PortChannel1", Members: []string{"Ethernet8"}}},
+			&api.SwitchVLAN{ObjectMeta: metav1.ObjectMeta{Name: sw + "-platform-vlan"}, Spec: api.SwitchVLANSpec{SwitchRef: api.SwitchVLANReference{Name: sw}, VLANID: 10,
+				Members: []api.SwitchVLANMember{{InterfaceName: "Ethernet12", TaggingMode: "tagged"}}}},
+			&api.VPC{ObjectMeta: metav1.ObjectMeta{Name: "iso-a"}, Spec: api.VPCSpec{SwitchSelector: metav1.LabelSelector{MatchLabels: labels}}},
+			&api.VPC{ObjectMeta: metav1.ObjectMeta{Name: "iso-b"}, Spec: api.VPCSpec{SwitchSelector: metav1.LabelSelector{MatchLabels: labels}}},
+			&api.Subnet{ObjectMeta: metav1.ObjectMeta{Name: "iso-a1"}, Spec: api.SubnetSpec{VPC: "iso-a", Prefix: "10.30.1.0/24", Attachments: []api.SubnetAttachment{
+				{Switch: sw, InterfaceName: "Ethernet0"},
+			}}},
+		} {
+			Expect(k8sClient.Create(ctx, obj)).To(Succeed())
+		}
+		c := newCompiler()
+		reconcileSubnet := func(name string) {
+			GinkgoHelper()
+			_, err := (&SubnetReconciler{c}).Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		reconcileAll(c)
+		a1 := get(&api.Subnet{}, "iso-a1").(*api.Subnet)
+		Expect(a1.Finalizers).To(ContainElement(intentSubnetFinalizer))
+		a1VLAN := intentObjectName("subnet", "iso-a1", sw)
+		Expect(get(&api.SwitchVLAN{}, a1VLAN).(*api.SwitchVLAN).Spec.Members).To(Equal([]api.SwitchVLANMember{{InterfaceName: "Ethernet0", TaggingMode: "untagged"}}))
+
+		By("refusing another tenant's attachment of a port that is in a VLAN of this tenant")
+		Expect(k8sClient.Create(ctx, &api.Subnet{ObjectMeta: metav1.ObjectMeta{Name: "iso-b1"}, Spec: api.SubnetSpec{VPC: "iso-b", Prefix: "10.30.1.0/24", Attachments: []api.SubnetAttachment{
+			{Switch: sw, InterfaceName: "Ethernet0", Tagged: true}, {Switch: sw, InterfaceName: "Ethernet4", Tagged: true},
+		}}})).To(Succeed())
+		reconcileAll(c)
+		b1 := get(&api.Subnet{}, "iso-b1").(*api.Subnet)
+		Expect(get(&api.SwitchVLAN{}, intentObjectName("subnet", "iso-b1", sw)).(*api.SwitchVLAN).Spec.Members).To(Equal([]api.SwitchVLANMember{{InterfaceName: "Ethernet4", TaggingMode: "tagged"}}))
+		compiled := condition(b1.Status.Conditions, api.IntentConditionCompiled)
+		Expect(compiled.Status).To(Equal(metav1.ConditionFalse))
+		Expect(compiled.Reason).To(Equal(intentReasonConflict))
+		Expect(compiled.Message).To(ContainSubstring("Ethernet0 is a member of VLAN %d", a1.Status.VLANID))
+		Expect(compiled.Message).To(ContainSubstring("of another VPC"))
+
+		By("keeping a removed attachment, because the per-kind VLAN path cannot remove it")
+		a1 = get(&api.Subnet{}, "iso-a1").(*api.Subnet)
+		a1.Spec.Attachments = nil
+		Expect(k8sClient.Update(ctx, a1)).To(Succeed())
+		reconcileAll(c)
+		Expect(get(&api.SwitchVLAN{}, a1VLAN).(*api.SwitchVLAN).Spec.Members).To(Equal([]api.SwitchVLANMember{{InterfaceName: "Ethernet0", TaggingMode: "untagged"}}))
+		compiled = condition(get(&api.Subnet{}, "iso-a1").(*api.Subnet).Status.Conditions, api.IntentConditionCompiled)
+		Expect(compiled.Status).To(Equal(metav1.ConditionFalse))
+		Expect(compiled.Reason).To(Equal(intentReasonNotRepresentable))
+		Expect(compiled.Message).To(ContainSubstring("cannot remove a VLAN member"))
+		reconcileSubnet("iso-b1")
+		Expect(get(&api.SwitchVLAN{}, intentObjectName("subnet", "iso-b1", sw)).(*api.SwitchVLAN).Spec.Members).NotTo(ContainElement(HaveField("InterfaceName", "Ethernet0")),
+			"the port is still in tenant A's VLAN on the switch")
+
+		By("refusing ports of port channels, of VLANs outside the intent layer and routed ports")
+		a1 = get(&api.Subnet{}, "iso-a1").(*api.Subnet)
+		a1.Spec.Attachments = []api.SubnetAttachment{{Switch: sw, InterfaceName: "Ethernet8", Tagged: true}, {Switch: sw, InterfaceName: "Ethernet12", Tagged: true}}
+		Expect(k8sClient.Update(ctx, a1)).To(Succeed())
+		Expect(k8sClient.Create(ctx, &api.External{ObjectMeta: metav1.ObjectMeta{Name: "iso-a-ext"}, Spec: api.ExternalSpec{VPC: "iso-a", Switch: sw, InterfaceName: "Ethernet0",
+			Address: "192.0.2.9/31", Peer: api.ExternalPeer{Address: "192.0.2.8", ASN: 64999}}})).To(Succeed())
+		reconcileAll(c)
+		Expect(get(&api.SwitchVLAN{}, a1VLAN).(*api.SwitchVLAN).Spec.Members).To(Equal([]api.SwitchVLANMember{{InterfaceName: "Ethernet0", TaggingMode: "untagged"}}))
+		compiled = condition(get(&api.Subnet{}, "iso-a1").(*api.Subnet).Status.Conditions, api.IntentConditionCompiled)
+		Expect(compiled.Message).To(ContainSubstring("Ethernet8 is a member of PortChannel1"))
+		Expect(compiled.Message).To(ContainSubstring("Ethernet12 is a member of VLAN 10"))
+		ext := condition(get(&api.External{}, "iso-a-ext").(*api.External).Status.Conditions, api.IntentConditionCompiled)
+		Expect(ext.Reason).To(Equal(intentReasonConflict))
+		Expect(ext.Message).To(ContainSubstring("Ethernet0 is a member of VLAN %d", a1.Status.VLANID))
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: intentObjectName("external", "iso-a-ext")}, &api.SwitchL3Interface{})).NotTo(Succeed())
+
+		By("refusing a Subnet whose prefix overlaps an older one of the same VPC")
+		Expect(k8sClient.Create(ctx, &api.Subnet{ObjectMeta: metav1.ObjectMeta{Name: "iso-a2"}, Spec: api.SubnetSpec{VPC: "iso-a", Prefix: "10.30.0.0/16"}})).To(Succeed())
+		reconcileAll(c)
+		compiled = condition(get(&api.Subnet{}, "iso-a2").(*api.Subnet).Status.Conditions, api.IntentConditionCompiled)
+		Expect(compiled.Reason).To(Equal(intentReasonConflict))
+		Expect(compiled.Message).To(ContainSubstring("overlaps prefix 10.30.1.0/24 of the older Subnet iso-a1"))
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: intentObjectName("subnet", "iso-a2", sw)}, &api.SwitchVLAN{})).NotTo(Succeed())
+		Expect(condition(get(&api.Subnet{}, "iso-b1").(*api.Subnet).Status.Conditions, api.IntentConditionCompiled).Message).NotTo(ContainSubstring("overlaps"), "the same prefix in another VPC is fine")
+
+		By("releasing, not deleting, the VLAN of a deleted Subnet, so its ID and ports are not handed to another tenant")
+		Expect(k8sClient.Delete(ctx, get(&api.Subnet{}, "iso-a1"))).To(Succeed())
+		reconcileSubnet("iso-a1")
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: "iso-a1"}, &api.Subnet{})).NotTo(Succeed(), "the finalizer is removed")
+		released := get(&api.SwitchVLAN{}, a1VLAN).(*api.SwitchVLAN)
+		Expect(metav1.GetControllerOf(released)).To(BeNil())
+		Expect(released.Spec.ManagementPolicy).To(Equal(api.VLANManagementPolicyObserve))
+		Expect(released.Annotations).To(HaveKeyWithValue(IntentReleasedAnnotation, ContainSubstring("released by Subnet iso-a1")))
+		Expect(k8sClient.Create(ctx, &api.Subnet{ObjectMeta: metav1.ObjectMeta{Name: "iso-b2"}, Spec: api.SubnetSpec{VPC: "iso-b", Prefix: "10.40.1.0/24", Attachments: []api.SubnetAttachment{
+			{Switch: sw, InterfaceName: "Ethernet0"},
+		}}})).To(Succeed())
+		reconcileAll(c)
+		b2 := get(&api.Subnet{}, "iso-b2").(*api.Subnet)
+		Expect(b2.Status.VLANID).NotTo(BeZero())
+		Expect(b2.Status.VLANID).NotTo(Equal(a1.Status.VLANID), "the released VLAN ID is not allocated again")
+		Expect(get(&api.SwitchVLAN{}, intentObjectName("subnet", "iso-b2", sw)).(*api.SwitchVLAN).Spec.Members).To(BeEmpty())
+		Expect(condition(b2.Status.Conditions, api.IntentConditionCompiled).Message).To(ContainSubstring("which the intent layer does not manage"))
 	})
 
 	It("accepts the sample intent objects", func() {

@@ -37,7 +37,6 @@ rules:
   resources:
   - externals
   - fabrics
-  - subnets
   - switchartifacts
   - switchconfigs
   - vpcpeerings
@@ -119,6 +118,15 @@ rules:
   - get
   - list
   - patch
+  - update
+  - watch
+- apiGroups:
+  - sonic.k8c.io
+  resources:
+  - subnets
+  verbs:
+  - get
+  - list
   - update
   - watch
 - apiGroups:
