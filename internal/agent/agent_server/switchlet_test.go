@@ -5,6 +5,7 @@ package agent_server
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -281,8 +282,9 @@ func TestSwitchletConvergesThroughTheTransactionEngine(t *testing.T) {
 	if switchlet.Dials() <= before {
 		t.Fatal("the confirmation did not open a new connection")
 	}
-	// A confirmation of another object's generation is refused by the
-	// UID precondition.
+	// A confirmation of a generation of another object than the one being
+	// applied is refused locally, before any request. The server-side
+	// check, for an object replaced under the same name, is step 8.
 	if err := e.sl.Confirm(ctx, txn.Generation{UID: "other-uid", Number: gen}); err == nil {
 		t.Fatal("confirmation of another SwitchConfig must fail")
 	}
@@ -350,6 +352,32 @@ func TestSwitchletConvergesThroughTheTransactionEngine(t *testing.T) {
 	})
 	if e.backend.applied[switchlet.OwnerID("VRF", "Vrf-green")] {
 		t.Fatal("part of a refused generation was applied")
+	}
+
+	// 8. The SwitchConfig is deleted and created again under the same name
+	// while the switchlet still holds the old one as the object it applies.
+	// Neither the confirmation of the old object's generation nor its status
+	// is written onto the new object: the check is made against the object
+	// kube-apiserver holds, not against the switchlet's own record.
+	old := e.switchConfig()
+	if err := e.admin.Delete(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	replacement := &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: switchletTestNamespace, Name: e.sw.Name}, Spec: spec}
+	if err := e.admin.Create(ctx, replacement); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the replacement refused", func() bool {
+		sc := e.switchConfig()
+		c := condition(sc, api.SwitchConfigConditionConfigured)
+		return sc.UID == replacement.UID && c != nil && c.Reason == switchlet.ReasonNotSupportedBySwitchlet
+	})
+	err = e.sl.Confirm(ctx, txn.Generation{UID: string(old.UID), Number: gen3})
+	if !errors.Is(err, switchlet.ErrReplaced) {
+		t.Fatalf("confirmation of the deleted object's generation on its replacement: %v", err)
+	}
+	if got := e.switchConfig(); got.Status.AttemptedGeneration != 0 || got.Status.AppliedGeneration != 0 || got.Status.FailedGeneration != 0 {
+		t.Fatalf("the deleted object's generations were written onto its replacement: %+v", got.Status)
 	}
 }
 

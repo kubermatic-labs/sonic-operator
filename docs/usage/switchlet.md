@@ -100,13 +100,22 @@ switchlet generations exactly as they apply to gRPC requests.
    again over a new connection. If kube-apiserver cannot be reached, the
    generation is not started.
 4. **Confirm.** The engine confirms a generation by writing
-   `status.attemptedGeneration` with a UID precondition, over a new TLS
-   connection. The write must succeed before the deadline. If the applied
+   `status.attemptedGeneration` over a new TLS connection. The write must
+   succeed before the deadline. Every status write first reads the
+   SwitchConfig, compares its UID with the object the generation belongs
+   to, and sends the `resourceVersion` it read with the patch, so
+   kube-apiserver refuses it with a Conflict if the object changed in
+   between. kube-apiserver ignores `metadata.uid` in a merge patch of a
+   CRD's status, so the UID alone would not be a precondition. A
+   SwitchConfig that was deleted, or deleted and created again under the
+   same name, is never written with the old object's status, and a
+   generation of the old object is not confirmed. If the applied
    configuration broke the switch's path to kube-apiserver or its
    credentials, the write fails, and the engine (or the watchdog, if the
    agent dies) rolls the generation back and latches it. The watchdog and
    the latch are unchanged.
-5. **Report.** The switchlet patches `status` only when it differs. It sets
+5. **Report.** The switchlet patches `status` only when it differs, with
+   the same UID and `resourceVersion` check. It sets
    `appliedGeneration`, `failedGeneration`, the `Configured`, `Running` and
    `Persisted` conditions, `supportedSchemaVersions` and `driver` (name,
    version, capabilities).

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -464,16 +465,58 @@ func (s *Switchlet) write(ctx context.Context, sc *api.SwitchConfig, st *api.Swi
 	return after
 }
 
-// patchStatus merge-patches the status of the SwitchConfig with uid. The UID
-// in the patch is a precondition: a SwitchConfig that was replaced under the
-// same name is not written.
+// ErrReplaced is returned by a status write for a SwitchConfig that was
+// deleted, or deleted and created again under the same name: the status of
+// one object must never be written onto another.
+var ErrReplaced = errors.New("the SwitchConfig was replaced")
+
+// statusWriteAttempts bounds the retries of a status write that lost a race
+// with another writer of the same SwitchConfig.
+const statusWriteAttempts = 5
+
+// patchStatus merge-patches the status of the SwitchConfig with uid. A merge
+// patch of a CRD's status subresource drops metadata.uid, so the UID is not
+// a precondition by itself: the object is read first, its UID compared, and
+// the patch carries the resourceVersion that was read. kube-apiserver
+// refuses a patch whose resourceVersion is not the current one with a
+// Conflict, so an object that was replaced between the read and the write
+// is never written; a Conflict from an unrelated change is retried with a
+// fresh read.
 func patchStatus(ctx context.Context, k *kubeClients, timeout time.Duration, namespace, name string, uid types.UID, status map[string]any) error {
-	body, err := json.Marshal(map[string]any{"metadata": map[string]any{"uid": uid}, "status": status})
-	if err != nil {
-		return err
+	if uid == "" {
+		return errors.New("status write without the SwitchConfig's UID")
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	for attempt := 1; ; attempt++ {
+		cur := &api.SwitchConfig{}
+		err := k.switchConfigs.Get().Namespace(namespace).Resource("switchconfigs").Name(name).Do(ctx).Into(cur)
+		if apierrors.IsNotFound(err) {
+			return fmt.Errorf("%w: SwitchConfig %s/%s with UID %s no longer exists", ErrReplaced, namespace, name, uid)
+		}
+		if err != nil {
+			return err
+		}
+		if cur.UID != uid {
+			return fmt.Errorf("%w: SwitchConfig %s/%s now has UID %s, not %s", ErrReplaced, namespace, name, cur.UID, uid)
+		}
+		err = patchStatusVersion(ctx, k, namespace, name, uid, cur.ResourceVersion, status)
+		if !apierrors.IsConflict(err) || attempt >= statusWriteAttempts {
+			return err
+		}
+	}
+}
+
+// patchStatusVersion merge-patches the status of the SwitchConfig only if
+// it is still at resourceVersion.
+func patchStatusVersion(ctx context.Context, k *kubeClients, namespace, name string, uid types.UID, resourceVersion string, status map[string]any) error {
+	if resourceVersion == "" {
+		return errors.New("status write without a resourceVersion precondition")
+	}
+	body, err := json.Marshal(map[string]any{"metadata": map[string]any{"uid": uid, "resourceVersion": resourceVersion}, "status": status})
+	if err != nil {
+		return err
+	}
 	return k.switchConfigs.Patch(types.MergePatchType).Namespace(namespace).Resource("switchconfigs").Name(name).SubResource("status").Body(body).Do(ctx).Error()
 }
 
@@ -498,7 +541,9 @@ func (s *Switchlet) probe(ctx context.Context, sc *api.SwitchConfig) error {
 // Confirm is the transaction engine's confirmation of generation g: it writes
 // status.attemptedGeneration over a new connection to kube-apiserver. A
 // successful write shows that the applied generation kept the switch's path
-// to the API and its credentials working.
+// to the API and its credentials working. The write is refused, and the
+// generation is not confirmed, when the SwitchConfig of g was deleted or
+// replaced under the same name (see patchStatus).
 func (s *Switchlet) Confirm(ctx context.Context, g txn.Generation) error {
 	if g.UID == "" || g.Number <= 0 {
 		return errors.New("confirmation of an unidentified generation")
