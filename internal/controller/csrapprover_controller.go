@@ -126,6 +126,11 @@ func (r *CSRApproverReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 }
 
 func (r *CSRApproverReconciler) getSwitch(ctx context.Context, name string) (*api.Switch, error) {
+	if name == "" {
+		// An enrollment request without the switch annotation names no
+		// Switch; it is denied like one for a Switch that does not exist.
+		return nil, nil
+	}
 	sw := &api.Switch{}
 	if err := r.APIReader.Get(ctx, client.ObjectKey{Name: name}, sw); err != nil {
 		if apierrors.IsNotFound(err) {

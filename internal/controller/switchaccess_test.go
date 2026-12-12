@@ -533,6 +533,13 @@ var _ = Describe("Switch API access", Ordered, func() {
 		reconcileCSR(forged)
 		Expect(conditionTypes(getCSR(forged))).To(ConsistOf(certificatesv1.CertificateDenied))
 		Expect(recorder.has("access-b", "EnrollmentDenied")).To(BeTrue())
+		// One without the switch annotation is denied, not retried forever.
+		unnamed := createRenewal(managerClient, "unnamed-enrollment", "switch:x", api.SwitchIdentityGroup)
+		csr = getCSR(unnamed)
+		csr.Labels = map[string]string{enrollment.CSRLabelEnrollment: "true"}
+		Expect(k8sClient.Update(ctx, csr)).To(Succeed())
+		reconcileCSR(unnamed)
+		Expect(conditionTypes(getCSR(unnamed))).To(ConsistOf(certificatesv1.CertificateDenied))
 
 		// A valid request that is processed only after its window was
 		// replaced is denied too.
