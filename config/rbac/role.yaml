@@ -19,6 +19,20 @@ rules:
   verbs:
   - get
 - apiGroups:
+  - certificates.k8s.io
+  resources:
+  - certificatesigningrequests
+  verbs:
+  - create
+  - get
+- apiGroups:
+  - events.k8s.io
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
   - sonic.k8c.io
   resources:
   - interfaces

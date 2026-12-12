@@ -40,7 +40,13 @@ systemctl enable --now sonic-operator-onie-install.service
 {{ end }}
 config hostname {{ shellQuote .Hostname }}
 config save -y
-{{ if .Containers }}
+{{ if .Enrollment }}
+# Enrollment bootstrap for the switchlet: a single-use join token, the
+# kube-apiserver address and CA bundle, and the switchlet artifact. It holds
+# no Kubernetes credential.
+install -d -m 0700 {{ shellQuote .Enrollment.Dir }}
+(umask 077 && printf '%s' {{ shellQuote .Enrollment.EncodedBootstrap }} | base64 -d >{{ shellQuote .Enrollment.Path }})
+{{ end }}{{ if .Containers }}
 # containers
 {{ range .Containers }}if ! (
 {{ if .InjectControlKubeconfig }}install -d -m 0700 /etc/sonic-operator/credentials &&

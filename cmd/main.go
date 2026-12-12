@@ -30,6 +30,7 @@ import (
 
 	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	"github.com/kubermatic-labs/sonic-operator/internal/controller"
+	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
 	"github.com/kubermatic-labs/sonic-operator/internal/onie"
 	"github.com/kubermatic-labs/sonic-operator/internal/ztp"
 	// +kubebuilder:scaffold:imports
@@ -75,6 +76,8 @@ func main() {
 	var artifactConcurrency int
 	var disableProvisionsingServer bool
 	var httpServerAddr, onieImagesDir, onieConfigFile, ztpConfigFile, ztpMode, bootstrapControlKubeconfigFile string
+	var httpServerTLSCertFile, httpServerTLSKeyFile string
+	var enrollmentOpts enrollmentFlags
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -125,6 +128,9 @@ func main() {
 	flag.StringVar(&onieImagesDir, "onie-images-dir", "/var/lib/sonic-operator/onie", "The directory which contains the ONIE and SONiC installer image files.")
 	flag.StringVar(&onieConfigFile, "onie-config-file", "/etc/onie.json", "Config file containing machine-to-image mappings for ONIE provisioning.")
 	flag.BoolVar(&disableProvisionsingServer, "disable-static-config", false, "If set, the HTTP server for ZTP and ONIE will not be started.")
+	flag.StringVar(&httpServerTLSCertFile, "http-server-tls-cert-file", "", "Serve ZTP, ONIE and enrollment over HTTPS with this certificate, for switches whose ONIE supports HTTPS. Requires --http-server-tls-key-file.")
+	flag.StringVar(&httpServerTLSKeyFile, "http-server-tls-key-file", "", "Private key for --http-server-tls-cert-file.")
+	enrollmentOpts.bind(flag.CommandLine)
 	opts := zap.Options{
 		Development: true,
 	}
@@ -132,6 +138,10 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	if (httpServerTLSCertFile == "") != (httpServerTLSKeyFile == "") {
+		setupLog.Error(nil, "--http-server-tls-cert-file and --http-server-tls-key-file must be set together")
+		os.Exit(1)
+	}
 	if deliverSwitchConfig && !enableSwitchConfigCompiler {
 		setupLog.Error(nil, "--deliver-switchconfig requires --enable-switchconfig-compiler")
 		os.Exit(1)
@@ -153,6 +163,10 @@ func main() {
 	if !disableProvisionsingServer && (httpServerAddr == "0" || httpServerAddr == "") {
 		disableProvisionsingServer = true
 		setupLog.Info("ZTP and ONIE provisioning server disabled; set --http-server-address to enable it")
+	}
+	if enrollmentOpts.enabled && !disableProvisionsingServer && ztpMode != "generated" {
+		setupLog.Error(nil, "--enable-enrollment requires --ztp-mode=generated: only generated scripts can carry a join token")
+		os.Exit(1)
 	}
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
@@ -324,6 +338,23 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	var enrollmentServer *enrollment.Server
+	if enrollmentOpts.enabled {
+		if err := (&controller.EnrollmentReconciler{
+			Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
+			Namespace: enrollmentOpts.namespace, Window: enrollmentOpts.window,
+			Recorder: mgr.GetEventRecorder("sonic-enrollment"),
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", "Enrollment")
+			os.Exit(1)
+		}
+		if !disableProvisionsingServer {
+			enrollmentServer = enrollment.NewServer(mgr.GetClient(), mgr.GetAPIReader(), enrollment.Options{
+				Namespace: enrollmentOpts.namespace,
+				Recorder:  mgr.GetEventRecorder("sonic-provisioning-server"),
+			})
+		}
+	}
 	// +kubebuilder:scaffold:builder
 	if err := (&controller.ArtifactReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), ObserveOnly: observeOnly, AllowArtifacts: allowArtifacts, MaxConcurrentReconciles: artifactConcurrency}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create artifact controller")
@@ -340,14 +371,26 @@ func main() {
 	}
 	if !disableProvisionsingServer {
 		setupLog.Info("starting HTTP server")
-		provServer, err := setupProvisioningServer(httpServerAddr, onieImagesDir, onieConfigFile, ztpConfigFile, ztpMode, bootstrapControlKubeconfigFile, mgr.GetAPIReader())
+		var ztpEnrollment *ztp.EnrollmentOptions
+		if enrollmentServer != nil {
+			ztpEnrollment, err = enrollmentOpts.ztpOptions(enrollmentServer, mgr.GetConfig().CAData, mgr.GetConfig().CAFile)
+			if err != nil {
+				setupLog.Error(err, "invalid enrollment configuration")
+				os.Exit(1)
+			}
+		}
+		provServer, err := setupProvisioningServer(httpServerAddr, onieImagesDir, onieConfigFile, ztpConfigFile, ztpMode, bootstrapControlKubeconfigFile, mgr.GetAPIReader(), ztpEnrollment, enrollmentServer)
 		if err != nil {
 			setupLog.Error(err, "unable to setup HTTP server")
 			os.Exit(1)
 		}
 
 		go func() {
-			if err := provServer.ListenAndServe(); err != nil {
+			serve := provServer.ListenAndServe
+			if httpServerTLSCertFile != "" {
+				serve = func() error { return provServer.ListenAndServeTLS(httpServerTLSCertFile, httpServerTLSKeyFile) }
+			}
+			if err := serve(); err != nil {
 				setupLog.Error(err, "http server failed")
 				os.Exit(1)
 			}
@@ -360,7 +403,7 @@ func main() {
 	}
 }
 
-func setupProvisioningServer(addr string, onieImagesDir string, onieConfigPath string, ztpConfigPath string, ztpMode string, bootstrapControlKubeconfigFile string, reader client.Reader) (*http.Server, error) {
+func setupProvisioningServer(addr string, onieImagesDir string, onieConfigPath string, ztpConfigPath string, ztpMode string, bootstrapControlKubeconfigFile string, reader client.Reader, ztpEnrollment *ztp.EnrollmentOptions, enrollmentServer *enrollment.Server) (*http.Server, error) {
 	of, err := os.Open(onieConfigPath)
 	if err != nil {
 		return nil, fmt.Errorf("unable to open onie config file: %w", err)
@@ -397,11 +440,14 @@ func setupProvisioningServer(addr string, onieImagesDir string, onieConfigPath s
 	case "configmap":
 		ztp.RegisterConfigMap(mux, reader)
 	case "generated":
-		ztp.RegisterGenerated(mux, reader, ztp.GeneratedOptions{ControlKubeconfigFile: bootstrapControlKubeconfigFile})
+		ztp.RegisterGenerated(mux, reader, ztp.GeneratedOptions{ControlKubeconfigFile: bootstrapControlKubeconfigFile, Enrollment: ztpEnrollment})
 	default:
 		return nil, fmt.Errorf("unsupported ztp mode %q (supported: templates, configmap, generated)", ztpMode)
 	}
 	onie.Register(mux, onieImagesDir, onieConf)
+	if enrollmentServer != nil {
+		enrollmentServer.Register(mux)
+	}
 
 	return &http.Server{
 		Addr:    addr,

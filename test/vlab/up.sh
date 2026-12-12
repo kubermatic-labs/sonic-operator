@@ -82,7 +82,7 @@ done
 
 vlab::stop_manager
 vlab::log "building the manager"
-(cd "${REPO_ROOT}" && go build -o "${VLAB_MANAGER_BIN}" ./cmd/main.go)
+(cd "${REPO_ROOT}" && go build -o "${VLAB_MANAGER_BIN}" ./cmd)
 kind get kubeconfig --name "${VLAB_KIND_CLUSTER}" >"${VLAB_KUBECONFIG}"
 
 vlab::log "starting the manager, log in ${VLAB_MANAGER_LOG}"

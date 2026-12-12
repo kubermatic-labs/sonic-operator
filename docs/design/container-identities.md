@@ -6,7 +6,7 @@ Status: Draft for discussion · Tracks issue #59 · Part of #64
 
 `injectControlKubeconfig` copies one cluster-wide kubeconfig into every opted-in container on every switch, over plain-HTTP ZTP. The target architecture removes it in step 3 and replaces it with "per-container identities". This document makes that replacement concrete.
 
-The proposal: a container that needs the Kubernetes API declares `apiAccess` on the `Switch`. Once the switchlet is enrolled, it generates a key for each such container, requests a client certificate named `switch:<name>:<generation>:<container>` with its own identity, and hands the container a kubeconfig through a per-container directory. The manager's approver signs only for declared containers. The manager binds only ClusterRoles, in namespaces, that an administrator allowlisted at install time. Containers never create CSRs and never see the switchlet's key.
+The proposal: a container that needs the Kubernetes API declares `apiAccess` on the `Switch`. Once the switchlet is enrolled, it generates a key for each such container, requests a client certificate named `switch:<name>:<tag>:<generation>:<container>` with its own identity, and hands the container a kubeconfig through a per-container directory. The manager's approver signs only for declared containers. The manager binds only ClusterRoles, in namespaces, that an administrator allowlisted at install time. Containers never create CSRs and never see the switchlet's key.
 
 Decisions in `docs/design/target-architecture-revised.md` are taken as given. In particular: certificate-based switch identity through the `kube-apiserver-client` signer, one shared `sonic-switches` namespace, 30-day certificates, revocation through RBAC, and no gateway on the config path.
 
@@ -308,7 +308,7 @@ These need an answer from the maintainers. The proposal above does not depend on
 - [ ] Container certificate lifetime: the same 30 days as the switch, or shorter?
 - [ ] Is `onRotation: Restart` acceptable as the default for the wirelet, or does it reload its certificate files?
 - [ ] Hand-over of container start from the ZTP script to the switchlet: is "start without credential and restart until present" acceptable in step 3, or must the switchlet start containers from step 3 on?
-- [ ] Name length: `switch:<name>:<generation>:<container>` can exceed 64 characters. Do we cap `Switch` and container name lengths, or rely on the signer and kube-apiserver accepting longer CNs (to be tested on the target clusters)? The same question applies to the switch identity itself.
+- [ ] Name length: `switch:<name>:<tag>:<generation>:<container>` can exceed 64 characters. Do we cap `Switch` and container name lengths, or rely on the signer and kube-apiserver accepting longer CNs (to be tested on the target clusters)? The same question applies to the switch identity itself.
 - [ ] ServiceAccount tokens (Alternatives) or certificates: confirm certificates, given that managed control planes without a client-certificate signer are already out of scope.
 
 ## Changed after the spike

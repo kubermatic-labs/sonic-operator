@@ -340,6 +340,24 @@ _Appears in:_
 | `runAsGroup` _integer_ | RunAsGroup is the numeric Unix group ID used by the container. It requires<br />runAsUser to be set as well. |  | Minimum: 0 <br /> |
 
 
+#### EnrollmentApproval
+
+_Underlying type:_ _string_
+
+EnrollmentApproval selects how an enrollment certificate request of a
+switch is approved.
+
+
+
+_Appears in:_
+- [SwitchEnrollment](#switchenrollment)
+
+| Field | Description |
+| --- | --- |
+| `Automatic` | EnrollmentApprovalAutomatic lets the manager's approver approve the<br />request while the provisioning window is open.<br /> |
+| `Manual` | EnrollmentApprovalManual holds the request until an operator approves<br />it, for sites that do not trust the provisioning network.<br /> |
+
+
 #### HostPathVolumeSource
 
 
@@ -2269,6 +2287,46 @@ _Appears in:_
 | `adminState` _[AdminState](#adminstate)_ |  | Down | Enum: [Up Down] <br /> |
 
 
+#### SwitchEnrollment
+
+
+
+SwitchEnrollment configures how a switch enrolls.
+
+
+
+_Appears in:_
+- [SwitchSpec](#switchspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `approval` _[EnrollmentApproval](#enrollmentapproval)_ | Approval selects how the switch's enrollment certificate request is<br />approved. Automatic (the default) approves only inside an open<br />provisioning window; Manual holds every request for an operator. | Automatic | Enum: [Automatic Manual] <br /> |
+| `reopenWindow` _string_ | ReopenWindow reopens the provisioning window for the current<br />provisioningGeneration when it is set to a new value, for example a<br />timestamp. The switch can then re-enroll with its existing key, without<br />an ONIE reinstall, after its certificate has expired. The identity<br />stays the same; bump provisioningGeneration to replace it. |  | MaxLength: 63 <br /> |
+
+
+#### SwitchEnrollmentStatus
+
+
+
+SwitchEnrollmentStatus reports the provisioning window and the enrollment
+of the switch's current provisioning generation.
+
+
+
+_Appears in:_
+- [SwitchStatus](#switchstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `provisioningGeneration` _integer_ | ProvisioningGeneration is the generation the current window was opened for. |  |  |
+| `reopenWindow` _string_ | ReopenWindow is the spec.enrollment.reopenWindow value the current<br />window was opened for. |  |  |
+| `windowOpenedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | WindowOpenedAt is when the current provisioning window opened. |  |  |
+| `windowExpiresAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | WindowExpiresAt is when the current provisioning window closes. No join<br />token is issued or redeemed after it. |  |  |
+| `tokenIssuedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | TokenIssuedAt is when the provisioning server last issued a join token<br />in this window. |  |  |
+| `redeemedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | RedeemedAt is when the join token of this window was redeemed. |  |  |
+| `certificateSigningRequest` _string_ | CertificateSigningRequest is the name of the CertificateSigningRequest<br />created when the join token was redeemed. |  |  |
+
+
 #### SwitchFRRMigration
 
 
@@ -2831,6 +2889,9 @@ _Appears in:_
 | `volumes` _[Volume](#volume) array_ | Volumes are named storage sources available to containers. Generated ZTP<br />currently supports hostPath volumes only. |  |  |
 | `nextBootMode` _[NextBootMode](#nextbootmode)_ | NextBootMode declares the desired behavior of the next boot. The default<br />is None. It is configured by --ztp-mode=generated. |  | Enum: [None InstallOS] <br /> |
 | `macAddress` _string_ | MacAddress is the MAC address assigned to this interface. |  |  |
+| `serialNumber` _string_ | SerialNumber is the hardware serial number of the switch. Enrollment<br />binds the join token to it and to MacAddress, so both are required<br />once provisioningGeneration is set. |  | MaxLength: 128 <br /> |
+| `provisioningGeneration` _integer_ | ProvisioningGeneration identifies the switch's current enrolled<br />identity. Setting it to a positive value, or increasing it, opens a<br />provisioning window in which the switch can redeem a single-use join<br />token for a client certificate named switch:<name>:<tag>:<generation>,<br />where tag is derived from the Switch's UID (see SwitchIdentityTag), so<br />an identity never outlives the Switch object it was issued for. Zero,<br />the default, leaves the switch out of enrollment. It must not decrease.<br />Enrollment is active only when the manager runs with --enable-enrollment. |  | Minimum: 0 <br /> |
+| `enrollment` _[SwitchEnrollment](#switchenrollment)_ | Enrollment configures how the switch enrolls. |  |  |
 | `ports` _[PortSpec](#portspec) array_ | Ports the physical ports available on the Switch. |  |  |
 
 
@@ -2911,6 +2972,7 @@ _Appears in:_
 | `sku` _string_ | SKU is the stock keeping unit of this switch. |  |  |
 | `switchConfigGeneration` _integer_ | SwitchConfigGeneration is the generation of the switch's SwitchConfig.<br />It is written only while SwitchConfig delivery is enabled. |  |  |
 | `appliedSwitchConfigGeneration` _integer_ | AppliedSwitchConfigGeneration is the last SwitchConfig generation the<br />switch applied completely. It is written only while SwitchConfig<br />delivery is enabled. |  |  |
+| `enrollment` _[SwitchEnrollmentStatus](#switchenrollmentstatus)_ | Enrollment reports the provisioning window and enrollment of the<br />current provisioning generation. It is written only while enrollment<br />is enabled. |  |  |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | The status of each condition is one of True, False, or Unknown. |  |  |
 
 
