@@ -559,6 +559,38 @@ var _ = Describe("SwitchConfig delivery", func() {
 		}
 	})
 
+	It("records a rollback it did not see when a restarted controller sends the generation again", func() {
+		const name = "delivery-leaf-txn-f"
+		_, vrfs, a, r := setup(name, "192.0.2.210")
+		transactional(a, r)
+		a.txn.dropConfirmations = 100
+		reconcile(r, name)
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1), "applied; every confirmation was lost, like a cut management path")
+		sc := switchConfig(name)
+		Expect(sc.Status.FailedGeneration).To(BeZero(), "the controller did not see the rollback")
+		Expect(sc.Status.AppliedGeneration).To(BeZero())
+
+		By("the switch rolling the generation back at the deadline and latching its number")
+		a.txn.dropConfirmations, a.txn.inflight, a.txn.rollBack = 0, nil, true
+		a.txn.applied = map[string]bool{}
+
+		By("a restarted controller sending the generation again and recording the answer")
+		restarted := &SwitchConfigReconciler{Client: r.Client, APIReader: r.APIReader, Delivery: &SwitchConfigDelivery{Network: r.Delivery.Network, ConfirmInterval: time.Millisecond}}
+		reconcile(restarted, name)
+		Expect(a.deliveries).To(HaveLen(2))
+		sc = switchConfig(name)
+		Expect(sc.Status.FailedGeneration).To(Equal(sc.Generation))
+		Expect(sc.Status.AppliedGeneration).To(BeZero())
+		for _, vrf := range vrfs {
+			c := applied(vrf)
+			Expect(c.Status).To(Equal(metav1.ConditionFalse))
+			Expect(c.Reason).To(Equal(appliedReasonRolledBack))
+		}
+		reconcile(restarted, name)
+		Expect(a.deliveries).To(HaveLen(2), "a latched generation is not sent again")
+	})
+
 	It("confirms a partial in-flight transaction when a restarted controller sends more entries", func() {
 		const name = "delivery-leaf-txn-e"
 		_, vrfs, a, r := setup(name, "192.0.2.209")
