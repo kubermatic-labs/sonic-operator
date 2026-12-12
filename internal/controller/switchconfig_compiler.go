@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"sort"
@@ -56,6 +57,11 @@ var compileOrder = []string{
 type compileSource struct {
 	Kind string
 	Obj  client.Object
+	// SubnetProduct is set by the SwitchConfig reconciler on a SwitchVLANVNI
+	// that it verified as the product of an existing Subnet (see
+	// verifySubnetMapping). Only such mappings can be selected by a
+	// mappingSelector.
+	SubnetProduct bool
 }
 
 // compileOutcome is the result for one source object.
@@ -155,6 +161,23 @@ func compileSwitchConfig(schemaVersion int32, sources []compileSource, resolve s
 	first.run(schemaVersion)
 	c := newCompiler(sources, resolve, false, first.claimants)
 	c.run(schemaVersion)
+	// A selected mapping that one EVPN peer has no room for is left out of
+	// the generation, but EVPN peers compiled before that peer may already
+	// permit its route targets. Compile again without the mappings left out,
+	// so that no peer permits a route target of a VNI that is not
+	// configured. Leaving mappings out only frees route targets, so no new
+	// mapping is left out and this ends after one more pass; the loop is a
+	// guard.
+	for len(c.dropped) > 0 {
+		again := newCompiler(sources, resolve, false, first.claimants)
+		again.dropped = maps.Clone(c.dropped)
+		again.run(schemaVersion)
+		grew := len(again.dropped) > len(c.dropped)
+		c = again
+		if !grew {
+			break
+		}
+	}
 	return c.result
 }
 
@@ -1019,7 +1042,7 @@ func (c *compiler) checkSharedNeighbor(s *api.SwitchBGPPeerSpec) error {
 		if canonicalIP(string(s.LocalAddress)) != string(e.LocalAddress) || s.RemoteASN != e.RemoteASN {
 			return excluded(compiledReasonConflict, "SwitchEVPNPeer %s disagrees on the shared neighbor's ASN or localAddress", evpn.Name)
 		}
-		if s.AdminState != api.AdminStateDown && ((len(e.MappingRefs) == 0 && e.MappingSelector == nil && e.Role != "Transit") || evpn.Spec.ManagementPolicy != api.NetworkManagementPolicyManage) {
+		if s.AdminState != api.AdminStateDown && ((len(e.MappingRefs) == 0 && e.Role != "Transit" && !c.selectsAnyMapping(e.MappingSelector)) || evpn.Spec.ManagementPolicy != api.NetworkManagementPolicyManage) {
 			return excluded(compiledReasonDependencyMissing, "shared BGP neighbor requires managed explicit EVPN policy before activation")
 		}
 	}
@@ -1124,6 +1147,11 @@ func (c *compiler) addEVPNPeer(s *api.SwitchEVPNPeerSpec) error {
 			imports, exports = i, e
 		}
 	}
+	if s.Role != "Transit" && len(s.MappingRefs) == 0 && len(imports) == 0 && len(exports) == 0 {
+		// A selector that leaves no compiled mapping is no route target
+		// policy: never activate a peer with an empty one.
+		return excluded(compiledReasonDependencyMissing, "the EVPN peer has no mappingRefs and its mappingSelector selects no compiled Subnet mapping on this switch")
+	}
 	c.evpnPeers[string(s.Address)] = &api.SwitchConfigEVPNPeer{
 		Address: s.Address, LocalAddress: s.LocalAddress, Role: s.Role, AdminState: s.AdminState,
 		ImportRouteTargets: imports, ExportRouteTargets: exports,
@@ -1131,8 +1159,34 @@ func (c *compiler) addEVPNPeer(s *api.SwitchEVPNPeerSpec) error {
 	return nil
 }
 
+// selectsAnyMapping reports whether a mappingSelector selects at least one
+// Manage SwitchVLANVNI of the switch that is a verified Subnet product. It
+// runs before the mappings are compiled (BGP peers are compiled first), so
+// that a selector that selects nothing never counts as an explicit EVPN
+// policy for a shared neighbor.
+func (c *compiler) selectsAnyMapping(selector *metav1.LabelSelector) bool {
+	if selector == nil {
+		return false
+	}
+	sel, err := mappingSelector(selector)
+	if err != nil {
+		return false
+	}
+	for _, src := range c.sources["VLANVNI"] {
+		m, ok := src.Obj.(*api.SwitchVLANVNI)
+		if ok && src.SubnetProduct && m.Spec.ManagementPolicy == api.NetworkManagementPolicyManage && sel.Matches(labels.Set(m.GetLabels())) {
+			return true
+		}
+	}
+	return false
+}
+
 // selectedMappings returns the compiled SwitchVLANVNIs of the switch that a
-// mappingSelector selects, other than those in refs, oldest first. Selected
+// mappingSelector selects, other than those in refs, oldest first. Only
+// mappings that the SwitchConfig reconciler verified as the product of an
+// existing Subnet can be selected: a label alone, which anyone who can
+// create a SwitchVLANVNI can set, never adds a mapping to the platform's
+// EVPN policy. Selected
 // mappings that are not compiled, or not in Manage policy, are left out
 // without error: a selector must not let one broken mapping exclude the
 // EVPN object that every other mapping of the switch relies on.
@@ -1152,7 +1206,7 @@ func (c *compiler) selectedMappings(selector *metav1.LabelSelector, refs []api.N
 	created := map[string]metav1.Time{}
 	for _, src := range c.sources["VLANVNI"] {
 		name := src.Obj.GetName()
-		if explicit[name] || c.vniObjects[name] == nil || c.dropped[name] != "" || !sel.Matches(labels.Set(src.Obj.GetLabels())) {
+		if !src.SubnetProduct || explicit[name] || c.vniObjects[name] == nil || c.dropped[name] != "" || !sel.Matches(labels.Set(src.Obj.GetLabels())) {
 			continue
 		}
 		names = append(names, name)

@@ -17,10 +17,10 @@ import (
 // SubnetApplyConfiguration represents a declarative configuration of the Subnet type for use
 // with apply.
 //
-// Subnet is a Layer-2 segment of a VPC, stretched over EVPN with an anycast
-// gateway on every switch of the VPC. The intent compiler produces, per
-// switch of the VPC, a SwitchVLAN, a SwitchVLANVNI and a SwitchL3Interface
-// for the VLAN interface, in Manage policy and owned by the Subnet.
+// Subnet is a Layer-2 segment of a VPC, stretched over EVPN. The intent
+// compiler produces, per switch of the VPC, a SwitchVLAN and a SwitchVLANVNI,
+// in Manage policy and owned by the Subnet. It produces no gateway VLAN
+// interface while the switch agent does not support IRB (condition Gateway).
 type SubnetApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:",inline"`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`

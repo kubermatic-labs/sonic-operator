@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,19 +33,26 @@ func selectorFixture(mappings int) *compileFixture {
 		m := &api.SwitchVLANVNI{ObjectMeta: om(fmt.Sprintf("subnet-%02d", i)), Spec: api.SwitchVLANVNISpec{NetworkResourceSpec: manage, Tunnel: "vtep", VLANID: vlan, VNI: 100000 + uint32(i),
 			RouteDistinguisher: api.RouteIdentifier(fmt.Sprintf("10.255.0.1:%d", vlan)), ImportRouteTargets: []api.RouteIdentifier{rt}, ExportRouteTargets: []api.RouteIdentifier{rt}}}
 		m.Labels = map[string]string{api.IntentKindLabel: "Subnet"}
-		f.add("VLANVNI", m)
+		f.addSubnetProduct(m)
 	}
 	// A selected mapping that cannot compile, and one that is not selected.
 	broken := &api.SwitchVLANVNI{ObjectMeta: om("subnet-broken"), Spec: api.SwitchVLANVNISpec{NetworkResourceSpec: manage, Tunnel: "other", VLANID: 3000, VNI: 300000,
 		RouteDistinguisher: "10.255.0.1:3000", ImportRouteTargets: []api.RouteIdentifier{"65000:300000"}, ExportRouteTargets: []api.RouteIdentifier{"65000:300000"}}}
 	broken.Labels = map[string]string{api.IntentKindLabel: "Subnet"}
-	f.add("VLANVNI", broken)
+	f.addSubnetProduct(broken)
 	f.add("VLANVNI", &api.SwitchVLANVNI{ObjectMeta: om("unselected"), Spec: api.SwitchVLANVNISpec{NetworkResourceSpec: manage, Tunnel: "vtep", VLANID: 3001, VNI: 300001,
 		RouteDistinguisher: "10.255.0.1:3001", ImportRouteTargets: []api.RouteIdentifier{"65000:300001"}, ExportRouteTargets: []api.RouteIdentifier{"65000:300001"}}})
 	f.add("EVPN", &api.SwitchEVPN{ObjectMeta: om("evpn"), Spec: api.SwitchEVPNSpec{NetworkResourceSpec: manage, Tunnel: "vtep", AdminState: api.AdminStateUp, MappingRefs: refs, MappingSelector: selector}})
 	f.add("EVPNPeer", &api.SwitchEVPNPeer{ObjectMeta: om("spine-evpn"), Spec: api.SwitchEVPNPeerSpec{NetworkResourceSpec: manage, Role: "Leaf", Address: "10.1.0.0", RemoteASN: 65000, LocalAddress: "10.1.0.1",
 		AdminState: api.AdminStateUp, MappingRefs: refs, MappingSelector: selector}})
 	return f
+}
+
+// addSubnetProduct adds a SwitchVLANVNI that the SwitchConfig reconciler
+// verified as the product of an existing Subnet.
+func (f *compileFixture) addSubnetProduct(m *api.SwitchVLANVNI) {
+	f.add("VLANVNI", m)
+	f.sources[len(f.sources)-1].SubnetProduct = true
 }
 
 func TestSwitchConfigCompileMappingSelector(t *testing.T) {
@@ -185,5 +193,131 @@ func TestIntentObjectName(t *testing.T) {
 	long := intentObjectName("subnet", strings.Repeat("a", 250), "leaf1")
 	if len(long) > 253 || !strings.HasPrefix(long, "subnet-aaa") {
 		t.Fatalf("long name %q", long)
+	}
+}
+
+// selectorOnlyFixture is a leaf whose only EVPN policy for its shared
+// underlay neighbor is a mappingSelector, with the given mappings.
+func selectorOnlyFixture(mappings ...*api.SwitchVLANVNI) *compileFixture {
+	f := &compileFixture{switchName: "leaf1"}
+	manage := f.common(api.NetworkManagementPolicyManage)
+	selector := &metav1.LabelSelector{MatchLabels: map[string]string{api.IntentKindLabel: "Subnet"}}
+	f.add("VXLANTunnel", &api.SwitchVXLANTunnel{ObjectMeta: om("vtep"), Spec: api.SwitchVXLANTunnelSpec{NetworkResourceSpec: manage, Name: "vtep", SourceAddress: "10.255.0.1", EVPNNVO: "nvo"}})
+	f.add("BGPPeer", &api.SwitchBGPPeer{ObjectMeta: om("spine"), Spec: api.SwitchBGPPeerSpec{NetworkResourceSpec: manage, Address: "10.1.0.0", RemoteASN: 65000, LocalAddress: "10.1.0.1", AddressFamilies: []string{"ipv4Unicast"}, AdminState: api.AdminStateUp}})
+	for _, m := range mappings {
+		m.Spec.NetworkResourceSpec = manage
+		f.addSubnetProduct(m)
+	}
+	f.add("EVPNPeer", &api.SwitchEVPNPeer{ObjectMeta: om("spine-evpn"), Spec: api.SwitchEVPNPeerSpec{NetworkResourceSpec: manage, Role: "Leaf", Address: "10.1.0.0", RemoteASN: 65000, LocalAddress: "10.1.0.1",
+		AdminState: api.AdminStateUp, MappingSelector: selector}})
+	return f
+}
+
+func subnetMapping(name, tunnel string, vlan uint32) *api.SwitchVLANVNI {
+	rt := api.RouteIdentifier(fmt.Sprintf("65000:%d", 100000+vlan))
+	m := &api.SwitchVLANVNI{ObjectMeta: om(name), Spec: api.SwitchVLANVNISpec{Tunnel: api.RedundancyName(tunnel), VLANID: vlan, VNI: 100000 + vlan,
+		RouteDistinguisher: api.RouteIdentifier(fmt.Sprintf("10.255.0.1:%d", vlan)), ImportRouteTargets: []api.RouteIdentifier{rt}, ExportRouteTargets: []api.RouteIdentifier{rt}}}
+	m.Labels = map[string]string{api.IntentKindLabel: "Subnet"}
+	return m
+}
+
+func TestSwitchConfigCompileSelectorWithoutMappingKeepsSharedNeighborDown(t *testing.T) {
+	// A selector that selects nothing is no explicit EVPN policy: neither the
+	// shared underlay neighbor nor the EVPN peer may be activated with an
+	// empty route target policy.
+	r := compileSwitchConfig(1, selectorOnlyFixture().sources, fixtureResolver)
+	if o := r.Outcomes["BGPPeer/spine"]; o.Compiled || o.Reason != compiledReasonDependencyMissing {
+		t.Fatalf("shared neighbor activated without any selected mapping: %+v", o)
+	}
+	if o := r.Outcomes["EVPNPeer/spine-evpn"]; o.Compiled {
+		t.Fatalf("EVPN peer compiled without any mapping: %+v", o)
+	}
+	if len(r.Spec.EVPNPeers) != 0 {
+		t.Fatalf("EVPN peer with empty route targets in the spec: %+v", r.Spec.EVPNPeers)
+	}
+
+	// A selected mapping that does not compile leaves the peer without any
+	// route target: the EVPN peer is not activated either.
+	r = compileSwitchConfig(1, selectorOnlyFixture(subnetMapping("subnet-broken", "other", 1000)).sources, fixtureResolver)
+	if o := r.Outcomes["EVPNPeer/spine-evpn"]; o.Compiled || o.Reason != compiledReasonDependencyMissing {
+		t.Fatalf("EVPN peer compiled with no compiled mapping: %+v", o)
+	}
+	if len(r.Spec.EVPNPeers) != 0 {
+		t.Fatalf("EVPN peer with empty route targets in the spec: %+v", r.Spec.EVPNPeers)
+	}
+
+	// With a selected, compiled mapping both are activated.
+	r = compileSwitchConfig(1, selectorOnlyFixture(subnetMapping("subnet-a", "vtep", 1000)).sources, fixtureResolver)
+	for _, id := range []string{"BGPPeer/spine", "EVPNPeer/spine-evpn"} {
+		if o := r.Outcomes[id]; !o.Compiled {
+			t.Fatalf("%s not compiled: %+v", id, o)
+		}
+	}
+	if len(r.Spec.EVPNPeers) != 1 || fmt.Sprint(r.Spec.EVPNPeers[0].ImportRouteTargets) != "[65000:101000]" {
+		t.Fatalf("EVPN peers = %+v", r.Spec.EVPNPeers)
+	}
+}
+
+func TestSwitchConfigCompileDroppedMappingLeavesNoPeerRouteTarget(t *testing.T) {
+	// Two peers. The second one carries one more platform route target, so
+	// the newest selected mapping fits on the first peer but not on the
+	// second. Left out of the generation, it must not stay on the first peer.
+	f := selectorFixture(15)
+	manage := f.common(api.NetworkManagementPolicyManage)
+	selector := &metav1.LabelSelector{MatchLabels: map[string]string{api.IntentKindLabel: "Subnet"}}
+	f.add("VLANVNI", &api.SwitchVLANVNI{ObjectMeta: om("admin-vni2"), Spec: api.SwitchVLANVNISpec{NetworkResourceSpec: manage, Tunnel: "vtep", VLANID: 11, VNI: 10011,
+		RouteDistinguisher: "10.255.0.1:11", ImportRouteTargets: []api.RouteIdentifier{"65000:10011"}, ExportRouteTargets: []api.RouteIdentifier{"65000:10011"}}})
+	f.add("BGPPeer", &api.SwitchBGPPeer{ObjectMeta: om("spine2"), Spec: api.SwitchBGPPeerSpec{NetworkResourceSpec: manage, Address: "10.2.0.0", RemoteASN: 65000, LocalAddress: "10.2.0.1", AddressFamilies: []string{"ipv4Unicast"}, AdminState: api.AdminStateUp}})
+	f.add("EVPNPeer", &api.SwitchEVPNPeer{ObjectMeta: om("spine2-evpn"), Spec: api.SwitchEVPNPeerSpec{NetworkResourceSpec: manage, Role: "Leaf", Address: "10.2.0.0", RemoteASN: 65000, LocalAddress: "10.2.0.1",
+		AdminState: api.AdminStateUp, MappingRefs: []api.NetworkSwitchReference{{Name: "admin-vni"}, {Name: "admin-vni2"}}, MappingSelector: selector}})
+	r := compileSwitchConfig(1, f.sources, fixtureResolver)
+	dropped := r.Outcomes["VLANVNI/subnet-14"]
+	if dropped.Compiled || dropped.Reason != compiledReasonNotRepresentable {
+		t.Fatalf("the newest mapping must be left out: %+v", dropped)
+	}
+	if len(r.Spec.EVPNPeers) != 2 {
+		t.Fatalf("EVPN peers = %+v", r.Spec.EVPNPeers)
+	}
+	for _, p := range r.Spec.EVPNPeers {
+		for _, rt := range append(slices.Clone(p.ImportRouteTargets), p.ExportRouteTargets...) {
+			if rt == "65000:100014" {
+				t.Errorf("peer %s still permits the route target of the left-out mapping: %v / %v", p.Address, p.ImportRouteTargets, p.ExportRouteTargets)
+			}
+		}
+		if len(p.ImportRouteTargets) < 15 {
+			t.Errorf("peer %s lost mappings that fit: %v", p.Address, p.ImportRouteTargets)
+		}
+	}
+	for _, v := range r.Spec.VLANs {
+		if v.ID == 1014 && v.L2VNI != nil {
+			t.Fatalf("the left-out mapping's L2VNI is in the spec")
+		}
+	}
+}
+
+func TestSwitchConfigCompileSelectorIgnoresUnverifiedMappings(t *testing.T) {
+	// A SwitchVLANVNI that only carries the intent label, without being the
+	// verified product of a Subnet, is not selected: it is neither advertised
+	// nor added to the platform's peer, and does not use up route targets.
+	f := selectorFixture(15)
+	manage := f.common(api.NetworkManagementPolicyManage)
+	forged := subnetMapping("forged", "vtep", 2000)
+	forged.Spec.NetworkResourceSpec = manage
+	f.add("VLANVNI", forged)
+	// Created before every real Subnet mapping: if it were selected, it
+	// would push the newest real one out.
+	f.sources[len(f.sources)-1].Obj.SetCreationTimestamp(metav1.NewTime(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)))
+	r := compileSwitchConfig(1, f.sources, fixtureResolver)
+	for _, v := range r.Spec.VLANs {
+		if v.ID == 2000 && v.L2VNI != nil && v.L2VNI.Advertise {
+			t.Errorf("the unverified mapping is advertised")
+		}
+	}
+	peer := r.Spec.EVPNPeers[0]
+	if slices.Contains(peer.ImportRouteTargets, "65000:102000") || slices.Contains(peer.ExportRouteTargets, "65000:102000") {
+		t.Errorf("the unverified mapping's route target is on the platform's peer: %v", peer.ImportRouteTargets)
+	}
+	if o := r.Outcomes["VLANVNI/subnet-14"]; !o.Compiled {
+		t.Errorf("a real Subnet mapping was pushed out by the unverified one: %+v", o)
 	}
 }

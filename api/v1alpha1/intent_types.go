@@ -31,6 +31,10 @@ const (
 	// IntentConditionApplied is True when every produced device object is
 	// Applied on its switch.
 	IntentConditionApplied = "Applied"
+	// SubnetConditionGateway reports whether the Subnet's gateway is
+	// configured on the switches. It is False (reason IRBNotSupported) while
+	// the switch agent refuses a VLAN interface on a VLAN with an L2VNI.
+	SubnetConditionGateway = "Gateway"
 )
 
 // IntentDeviceObject names one device object an intent object produced.
@@ -74,8 +78,7 @@ type IntentStatus struct {
 type VPCSpec struct {
 	// SwitchSelector selects the switches (normally leaves) the VPC is
 	// deployed to. Every Subnet of the VPC is configured on every selected
-	// switch, so traffic between Subnets of the VPC is routed locally
-	// (asymmetric IRB) and needs no L3VNI.
+	// switch.
 	// +required
 	SwitchSelector metav1.LabelSelector `json:"switchSelector"`
 }
@@ -139,7 +142,7 @@ type SubnetAttachment struct {
 	Tagged bool `json:"tagged,omitempty"`
 }
 
-// SubnetSpec is one Layer-2 segment with a routed gateway inside a VPC.
+// SubnetSpec is one Layer-2 segment inside a VPC.
 // +kubebuilder:validation:XValidation:rule="!has(self.gateway) || cidr(self.prefix).containsIP(self.gateway)",message="gateway must be inside prefix"
 // +kubebuilder:validation:XValidation:rule="!has(self.gateway) || ip(self.gateway).family() == cidr(self.prefix).ip().family()",message="gateway must match the prefix address family"
 type SubnetSpec struct {
@@ -153,8 +156,11 @@ type SubnetSpec struct {
 	// +required
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="prefix is immutable"
 	Prefix NetworkPrefix `json:"prefix"`
-	// Gateway is the anycast gateway address configured on the VLAN interface
-	// of every switch of the VPC. Defaults to the first address of the prefix.
+	// Gateway is the anycast gateway address for the VLAN interface of every
+	// switch of the VPC. Defaults to the first address of the prefix. It is
+	// validated but not configured yet: the switch agent refuses a VLAN
+	// interface on a VLAN with an L2VNI (IRB is not supported), so the
+	// Subnet's Gateway condition is False with reason IRBNotSupported.
 	// +optional
 	Gateway NetworkIP `json:"gateway,omitempty"`
 	// Attachments are the switch ports in the Subnet.
@@ -193,10 +199,10 @@ type SubnetStatus struct {
 // +kubebuilder:printcolumn:name="RT",type=string,JSONPath=`.status.routeTarget`,priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// Subnet is a Layer-2 segment of a VPC, stretched over EVPN with an anycast
-// gateway on every switch of the VPC. The intent compiler produces, per
-// switch of the VPC, a SwitchVLAN, a SwitchVLANVNI and a SwitchL3Interface
-// for the VLAN interface, in Manage policy and owned by the Subnet.
+// Subnet is a Layer-2 segment of a VPC, stretched over EVPN. The intent
+// compiler produces, per switch of the VPC, a SwitchVLAN and a SwitchVLANVNI,
+// in Manage policy and owned by the Subnet. It produces no gateway VLAN
+// interface while the switch agent does not support IRB (condition Gateway).
 type Subnet struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

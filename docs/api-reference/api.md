@@ -1284,10 +1284,10 @@ _Appears in:_
 
 
 
-Subnet is a Layer-2 segment of a VPC, stretched over EVPN with an anycast
-gateway on every switch of the VPC. The intent compiler produces, per
-switch of the VPC, a SwitchVLAN, a SwitchVLANVNI and a SwitchL3Interface
-for the VLAN interface, in Manage policy and owned by the Subnet.
+Subnet is a Layer-2 segment of a VPC, stretched over EVPN. The intent
+compiler produces, per switch of the VPC, a SwitchVLAN and a SwitchVLANVNI,
+in Manage policy and owned by the Subnet. It produces no gateway VLAN
+interface while the switch agent does not support IRB (condition Gateway).
 
 
 
@@ -1324,7 +1324,7 @@ _Appears in:_
 
 
 
-SubnetSpec is one Layer-2 segment with a routed gateway inside a VPC.
+SubnetSpec is one Layer-2 segment inside a VPC.
 
 
 
@@ -1335,7 +1335,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `vpc` _string_ | VPC is the name of the VPC the Subnet belongs to. |  | MaxLength: 253 <br />MinLength: 1 <br /> |
 | `prefix` _[NetworkPrefix](#networkprefix)_ | Prefix is the Subnet's network prefix. |  | MaxLength: 49 <br /> |
-| `gateway` _[NetworkIP](#networkip)_ | Gateway is the anycast gateway address configured on the VLAN interface<br />of every switch of the VPC. Defaults to the first address of the prefix. |  | MaxLength: 45 <br /> |
+| `gateway` _[NetworkIP](#networkip)_ | Gateway is the anycast gateway address for the VLAN interface of every<br />switch of the VPC. Defaults to the first address of the prefix. It is<br />validated but not configured yet: the switch agent refuses a VLAN<br />interface on a VLAN with an L2VNI (IRB is not supported), so the<br />Subnet's Gateway condition is False with reason IRBNotSupported. |  | MaxLength: 45 <br /> |
 | `attachments` _[SubnetAttachment](#subnetattachment) array_ | Attachments are the switch ports in the Subnet. |  | MaxItems: 512 <br /> |
 
 
@@ -3851,7 +3851,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `switchSelector` _[LabelSelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#labelselector-v1-meta)_ | SwitchSelector selects the switches (normally leaves) the VPC is<br />deployed to. Every Subnet of the VPC is configured on every selected<br />switch, so traffic between Subnets of the VPC is routed locally<br />(asymmetric IRB) and needs no L3VNI. |  |  |
+| `switchSelector` _[LabelSelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#labelselector-v1-meta)_ | SwitchSelector selects the switches (normally leaves) the VPC is<br />deployed to. Every Subnet of the VPC is configured on every selected<br />switch. |  |  |
 
 
 #### VPCStatus

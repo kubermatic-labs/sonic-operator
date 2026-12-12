@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
@@ -58,6 +59,7 @@ const (
 	intentReasonInvalid             = compiledReasonInvalid
 	intentReasonNotRepresentable    = compiledReasonNotRepresentable
 	intentReasonAllocationExhausted = "AllocationExhausted"
+	intentReasonIRBNotSupported     = "IRBNotSupported"
 )
 
 // Defaults of the intent allocator.
@@ -124,6 +126,15 @@ type IntentCompiler struct {
 	// RouteTargetASN is the two-octet ASN of the route targets allocated to
 	// Subnets (<asn>:<vni>).
 	RouteTargetASN uint32
+
+	// ports serializes the Subnet and External reconcilers. Each checks
+	// which ports other objects use (read from the API server) and then
+	// writes its own products; without a common lock, a Subnet attachment
+	// and an External on the same port, reconciled at the same time by
+	// their own workers, could both pass the check and the port would end
+	// up in two VPCs. The manager runs with leader election, so one process
+	// writes at a time.
+	ports sync.Mutex
 }
 
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=vpcs;subnets;vpcpeerings;externals,verbs=get;list;watch
@@ -764,10 +775,15 @@ func (r *VPCReconciler) duplicateVRF(ctx context.Context, vpc *api.VPC) (string,
 // SubnetReconciler compiles Subnets.
 type SubnetReconciler struct{ *IntentCompiler }
 
+// subnetProductKinds are the kinds a Subnet may own. L3Interface is listed
+// although a Subnet no longer produces a gateway, so that a gateway
+// SwitchL3Interface written by an earlier version is deleted.
 var subnetProductKinds = []string{compileKindVLAN, "VLANVNI", "L3Interface"}
 
 //nolint:gocyclo // Allocation, dependencies and one product set per switch.
 func (r *SubnetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	r.ports.Lock()
+	defer r.ports.Unlock()
 	subnet := &api.Subnet{}
 	if err := r.Get(ctx, req.NamespacedName, subnet); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
@@ -824,6 +840,7 @@ func (r *SubnetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 
 	var switches []string
 	var desired []intentProduct
+	var gatewayAddress string
 	vpc := &api.VPC{}
 	keep := false // keep the current products unchanged
 	if err := r.Get(ctx, client.ObjectKey{Name: subnet.Spec.VPC}, vpc); err != nil {
@@ -878,12 +895,15 @@ func (r *SubnetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 				RouteDistinguisher: api.RouteIdentifier(fmt.Sprintf("%s:%d", tunnel.Spec.SourceAddress, subnet.Status.VLANID)),
 				ImportRouteTargets: []api.RouteIdentifier{subnet.Status.RouteTarget}, ExportRouteTargets: []api.RouteIdentifier{subnet.Status.RouteTarget},
 			}
-			svi := r.newProduct(owner, "L3Interface", sw, name)
-			svi.object.(*api.SwitchL3Interface).Spec = api.SwitchL3InterfaceSpec{
-				NetworkResourceSpec: manageOn(sw), Name: "Vlan" + strconv.FormatUint(uint64(subnet.Status.VLANID), 10),
-				VRF: api.NetworkVRFName(vpc.Status.VRF), Addresses: []api.NetworkInterfaceAddress{api.NetworkInterfaceAddress(fmt.Sprintf("%s/%d", gateway, length))},
-			}
-			desired = append(desired, vlan, vni, svi)
+			// No gateway SwitchL3Interface (Vlan<id>): the agent refuses
+			// a VLAN interface on a VLAN with an L2VNI in either order
+			// (IRB is not supported), and a SwitchConfig generation with
+			// both would fail and be rolled back on every switch of the
+			// VPC. See subnetGatewayCondition.
+			desired = append(desired, vlan, vni)
+		}
+		if gwErr == nil {
+			gatewayAddress = fmt.Sprintf("%s/%d", gateway, length)
 		}
 	}
 	var results []writeResult
@@ -906,6 +926,7 @@ func (r *SubnetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	}
 	status := subnet.Status.DeepCopy()
 	status.IntentStatus = intentStatus(subnet.Status.IntentStatus, subnet.Generation, switches, problems, results)
+	meta.SetStatusCondition(&status.Conditions, subnetGatewayCondition(subnet.Generation, gatewayAddress))
 	if !equality.Semantic.DeepEqual(status, &subnet.Status) {
 		subnet.Status = *status
 		if err := r.Status().Update(ctx, subnet); err != nil {
@@ -913,6 +934,22 @@ func (r *SubnetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		}
 	}
 	return retryAfter(problems), nil
+}
+
+// subnetGatewayCondition reports that the Subnet's gateway is not configured.
+// The switch agent refuses a VLAN interface (SVI) on a VLAN that has an L2VNI
+// mapping, whichever is written first, because it does not support IRB yet.
+// Until it does, a Subnet is a Layer-2 segment stretched over EVPN, without a
+// routed gateway.
+func subnetGatewayCondition(generation int64, gateway string) metav1.Condition {
+	message := "The gateway is not configured"
+	if gateway != "" {
+		message = fmt.Sprintf("The gateway %s is not configured", gateway)
+	}
+	return metav1.Condition{
+		Type: api.SubnetConditionGateway, Status: metav1.ConditionFalse, ObservedGeneration: generation, Reason: intentReasonIRBNotSupported,
+		Message: message + ": the switch agent refuses a VLAN interface on a VLAN with an L2VNI (IRB is not supported), so the Subnet is a Layer-2 segment without a routed gateway",
+	}
 }
 
 // currentProducts returns the owner's existing device objects unchanged.
@@ -1287,6 +1324,8 @@ var externalProductKinds = []string{"L3Interface", "BGP", "BGPPeer"}
 
 //nolint:gocyclo // Dependencies, duplicates and one product set.
 func (r *ExternalReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	r.ports.Lock()
+	defer r.ports.Unlock()
 	ext := &api.External{}
 	if err := r.Get(ctx, req.NamespacedName, ext); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
@@ -1487,6 +1526,39 @@ func (r *ExternalReconciler) vpcPrefixes(ctx context.Context, vpc string) ([]api
 		out = append(out, s.Spec.Prefix)
 	}
 	return sortedStrings(out), nil
+}
+
+// verifySubnetMapping reports whether a SwitchVLANVNI is the product of an
+// existing Subnet for the switch, as the intent compiler writes it: the
+// Subnet is its controller (name and UID), it has the Subnet's deterministic
+// product name and intent labels, and its VLAN, VNI and route targets are
+// those recorded in the Subnet's status. Labels and owner references can be
+// set by anyone who can create a SwitchVLANVNI; the Subnet's status cannot.
+// Only a verified mapping can be selected by a mappingSelector.
+func verifySubnetMapping(ctx context.Context, reader client.Reader, sw string, m *api.SwitchVLANVNI) (bool, error) {
+	if m.Labels[api.IntentKindLabel] != intentKindSubnet {
+		return false, nil
+	}
+	ref := metav1.GetControllerOf(m)
+	if ref == nil || ref.Kind != intentKindSubnet {
+		return false, nil
+	}
+	if gv, err := schema.ParseGroupVersion(ref.APIVersion); err != nil || gv.Group != api.GroupVersion.Group {
+		return false, nil
+	}
+	if m.Labels[api.IntentNameLabel] != intentLabelValue(ref.Name) || m.Name != intentObjectName("subnet", ref.Name, sw) {
+		return false, nil
+	}
+	subnet := &api.Subnet{}
+	if err := reader.Get(ctx, client.ObjectKey{Name: ref.Name}, subnet); err != nil {
+		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	rt := []api.RouteIdentifier{subnet.Status.RouteTarget}
+	return subnet.UID == ref.UID && subnet.Status.VLANID != 0 && subnet.Status.VLANID == m.Spec.VLANID && subnet.Status.VNI == m.Spec.VNI &&
+		slices.Equal(m.Spec.ImportRouteTargets, rt) && slices.Equal(m.Spec.ExportRouteTargets, rt), nil
 }
 
 // ---------------------------------------------------------------------------

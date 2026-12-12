@@ -44,10 +44,10 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Subnet is a Layer-2 segment of a VPC, stretched over EVPN with an anycast
-          gateway on every switch of the VPC. The intent compiler produces, per
-          switch of the VPC, a SwitchVLAN, a SwitchVLANVNI and a SwitchL3Interface
-          for the VLAN interface, in Manage policy and owned by the Subnet.
+          Subnet is a Layer-2 segment of a VPC, stretched over EVPN. The intent
+          compiler produces, per switch of the VPC, a SwitchVLAN and a SwitchVLANVNI,
+          in Manage policy and owned by the Subnet. It produces no gateway VLAN
+          interface while the switch agent does not support IRB (condition Gateway).
         properties:
           apiVersion:
             description: |-
@@ -67,8 +67,7 @@ spec:
           metadata:
             type: object
           spec:
-            description: SubnetSpec is one Layer-2 segment with a routed gateway inside
-              a VPC.
+            description: SubnetSpec is one Layer-2 segment inside a VPC.
             properties:
               attachments:
                 description: Attachments are the switch ports in the Subnet.
@@ -102,8 +101,11 @@ spec:
                 x-kubernetes-list-type: atomic
               gateway:
                 description: |-
-                  Gateway is the anycast gateway address configured on the VLAN interface
-                  of every switch of the VPC. Defaults to the first address of the prefix.
+                  Gateway is the anycast gateway address for the VLAN interface of every
+                  switch of the VPC. Defaults to the first address of the prefix. It is
+                  validated but not configured yet: the switch agent refuses a VLAN
+                  interface on a VLAN with an L2VNI (IRB is not supported), so the
+                  Subnet's Gateway condition is False with reason IRBNotSupported.
                 maxLength: 45
                 type: string
                 x-kubernetes-validations:

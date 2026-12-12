@@ -396,7 +396,39 @@ func (r *SwitchConfigReconciler) listSources(ctx context.Context, switchName str
 			return nil, err
 		}
 	}
+	if !selectsMappings(sources) {
+		return sources, nil
+	}
+	for i := range sources {
+		m, ok := sources[i].Obj.(*api.SwitchVLANVNI)
+		if !ok {
+			continue
+		}
+		verified, err := verifySubnetMapping(ctx, r.reader(), switchName, m)
+		if err != nil {
+			return nil, fmt.Errorf("verify SwitchVLANVNI %s: %w", m.Name, err)
+		}
+		sources[i].SubnetProduct = verified
+	}
 	return sources, nil
+}
+
+// selectsMappings reports whether an EVPN object of the switch has a
+// mappingSelector, so that its SwitchVLANVNIs need to be verified.
+func selectsMappings(sources []compileSource) bool {
+	for _, s := range sources {
+		switch o := s.Obj.(type) {
+		case *api.SwitchEVPN:
+			if o.Spec.MappingSelector != nil {
+				return true
+			}
+		case *api.SwitchEVPNPeer:
+			if o.Spec.MappingSelector != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // resolveSecret reads one referenced key with the uncached reader. Errors are

@@ -16,8 +16,7 @@ import (
 type VPCSpecApplyConfiguration struct {
 	// SwitchSelector selects the switches (normally leaves) the VPC is
 	// deployed to. Every Subnet of the VPC is configured on every selected
-	// switch, so traffic between Subnets of the VPC is routed locally
-	// (asymmetric IRB) and needs no L3VNI.
+	// switch.
 	SwitchSelector *v1.LabelSelectorApplyConfiguration `json:"switchSelector,omitempty"`
 }
 
