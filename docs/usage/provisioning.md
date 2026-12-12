@@ -218,7 +218,12 @@ spec:
    O=sonic-operator:switches` to `POST /enroll`; the bootstrap's `username`
    carries the exact CN. `<tag>` is the first 12 hex characters of the
    SHA-256 of the Switch's UID, so a Switch deleted and created again under
-   the same name has a different identity. The provisioning server checks
+   the same name has a different identity. The CN is limited to 64
+   characters, so admission rejects an enrolling Switch
+   (`spec.provisioningGeneration > 0`) whose name and generation digits have
+   more than 43 characters together: at most 42 characters of name for
+   generations 1 to 9, 41 for 10 to 99. Switches that do not enroll keep
+   the usual name limit. The provisioning server checks
    the token, the binding and the request, consumes the token and creates a
    `CertificateSigningRequest` for the `kubernetes.io/kube-apiserver-client`
    signer with a 30-day lifetime. It can create requests but not approve

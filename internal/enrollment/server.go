@@ -268,6 +268,10 @@ func identityBinding(sw *api.Switch) (serial, mac string, err error) {
 	if sw.UID == "" {
 		return "", "", fmt.Errorf("switch %q has no UID", sw.Name)
 	}
+	// Admission rejects such a Switch; this also covers a CRD without the rule.
+	if id := api.SwitchIdentityUsername(sw.Name, sw.UID, sw.Spec.ProvisioningGeneration); len(id) > api.SwitchIdentityMaxLength {
+		return "", "", fmt.Errorf("switch identity %s is longer than the %d characters of a certificate common name; shorten the Switch name", id, api.SwitchIdentityMaxLength)
+	}
 	serial = strings.TrimSpace(sw.Spec.SerialNumber)
 	if serial == "" {
 		return "", "", fmt.Errorf("switch %q has no spec.serialNumber", sw.Name)

@@ -596,7 +596,9 @@ func TestForeignRequestUnderTheEnrollmentNameIsNotAnswered(t *testing.T) {
 	}{
 		{"created by someone else", func(csr *certificatesv1.CertificateSigningRequest, _ []byte) { csr.Spec.Username = "mallory" }},
 		{"another request", func(csr *certificatesv1.CertificateSigningRequest, other []byte) { csr.Spec.Request = other }},
-		{"another signer", func(csr *certificatesv1.CertificateSigningRequest, _ []byte) { csr.Spec.SignerName = "example.com/other" }},
+		{"another signer", func(csr *certificatesv1.CertificateSigningRequest, _ []byte) {
+			csr.Spec.SignerName = "example.com/other"
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

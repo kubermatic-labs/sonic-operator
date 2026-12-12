@@ -501,6 +501,31 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 		Expect(got.Status.Enrollment.WindowExpiresAt.Unix()).To(Equal(now.Add(enrollment.DefaultWindow).Unix()))
 	})
 
+	It("rejects a Switch whose identity would not fit a certificate common name", func() {
+		// switch:<name>:<12-character tag>:<generation> has at most 64
+		// characters, so name and generation digits share 43.
+		mk := func(name string, gen int64) *api.Switch {
+			return &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchSpec{MacAddress: "aa:bb:cc:00:00:20", ProvisioningGeneration: gen}}
+		}
+		name42, name43 := strings.Repeat("a", 42), strings.Repeat("b", 43)
+		Expect(len(api.SwitchIdentityUsername(name42, "uid", 9))).To(Equal(api.SwitchIdentityMaxLength))
+
+		err := k8sClient.Create(ctx, mk(name43, 1))
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%v", err)
+		Expect(err.Error()).To(ContainSubstring("64"))
+		Expect(k8sClient.Create(ctx, mk(name42, 9))).To(Succeed())
+		// Names of switches that do not enroll are not limited.
+		Expect(k8sClient.Create(ctx, mk(name43, 0))).To(Succeed())
+		// Neither enrolling a long name nor a generation that grows by a
+		// digit is accepted.
+		sw := getSwitch(name43)
+		sw.Spec.ProvisioningGeneration = 1
+		Expect(apierrors.IsInvalid(k8sClient.Update(ctx, sw))).To(BeTrue())
+		sw = getSwitch(name42)
+		sw.Spec.ProvisioningGeneration = 10
+		Expect(apierrors.IsInvalid(k8sClient.Update(ctx, sw))).To(BeTrue())
+	})
+
 	It("does not open a window without serial number and MAC address, and leaves non-enrolling switches alone", func() {
 		sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "enroll-leaf-noserial"}, Spec: api.SwitchSpec{
 			MacAddress: "aa:bb:cc:00:00:14", ZTP: &api.ZTP{SourceAddress: "192.0.2.14"}, ProvisioningGeneration: 1,
