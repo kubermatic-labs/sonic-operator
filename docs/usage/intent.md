@@ -1,0 +1,160 @@
+# Tenant intent: VPC, Subnet, VPCPeering, External
+
+Device resources describe one switch at a time. The intent kinds describe a tenant network once, and the intent compiler turns them into device resources for every affected switch. The device resources then go through the `SwitchConfig` compiler and the write gates, exactly like device resources that a network engineer writes.
+
+**Not every change is staged.** The [staged rollout](/usage/staged-rollout) only holds what reaches a switch through its `SwitchConfig`. `SwitchVLAN` (the VLAN and its member ports, so every change to a Subnet's `attachments`) and `SwitchEVPN`/`SwitchEVPNPeer` (the advertisement of the Subnets) are still written by their per-kind reconcilers, which write a change to every affected switch at once.
+
+The intent compiler is off by default. It needs the manager flags `--enable-switchconfig-compiler` and `--enable-intent-compiler`.
+
+| Intent kind | Produces, per switch | Status |
+| --- | --- | --- |
+| `VPC` | `SwitchVRF` on every selected switch | Compiled |
+| `Subnet` | `SwitchVLAN` (members from `attachments`) and `SwitchVLANVNI` (L2VNI) on every switch of the VPC. **No gateway**: see [No gateway yet](#no-gateway-yet) | Compiled; condition `Gateway=False` |
+| `External` | `SwitchL3Interface` (routed port in the VPC's VRF), `SwitchBGP` (VRF instance with the VPC's Subnet prefixes as `network` statements), `SwitchBGPPeer` (eBGP to the external router) on the border switch | Compiled; the Subnet prefixes are not reachable while Subnets have no gateway |
+| `VPCPeering` | nothing | Validated only: route leaking between VRFs is not in `SwitchConfig` schema version 1, so it reports `Compiled=False`, reason `NotRepresentable` |
+
+All intent kinds are cluster-scoped, so that the device resources they produce can carry an owner reference to them.
+
+## Rules the intent compiler keeps
+
+- **Always `Manage`.** Every produced object has `managementPolicy: Manage`. It still needs the same manager and agent write gates as any other `Manage` object; the intent compiler opens none.
+- **Owned and cleaned up.** Every produced object is named `<kind>-<intent name>[-<switch>]-<hash>`, has a controller owner reference (with `blockOwnerDeletion`) to its intent object, and has the labels `sonic.k8c.io/intent=<kind>` and `sonic.k8c.io/intent-name=<name>`. Deleting the intent object lets the garbage collector delete them. A produced object that is no longer needed, for example because a switch no longer matches the VPC's `switchSelector`, is deleted at once, except a `SwitchVLAN` with members, which is released (see [Ports and attachments](#ports-and-attachments)).
+- **Never adopts.** An object with the name the intent compiler would use, but without its owner reference, is never changed: the intent object reports `Compiled=False`, reason `ConflictingClaim`. The intent compiler also does not create an object whose switch target (VLAN ID, VRF name, interface, BGP instance, neighbor) a device resource outside the intent layer already claims on that switch, because the `SwitchConfig` compiler would then drop both claims. Such an object is left out and reported (if the intent compiler had already created it, because the other object appeared later, it deletes its own, so that the other object keeps its target); the other switches are not blocked.
+- **Updates only its own fields.** On update it sets the spec, its two labels and its owner reference. Finalizers, annotations and status that other controllers keep on the object are left as they are.
+- **Stable allocation.** VLAN IDs, VNIs and route targets of a `Subnet` and the VRF name of a `VPC` are allocated once and recorded in the intent object's status (`status.vlanID`, `status.vni`, `status.routeTarget`, `status.vrf`) before any device resource refers to them. They are never changed afterwards, so they survive manager restarts. Each is the lowest free value of its range that no other intent object records and that no device resource outside the intent layer uses on any switch. Allocation reads the API server, not the cache, and each intent kind has a single worker, so the same value is never handed out twice. If two intent objects record the same value anyway (for example after a status restore), the older one keeps it and the younger one reports `ConflictingClaim` and produces nothing.
+- **A transient problem keeps the network running.** While the VPC has no VRF yet, or its selector or the Subnet's gateway is invalid, the existing device resources are left unchanged. A deleted VPC removes the device resources of its Subnets and Externals.
+- **One port check at a time.** The `Subnet` and `External` reconcilers share a lock: each reads which ports are in use and writes its own device resources before the other one reads. A Subnet attachment and an `External` on the same port can therefore not both pass the check.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--intent-vlan-range` | `1000-2999` | VLAN IDs allocated to Subnets |
+| `--intent-vni-range` | `100000-199999` | VNIs allocated to Subnets |
+| `--intent-route-target-asn` | `65000` | Two-octet ASN of the route targets, `<asn>:<vni>` |
+
+Changing a range later does not move values already allocated.
+
+## Conditions
+
+Each intent object has two conditions that aggregate the conditions the `SwitchConfig` compiler writes on the produced device resources:
+
+- `Compiled` is `True` when every produced object is `Compiled=True` for its current generation. It is `False` when the intent object itself cannot be compiled (reasons `DependencyMissing`, `ConflictingClaim`, `InvalidConfiguration`, `AllocationExhausted`, `NotRepresentable`, `NoSwitches`) or a produced object is `Compiled=False` (reason `DeviceObjectNotCompiled`, the message names the object and its reason). It is `Unknown` with reason `Pending` while the `SwitchConfig` compiler has not processed every produced object yet.
+- `Applied` is `True` when every produced object is `Applied=True`, `False` when one is `Applied=False` (for example `RolledBack`), and `Unknown` while the switches have not applied the generation yet.
+
+`status.deviceObjects` lists the produced objects and `status.switches` the switches the intent object is compiled for.
+
+A `Subnet` has a third condition, `Gateway`. It is `False` with reason `IRBNotSupported` (see [No gateway yet](#no-gateway-yet)).
+
+## No gateway yet
+
+A `Subnet` is a Layer-2 segment stretched over EVPN, **without a routed gateway**. The switch agent refuses a VLAN interface (`Vlan<id>`, an SVI) on a VLAN that has an L2VNI mapping, whichever of the two is written first, because it does not support IRB. A `SwitchConfig` generation that contains both fails on the second one and, with the transaction engine, is rolled back, so that every other change to that switch is held as long as the Subnet exists. The intent compiler therefore produces no gateway `SwitchL3Interface`; `spec.gateway` is validated and reported in the `Gateway` condition, but not configured. A gateway `SwitchL3Interface` produced by an earlier version is deleted.
+
+Consequences:
+
+- Hosts in a Subnet reach each other across leaves (L2VNI), but nothing routes for them: traffic between Subnets, and between a Subnet and an `External`, has no gateway.
+- An `External`'s BGP instance carries the VPC's Subnet prefixes as `network` statements. With no connected route for them in the VRF, FRR does not advertise them (`bgp network import-check`, FRR's default); the external router's routes are still imported into the VRF.
+
+Gateways need agent support for an SVI on an L2VNI VLAN (asymmetric or symmetric IRB), with tests on switches. That change to the agent's checks is outside the intent layer.
+
+## Adding a Subnet to a running fabric
+
+The switch agent applies a new or changed L2VNI mapping only while no BGP neighbor of the switch is up, once EVPN advertisement (`advertise-all-vni`) is enabled: otherwise it refuses the mapping (`shutdown neighbors before initialized mapping changes`). This holds for every `SwitchVLANVNI`, also for those a Subnet produces. On a leaf whose EVPN and BGP neighbors are up, a new Subnet's `SwitchVLANVNI` is therefore refused at apply time: the generation fails (with the transaction engine it is rolled back, and other changes to that leaf are held until the generation applies), the `SwitchVLANVNI` and its Subnet report `Applied=False` with the agent's message. To add a Subnet, the platform team has to take the leaf's BGP neighbors down for the change (`adminState: Down` on its `SwitchBGPPeer`s), one leaf at a time, and bring them up again. Adding mappings to a running leaf without that needs an agent change.
+
+## The fabric underlay
+
+The intent layer describes tenants, not the fabric. A platform team provides per leaf, once:
+
+- a `SwitchVXLANTunnel` in `Manage` policy (one per switch: the Subnet's L2VNI uses it, and its source address is the route distinguisher's first part, `<source>:<vlan>`);
+- the underlay `SwitchBGP` (default VRF) and `SwitchBGPPeer`s; an `External` takes the ASN and router ID of the border switch's default-VRF `SwitchBGP` for the VPC's BGP instance;
+- a `SwitchEVPN` and the `SwitchEVPNPeer`s, with a `mappingSelector` that selects the produced `SwitchVLANVNI`s:
+
+```yaml
+apiVersion: sonic.k8c.io/v1alpha1
+kind: SwitchEVPN
+metadata:
+  name: leaf1-evpn
+spec:
+  switchRef:
+    name: leaf1
+  managementPolicy: Manage
+  tunnel: vtep
+  adminState: Up
+  mappingSelector:
+    matchLabels:
+      sonic.k8c.io/intent: Subnet
+```
+
+`mappingSelector` (on `SwitchEVPN` and on `Leaf` `SwitchEVPNPeer`s) adds the `Manage` `SwitchVLANVNI`s of the same switch that match it **and are verified products of a Subnet** to `mappingRefs`. A label can be set by anyone who can create a `SwitchVLANVNI`, so a label alone selects nothing: the `SwitchConfig` reconciler selects a mapping only when an existing Subnet is its controller (name and UID), it has the Subnet's product name and labels, and its VLAN ID, VNI and route targets are those in the Subnet's status, which only the intent compiler writes. Every other mapping still has to be listed in `mappingRefs` by the platform team. Unlike an explicit reference, a selected mapping that is not compiled is left out without excluding the EVPN object, so one tenant's broken Subnet cannot take down EVPN for the whole switch. A `SwitchEVPNPeer` carries at most 16 import and 16 export route targets in schema version 1: selected mappings are added oldest first (by creation time of the `SwitchVLANVNI`, then VLAN ID) while they fit, and a mapping that does not fit is left out of the generation (its `SwitchVLANVNI` reports `Compiled=False`, reason `NotRepresentable`, and so does its Subnet) instead of the peer. A new Subnet therefore never displaces a running one, even when it is given a lower VLAN ID that an earlier Subnet freed. A mapping left out at one peer is left out on every peer of the switch: no peer permits a route target of a VNI that is not configured.
+
+A selector that selects no compiled mapping is not an EVPN policy. A shared underlay `SwitchBGPPeer` whose `Leaf` `SwitchEVPNPeer` has no `mappingRefs` goes `Up` only when the selector selects at least one verified Subnet mapping on the switch, and such an EVPN peer is compiled only when at least one selected mapping is compiled; otherwise both report `Compiled=False`, reason `DependencyMissing`. An EVPN peer is never activated with empty route target lists.
+
+Every Subnet has its own route target and every Subnet of a VPC is placed on every switch of the VPC, so this is a hard ceiling per leaf: at most 16 route targets minus those the platform's own mappings and `importRouteTargets` use on that peer, across all VPCs of the leaf. With one platform route target that is 15 intent Subnets per leaf; the 16th Subnet on a leaf is not advertised there. An empty selector is refused, because it would select every mapping.
+
+Only the `SwitchConfig` compiler resolves `mappingSelector`. EVPN and EVPN peers are still written by their per-kind reconcilers, which refuse an object that sets it and write nothing for it (reason `DependencyNotReady`). The per-kind check that lets a shared underlay `SwitchBGPPeer` go `Up` only with an explicit EVPN policy also still counts only `mappingRefs`, so with `--deliver-switchconfig` such a neighbor is refused until its EVPN peer has explicit references. Until EVPN moves to `SwitchConfig` delivery or the switchlet, a selector therefore takes effect only on switches that apply their `SwitchConfig` themselves.
+
+## Ports and attachments
+
+The intent kinds are cluster-scoped and a VPC's `switchSelector` is free-form, so whoever can create intent objects can reach every port of every selected switch. Until intent objects are scoped to tenants, grant create and update on `vpcs`, `subnets` and `externals` only to the platform team (or through a policy that restricts the switches and ports a tenant may name).
+
+The intent compiler checks each port before it writes it, on the same switch:
+
+- A new `Subnet` attachment is left out (reason `ConflictingClaim`, the other attachments are written) when the port is a routed interface (any `SwitchL3Interface` with that name, including an `External`'s), a member of a `SwitchPortChannel`, a member of a `SwitchVLAN` outside the intent layer, a member of a VLAN of a Subnet of **another VPC**, or already the untagged member of another Subnet's VLAN. Ports of one VPC may be tagged members of several of its Subnets.
+- An `External` is not written (reason `ConflictingClaim`) when its interface is a member of any `SwitchVLAN` or of a `SwitchPortChannel`. The check runs only before the `External`'s routed interface exists, so that the first claim of a port stays.
+- A `Subnet` whose prefix overlaps the prefix of an older Subnet of the same VPC produces nothing (reason `ConflictingClaim`), because both gateways would be in the same VRF. Subnets of different VPCs may use the same prefix.
+
+`SwitchVLAN`s are still written by the per-kind VLAN reconciler with reconcile policy `Additive` and deletion policy `Orphan`, which never removes a member or a VLAN from the switch. The intent compiler does not pretend otherwise:
+
+- **A removed attachment stays.** When an attachment is removed from a Subnet, or its `tagged` flag changes, the member is kept in the Subnet's `SwitchVLAN` as it is, and the Subnet reports `Compiled=False`, reason `NotRepresentable`. Because the port is still listed there, it cannot be attached to a Subnet of another VPC, and moving a port to another Subnet of the same VPC untagged is refused. To move a port, delete the Subnet (see below) and clean up the switch.
+- **A VLAN with members is released, not deleted.** When a Subnet is deleted (it carries the finalizer `sonic.k8c.io/intent-subnet` for this), its VPC is deleted, or a switch leaves the VPC, a produced `SwitchVLAN` that has members is released: it loses its owner reference and intent labels, is set to `managementPolicy: Observe`, and gets the annotation `sonic.k8c.io/intent-released` that names the VLAN, its members and the former owner. As a device resource outside the intent layer it keeps its VLAN ID from being allocated to another Subnet and its ports from being attached to another Subnet. Remove the VLAN from the switch, then delete the released `SwitchVLAN`. A `SwitchVLAN` without members is deleted. With foreground cascading deletion (`kubectl delete --cascade=foreground`), the garbage collector may delete the `SwitchVLAN` before it is released; use the default background deletion.
+
+## Example: two tenants
+
+```yaml
+apiVersion: sonic.k8c.io/v1alpha1
+kind: VPC
+metadata:
+  name: tenant-a
+spec:
+  switchSelector:
+    matchLabels:
+      role: leaf
+---
+apiVersion: sonic.k8c.io/v1alpha1
+kind: Subnet
+metadata:
+  name: a-web
+spec:
+  vpc: tenant-a
+  prefix: 10.10.1.0/24        # gateway defaults to 10.10.1.1
+  attachments:
+  - switch: leaf1
+    interfaceName: Ethernet0
+  - switch: leaf2
+    interfaceName: Ethernet0
+    tagged: true
+---
+apiVersion: sonic.k8c.io/v1alpha1
+kind: External
+metadata:
+  name: a-internet
+spec:
+  vpc: tenant-a
+  switch: leaf1
+  interfaceName: Ethernet48
+  address: 192.0.2.1/31
+  peer:
+    address: 192.0.2.0
+    asn: 64999
+  importPrefixes:
+  - 0.0.0.0/0
+```
+
+A second tenant is a second `VPC` with its own `Subnet`s; it gets its own VRF, VLANs, VNIs and route targets.
+
+## Limits of schema version 1
+
+- **No gateway (no IRB).** The switch agent refuses a VLAN interface on an L2VNI VLAN, so Subnets have no gateway (see [No gateway yet](#no-gateway-yet)). Once the agent supports it, schema version 1 still has no L3VNI, so only asymmetric IRB is possible: every Subnet of a VPC is configured on every switch of the VPC.
+- **No anycast gateway MAC.** Schema version 1 cannot set a shared gateway MAC (SAG); with gateways, hosts would see a different gateway MAC per leaf.
+- **New Subnets need the leaf's BGP neighbors down** while the mapping is applied (see [Adding a Subnet to a running fabric](#adding-a-subnet-to-a-running-fabric)).
+- **No route leaking.** `VPCPeering` is validated but produces nothing; an `External` serves exactly one VPC.
+- **VLANs are still written by the per-kind VLAN reconciler** with reconcile policy `Additive` and deletion policy `Orphan`: neither a removed attachment nor a deleted Subnet removes anything from the switch (see [Ports and attachments](#ports-and-attachments)), and VLAN changes are not staged.
+- **At most about 15 advertised Subnets per leaf**, from the 16 route target limit of an EVPN peer (see above).

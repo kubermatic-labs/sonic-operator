@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 
@@ -70,6 +72,9 @@ func main() {
 	var switchConfigOwnership bool
 	var switchConfigRecoveryOnSwitch bool
 	var switchConfigStagedRollout bool
+	var enableIntentCompiler bool
+	var intentVLANRange, intentVNIRange string
+	var intentRouteTargetASN uint
 	var allowHostConfig bool
 	var allowFRRMigration bool
 	var allowTrafficPolicy bool
@@ -116,6 +121,11 @@ func main() {
 		"Send each SwitchConfig generation with its ownership: the claims of every existing object of a delivered kind, spec.ownership and an operator's confirmation (annotation sonic.k8c.io/confirm-ownership=<generation>). An agent with --switchconfig-ownership-file then deletes the configuration of objects a generation drops, and refuses observed keys. Kinds whose write gates are closed are never deleted. Requires deliver-switchconfig=true.")
 	flag.BoolVar(&switchConfigStagedRollout, "switchconfig-staged-rollout", false,
 		"Release new SwitchConfig revisions of the switches of a Fabric with spec.rollout in batches (switches join a Fabric with the label sonic.k8c.io/fabric). The compiler holds a changed revision, and sends nothing to the switch, until the switch's batch is released; Switch status.pendingSwitchConfig shows the held revision. A batch completes when its switches report appliedGeneration == generation with Configured, Running and Persisted True, so it needs deliver-switchconfig or a switch that reports SwitchConfig status. Kinds still written by their per-kind reconcilers are not staged. Requires enable-switchconfig-compiler=true.")
+	flag.BoolVar(&enableIntentCompiler, "enable-intent-compiler", false,
+		"Compile the intent kinds VPC, Subnet, VPCPeering and External into device objects (SwitchVRF, SwitchVLAN, SwitchVLANVNI, SwitchL3Interface, SwitchBGP, SwitchBGPPeer) in Manage policy, owned by the intent object. The intent compiler never changes a device object it did not create. The produced objects pass through the same write gates as any other device object. Requires enable-switchconfig-compiler=true.")
+	flag.StringVar(&intentVLANRange, "intent-vlan-range", "1000-2999", "VLAN IDs the intent compiler allocates to Subnets, as min-max.")
+	flag.StringVar(&intentVNIRange, "intent-vni-range", "100000-199999", "VNIs the intent compiler allocates to Subnets, as min-max.")
+	flag.UintVar(&intentRouteTargetASN, "intent-route-target-asn", 65000, "Two-octet ASN of the route targets (<asn>:<vni>) the intent compiler allocates to Subnets.")
 	flag.BoolVar(&allowHostConfig, "allow-host-config", false, "Allow typed management and system configuration with switch-local management rollback; requires observe-only=false and per-resource Manage policy.")
 	flag.IntVar(&artifactConcurrency, "artifact-concurrency", 4, "Number of SwitchArtifacts (switches) reconciled in parallel.")
 	flag.BoolVar(&allowArtifacts, "allow-artifacts", false, "Allow immutable declared artifact lifecycle with an independently installed switch-local recovery supervisor.")
@@ -158,6 +168,10 @@ func main() {
 		setupLog.Error(nil, "--switchconfig-recovery-on-switch requires --deliver-switchconfig")
 		os.Exit(1)
 	}
+	if enableIntentCompiler && !enableSwitchConfigCompiler {
+		setupLog.Error(nil, "--enable-intent-compiler requires --enable-switchconfig-compiler")
+		os.Exit(1)
+	}
 	if switchConfigStagedRollout && !enableSwitchConfigCompiler {
 		setupLog.Error(nil, "--switchconfig-staged-rollout requires --enable-switchconfig-compiler")
 		os.Exit(1)
@@ -180,6 +194,7 @@ func main() {
 		"--allow-artifacts": allowArtifacts, "--allow-frr-migration": allowFRRMigration,
 		"--allow-traffic-policy": allowTrafficPolicy, "--allow-redundancy": allowRedundancy,
 		"--switchconfig-staged-rollout": switchConfigStagedRollout,
+		"--enable-intent-compiler":      enableIntentCompiler,
 	} {
 		if on {
 			otherFeatures = append(otherFeatures, name)
@@ -377,6 +392,27 @@ func main() {
 				os.Exit(1)
 			}
 		}
+		if enableIntentCompiler {
+			intent := &controller.IntentCompiler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader()}
+			var err error
+			if intent.VLANMin, intent.VLANMax, err = parseUintRange(intentVLANRange); err != nil {
+				setupLog.Error(err, "invalid --intent-vlan-range")
+				os.Exit(1)
+			}
+			if intent.VNIMin, intent.VNIMax, err = parseUintRange(intentVNIRange); err != nil {
+				setupLog.Error(err, "invalid --intent-vni-range")
+				os.Exit(1)
+			}
+			if intentRouteTargetASN > 65535 {
+				setupLog.Error(nil, "--intent-route-target-asn must be a two-octet ASN")
+				os.Exit(1)
+			}
+			intent.RouteTargetASN = uint32(intentRouteTargetASN)
+			if err := intent.SetupWithManager(mgr); err != nil {
+				setupLog.Error(err, "unable to create controller", "controller", "Intent")
+				os.Exit(1)
+			}
+		}
 	}
 	var enrollmentServer *enrollment.Server
 	if enrollmentOpts.enabled {
@@ -500,4 +536,21 @@ func setupProvisioningServer(addr string, onieImagesDir string, onieConfigPath s
 		Addr:    addr,
 		Handler: mux,
 	}, nil
+}
+
+// parseUintRange parses min-max.
+func parseUintRange(s string) (uint32, uint32, error) {
+	lo, hi, ok := strings.Cut(s, "-")
+	if !ok {
+		return 0, 0, fmt.Errorf("%q is not a min-max range", s)
+	}
+	a, err := strconv.ParseUint(lo, 10, 32)
+	if err != nil {
+		return 0, 0, fmt.Errorf("%q is not a min-max range: %w", s, err)
+	}
+	b, err := strconv.ParseUint(hi, 10, 32)
+	if err != nil {
+		return 0, 0, fmt.Errorf("%q is not a min-max range: %w", s, err)
+	}
+	return uint32(a), uint32(b), nil
 }
