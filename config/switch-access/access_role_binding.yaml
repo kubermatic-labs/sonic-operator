@@ -12,5 +12,5 @@ roleRef:
   name: sonic-operator-switch-access
 subjects:
 - kind: ServiceAccount
-  name: sonic-operator-controller-manager
+  name: sonic-operator-csr-approver
   namespace: sonic-operator-system

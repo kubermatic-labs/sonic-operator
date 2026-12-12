@@ -11,5 +11,5 @@ roleRef:
   name: sonic-operator-csr-approver
 subjects:
 - kind: ServiceAccount
-  name: sonic-operator-controller-manager
+  name: sonic-operator-csr-approver
   namespace: sonic-operator-system

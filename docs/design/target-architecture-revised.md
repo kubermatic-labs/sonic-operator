@@ -55,7 +55,7 @@ Upstream removed its agent ([#200](https://github.com/ironcore-dev/sonic-operato
 
 &#91;embedded content: target architecture · cluster and switch components\]
 
-In the cluster: the manager (compiler, enrollment approver, per-switch RBAC controller) and the provisioning server. On the switch: the switchlet, its driver, and the independent watchdog. The switchlet is a normal Kubernetes API client. Config and status both go through kube-apiserver; the manager never connects to a switch.
+In the cluster: the manager (compiler, enrollment) with the provisioning server, and the CSR approver with the per-switch RBAC controller, which runs in a Deployment of its own under its own ServiceAccount. On the switch: the switchlet, its driver, and the independent watchdog. The switchlet is a normal Kubernetes API client. Config and status both go through kube-apiserver; the manager never connects to a switch.
 
 ## The switchlet
 
@@ -158,7 +158,7 @@ A switch proves who it is once, with a single-use join token, and from then on u
 1. An operator creates the `Switch` or bumps `spec.provisioningGeneration`. The manager mints a join token and opens the provisioning window.
 2. The switch boots through ONIE/ZTP. The bootstrap script carries the join token, the kube-apiserver address and CA bundle, and the digest and signing key for the switchlet artifact.
 3. The switchlet generates a key pair (in the TPM where the hardware has one) and sends a certificate request plus the join token to the provisioning server.
-4. The provisioning server checks the token and creates a Kubernetes `CertificateSigningRequest` for that switch. The manager's approver approves it; the cluster's client-certificate signer signs it.
+4. The provisioning server checks the token and creates a Kubernetes `CertificateSigningRequest` for that switch. The CSR approver, a separate process under its own identity, approves it; the cluster's client-certificate signer signs it.
 5. The manager creates the switch's `SwitchConfig`, Secret, Lease and `SwitchCommand` for this provisioning generation, then writes the switch's Role and RoleBinding and its CSR-read ClusterRole and ClusterRoleBinding. The switchlet receives its certificate, connects to kube-apiserver and starts its watch.
 
 Details:
@@ -277,7 +277,7 @@ Controls:
 - Provisioning server: serves the switchlet bootstrap and a join token, and redeems tokens for CSRs. It can create CSRs but not approve them. TLS where ONIE supports HTTPS.
 - Enrollment approval is automatic only inside an open provisioning window (default 30 minutes after `provisioningGeneration` changes), or manual where configured.
 - Per-switch RBAC is restricted by `resourceNames`; nothing is granted to the `sonic-operator:switches` group as a whole except CSR creation for renewal.
-- The approver's `approve` permission on the `kubernetes.io/kube-apiserver-client` signer, and the provisioning server's `create` on CSRs, are cluster-admin-adjacent: together they can get any identity except `system:masters` signed, including kubelet identities and any user or group with RBAC bindings in the cluster. The approver allowlists subjects exactly (see Enrollment, Approver checks), and the two permissions are held by different ServiceAccounts.
+- The approver's `approve` permission on the `kubernetes.io/kube-apiserver-client` signer, and the provisioning server's `create` on CSRs, are cluster-admin-adjacent: together they can get any identity except `system:masters` signed, including kubelet identities and any user or group with RBAC bindings in the cluster. The approver allowlists subjects exactly (see Enrollment, Approver checks), and the two permissions are held by different ServiceAccounts in different processes: the manager's ServiceAccount (provisioning server, enrollment) can create CSRs and cannot approve them or write RBAC; `sonic-operator-csr-approver` (approver and per-switch RBAC controller) can approve and cannot create. The binary refuses to run the approver next to enrollment or the provisioning HTTP server, refuses to run the approver under an identity that can create CSRs, and refuses to run enrollment under an identity that can approve. A guard test reads every shipped manifest and fails if any identity can both create and approve.
 - A flow schema and priority level for the switch group limit API load from switches (shape under Config delivery).
 - Revocation deletes and rotates what an open watch could still read, and the switch-facing endpoint bounds connection age (see Enrollment, Revocation).
 - Artifacts are signed (cosign) and the switchlet verifies signatures before install.

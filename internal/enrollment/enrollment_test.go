@@ -419,45 +419,158 @@ func TestSwitchletArtifactValidation(t *testing.T) {
 	}
 }
 
-// TestManagerCannotApproveCertificates guards that the identity the
-// provisioning server runs as can create CertificateSigningRequests but
-// cannot approve or sign them. If a later change gives the manager an
-// approver, the approver must run under a separate identity, or this test
-// must move to the provisioning server's own role.
+// TestManagerCannotApproveCertificates guards the create/approve split in
+// every shipped manifest (config/rbac, config/enrollment, config/switch-access):
+// no identity holds both create on CertificateSigningRequests and any way to
+// approve them; the provisioning server's identity (the manager's
+// ServiceAccount) can create but not approve, and writes no RBAC; the
+// approver's identity can approve but not create. Whoever can do both can get
+// any identity except system:masters signed (docs/design/spikes/k8s-mechanics.md, Q2).
 func TestManagerCannotApproveCertificates(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "config", "rbac", "role.yaml"))
-	if err != nil {
-		t.Fatal(err)
+	perms := shippedPermissions(t)
+	const (
+		provisioning = "ServiceAccount:sonic-operator-system/sonic-operator-controller-manager"
+		approver     = "ServiceAccount:sonic-operator-system/sonic-operator-csr-approver"
+	)
+	for subject, p := range perms {
+		if p.createCSR && p.approve {
+			t.Errorf("%s can both create and approve CertificateSigningRequests (%v)", subject, p.approveRules)
+		}
 	}
-	role := &rbacv1.ClusterRole{}
-	if err := yaml.Unmarshal(data, role); err != nil {
-		t.Fatal(err)
+	if p := perms[provisioning]; !p.createCSR || p.approve || p.writeRBAC || p.signOrStatus {
+		t.Errorf("provisioning server %s: create=%v approve=%v (%v) writeRBAC=%v csr status/sign=%v; want create only",
+			provisioning, p.createCSR, p.approve, p.approveRules, p.writeRBAC, p.signOrStatus)
 	}
-	canCreate := false
-	for _, rule := range role.Rules {
-		for _, group := range rule.APIGroups {
-			if group != "certificates.k8s.io" && group != "*" {
+	if p := perms[approver]; !p.approve || p.createCSR || p.signOrStatus {
+		t.Errorf("approver %s: create=%v approve=%v csr status/sign=%v; want approve only", approver, p.createCSR, p.approve, p.signOrStatus)
+	}
+}
+
+type csrPermissions struct {
+	createCSR, approve, writeRBAC, signOrStatus bool
+	approveRules                                []string
+}
+
+// shippedPermissions reads every Role, ClusterRole and binding in the shipped
+// manifests and returns what each subject can do with CSRs. Names in
+// config/rbac get the prefix and namespace config/default gives them. A
+// ServiceAccount also gets what is bound to the groups it is a member of.
+func shippedPermissions(t *testing.T) map[string]*csrPermissions {
+	t.Helper()
+	type doc struct {
+		Kind     string              `json:"kind"`
+		Metadata metav1.ObjectMeta   `json:"metadata"`
+		Rules    []rbacv1.PolicyRule `json:"rules"`
+		RoleRef  rbacv1.RoleRef      `json:"roleRef"`
+		Subjects []rbacv1.Subject    `json:"subjects"`
+	}
+	roles := map[string][]rbacv1.PolicyRule{}
+	var bindings []doc
+	for _, dir := range []string{"rbac", "enrollment", "switch-access"} {
+		files, err := filepath.Glob(filepath.Join("..", "..", "config", dir, "*.yaml"))
+		if err != nil || len(files) == 0 {
+			t.Fatalf("no manifests in config/%s: %v", dir, err)
+		}
+		for _, file := range files {
+			if filepath.Base(file) == "kustomization.yaml" {
 				continue
 			}
-			for _, res := range rule.Resources {
-				switch {
-				case res == "certificatesigningrequests/approval", res == "certificatesigningrequests/status", res == "signers", res == "*", strings.HasSuffix(res, "/*"):
-					t.Errorf("manager role grants %v on %s", rule.Verbs, res)
-				case res == "certificatesigningrequests":
-					for _, v := range rule.Verbs {
-						switch v {
-						case "create":
-							canCreate = true
-						case "get":
-						default:
-							t.Errorf("manager role grants %s on certificatesigningrequests", v)
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, part := range strings.Split(string(data), "\n---") {
+				d := doc{}
+				if err := yaml.Unmarshal([]byte(part), &d); err != nil {
+					t.Fatalf("%s: %v", file, err)
+				}
+				name, ns := d.Metadata.Name, d.Metadata.Namespace
+				if dir == "rbac" {
+					// config/default: namePrefix sonic-operator-, namespace sonic-operator-system.
+					name, d.RoleRef.Name = "sonic-operator-"+name, "sonic-operator-"+d.RoleRef.Name
+					for i, s := range d.Subjects {
+						if s.Kind == rbacv1.ServiceAccountKind {
+							d.Subjects[i].Name, d.Subjects[i].Namespace = "sonic-operator-"+s.Name, "sonic-operator-system"
 						}
 					}
+				}
+				switch d.Kind {
+				case "ClusterRole":
+					roles["ClusterRole/"+name] = d.Rules
+				case "Role":
+					roles["Role/"+ns+"/"+name] = d.Rules
+				case "ClusterRoleBinding", "RoleBinding":
+					d.Metadata.Name = name
+					bindings = append(bindings, d)
 				}
 			}
 		}
 	}
-	if !canCreate {
-		t.Error("manager role cannot create certificatesigningrequests")
+	has := func(list []string, want ...string) bool {
+		for _, v := range list {
+			if v == "*" || slicesContains(want, v) {
+				return true
+			}
+		}
+		return false
 	}
+	bySubject := map[string][]rbacv1.PolicyRule{}
+	for _, b := range bindings {
+		key := "ClusterRole/" + b.RoleRef.Name
+		if b.RoleRef.Kind == "Role" {
+			key = "Role/" + b.Metadata.Namespace + "/" + b.RoleRef.Name
+		}
+		rules, ok := roles[key]
+		if !ok {
+			t.Errorf("binding %s refers to %s, which is not shipped", b.Metadata.Name, key)
+		}
+		for _, s := range b.Subjects {
+			id := s.Kind + ":" + s.Name
+			if s.Kind == rbacv1.ServiceAccountKind {
+				id = s.Kind + ":" + s.Namespace + "/" + s.Name
+			}
+			bySubject[id] = append(bySubject[id], rules...)
+		}
+	}
+	out := map[string]*csrPermissions{}
+	for id, rules := range bySubject {
+		if ns, _, ok := strings.Cut(strings.TrimPrefix(id, "ServiceAccount:"), "/"); ok && strings.HasPrefix(id, "ServiceAccount:") {
+			for _, g := range []string{"system:authenticated", "system:serviceaccounts", "system:serviceaccounts:" + ns} {
+				rules = append(rules, bySubject["Group:"+g]...)
+			}
+		}
+		p := &csrPermissions{}
+		for _, r := range rules {
+			if has(r.APIGroups, "rbac.authorization.k8s.io") && has(r.Resources, "roles", "rolebindings", "clusterroles", "clusterrolebindings") &&
+				has(r.Verbs, "create", "update", "patch", "delete", "escalate", "bind") {
+				p.writeRBAC = true
+			}
+			if !has(r.APIGroups, certificatesv1.GroupName) {
+				continue
+			}
+			if has(r.Resources, "certificatesigningrequests") && has(r.Verbs, "create") {
+				p.createCSR = true
+			}
+			if (has(r.Resources, "certificatesigningrequests/approval", "certificatesigningrequests/*") && has(r.Verbs, "update", "patch")) ||
+				(has(r.Resources, "signers") && has(r.Verbs, "approve")) {
+				p.approve = true
+				p.approveRules = append(p.approveRules, r.String())
+			}
+			if (has(r.Resources, "certificatesigningrequests/status", "certificatesigningrequests/*") && has(r.Verbs, "update", "patch")) ||
+				(has(r.Resources, "signers") && has(r.Verbs, "sign")) {
+				p.signOrStatus = true
+			}
+		}
+		out[id] = p
+	}
+	return out
+}
+
+func slicesContains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }

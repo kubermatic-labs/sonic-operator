@@ -165,10 +165,22 @@ func (r *SwitchAccessReconciler) Grant(ctx context.Context, sw *api.Switch) erro
 	if err := r.ensureLease(ctx, sw); err != nil {
 		return err
 	}
-	if err := r.ensureRole(ctx, sw); err != nil {
+	if err := retryAlreadyExists(func() error { return r.ensureRole(ctx, sw) }); err != nil {
 		return err
 	}
-	return r.ensureRoleBinding(ctx, sw)
+	return retryAlreadyExists(func() error { return r.ensureRoleBinding(ctx, sw) })
+}
+
+// retryAlreadyExists runs ensure once more when its create lost a race with
+// another writer (the approver and this controller both grant), so that the
+// object the other writer created is checked like any existing one instead
+// of failing the reconcile.
+func retryAlreadyExists(ensure func() error) error {
+	err := ensure()
+	if apierrors.IsAlreadyExists(err) {
+		err = ensure()
+	}
+	return err
 }
 
 func (r *SwitchAccessReconciler) ensureLease(ctx context.Context, sw *api.Switch) error {

@@ -18,11 +18,9 @@ import (
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
-	authenticationv1 "k8s.io/api/authentication/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
@@ -167,8 +165,20 @@ func main() {
 		disableProvisionsingServer = true
 		setupLog.Info("ZTP and ONIE provisioning server disabled; set --http-server-address to enable it")
 	}
-	if err := enrollmentOpts.validateApprover(); err != nil {
-		setupLog.Error(err, "invalid enrollment configuration")
+	var otherFeatures []string
+	for name, on := range map[string]bool{
+		"--observe-only=false": !observeOnly, "--enable-switchconfig-compiler": enableSwitchConfigCompiler,
+		"--deliver-switchconfig": deliverSwitchConfig, "--allow-authoritative-vlans": allowAuthoritativeVLANs,
+		"--allow-breakout": allowBreakout, "--allow-network-config": allowNetworkConfig, "--allow-host-config": allowHostConfig,
+		"--allow-artifacts": allowArtifacts, "--allow-frr-migration": allowFRRMigration,
+		"--allow-traffic-policy": allowTrafficPolicy, "--allow-redundancy": allowRedundancy,
+	} {
+		if on {
+			otherFeatures = append(otherFeatures, name)
+		}
+	}
+	if err := enrollmentOpts.validateApprover(httpServerAddr != "0" && httpServerAddr != "", otherFeatures); err != nil {
+		setupLog.Error(err, "invalid CSR approver configuration")
 		os.Exit(1)
 	}
 	if enrollmentOpts.enabled && !disableProvisionsingServer && ztpMode != "generated" {
@@ -241,6 +251,15 @@ func main() {
 		metricsServerOptions.CertDir = metricsCertPath
 		metricsServerOptions.CertName = metricsCertName
 		metricsServerOptions.KeyName = metricsCertKey
+	}
+
+	if enrollmentOpts.csrApprover {
+		// The approver runs alone, under its own identity.
+		if err := runCSRApprover(ctrl.GetConfigOrDie(), metricsServerOptions, probeAddr, enableLeaderElection, &enrollmentOpts); err != nil {
+			setupLog.Error(err, "CSR approver failed")
+			os.Exit(1)
+		}
+		return
 	}
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
@@ -355,11 +374,12 @@ func main() {
 			setupLog.Error(err, "unable to create controller", "controller", "Enrollment")
 			os.Exit(1)
 		}
-		if enrollmentOpts.csrApprover {
-			if err := setupCSRApprover(mgr, &enrollmentOpts); err != nil {
-				setupLog.Error(err, "unable to create controller", "controller", "CSRApprover")
-				os.Exit(1)
-			}
+		// The provisioning server creates CertificateSigningRequests for
+		// unauthenticated callers; its identity must not be able to
+		// approve them.
+		if err := checkCannotApprove(context.Background(), mgr.GetConfig()); err != nil {
+			setupLog.Error(err, "refusing to run enrollment")
+			os.Exit(1)
 		}
 		if !disableProvisionsingServer {
 			enrollmentServer = enrollment.NewServer(mgr.GetClient(), mgr.GetAPIReader(), enrollment.Options{
@@ -414,44 +434,6 @@ func main() {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)
 	}
-}
-
-// setupCSRApprover registers the per-switch RBAC controller and the CSR
-// approver.
-func setupCSRApprover(mgr ctrl.Manager, f *enrollmentFlags) error {
-	requester := f.enrollmentRequester
-	if requester == "" {
-		var err error
-		if requester, err = selfUsername(mgr.GetConfig()); err != nil {
-			return fmt.Errorf("determining the provisioning server's user name (set --csr-approver-enrollment-requester): %w", err)
-		}
-	}
-	setupLog.Info("CSR approver accepts enrollment requests from the provisioning server", "user", requester)
-	access := &controller.SwitchAccessReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader()}
-	if err := access.SetupWithManager(mgr); err != nil {
-		return err
-	}
-	return (&controller.CSRApproverReconciler{
-		Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
-		EnrollmentRequester: requester, EnrollmentNamespace: f.namespace,
-		Access: access, Recorder: mgr.GetEventRecorder("sonic-csr-approver"),
-	}).SetupWithManager(mgr)
-}
-
-// selfUsername returns the user name the manager authenticates as.
-func selfUsername(cfg *rest.Config) (string, error) {
-	c, err := client.New(cfg, client.Options{Scheme: scheme})
-	if err != nil {
-		return "", err
-	}
-	review := &authenticationv1.SelfSubjectReview{}
-	if err := c.Create(context.Background(), review); err != nil {
-		return "", err
-	}
-	if review.Status.UserInfo.Username == "" {
-		return "", fmt.Errorf("kube-apiserver returned no user name")
-	}
-	return review.Status.UserInfo.Username, nil
 }
 
 func setupProvisioningServer(addr string, onieImagesDir string, onieConfigPath string, ztpConfigPath string, ztpMode string, bootstrapControlKubeconfigFile string, reader client.Reader, ztpEnrollment *ztp.EnrollmentOptions, enrollmentServer *enrollment.Server) (*http.Server, error) {

@@ -90,14 +90,31 @@ func TestCSRApproverFlags(t *testing.T) {
 		}
 		return f
 	}
-	if f := parse(); f.csrApprover || f.validateApprover() != nil {
-		t.Fatalf("the approver must be off by default and valid when off")
+	if f := parse(); f.csrApprover || f.validateApprover(true, []string{"--allow-network-config"}) != nil {
+		t.Fatalf("the approver must be off by default, and nothing is checked when it is off")
 	}
-	if err := parse("--enable-csr-approver").validateApprover(); err == nil || !strings.Contains(err.Error(), "--enable-enrollment") {
-		t.Fatalf("approver without enrollment: got %v", err)
+	const requester = "--csr-approver-enrollment-requester=system:serviceaccount:ns:prov"
+	// The approver never shares a process with enrollment, the provisioning
+	// server or other controllers, and there is no override.
+	for _, tc := range []struct {
+		name          string
+		args          []string
+		httpServer    bool
+		otherFeatures []string
+		errSub        string
+	}{
+		{"with enrollment", []string{"--enable-csr-approver", "--enable-enrollment", requester}, false, nil, "--enable-enrollment"},
+		{"with the provisioning server", []string{"--enable-csr-approver", requester}, true, nil, "--http-server-address"},
+		{"with other controllers", []string{"--enable-csr-approver", requester}, false, []string{"--enable-switchconfig-compiler"}, "--enable-switchconfig-compiler"},
+		{"without the provisioning server's user name", []string{"--enable-csr-approver"}, false, nil, "--csr-approver-enrollment-requester"},
+	} {
+		err := parse(tc.args...).validateApprover(tc.httpServer, tc.otherFeatures)
+		if err == nil || !strings.Contains(err.Error(), tc.errSub) {
+			t.Errorf("%s: got %v, want an error containing %q", tc.name, err, tc.errSub)
+		}
 	}
-	f := parse("--enable-enrollment", "--enable-csr-approver", "--csr-approver-enrollment-requester=system:serviceaccount:ns:prov")
-	if err := f.validateApprover(); err != nil {
+	f := parse("--enable-csr-approver", requester)
+	if err := f.validateApprover(false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if f.enrollmentRequester != "system:serviceaccount:ns:prov" {

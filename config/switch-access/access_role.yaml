@@ -1,9 +1,11 @@
 # What the per-switch RBAC controller needs in sonic-switches, and nothing
-# wider. RBAC lets the manager grant only permissions it holds, so this Role
+# wider. The controller runs in the CSR approver (approver_deployment.yaml),
+# not in the manager, so this Role is bound to the approver's ServiceAccount.
+# RBAC lets the approver grant only permissions it holds, so this Role
 # holds every verb the per-switch Role grants (without resourceNames), plus
 # the writes of the per-switch Role, RoleBinding and Lease. The switch can
 # never create its Lease, because create cannot be restricted by
-# resourceNames; the manager creates it before the RoleBinding.
+# resourceNames; the approver creates it before the RoleBinding.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
