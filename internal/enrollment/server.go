@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -59,7 +60,13 @@ const (
 	ReasonAlreadyRedeemed = "AlreadyRedeemed"
 	ReasonMissingIdentity = "MissingIdentity"
 	ReasonTooManyTokens   = "TooManyTokens"
+	ReasonRateLimited     = "RateLimited"
 )
+
+// eventInterval is how often the same event is raised at most per switch.
+// Refused requests are counted in the metrics one by one; an event per
+// refusal would let any client flood the Switch's events.
+const eventInterval = time.Minute
 
 var (
 	enrollmentConflicts = prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -153,6 +160,15 @@ type Server struct {
 	namespace string
 	requester string
 	now       func() time.Time
+	limiter   *limiter
+
+	eventsMu   sync.Mutex
+	lastEvents map[eventKey]time.Time
+}
+
+type eventKey struct {
+	uid    string
+	reason string
 }
 
 // Options configures a Server.
@@ -165,6 +181,8 @@ type Options struct {
 	// kube-apiserver records as spec.username of every request it creates.
 	// Requests by anyone else are never answered as a switch's.
 	Requester string
+	// RateLimit bounds the requests the enrollment endpoints accept.
+	RateLimit RateLimit
 	// Now overrides the clock in tests.
 	Now func() time.Time
 }
@@ -183,19 +201,39 @@ func NewServer(c client.Client, reader client.Reader, o Options) *Server {
 	return &Server{
 		reader: reader, secrets: secretWriter{c: c, namespace: ns}, status: c.Status(),
 		csrs: csrCreator{c: c, r: reader}, recorder: o.Recorder, namespace: ns, requester: o.Requester, now: now,
+		limiter: newLimiter(o.RateLimit, now), lastEvents: map[eventKey]time.Time{},
 	}
 }
 
 // Register adds the enrollment endpoint to the provisioning server's mux.
 func (s *Server) Register(mux *http.ServeMux) {
-	mux.HandleFunc("POST "+EnrollPath, s.serveEnroll)
-	mux.HandleFunc("GET "+CertificatePath+"{name}", s.serveCertificate)
+	mux.HandleFunc("POST "+EnrollPath, s.limiter.limit(s.serveEnroll))
+	mux.HandleFunc("GET "+CertificatePath+"{name}", s.limiter.limit(s.serveCertificate))
 }
 
+// event raises an event on the Switch, at most once per eventInterval for
+// the same Switch and reason.
 func (s *Server) event(sw *api.Switch, eventType, reason, action, note string, args ...any) {
-	if s.recorder != nil {
-		s.recorder.Eventf(sw, nil, eventType, reason, action, note, args...)
+	if s.recorder == nil {
+		return
 	}
+	now := s.now()
+	key := eventKey{uid: string(sw.UID), reason: reason}
+	s.eventsMu.Lock()
+	if last, ok := s.lastEvents[key]; ok && now.Sub(last) < eventInterval {
+		s.eventsMu.Unlock()
+		return
+	}
+	if len(s.lastEvents) > maxRateSources {
+		for k, t := range s.lastEvents {
+			if now.Sub(t) >= eventInterval {
+				delete(s.lastEvents, k)
+			}
+		}
+	}
+	s.lastEvents[key] = now
+	s.eventsMu.Unlock()
+	s.recorder.Eventf(sw, nil, eventType, reason, action, note, args...)
 }
 
 // identityBinding returns the normalized serial and MAC a switch's tokens

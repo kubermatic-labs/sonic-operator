@@ -31,6 +31,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -468,6 +469,72 @@ func TestStatusAloneOpensNoWindow(t *testing.T) {
 	f.sw.Status.Enrollment = NewWindowRecord(f.sw, f.now, DefaultWindow).Status()
 	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusForbidden {
 		t.Fatalf("issued a token in a window opened through status: %v", err)
+	}
+}
+
+// The enrollment endpoints answer unauthenticated clients and every request
+// costs uncached reads: they are rate limited per source and globally.
+func TestEnrollmentEndpointsAreRateLimited(t *testing.T) {
+	f := newFixture(t)
+	f.server = NewServer(f.c, f.c, Options{Requester: fixtureRequester, Now: func() time.Time { return f.now },
+		RateLimit: RateLimit{PerSource: 1, PerSourceBurst: 3, Global: 1, GlobalBurst: 5}})
+	mux := http.NewServeMux()
+	f.server.Register(mux)
+	post := func(remote string) int {
+		req := httptest.NewRequest(http.MethodPost, EnrollPath, strings.NewReader(`{"switch":"leaf-1","token":"wrong"}`))
+		req.RemoteAddr = remote + ":40000"
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for i := range 3 {
+		if code := post("192.0.2.1"); code != http.StatusForbidden {
+			t.Fatalf("request %d: %d, want 403", i, code)
+		}
+	}
+	if code := post("192.0.2.1"); code != http.StatusTooManyRequests {
+		t.Fatalf("per-source limit: %d, want 429", code)
+	}
+	// Other sources still get through, until the global limit.
+	if code := post("192.0.2.2"); code != http.StatusForbidden {
+		t.Fatalf("another source: %d, want 403", code)
+	}
+	if code := post("192.0.2.3"); code != http.StatusForbidden {
+		t.Fatalf("another source: %d, want 403", code)
+	}
+	if code := post("192.0.2.4"); code != http.StatusTooManyRequests {
+		t.Fatalf("global limit: %d, want 429", code)
+	}
+}
+
+// Refused requests are counted, but raise one event per switch and reason
+// at a time, not one per request.
+func TestRefusalsDoNotFloodEvents(t *testing.T) {
+	f := newFixture(t)
+	rec := events.NewFakeRecorder(100)
+	f.server = NewServer(f.c, f.c, Options{Requester: fixtureRequester, Recorder: rec, Now: func() time.Time { return f.now }})
+	f.issue(t)
+	for range 20 {
+		if _, _, err := f.server.Redeem(context.Background(), f.request(t, "wrong")); status(err) != http.StatusForbidden {
+			t.Fatalf("wrong token: %v", err)
+		}
+	}
+	rejected := 0
+	for len(rec.Events) > 0 {
+		if strings.Contains(<-rec.Events, "EnrollmentRejected") {
+			rejected++
+		}
+	}
+	if rejected != 1 {
+		t.Fatalf("%d EnrollmentRejected events for 20 refusals, want 1", rejected)
+	}
+	// After the interval the next refusal is reported again.
+	f.now = f.now.Add(eventInterval)
+	if _, _, err := f.server.Redeem(context.Background(), f.request(t, "wrong")); status(err) != http.StatusForbidden {
+		t.Fatalf("wrong token: %v", err)
+	}
+	if len(rec.Events) != 1 {
+		t.Fatalf("%d events after the interval, want 1", len(rec.Events))
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 
@@ -490,8 +491,13 @@ func setupProvisioningServer(addr string, onieImagesDir string, onieConfigPath s
 		enrollmentServer.Register(mux)
 	}
 
+	// The server answers unauthenticated clients. There is no WriteTimeout:
+	// it also serves ONIE installer images, whose download may take long.
 	return &http.Server{
-		Addr:    addr,
-		Handler: mux,
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       2 * time.Minute,
 	}, nil
 }

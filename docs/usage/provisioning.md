@@ -254,7 +254,18 @@ else tried to enroll in its place; check which device holds the identity and
 bump `spec.provisioningGeneration` (or reopen the window) to replace it. Once
 redeemed, the window serves no further token, so a captured ZTP script is
 useless. A window issues at most 33 tokens. Refused requests are counted in
-`sonic_enrollment_rejections_total` by reason.
+`sonic_enrollment_rejections_total` by reason; the events they raise on the
+Switch are limited to one per minute per Switch and reason, so a client
+that floods the endpoint cannot flood the Switch's events.
+
+`POST /enroll` and `GET /enroll/certificate/<name>` are rate limited, per
+client address (1 request per second, bursts of 10) and for all clients
+together (50 per second, bursts of 200); beyond that they answer `429` with
+`Retry-After` and count `RateLimited`. The provisioning HTTP server closes
+connections whose request headers take longer than 10 seconds, or whose
+request takes longer than 30 seconds to read, and idle keep-alive
+connections after 2 minutes. It has no write timeout, because it also
+serves ONIE installer images.
 
 Only a spec change opens a window. The annotation, not status, says which
 window was opened for the current spec; a status that reports anything else
