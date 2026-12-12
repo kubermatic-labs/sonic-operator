@@ -5,7 +5,8 @@
 // switch's SwitchConfig with a metadata.name field selector, hands each new
 // generation to the agent's transaction engine, confirms it by writing
 // status.attemptedGeneration over a new connection, reports status only
-// when it changes, and renews its Lease as heartbeat.
+// when it changes, renews its Lease as heartbeat, and runs the one pending
+// request of the switch's SwitchCommand (see Commander).
 //
 // It never reverts a confirmed configuration because kube-apiserver is
 // unreachable: the transaction engine keeps the last applied generation,
@@ -122,8 +123,14 @@ type Config struct {
 	RequestTimeout time.Duration
 	// Renewal renews the client certificate; nil disables rotation.
 	Renewal *RenewalConfig
-	Logf    func(format string, args ...any)
-	Now     func() time.Time
+	// Commander runs the requests of the switch's SwitchCommand; nil does
+	// not watch SwitchCommand at all.
+	Commander Commander
+	// MaxCommandOutput bounds the output kept of one command. Default 64 KiB,
+	// at most 256 KiB.
+	MaxCommandOutput int
+	Logf             func(format string, args ...any)
+	Now              func() time.Time
 }
 
 // RenewalConfig configures certificate rotation.
@@ -145,6 +152,8 @@ type Switchlet struct {
 
 	informer cache.SharedIndexInformer
 	wake     chan struct{}
+	// commands serves SwitchCommand; nil without a Commander.
+	commands *commandRunner
 
 	mu sync.Mutex
 	// uid is the UID of the SwitchConfig a generation is applied for.
@@ -201,6 +210,11 @@ func New(cfg Config) (*Switchlet, error) {
 	}); err != nil {
 		return nil, err
 	}
+	if cfg.Commander != nil {
+		if err := s.newCommandRunner(); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
@@ -221,6 +235,10 @@ func (s *Switchlet) Run(ctx context.Context) {
 	if s.cfg.Renewal != nil {
 		wg.Add(1)
 		go func() { defer wg.Done(); s.rotate(ctx) }()
+	}
+	if s.commands != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); s.runCommands(ctx) }()
 	}
 	backoff := s.cfg.MinBackoff
 	timer := time.NewTimer(time.Hour)
