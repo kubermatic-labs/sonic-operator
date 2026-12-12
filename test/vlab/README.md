@@ -34,7 +34,7 @@ it on demand.
    was deployed from another checkout), it runs `redeploy_agent.sh`.
 3. Installs the CRDs of this checkout (`make install`) and labels the lab's
    `Switch` objects `vlab.sonic.k8c.io/lab=clos`.
-4. Builds the manager (`go build ./cmd/main.go`) and starts it on the host
+4. Builds the manager (`go build ./cmd`) and starts it on the host
    with the lab's client certificate (`SONIC_AGENT_TLS_*`). It runs on the
    host because the switches' load-balancer addresses are on the kind Docker
    network, which the host reaches directly. The manager runs with its
