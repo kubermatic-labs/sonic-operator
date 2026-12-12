@@ -976,3 +976,26 @@ func TestConfirmNeverStartsATransaction(t *testing.T) {
 		t.Fatalf("after confirmation: %v applied=%v", err, applied)
 	}
 }
+
+// Latched reports the latch of a generation number for any digest, and
+// nothing while a transaction is in flight or for another number.
+func TestLatchedReportsTheGenerationNumber(t *testing.T) {
+	f := newFixture(t)
+	p := f.plan(1, "a")
+	if r, err := f.e.Apply(t.Context(), p, "c1"); err != nil || r.Outcome != OutcomeAwaitingConfirmation {
+		t.Fatal(r, err)
+	}
+	if l, err := f.e.Latched(t.Context(), p.Generation); l != nil || err != nil {
+		t.Fatalf("in flight: %+v %v", l, err)
+	}
+	f.clock.advance(DefaultDeadline)
+	if done, err := f.e.Expire(t.Context()); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	if l, err := f.e.Latched(t.Context(), Generation{UID: "sc-uid", Number: 1}); l == nil || err != nil || !l.Generation.Same(p.Generation) {
+		t.Fatalf("latched number: %+v %v", l, err)
+	}
+	if l, err := f.e.Latched(t.Context(), Generation{UID: "sc-uid", Number: 2}); l != nil || err != nil {
+		t.Fatalf("other number: %+v %v", l, err)
+	}
+}

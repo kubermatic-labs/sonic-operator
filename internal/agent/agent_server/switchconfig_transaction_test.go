@@ -614,3 +614,44 @@ func TestSwitchConfigRequireTransactionLeavesUnauthorisedPendingNetwork(t *testi
 		})
 	}
 }
+
+// A generation latched after a rollback the manager did not see is answered
+// ROLLED_BACK before pending records are looked at: a pending record that
+// the delivery would otherwise authorise is not completed for it, and the
+// manager learns the rollback instead of NETWORK_OPERATION_PENDING.
+func TestSwitchConfigRequireTransactionLatchedGenerationCompletesNothing(t *testing.T) {
+	t.Parallel()
+	writes, err := ceiling.Parse("base,network")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, tb, clock := txServer(t)
+	b := &pendingTxBackend{txBackend: tb}
+	s.SwitchAgent, s.writes = b, writes
+	cut := switchConfigRequest([2]string{"VRF", "a"})
+	cut.RequireTransaction = true
+	if out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), cut); out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED {
+		t.Fatal(out.GetStatus())
+	}
+	clock.mu.Lock()
+	clock.sec += txn.DefaultDeadline.Seconds()
+	clock.mu.Unlock()
+	if done, err := s.transactions.Expire(t.Context()); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	b.pending = []agent.NetworkRequest{{Kind: "VRF", OwnerID: "b", Spec: json.RawMessage(`{"name":"Vrfb"}`)}}
+	replacement := switchConfigRequest([2]string{"VRF", "b"})
+	replacement.RequireTransaction = true
+	out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c2"), replacement)
+	if out.GetStatus().GetCode() != agenterrors.ROLLED_BACK || !out.GetTransactional() {
+		t.Fatalf("latched generation: %+v", out.GetStatus())
+	}
+	if len(b.recovered) != 0 || len(b.pending) != 1 || len(tb.ensured) != 1 {
+		t.Fatalf("a latched generation wrote: recovered %v, pending %v, ensured %v", b.recovered, b.pending, tb.ensured)
+	}
+	// The next generation completes the record it carries as before.
+	replacement.Generation++
+	if out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c2"), replacement); out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED || len(b.recovered) != 1 {
+		t.Fatalf("next generation: %+v recovered %v", out.GetStatus(), b.recovered)
+	}
+}

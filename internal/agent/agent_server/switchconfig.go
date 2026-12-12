@@ -8,6 +8,7 @@ import (
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 	"google.golang.org/grpc/codes"
@@ -45,7 +46,16 @@ func (s *proxyServer) ApplySwitchConfig(ctx context.Context, request *pb.ApplySw
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	if s.transactions != nil {
-		if request.GetRequireTransaction() {
+		// A latched generation is answered ROLLED_BACK by the engine before
+		// anything else: no pending record is completed for it, and the
+		// manager learns the rollback even while a record is pending.
+		latched, err := s.transactions.Latched(ctx, txn.Generation{UID: request.GetSwitchConfigUid(), Number: request.GetGeneration()})
+		if err != nil {
+			out := switchConfigNotAttempted(request, "transaction: "+err.Error())
+			out.Transactional = true
+			return out, nil
+		}
+		if request.GetRequireTransaction() && latched == nil {
 			if message := s.completePendingNetwork(ctx, request); message != "" {
 				out := switchConfigOperationPending(request, message)
 				out.Transactional = true

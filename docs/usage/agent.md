@@ -276,7 +276,9 @@ watchdog complete or roll back those writes:
   nothing. It answers `NETWORK_OPERATION_PENDING` (305) and names each record
   and why it stays. The objects report `Applied=False`, reason
   `NetworkOperationPending`, and the manager sends the generation again on
-  its next round.
+  its next round. A generation that is latched as failed is answered
+  `ROLLED_BACK` before pending records are looked at: no record is completed
+  for it.
 
 Kinds that stay on their per-kind write path (Port, MLAG, EVPN, EVPNPeer,
 FRRMigration, VLAN, breakout, management and system) and every per-kind

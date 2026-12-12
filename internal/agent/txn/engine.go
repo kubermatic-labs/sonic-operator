@@ -874,6 +874,31 @@ func (e *Engine) Run(ctx context.Context) {
 	}
 }
 
+// Latched returns the failed-generation latch that refuses every new
+// transaction of g's generation number (same UID and number, any digest), or
+// nil. While any transaction is in flight it returns nil: Apply and Confirm
+// decide then, and a transaction in flight still confirms. It writes
+// nothing.
+func (e *Engine) Latched(ctx context.Context, g Generation) (*Failure, error) {
+	if !e.recovered.Load() {
+		return nil, ErrNotRecovered
+	}
+	unlock, err := e.lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	st, err := e.store.load()
+	if err != nil {
+		return nil, err
+	}
+	if st.Entry != nil || st.Failed == nil || !st.Failed.Generation.SameNumber(g) {
+		return nil, nil
+	}
+	f := *st.Failed
+	return &f, nil
+}
+
 // Status returns the journaled state.
 func (e *Engine) Status(ctx context.Context) (Status, error) {
 	unlock, err := e.lock(ctx)
