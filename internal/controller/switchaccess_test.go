@@ -444,10 +444,43 @@ var _ = Describe("Switch API access", Ordered, func() {
 		}
 		Expect(recorder.has("access-a", "RenewalDenied")).To(BeTrue())
 
+		// A switch that squats a renewal name, another switch's or its own,
+		// with a signer the approver cannot deny: deleted all the same, or
+		// the other switch's renewal would fail with AlreadyExists.
+		for _, tc := range []struct{ name, signer string }{
+			{enrollment.RenewalCSRName("access-b"), "example.com/squat"},
+			{enrollment.RenewalCSRName("access-b"), "kubernetes.io/kubelet-serving"},
+			{enrollment.RenewalCSRName("access-a"), "example.com/squat"},
+		} {
+			key := newSwitchKey()
+			der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: a1}}, key)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ca.Create(ctx, &certificatesv1.CertificateSigningRequest{
+				ObjectMeta: metav1.ObjectMeta{Name: tc.name},
+				Spec: certificatesv1.CertificateSigningRequestSpec{
+					Request:    pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}),
+					SignerName: tc.signer,
+					Usages:     []certificatesv1.KeyUsage{certificatesv1.UsageDigitalSignature, certificatesv1.UsageServerAuth},
+				},
+			})).To(Succeed())
+			reconcileCSR(tc.name)
+			Expect(csrGone(tc.name)).To(BeTrue(), "%s for %s must be deleted", tc.name, tc.signer)
+		}
+		// A switch's squat that someone else denied first still holds the
+		// name; it is deleted as well.
+		squat := createRenewal(ca, enrollment.RenewalCSRName("access-b"), a1, api.SwitchIdentityGroup)
+		csr := getCSR(squat)
+		csr.Status.Conditions = []certificatesv1.CertificateSigningRequestCondition{{
+			Type: certificatesv1.CertificateDenied, Status: corev1.ConditionTrue, Reason: "Test", LastUpdateTime: metav1.Now(),
+		}}
+		Expect(k8sClient.SubResource("approval").Update(ctx, csr)).To(Succeed())
+		reconcileCSR(squat)
+		Expect(csrGone(squat)).To(BeTrue())
+
 		// A request that only pretends to be an enrollment is a switch
 		// request, and is denied.
 		fake := createRenewal(ca, "fake-enrollment", b1, api.SwitchIdentityGroup)
-		csr := getCSR(fake)
+		csr = getCSR(fake)
 		csr.Labels = map[string]string{enrollment.CSRLabelEnrollment: "true"}
 		Expect(k8sClient.Update(ctx, csr)).To(Succeed())
 		reconcileCSR(fake)

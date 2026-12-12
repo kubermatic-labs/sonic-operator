@@ -121,6 +121,23 @@ func TestClassifyCSR(t *testing.T) {
 			c.Name = RenewalCSRName("a")
 			return c
 		}(), CSRForeignSwitchIdentity},
+		// A switch squatting another switch's renewal name, or its own, with
+		// a signer the approver cannot deny: deleted like any other squat.
+		{"renewal name of another switch for another signer", func() *certificatesv1.CertificateSigningRequest {
+			c := withRequest(mk("example.com/other", a1, []string{api.SwitchIdentityGroup}, false), pkix.Name{CommonName: a1})
+			c.Name = RenewalCSRName("b")
+			return c
+		}(), CSRForeignSwitchIdentity},
+		{"own renewal name for the kubelet-serving signer", func() *certificatesv1.CertificateSigningRequest {
+			c := withRequest(mk("kubernetes.io/kubelet-serving", a1, []string{api.SwitchIdentityGroup}, false), pkix.Name{CommonName: a1})
+			c.Name = RenewalCSRName("a")
+			return c
+		}(), CSRForeignSwitchIdentity},
+		{"renewal name of another switch from a switch", func() *certificatesv1.CertificateSigningRequest {
+			c := withRequest(mk(client, a1, []string{api.SwitchIdentityGroup}, false), pkix.Name{CommonName: a1, Organization: []string{api.SwitchIdentityGroup}})
+			c.Name = RenewalCSRName("b")
+			return c
+		}(), CSRRenewal},
 	} {
 		if got := ClassifyCSR(tc.csr, prov); got != tc.want {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)

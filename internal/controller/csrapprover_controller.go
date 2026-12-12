@@ -115,8 +115,20 @@ func (r *CSRApproverReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	if kind == enrollment.CSRNotOurs || !csr.DeletionTimestamp.IsZero() {
 		return ctrl.Result{}, nil
 	}
+	// A finished request is left alone, except under a reserved renewal
+	// name that is not the requester's own: there it still holds the name
+	// another switch must renew under.
 	if enrollment.IsDenied(csr) || enrollment.IsFailed(csr) {
-		return ctrl.Result{}, nil
+		switch {
+		case !enrollment.IsRenewalCSRName(csr.Name):
+			return ctrl.Result{}, nil
+		case kind == enrollment.CSRRenewal:
+			if id, ok := enrollment.ParseSwitchUsername(csr.Spec.Username); ok && csr.Name == enrollment.RenewalCSRName(id.Name) {
+				return ctrl.Result{}, nil
+			}
+			uid := csr.UID
+			return ctrl.Result{}, client.IgnoreNotFound(r.Delete(ctx, csr, client.Preconditions{UID: &uid}))
+		}
 	}
 	switch kind {
 	case enrollment.CSRForeignSwitchIdentity:
@@ -140,20 +152,24 @@ func (r *CSRApproverReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 // switch's enrollment request.
 func (r *CSRApproverReconciler) reconcileForeign(ctx context.Context, csr *certificatesv1.CertificateSigningRequest) error {
 	log := logf.FromContext(ctx)
-	name := enrollment.RequestedSwitchName(csr.Spec.Request)
-	if n, ok := strings.CutPrefix(csr.Name, enrollment.RenewalCSRPrefix); ok && name == "" {
-		name = n
+	// Under a renewal name the switch whose name is held is the one
+	// affected, whatever identity the request asks for.
+	name, renewalName := strings.CutPrefix(csr.Name, enrollment.RenewalCSRPrefix)
+	if !renewalName {
+		name = enrollment.RequestedSwitchName(csr.Spec.Request)
 	}
 	sw, err := r.getSwitch(ctx, name)
 	if err != nil {
 		return err
 	}
-	if csr.Spec.SignerName != certificatesv1.KubeAPIServerClientSignerName {
+	if csr.Spec.SignerName != certificatesv1.KubeAPIServerClientSignerName || enrollment.IsDenied(csr) || enrollment.IsFailed(csr) {
 		// Squats a switch's renewal name with another signer, which the
-		// approver cannot deny; deleting frees the name.
-		log.Info("Deleting a request under a switch's renewal name that no switch created", "csr", csr.Name, "requester", csr.Spec.Username)
+		// approver cannot deny, or holds it after someone denied it;
+		// deleting frees the name.
+		log.Info("Deleting a request under a switch's renewal name that is not a switch renewal", "csr", csr.Name, "requester", csr.Spec.Username, "signer", csr.Spec.SignerName)
 		r.event(sw, corev1.EventTypeWarning, "ForeignSwitchIdentityDenied",
-			"Deleted CertificateSigningRequest %s from %s: renewal request names are reserved for switches", csr.Name, csr.Spec.Username)
+			"Deleted CertificateSigningRequest %s from %s for signer %s: renewal request names are reserved for switch renewals for %s",
+			csr.Name, csr.Spec.Username, csr.Spec.SignerName, certificatesv1.KubeAPIServerClientSignerName)
 		uid := csr.UID
 		return client.IgnoreNotFound(r.Delete(ctx, csr, client.Preconditions{UID: &uid}))
 	}
@@ -164,7 +180,12 @@ func (r *CSRApproverReconciler) reconcileForeign(ctx context.Context, csr *certi
 			"csr", csr.Name, "requester", csr.Spec.Username)
 		r.event(sw, corev1.EventTypeWarning, "ForeignSwitchIdentityApproved",
 			"CertificateSigningRequest %s from %s asks for a switch identity and was approved by someone else", csr.Name, csr.Spec.Username)
-		return nil
+		if !renewalName {
+			return nil
+		}
+		// The approval cannot be undone, but the name is freed.
+		uid := csr.UID
+		return client.IgnoreNotFound(r.Delete(ctx, csr, client.Preconditions{UID: &uid}))
 	}
 	csrApproverDecisions.WithLabelValues(enrollment.CSRForeignSwitchIdentity.String(), "denied").Inc()
 	r.event(sw, corev1.EventTypeWarning, "ForeignSwitchIdentityDenied",

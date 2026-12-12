@@ -74,9 +74,12 @@ func (k CSRKind) String() string {
 // provisioning server.
 func ClassifyCSR(csr *certificatesv1.CertificateSigningRequest, enrollmentRequester string) CSRKind {
 	fromSwitch := slices.Contains(csr.Spec.Groups, api.SwitchIdentityGroup)
-	if !fromSwitch && IsRenewalCSRName(csr.Name) {
-		// Renewal names are reserved for switches, whatever the signer: a
-		// request of anyone else under one would block a switch's renewal.
+	if IsRenewalCSRName(csr.Name) && (!fromSwitch || csr.Spec.SignerName != certificatesv1.KubeAPIServerClientSignerName) {
+		// Renewal names are reserved for switch renewals with the
+		// kube-apiserver-client signer. Any other request under one, from
+		// anyone else or from a switch with another signer, would block a
+		// switch's renewal. The approver cannot deny a request for another
+		// signer, so these are deleted.
 		return CSRForeignSwitchIdentity
 	}
 	if csr.Spec.SignerName != certificatesv1.KubeAPIServerClientSignerName {
