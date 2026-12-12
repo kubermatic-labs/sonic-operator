@@ -152,7 +152,7 @@ func (r *EnrollmentReconciler) openWindow(ctx context.Context, sw *api.Switch, n
 		metav1.Condition{
 			Type: api.SwitchConditionEnrollmentConflict, Status: metav1.ConditionFalse, Reason: conflictReasonNewWindow,
 			ObservedGeneration: sw.Generation,
-			Message:            "No join token of the current provisioning window was redeemed twice",
+			Message:            "No enrollment conflict in the current provisioning window",
 		})
 	if err != nil {
 		return ctrl.Result{}, err
