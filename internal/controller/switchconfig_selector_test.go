@@ -16,18 +16,16 @@ import (
 )
 
 // selectorFixture is a leaf whose EVPN objects select mappings by label.
-func selectorFixture(mappings int, explicit bool) *compileFixture {
+func selectorFixture(mappings int) *compileFixture {
 	f := &compileFixture{switchName: "leaf1"}
 	manage := f.common(api.NetworkManagementPolicyManage)
 	selector := &metav1.LabelSelector{MatchLabels: map[string]string{api.IntentKindLabel: "Subnet"}}
 	f.add("VXLANTunnel", &api.SwitchVXLANTunnel{ObjectMeta: om("vtep"), Spec: api.SwitchVXLANTunnelSpec{NetworkResourceSpec: manage, Name: "vtep", SourceAddress: "10.255.0.1", EVPNNVO: "nvo"}})
 	f.add("BGPPeer", &api.SwitchBGPPeer{ObjectMeta: om("spine"), Spec: api.SwitchBGPPeerSpec{NetworkResourceSpec: manage, Address: "10.1.0.0", RemoteASN: 65000, LocalAddress: "10.1.0.1", AddressFamilies: []string{"ipv4Unicast"}, AdminState: api.AdminStateUp}})
-	var refs []api.NetworkSwitchReference
-	if explicit {
-		f.add("VLANVNI", &api.SwitchVLANVNI{ObjectMeta: om("admin-vni"), Spec: api.SwitchVLANVNISpec{NetworkResourceSpec: manage, Tunnel: "vtep", VLANID: 10, VNI: 10010,
-			RouteDistinguisher: "10.255.0.1:10", ImportRouteTargets: []api.RouteIdentifier{"65000:10010"}, ExportRouteTargets: []api.RouteIdentifier{"65000:10010"}}})
-		refs = []api.NetworkSwitchReference{{Name: "admin-vni"}}
-	}
+	// One explicitly referenced mapping next to the selected ones.
+	f.add("VLANVNI", &api.SwitchVLANVNI{ObjectMeta: om("admin-vni"), Spec: api.SwitchVLANVNISpec{NetworkResourceSpec: manage, Tunnel: "vtep", VLANID: 10, VNI: 10010,
+		RouteDistinguisher: "10.255.0.1:10", ImportRouteTargets: []api.RouteIdentifier{"65000:10010"}, ExportRouteTargets: []api.RouteIdentifier{"65000:10010"}}})
+	refs := []api.NetworkSwitchReference{{Name: "admin-vni"}}
 	for i := range mappings {
 		vlan := uint32(1000 + i)
 		rt := api.RouteIdentifier(fmt.Sprintf("65000:%d", 100000+i))
@@ -50,7 +48,7 @@ func selectorFixture(mappings int, explicit bool) *compileFixture {
 }
 
 func TestSwitchConfigCompileMappingSelector(t *testing.T) {
-	r := compileSwitchConfig(1, selectorFixture(3, true).sources, fixtureResolver)
+	r := compileSwitchConfig(1, selectorFixture(3).sources, fixtureResolver)
 	for _, id := range []string{"EVPN/evpn", "EVPNPeer/spine-evpn", "BGPPeer/spine"} {
 		if o := r.Outcomes[id]; !o.Compiled {
 			t.Fatalf("%s not compiled: %+v", id, o)
@@ -80,7 +78,7 @@ func TestSwitchConfigCompileMappingSelector(t *testing.T) {
 	}
 
 	// Determinism: the input order does not matter.
-	f := selectorFixture(3, true)
+	f := selectorFixture(3)
 	reversed := make([]compileSource, len(f.sources))
 	for i, s := range f.sources {
 		reversed[len(f.sources)-1-i] = s
@@ -94,7 +92,7 @@ func TestSwitchConfigCompileMappingSelector(t *testing.T) {
 func TestSwitchConfigCompileMappingSelectorOverflowDropsMappingNotPeer(t *testing.T) {
 	// One explicit mapping plus 16 selected ones: 17 route targets, one over
 	// the schema version 1 limit of an EVPN peer.
-	r := compileSwitchConfig(1, selectorFixture(16, true).sources, fixtureResolver)
+	r := compileSwitchConfig(1, selectorFixture(16).sources, fixtureResolver)
 	if o := r.Outcomes["EVPNPeer/spine-evpn"]; !o.Compiled {
 		t.Fatalf("the peer must stay compiled: %+v", o)
 	}
@@ -120,7 +118,7 @@ func TestSwitchConfigCompileMappingSelectorOverflowKeepsOlderMappings(t *testing
 	// 1001-1015 fill the peer. A Subnet created later gets the freed VLAN
 	// 1000 again: it must be the one left out, not the running mapping in
 	// the highest VLAN.
-	f := selectorFixture(16, true)
+	f := selectorFixture(16)
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, s := range f.sources {
 		m, ok := s.Obj.(*api.SwitchVLANVNI)

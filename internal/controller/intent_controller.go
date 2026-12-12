@@ -362,7 +362,7 @@ func (c *IntentCompiler) writeProducts(ctx context.Context, owner intentOwner, k
 			problems = append(problems, intentProblem{intentReasonConflict, blocked})
 			if mine != nil {
 				// Ours would make the SwitchConfig compiler drop both claims.
-				if err := c.removeProduct(ctx, owner, p.kind, mine); err != nil {
+				if err := c.removeProduct(ctx, owner, mine); err != nil {
 					return nil, nil, fmt.Errorf("remove conflicting %s %s: %w", p.kind, mine.GetName(), err)
 				}
 			}
@@ -409,7 +409,7 @@ func (c *IntentCompiler) writeProducts(ctx context.Context, owner intentOwner, k
 			if _, uid := intentControllerOf(obj); uid != owner.obj.GetUID() || want[kind+"/"+obj.GetName()] || !obj.GetDeletionTimestamp().IsZero() {
 				continue
 			}
-			if err := c.removeProduct(ctx, owner, kind, obj); err != nil {
+			if err := c.removeProduct(ctx, owner, obj); err != nil {
 				return nil, nil, fmt.Errorf("remove %s %s: %w", kind, obj.GetName(), err)
 			}
 		}
@@ -420,7 +420,7 @@ func (c *IntentCompiler) writeProducts(ctx context.Context, owner intentOwner, k
 // removeProduct deletes a product the owner no longer needs. A SwitchVLAN
 // with members is released instead, because the per-kind VLAN write path
 // leaves its members on the switch.
-func (c *IntentCompiler) removeProduct(ctx context.Context, owner intentOwner, kind string, obj client.Object) error {
+func (c *IntentCompiler) removeProduct(ctx context.Context, owner intentOwner, obj client.Object) error {
 	if v, ok := obj.(*api.SwitchVLAN); ok && len(v.Spec.Members) > 0 {
 		return c.releaseVLAN(ctx, owner, v)
 	}
