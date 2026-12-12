@@ -5,6 +5,7 @@ package switchutil
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 
@@ -29,7 +30,14 @@ func AgentAddress(s *networkingv1alpha1.Switch) (string, error) {
 	return net.JoinHostPort(host, port), nil
 }
 
+// ErrSwitchlet is returned instead of an agent client for a Switch in
+// ConfigDelivery Switchlet: the manager never dials such a switch.
+var ErrSwitchlet = errors.New("the switch receives its configuration as a switchlet (spec.configDelivery: Switchlet); the manager opens no connection to it")
+
 func NewAgentClientForSwitch(ctx context.Context, s *networkingv1alpha1.Switch) (agentCli.SwitchAgentClient, error) {
+	if s.UsesSwitchlet() {
+		return nil, ErrSwitchlet
+	}
 	address, err := AgentAddress(s)
 	if err != nil {
 		return nil, err

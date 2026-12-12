@@ -116,6 +116,9 @@ type proxyServer struct {
 	writes ceiling.Ceiling
 	// inflight is the request of the transaction awaiting confirmation.
 	inflight inflightSwitchConfig
+	// switchlet: generations come from kube-apiserver through the
+	// switchlet; the gRPC ApplySwitchConfig is refused (--switchlet).
+	switchlet bool
 }
 
 func (s *proxyServer) GetDeviceInfo(ctx context.Context, request *pb.GetDeviceInfoRequest) (*pb.GetDeviceInfoResponse, error) {
@@ -506,6 +509,28 @@ func newGRPCServerWithCeiling(certFile, keyFile, clientCAFile string, c ceiling.
 	return grpc.NewServer(opts...), proof, nil
 }
 
+// newAgentGRPCServer validates the TLS configuration and builds the gRPC
+// server. A switchlet needs none; it serves one only when it is given a
+// server certificate, and otherwise gets a server that is never served, so
+// that the services' start-up (host recovery) stays the same.
+func newAgentGRPCServer(writes ceiling.Ceiling) (*grpc.Server, bool) {
+	if *switchletMode && !*switchConfigTransactions {
+		log.Fatal("--switchlet requires --switchconfig-transactions: every generation from kube-apiserver is applied through the transaction engine")
+	}
+	if *switchletMode && *tlsCertFile == "" {
+		return grpc.NewServer(), false
+	}
+	// Validate security configuration before opening a listener or contacting the backend.
+	s, proof, err := newGRPCServerWithCeiling(*tlsCertFile, *tlsKeyFile, *tlsClientCAFile, writes)
+	if err != nil {
+		log.Fatalf("invalid agent TLS configuration: %v", err)
+	}
+	if err := transport.PublishLoadedTLS(transport.LoadedTLSPath, proof); err != nil {
+		log.Fatal("cannot publish process-bound TLS load evidence")
+	}
+	return s, true
+}
+
 func StartServer() {
 	flag.Parse()
 	writes, err := resolveWriteCeiling(flag.CommandLine)
@@ -517,15 +542,8 @@ func StartServer() {
 		log.Fatal("artifact writes require reservation-v1 and all cooperating journals")
 	}
 
-	// Validate security configuration before opening a listener or contacting the backend.
-	s, proof, err := newGRPCServerWithCeiling(*tlsCertFile, *tlsKeyFile, *tlsClientCAFile, writes)
-	if err != nil {
-		log.Fatalf("invalid agent TLS configuration: %v", err)
-	}
+	s, serveGRPC := newAgentGRPCServer(writes)
 	defer s.Stop()
-	if err := transport.PublishLoadedTLS(transport.LoadedTLSPath, proof); err != nil {
-		log.Fatal("cannot publish process-bound TLS load evidence")
-	}
 	if writes.Allows(ceiling.AuthoritativeVLANs) && *vlanAuthorityJournalDir == "" {
 		log.Fatal("--vlan-authority-journal-dir is required when authoritative VLANs are enabled")
 	}
@@ -550,8 +568,9 @@ func StartServer() {
 		log.Fatalf("invalid network journal configuration: %v", err)
 	}
 
-	server := &proxyServer{SwitchAgent: swAgent, writes: writes}
-	if err := configureTransactions(context.Background(), swAgent, server, transactionOptions{Enabled: *switchConfigTransactions, Dir: *transactionJournalDir, Deadline: *transactionDeadline, ConfirmSettle: *transactionConfirmSettle, AllowWithoutWatchdog: *allowTransactionsWithoutWatchdog}); err != nil {
+	server := &proxyServer{SwitchAgent: swAgent, writes: writes, switchlet: *switchletMode}
+	confirmer, confirm := newSwitchletConfirmerFor(*switchletMode)
+	if err := configureTransactions(context.Background(), swAgent, server, transactionOptions{Enabled: *switchConfigTransactions, Dir: *transactionJournalDir, Deadline: *transactionDeadline, ConfirmSettle: *transactionConfirmSettle, AllowWithoutWatchdog: *allowTransactionsWithoutWatchdog, Confirm: confirm}); err != nil {
 		log.Fatalf("invalid transaction engine configuration: %v", err)
 	}
 	if err := configureOwnership(context.Background(), server, *switchConfigOwnershipFile, *switchConfigTransactions); err != nil {
@@ -562,6 +581,10 @@ func StartServer() {
 		log.Fatal("host recovery initialization failed")
 	}
 	pb.RegisterArtifactServiceServer(s, &artifactServer{allow: writes.Allows(ceiling.Artifacts), execute: artifact.SupervisorRequest})
+
+	if *switchletMode {
+		runSwitchlet(server, writes, confirmer, serveGRPC)
+	}
 
 	lis, err := net.Listen("tcp", net.JoinHostPort(*bindAddress, strconv.Itoa(*port)))
 	if err != nil {

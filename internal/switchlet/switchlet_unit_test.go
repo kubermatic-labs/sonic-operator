@@ -1,0 +1,383 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package switchlet
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	certificatesv1 "k8s.io/api/certificates/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
+
+	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
+)
+
+const testUser = "switch:leaf1:0123456789ab:1"
+
+// testCA signs client certificates like the kube-apiserver-client signer.
+type testCA struct {
+	key  *ecdsa.PrivateKey
+	cert *x509.Certificate
+}
+
+func newTestCA(t *testing.T) *testCA {
+	t.Helper()
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "ca"}, IsCA: true, BasicConstraintsValid: true,
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour), KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, _ := x509.ParseCertificate(der)
+	return &testCA{key: key, cert: cert}
+}
+
+func (ca *testCA) sign(t *testing.T, pub crypto.PublicKey, cn string, org []string, notBefore, notAfter time.Time) []byte {
+	t.Helper()
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: cn, Organization: org},
+		NotBefore: notBefore, NotAfter: notAfter, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, pub, ca.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+func (ca *testCA) signRequest(t *testing.T, csrPEM []byte, notBefore, notAfter time.Time) []byte {
+	t.Helper()
+	block, _ := pem.Decode(csrPEM)
+	req, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ca.sign(t, req.PublicKey, req.Subject.CommonName, req.Subject.Organization, notBefore, notAfter)
+}
+
+func credentialDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "creds")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestCredentialsKeyStaysOnTheSwitchAndIsPrivate(t *testing.T) {
+	if _, err := OpenCredentials("relative"); err == nil {
+		t.Fatal("a relative directory must be refused")
+	}
+	open := filepath.Join(t.TempDir(), "open")
+	if err := os.Mkdir(open, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenCredentials(open); err == nil {
+		t.Fatal("a directory others can read must be refused")
+	}
+	dir := credentialDir(t)
+	c, err := OpenCredentials(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cert, _ := c.Current(); cert != nil {
+		t.Fatal("an empty store has no certificate")
+	}
+	key, err := c.Key()
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(dir, clientFile))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("key file: %v %v", info, err)
+	}
+	again, _ := c.Key()
+	if !key.Public().(*ecdsa.PublicKey).Equal(again.Public()) {
+		t.Fatal("the key must be generated once")
+	}
+	csr, err := CertificateRequest(key, testUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := newTestCA(t)
+	now := time.Now()
+	// A certificate for another identity, organization or key is refused.
+	if err := c.Install(ca.signRequest(t, mustCSR(t, key, "switch:other:0123456789ab:1"), now, now.Add(time.Hour)), testUser); err == nil {
+		t.Fatal("another identity must be refused")
+	}
+	if err := c.Install(ca.sign(t, key.Public(), testUser, []string{"system:masters"}, now, now.Add(time.Hour)), testUser); err == nil {
+		t.Fatal("another organization must be refused")
+	}
+	other, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err := c.Install(ca.sign(t, other.Public(), testUser, []string{api.SwitchIdentityGroup}, now, now.Add(time.Hour)), testUser); err == nil {
+		t.Fatal("a certificate for another key must be refused")
+	}
+	if err := c.Install(ca.signRequest(t, csr, now.Add(-time.Minute), now.Add(time.Hour)), testUser); err != nil {
+		t.Fatal(err)
+	}
+	// Reopened, the store holds the same key and certificate.
+	c2, err := OpenCredentials(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, leaf := c2.Current()
+	if cert == nil || leaf.Subject.CommonName != testUser || !Valid(leaf, now) || Valid(leaf, now.Add(2*time.Hour)) {
+		t.Fatalf("reopened: %+v", leaf)
+	}
+	// A key file others can read is refused.
+	if err := os.Chmod(filepath.Join(dir, clientFile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenCredentials(dir); err == nil {
+		t.Fatal("a readable key file must be refused")
+	}
+}
+
+func mustCSR(t *testing.T, key crypto.Signer, cn string) []byte {
+	t.Helper()
+	csr, err := CertificateRequest(key, cn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return csr
+}
+
+func TestRenewAtTwoThirdsOfTheIssuedLifetime(t *testing.T) {
+	nb := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	leaf := &x509.Certificate{NotBefore: nb, NotAfter: nb.Add(30 * time.Hour)}
+	if got := RenewAt(leaf); !got.Equal(nb.Add(20 * time.Hour)) {
+		t.Fatalf("RenewAt = %s", got)
+	}
+}
+
+func writeBootstrap(t *testing.T, b enrollment.Bootstrap, mode os.FileMode) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "bootstrap.json")
+	data, _ := json.Marshal(b)
+	if err := os.WriteFile(path, data, mode); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestEnrollRedeemsTheJoinTokenAndPollsForTheCertificate(t *testing.T) {
+	ca := newTestCA(t)
+	var polls atomic.Int32
+	var got enrollment.EnrollRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/enroll":
+			_ = json.NewDecoder(r.Body).Decode(&got)
+			if got.Token != "tok" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(enrollment.EnrollResponse{CertificateSigningRequestName: "csr-1", Username: testUser, Approval: "Automatic"})
+		case r.Method == http.MethodGet && r.URL.Path == "/enroll/certificate/csr-1":
+			if polls.Add(1) < 2 {
+				w.WriteHeader(http.StatusAccepted)
+				_ = json.NewEncoder(w).Encode(enrollment.CertificateResponse{Status: "Pending"})
+				return
+			}
+			now := time.Now()
+			_ = json.NewEncoder(w).Encode(enrollment.CertificateResponse{Status: "Issued", Certificate: string(ca.signRequest(t, []byte(got.CertificateSigningRequest), now.Add(-time.Minute), now.Add(time.Hour)))})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	b := enrollment.Bootstrap{Switch: "leaf1", Username: testUser, JoinToken: "tok", EnrollURL: srv.URL + "/enroll", CertificateURL: srv.URL + "/enroll/certificate/"}
+	creds, err := OpenCredentials(credentialDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := creds.Key()
+	e := &Enroller{Poll: 10 * time.Millisecond, Logf: t.Logf}
+	certPEM, err := e.Enroll(t.Context(), &b, Device{SerialNumber: "SN1", MACAddress: "aa:bb:cc:dd:ee:ff"}, mustCSR(t, key, testUser))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Switch != "leaf1" || got.SerialNumber != "SN1" || got.MACAddress != "aa:bb:cc:dd:ee:ff" {
+		t.Fatalf("request: %+v", got)
+	}
+	if err := creds.Install(certPEM, testUser); err != nil {
+		t.Fatal(err)
+	}
+	// A refused token is reported as refused, not retried as transient.
+	b.JoinToken = "spent"
+	if _, err := e.Enroll(t.Context(), &b, Device{SerialNumber: "SN1", MACAddress: "x"}, mustCSR(t, key, testUser)); !errors.Is(err, ErrEnrollmentRefused) {
+		t.Fatalf("spent token: %v", err)
+	}
+}
+
+func TestLoadBootstrapRequiresAPrivateFileAndAValidAPIServer(t *testing.T) {
+	ca := newTestCA(t)
+	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw}))
+	b := enrollment.Bootstrap{Switch: "leaf1", Username: testUser, APIServer: "https://10.0.0.1:6443", APIServerCABundle: caPEM}
+	if _, err := LoadBootstrap(writeBootstrap(t, b, 0o644)); err == nil {
+		t.Fatal("a bootstrap others can read must be refused")
+	}
+	got, err := LoadBootstrap(writeBootstrap(t, b, 0o600))
+	if err != nil || got.Switch != "leaf1" {
+		t.Fatalf("load: %+v %v", got, err)
+	}
+	b.APIServer = "http://10.0.0.1:6443"
+	if _, err := LoadBootstrap(writeBootstrap(t, b, 0o600)); err == nil {
+		t.Fatal("a plain-HTTP API server must be refused")
+	}
+}
+
+func TestReadDevice(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "address")
+	_ = os.WriteFile(path, []byte("aa:bb:cc:dd:ee:ff\n"), 0o644)
+	d, err := ReadDevice("SN", "", path)
+	if err != nil || d.MACAddress != "aa:bb:cc:dd:ee:ff" {
+		t.Fatalf("%+v %v", d, err)
+	}
+	if _, err := ReadDevice("", "aa", ""); err == nil {
+		t.Fatal("a serial number is required")
+	}
+}
+
+// renewal over a fake CSR API: issued, unreadable (today's per-switch RBAC
+// grants create only) and created for another key.
+func TestRenewal(t *testing.T) {
+	ca := newTestCA(t)
+	creds, err := OpenCredentials(credentialDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := creds.Key()
+	now := time.Now()
+	if err := creds.Install(ca.signRequest(t, mustCSR(t, key, testUser), now.Add(-20*time.Hour), now.Add(10*time.Hour)), testUser); err != nil {
+		t.Fatal(err)
+	}
+
+	cs := fake.NewClientset()
+	var created *certificatesv1.CertificateSigningRequest
+	cs.PrependReactor("create", "certificatesigningrequests", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		created = a.(k8stesting.CreateAction).GetObject().(*certificatesv1.CertificateSigningRequest).DeepCopy()
+		return false, nil, nil
+	})
+	if _, err := renew(t.Context(), cs, creds, testUser, 30*time.Hour); !errors.Is(err, errRenewalPending) {
+		t.Fatalf("first attempt: %v", err)
+	}
+	if created.Name != RenewalCSRName(testUser) || created.Spec.SignerName != certificatesv1.KubeAPIServerClientSignerName ||
+		*created.Spec.ExpirationSeconds != int32((30*time.Hour)/time.Second) || !slices.Contains(created.Spec.Usages, certificatesv1.UsageClientAuth) {
+		t.Fatalf("renewal request: %+v", created.Spec)
+	}
+	// The approver approves and the signer issues it.
+	csr, _ := cs.CertificatesV1().CertificateSigningRequests().Get(t.Context(), created.Name, metav1.GetOptions{})
+	csr.Status.Certificate = ca.signRequest(t, csr.Spec.Request, now, now.Add(30*time.Hour))
+	if _, err := cs.CertificatesV1().CertificateSigningRequests().UpdateStatus(t.Context(), csr, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	certPEM, err := renew(t.Context(), cs, creds, testUser, 30*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := creds.InstallRenewal(certPEM, testUser); err != nil {
+		t.Fatal(err)
+	}
+	_, leaf := creds.Current()
+	if !leaf.NotAfter.After(now.Add(20 * time.Hour)) {
+		t.Fatalf("renewed certificate: %s", leaf.NotAfter)
+	}
+	newKey, _ := creds.Key()
+	if newKey.Public().(*ecdsa.PublicKey).Equal(key.Public()) {
+		t.Fatal("renewal must rotate the key")
+	}
+	if _, err := os.Stat(filepath.Join(creds.dir, renewalFile)); !os.IsNotExist(err) {
+		t.Fatal("the pending renewal key must be dropped")
+	}
+
+	// The request is left over from a key the switch no longer holds.
+	if _, err := renew(t.Context(), cs, creds, testUser, 30*time.Hour); err == nil || !strings.Contains(err.Error(), "another key") {
+		t.Fatalf("stale request: %v", err)
+	}
+
+	// Today the switch may create but not read its renewal request.
+	blocked := fake.NewClientset()
+	blocked.PrependReactor("get", "certificatesigningrequests", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(certificatesv1.Resource("certificatesigningrequests"), "x", errors.New("no get"))
+	})
+	if _, err := renew(t.Context(), blocked, creds, testUser, 30*time.Hour); !errors.Is(err, ErrRenewalUnreadable) {
+		t.Fatalf("unreadable: %v", err)
+	}
+}
+
+func TestTranslate(t *testing.T) {
+	mp := uint32(100)
+	sc := &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Name: "leaf1", UID: "uid-1", Generation: 4}, Spec: api.SwitchConfigSpec{
+		SchemaVersion: 1,
+		VRFs:          []api.SwitchConfigVRF{{Name: "Vrf-red"}},
+		StaticRoutes:  []api.SwitchConfigStaticRoute{{Prefix: "10.0.0.0/8", NextHops: []api.StaticRouteNextHop{{Address: "192.0.2.1"}}}},
+		BGPPeers:      []api.SwitchConfigBGPPeer{{Address: "2001:db8:0:0::1", RemoteASN: 65001, MaxPrefixes: &mp}},
+	}}
+	d, err := Translate(sc, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.SwitchConfigUID != "uid-1" || d.Generation != 4 || !d.RequireTransaction || len(d.Entries) != 3 {
+		t.Fatalf("delivery: %+v", d)
+	}
+	var route api.SwitchStaticRouteSpec
+	_ = json.Unmarshal(d.Entries[1].Network.Spec, &route)
+	if route.VRF != "default" || route.NextHops[0].Distance != 1 || route.SwitchRef.Name != "leaf1" || d.Entries[1].Network.OwnerID != OwnerID("StaticRoute", "default/10.0.0.0/8") {
+		t.Fatalf("route: %+v %s", route, d.Entries[1].Network.OwnerID)
+	}
+	if d.Entries[2].Network.OwnerID != OwnerID("BGPPeer", "default/2001:db8::1") {
+		t.Fatal("peer owner must use the canonical address")
+	}
+	// Every unsupported delivered kind is claimed as a kind, so nothing of
+	// it is deleted.
+	if !slices.Contains(d.Ownership.Claims, agent.KindClaim("ACLPolicy")) || slices.Contains(d.Ownership.Claims, agent.KindClaim("VRF")) {
+		t.Fatalf("claims: %v", d.Ownership.Claims)
+	}
+	// The owner IDs are stable.
+	d2, _ := Translate(sc, 0, nil)
+	if d2.Entries[0].Network.OwnerID != d.Entries[0].Network.OwnerID || !strings.HasPrefix(d.Entries[0].Network.OwnerID, OwnerPrefix) {
+		t.Fatal("owner IDs must be stable and prefixed")
+	}
+
+	sc.Spec.VLANs = []api.SwitchConfigVLAN{{ID: 10}}
+	var unsupported *UnsupportedError
+	if _, err := Translate(sc, 0, nil); !errors.As(err, &unsupported) || !slices.Contains(unsupported.Parts, "vlans") {
+		t.Fatalf("unsupported: %v", err)
+	}
+	sc.Spec.VLANs = nil
+	sc.Spec.SchemaVersion = 9
+	if _, err := Translate(sc, 0, nil); err == nil {
+		t.Fatal("unknown schema must be refused")
+	}
+}
+
+func TestPushDeliveryClaims(t *testing.T) {
+	got := PushDeliveryClaims([]string{"VRF/" + OwnerID("VRF", "a"), "VRF/7b1d-uid", "ACLPolicy/7b1d-uid", "VRF/*"})
+	if !slices.Equal(got, []string{"VRF/7b1d-uid"}) {
+		t.Fatalf("%v", got)
+	}
+}
