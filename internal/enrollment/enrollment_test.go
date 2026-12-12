@@ -213,6 +213,147 @@ func TestConcurrentRedemptionsSucceedOnce(t *testing.T) {
 	}
 }
 
+func (f *fixture) conflictSet(t *testing.T) bool {
+	t.Helper()
+	sw := &api.Switch{}
+	if err := f.c.Get(context.Background(), client.ObjectKey{Name: "leaf-1"}, sw); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range sw.Status.Conditions {
+		if c.Type == api.SwitchConditionEnrollmentConflict && c.Status == metav1.ConditionTrue {
+			return true
+		}
+	}
+	return false
+}
+
+func conflictCount() float64 {
+	return testutil.ToFloat64(enrollmentConflicts.WithLabelValues("leaf-1"))
+}
+
+func (f *fixture) issue(t *testing.T) string {
+	t.Helper()
+	token, err := f.server.IssueToken(context.Background(), f.sw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+// A ZTP retry before redemption replaces the token; redeeming the latest
+// token is the normal case and raises no alarm.
+func TestReissueBeforeRedemptionIsNoConflict(t *testing.T) {
+	f := newFixture(t)
+	before := conflictCount()
+	f.issue(t)
+	f.issue(t)
+	latest := f.issue(t)
+	if _, code, err := f.server.Redeem(context.Background(), f.request(t, latest)); err != nil || code != http.StatusCreated {
+		t.Fatalf("redeeming the latest token: %d %v", code, err)
+	}
+	if got := conflictCount() - before; got != 0 {
+		t.Errorf("conflict metric rose by %v on a plain retry", got)
+	}
+	if f.conflictSet(t) {
+		t.Error("EnrollmentConflict set on a plain retry")
+	}
+}
+
+// Order 1: the switch fetches T1, an attacker fetches T2 (T1 superseded) and
+// redeems it first; the switch then presents T1.
+func TestSupersededTokenAfterRedemptionIsConflict(t *testing.T) {
+	f := newFixture(t)
+	before := conflictCount()
+	t1 := f.issue(t)
+	t2 := f.issue(t)
+	if _, code, err := f.server.Redeem(context.Background(), f.request(t, t2)); err != nil || code != http.StatusCreated {
+		t.Fatalf("attacker redeem: %d %v", code, err)
+	}
+	if _, _, err := f.server.Redeem(context.Background(), f.request(t, t1)); status(err) != http.StatusConflict {
+		t.Fatalf("superseded token after redemption: %v", err)
+	}
+	if got := conflictCount() - before; got != 1 {
+		t.Errorf("conflict metric rose by %v, want 1", got)
+	}
+	if !f.conflictSet(t) {
+		t.Error("EnrollmentConflict is not set")
+	}
+}
+
+// Order 1b: the superseded token is presented before the current one is
+// redeemed. That is reported, and the current token is then refused too.
+func TestSupersededTokenBeforeRedemptionBlocksTheWindow(t *testing.T) {
+	f := newFixture(t)
+	before := conflictCount()
+	t1 := f.issue(t)
+	t2 := f.issue(t)
+	if _, _, err := f.server.Redeem(context.Background(), f.request(t, t1)); status(err) != http.StatusConflict {
+		t.Fatalf("superseded token: %v", err)
+	}
+	if _, _, err := f.server.Redeem(context.Background(), f.request(t, t2)); status(err) != http.StatusConflict {
+		t.Fatalf("current token after a superseded one was presented: %v", err)
+	}
+	// A reissue keeps the window blocked.
+	t3 := f.issue(t)
+	if _, _, err := f.server.Redeem(context.Background(), f.request(t, t3)); status(err) != http.StatusConflict {
+		t.Fatalf("reissued token after a superseded one was presented: %v", err)
+	}
+	if got := conflictCount() - before; got != 3 {
+		t.Errorf("conflict metric rose by %v, want 3", got)
+	}
+	if !f.conflictSet(t) {
+		t.Error("EnrollmentConflict is not set")
+	}
+	csrs := &certificatesv1.CertificateSigningRequestList{}
+	if err := f.c.List(context.Background(), csrs); err != nil || len(csrs.Items) != 0 {
+		t.Fatalf("%d CertificateSigningRequests created, want 0 (%v)", len(csrs.Items), err)
+	}
+}
+
+// Order 2: the attacker fetches and redeems first; the switch's ZTP request
+// is then refused and reported.
+func TestIssueAfterRedemptionIsConflict(t *testing.T) {
+	f := newFixture(t)
+	before := conflictCount()
+	t1 := f.issue(t)
+	if _, code, err := f.server.Redeem(context.Background(), f.request(t, t1)); err != nil || code != http.StatusCreated {
+		t.Fatalf("redeem: %d %v", code, err)
+	}
+	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusConflict {
+		t.Fatalf("issue after redemption: %v", err)
+	}
+	if got := conflictCount() - before; got != 1 {
+		t.Errorf("conflict metric rose by %v, want 1", got)
+	}
+	if !f.conflictSet(t) {
+		t.Error("EnrollmentConflict is not set")
+	}
+}
+
+// An unknown token still gets the uniform refusal and no conflict.
+func TestUnknownTokenIsNoConflict(t *testing.T) {
+	f := newFixture(t)
+	before := conflictCount()
+	f.issue(t)
+	_, _, err := f.server.Redeem(context.Background(), f.request(t, "not-a-token"))
+	if status(err) != http.StatusForbidden || err.Error() != "enrollment refused" {
+		t.Fatalf("unknown token: %v", err)
+	}
+	if conflictCount() != before || f.conflictSet(t) {
+		t.Error("an unknown token was reported as a conflict")
+	}
+}
+
+func TestReissueIsBounded(t *testing.T) {
+	f := newFixture(t)
+	for range maxSupersededTokens + 1 {
+		f.issue(t)
+	}
+	if _, err := f.server.IssueToken(context.Background(), f.sw); status(err) != http.StatusForbidden {
+		t.Fatalf("issue beyond the reissue bound: %v", err)
+	}
+}
+
 func TestIssueAndRedeemRespectTheWindow(t *testing.T) {
 	f := newFixture(t)
 	token, err := f.server.IssueToken(context.Background(), f.sw)

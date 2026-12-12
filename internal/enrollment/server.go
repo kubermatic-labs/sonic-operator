@@ -57,12 +57,13 @@ const (
 	ReasonConflict        = "EnrollmentConflict"
 	ReasonAlreadyRedeemed = "AlreadyRedeemed"
 	ReasonMissingIdentity = "MissingIdentity"
+	ReasonTooManyTokens   = "TooManyTokens"
 )
 
 var (
 	enrollmentConflicts = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "sonic_enrollment_conflicts_total",
-		Help: "Join token redemption attempts after the token had already been redeemed, per switch.",
+		Help: "Evidence that a second party holds a join token of a switch's provisioning window, per switch: a redeemed token presented with a different request, a superseded token presented, or a token requested after redemption.",
 	}, []string{"switch"})
 	enrollmentRejections = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "sonic_enrollment_rejections_total",
@@ -213,8 +214,12 @@ func (s *Server) getTokenSecret(ctx context.Context, sw *api.Switch) (*corev1.Se
 // IssueToken mints a join token for a switch whose provisioning window is
 // open, stores its hash and returns the token. Each call replaces a token
 // that was not redeemed yet, so that a ZTP retry works; the reissue is
-// reported as an event. Once the window's token is redeemed, no further
-// token is issued until a new window opens.
+// reported as an event, and the replaced token's hash is kept for the rest of
+// the window so that its later use is reported as EnrollmentConflict. Once
+// the window's token is redeemed, no further token is issued until a new
+// window opens, and asking for one is reported as EnrollmentConflict too:
+// either the switch reran ZTP after it enrolled, or someone else fetched its
+// ZTP script.
 func (s *Server) IssueToken(ctx context.Context, sw *api.Switch) (string, error) {
 	if sw.Spec.ProvisioningGeneration <= 0 {
 		return "", refuse(http.StatusForbidden, ReasonNotEnrolling, "switch %q does not enroll (spec.provisioningGeneration is 0)", sw.Name)
@@ -262,8 +267,16 @@ func (s *Server) IssueToken(ctx context.Context, sw *api.Switch) (string, error)
 			if old.redeemed() {
 				s.event(sw, corev1.EventTypeWarning, "JoinTokenRefused", "IssueJoinToken",
 					"Refused to serve another join token: this provisioning window's token was already redeemed")
+				s.reportConflict(ctx, sw, window, conflictIssueAfterRedemption)
 				return "", refuse(http.StatusConflict, ReasonAlreadyRedeemed, "the join token of switch %q was already redeemed in this provisioning window", sw.Name)
 			}
+			if len(old.SupersededTokenHashes) >= maxSupersededTokens {
+				s.event(sw, corev1.EventTypeWarning, "JoinTokenRefused", "IssueJoinToken",
+					"Refused to serve another join token: %d tokens of this provisioning window were already replaced; open a new window", len(old.SupersededTokenHashes))
+				return "", refuse(http.StatusForbidden, ReasonTooManyTokens, "too many join tokens were issued for switch %q in this provisioning window; bump spec.provisioningGeneration or set spec.enrollment.reopenWindow to open a new one", sw.Name)
+			}
+			record.SupersededTokenHashes = append(old.SupersededTokenHashes, old.TokenHash)
+			record.SupersededPresentedAt = old.SupersededPresentedAt
 			reissue = true
 		}
 		encodeTokenSecret(existing, record)
@@ -378,6 +391,19 @@ func (s *Server) Redeem(ctx context.Context, req *EnrollRequest) (*EnrollRespons
 		return nil, 0, refuse(http.StatusForbidden, ReasonNoToken, refused)
 	}
 	if !tokenMatches(req.Token, record.TokenHash) {
+		if record.superseded(req.Token) {
+			// A token this window's ZTP handed out and a later ZTP response
+			// replaced. A switch uses the token of its latest ZTP run, so a
+			// second party fetched this switch's ZTP script. Before
+			// redemption this also blocks the window's current token.
+			if !record.redeemed() {
+				if err := s.markSupersededPresented(ctx, sw, window); err != nil {
+					return nil, 0, err
+				}
+			}
+			s.reportConflict(ctx, sw, window, conflictSupersededToken)
+			return nil, 0, refuse(http.StatusConflict, ReasonConflict, "the join token of switch %q was replaced by a later ZTP response", sw.Name)
+		}
 		s.event(sw, corev1.EventTypeWarning, "EnrollmentRejected", "RedeemJoinToken", "Refused an enrollment request with an invalid join token")
 		return nil, 0, refuse(http.StatusForbidden, ReasonInvalidToken, refused)
 	}
@@ -388,8 +414,13 @@ func (s *Server) Redeem(ctx context.Context, req *EnrollRequest) (*EnrollRespons
 		if csrErr == nil && csrHash(der) == record.CSRHash {
 			return s.ensureCSR(ctx, sw, record.CSRName, der)
 		}
-		s.reportConflict(ctx, sw, window)
+		s.reportConflict(ctx, sw, window, conflictRedeemedTwice)
 		return nil, 0, refuse(http.StatusConflict, ReasonConflict, "the join token of switch %q was already redeemed", sw.Name)
+	}
+	if !record.SupersededPresentedAt.IsZero() {
+		// Two parties hold tokens of this window; neither is trusted.
+		s.reportConflict(ctx, sw, window, conflictSupersededToken)
+		return nil, 0, refuse(http.StatusConflict, ReasonConflict, "a replaced join token of switch %q was presented in this provisioning window; open a new window", sw.Name)
 	}
 	if !WindowOpen(sw, s.now()) || !s.now().Before(record.ExpiresAt) {
 		return nil, 0, refuse(http.StatusForbidden, ReasonWindowClosed, refused)
@@ -415,7 +446,7 @@ func (s *Server) Redeem(ctx context.Context, req *EnrollRequest) (*EnrollRespons
 	if err := s.secrets.Update(ctx, secret); err != nil {
 		if apierrors.IsConflict(err) {
 			// Someone else redeemed or reissued the token in between.
-			s.reportConflict(ctx, sw, window)
+			s.reportConflict(ctx, sw, window, conflictRedeemedTwice)
 			return nil, 0, refuse(http.StatusConflict, ReasonConflict, "the join token of switch %q was redeemed concurrently", sw.Name)
 		}
 		return nil, 0, fmt.Errorf("consuming join token of switch %q: %w", sw.Name, err)
@@ -464,16 +495,61 @@ func (s *Server) ensureCSR(ctx context.Context, sw *api.Switch, name string, der
 	}
 }
 
-func (s *Server) reportConflict(ctx context.Context, sw *api.Switch, window string) {
+// Causes of an EnrollmentConflict.
+type conflictCause int
+
+const (
+	conflictRedeemedTwice conflictCause = iota
+	conflictSupersededToken
+	conflictIssueAfterRedemption
+)
+
+func (c conflictCause) describe() string {
+	switch c {
+	case conflictSupersededToken:
+		return "A join token that a later ZTP response of this provisioning window replaced was presented"
+	case conflictIssueAfterRedemption:
+		return "The ZTP script was requested again after this provisioning window's join token had been redeemed"
+	default:
+		return "A join token of this provisioning window was presented again after it had been redeemed"
+	}
+}
+
+// markSupersededPresented records in the token Secret that a superseded
+// token was presented, so that the window's current token is not redeemed.
+func (s *Server) markSupersededPresented(ctx context.Context, sw *api.Switch, window string) error {
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		secret, err := s.getTokenSecret(ctx, sw)
+		if err != nil {
+			return err
+		}
+		record, err := decodeTokenSecret(secret)
+		if err != nil {
+			return err
+		}
+		if record.Window != window || record.redeemed() || !record.SupersededPresentedAt.IsZero() {
+			return nil
+		}
+		record.SupersededPresentedAt = s.now()
+		encodeTokenSecret(secret, record)
+		return s.secrets.Update(ctx, secret)
+	})
+	if err != nil {
+		return fmt.Errorf("recording a superseded join token of switch %q: %w", sw.Name, err)
+	}
+	return nil
+}
+
+func (s *Server) reportConflict(ctx context.Context, sw *api.Switch, window string, cause conflictCause) {
 	enrollmentConflicts.WithLabelValues(sw.Name).Inc()
 	s.event(sw, corev1.EventTypeWarning, ReasonConflict, "RedeemJoinToken",
-		"The join token of provisioning generation %d was presented again after it had been redeemed; either the switch lost its key or someone else enrolled in its place", sw.Spec.ProvisioningGeneration)
-	slog.Warn("join token redeemed twice", "switch", sw.Name, "provisioningGeneration", sw.Spec.ProvisioningGeneration)
+		"%s (provisioning generation %d); either the switch lost its key or ran ZTP twice, or someone else tried to enroll in its place", cause.describe(), sw.Spec.ProvisioningGeneration)
+	slog.Warn("enrollment conflict", "switch", sw.Name, "provisioningGeneration", sw.Spec.ProvisioningGeneration, "cause", cause.describe())
 	s.updateStatus(ctx, sw.Name, window, func(st *api.SwitchStatus) {
 		meta.SetStatusCondition(&st.Conditions, metav1.Condition{
 			Type: api.SwitchConditionEnrollmentConflict, Status: metav1.ConditionTrue, Reason: ReasonConflict,
 			ObservedGeneration: sw.Generation,
-			Message:            "A join token of this provisioning window was presented again after it had been redeemed. Check which device holds the enrolled identity; bump spec.provisioningGeneration to replace it.",
+			Message:            cause.describe() + ". Check which device holds the enrolled identity; bump spec.provisioningGeneration to replace it.",
 		})
 	})
 }

@@ -37,8 +37,16 @@ const (
 	keyRedeemedAt             = "redeemedAt"
 	keyCSRHash                = "csrHash"
 	keyCSRName                = "csrName"
+	keySupersededTokenHashes  = "supersededTokenHashes"
+	keySupersededPresentedAt  = "supersededPresentedAt"
 
 	tokenBytes = 32
+
+	// maxSupersededTokens bounds how often a token can be reissued within
+	// one provisioning window. Every superseded token's hash is kept so that
+	// its later use is recognized; beyond this many reissues no further token
+	// is issued until a new window opens.
+	maxSupersededTokens = 32
 )
 
 // newToken returns a random join token and its hash.
@@ -87,9 +95,30 @@ type tokenRecord struct {
 	RedeemedAt             time.Time
 	CSRHash                string
 	CSRName                string
+	// SupersededTokenHashes are the hashes of the tokens of this window that
+	// a reissue replaced. Each of them was handed out by a ZTP response, so
+	// presenting one means two parties fetched this switch's ZTP script.
+	SupersededTokenHashes []string
+	// SupersededPresentedAt is when a superseded token was first presented
+	// before the window's token was redeemed. From then on the window's
+	// token is not redeemed any more; a new window is needed.
+	SupersededPresentedAt time.Time
 }
 
 func (t *tokenRecord) redeemed() bool { return !t.RedeemedAt.IsZero() }
+
+// superseded reports whether a presented token is one this window's
+// reissues replaced.
+func (t *tokenRecord) superseded(presented string) bool {
+	found := false
+	for _, h := range t.SupersededTokenHashes {
+		// Compare every entry, so the time does not depend on the position.
+		if tokenMatches(presented, h) {
+			found = true
+		}
+	}
+	return found
+}
 
 func decodeTokenSecret(s *corev1.Secret) (*tokenRecord, error) {
 	if s.Type != TokenSecretType {
@@ -104,7 +133,13 @@ func decodeTokenSecret(s *corev1.Secret) (*tokenRecord, error) {
 		TokenHash: d(keyTokenHash), SerialNumber: d(keySerialNumber), MACAddress: d(keyMACAddress),
 		ProvisioningGeneration: gen, Window: d(keyWindow), CSRHash: d(keyCSRHash), CSRName: d(keyCSRName),
 	}
-	for key, dst := range map[string]*time.Time{keyExpiresAt: &r.ExpiresAt, keyIssuedAt: &r.IssuedAt, keyRedeemedAt: &r.RedeemedAt} {
+	if v := d(keySupersededTokenHashes); v != "" {
+		r.SupersededTokenHashes = strings.Split(v, "\n")
+	}
+	for key, dst := range map[string]*time.Time{
+		keyExpiresAt: &r.ExpiresAt, keyIssuedAt: &r.IssuedAt, keyRedeemedAt: &r.RedeemedAt,
+		keySupersededPresentedAt: &r.SupersededPresentedAt,
+	} {
 		if d(key) == "" {
 			continue
 		}
@@ -133,6 +168,12 @@ func encodeTokenSecret(s *corev1.Secret, r *tokenRecord) {
 		keyWindow:                 []byte(r.Window),
 		keyExpiresAt:              ts(r.ExpiresAt),
 		keyIssuedAt:               ts(r.IssuedAt),
+	}
+	if len(r.SupersededTokenHashes) > 0 {
+		s.Data[keySupersededTokenHashes] = []byte(strings.Join(r.SupersededTokenHashes, "\n"))
+	}
+	if !r.SupersededPresentedAt.IsZero() {
+		s.Data[keySupersededPresentedAt] = ts(r.SupersededPresentedAt)
 	}
 	if r.redeemed() {
 		s.Data[keyRedeemedAt] = ts(r.RedeemedAt)

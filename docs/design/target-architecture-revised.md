@@ -187,7 +187,7 @@ Details:
 **What first boot does and does not guarantee.** The provisioning network is plain HTTP and identifies a switch by source IP. Serial and MAC are not secrets. An attacker on that network during an open window can therefore fetch the token first and enroll in the switch's place, or alter the bootstrap script, which carries the API server CA and the switchlet download. This is trust on first use. The design limits and exposes it rather than preventing it:
 
 - The window is short and opens only on an explicit `provisioningGeneration` change.
-- A token can be redeemed once. If an attacker wins the race, the real switch fails to enroll and the Switch reports `EnrollmentConflict`; a second redemption attempt always raises an alert.
+- A token can be redeemed once. If an attacker wins the race, the real switch fails to enroll and the Switch reports `EnrollmentConflict`; a second redemption attempt always raises an alert. A ZTP refetch before redemption replaces the token (so ZTP retries work), but the hashes of replaced tokens stay in the token Secret for the window: presenting a replaced token, or fetching ZTP again after redemption, also raises `EnrollmentConflict`, and a replaced token presented before redemption blocks the window until a new one opens.
 - The damage is one switch's identity: its own config, Secret and commands. It is never cluster-wide.
 - `Switch.spec.enrollment.approval: Manual` holds the CSR until an operator approves it, for sites that do not trust the provisioning network.
 - Where the hardware has a TPM with a vendor identity (IDevID or EK certificate), the request is bound to it and the race no longer works. This is optional: it is used when present and never required.

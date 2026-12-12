@@ -388,14 +388,18 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 		_, b := s.fetchBootstrap()
 		key := newSwitchKey()
 
-		// A refetch before redemption replaces the token and reports it.
+		// A ZTP retry before redemption replaces the token and reports it as
+		// an event; redeeming the latest token is not a conflict.
 		_, b2 := s.fetchBootstrap()
 		Expect(b2.JoinToken).NotTo(Equal(b.JoinToken))
 		Expect(recorder.has(s.name, "JoinTokenReissued")).To(BeTrue())
-		Expect(s.enroll(b, b.JoinToken, key).Code).To(Equal(http.StatusForbidden))
 		rec := s.enroll(b2, b2.JoinToken, key)
 		Expect(rec.Code).To(Equal(http.StatusCreated), rec.Body.String())
 		first := enrolledCSRName(rec)
+		Expect(meta.IsStatusConditionTrue(getSwitch(s.name).Status.Conditions, api.SwitchConditionEnrollmentConflict)).To(BeFalse())
+		// The replaced token, presented afterwards, is a conflict.
+		Expect(s.enroll(b, b.JoinToken, newSwitchKey()).Code).To(Equal(http.StatusConflict))
+		Expect(meta.IsStatusConditionTrue(getSwitch(s.name).Status.Conditions, api.SwitchConditionEnrollmentConflict)).To(BeTrue())
 
 		// The window closes.
 		now = now.Add(enrollment.DefaultWindow + time.Second)
