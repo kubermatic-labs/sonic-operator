@@ -252,6 +252,36 @@ message ApplySwitchConfigRequest {
   string switch_config_uid = 1;
   int64 generation = 2;
   repeated SwitchConfigEntry entries = 3;
+  // Ownership carries the claims of the generation. Without it the agent
+  // neither deletes nor checks observed keys.
+  SwitchConfigOwnership ownership = 4;
+}
+
+// The ownership claims of one SwitchConfig generation.
+message SwitchConfigOwnership {
+  // Claims are "<kind>/<owner_id>" of every object the generation still
+  // owns, including those whose entry is not sent in this request. A claim
+  // of the last applied generation that is missing here is deleted.
+  repeated string claims = 1;
+  // Observed tables and keys are reported, never changed.
+  repeated SwitchConfigObservedTable observed = 2;
+  // Shared keys are owned only in the listed fields.
+  repeated SwitchConfigSharedKey shared = 3;
+  // An operator confirmed the claims of this generation after the switch
+  // reported OwnershipUnknown. Zero: not confirmed.
+  int64 confirmed_generation = 4;
+}
+
+message SwitchConfigObservedTable {
+  string table = 1;
+  // Empty: the whole table.
+  repeated string keys = 2;
+}
+
+message SwitchConfigSharedKey {
+  string table = 1;
+  string key = 2;
+  repeated string fields = 3;
 }
 
 message SwitchConfigEntryResult {
@@ -260,12 +290,23 @@ message SwitchConfigEntryResult {
   NetworkResult network = 3;
   // False when the request was cancelled before this entry was dispatched.
   bool attempted = 4;
+  // Reason classifies a refused entry: Observed, SharedField or
+  // ForeignConflict.
+  string reason = 5;
 }
 
 message ApplySwitchConfigResponse {
   Status status = 1;
   int64 generation = 2;
   repeated SwitchConfigEntryResult results = 3;
+  // Ownership is the state of the switch's local ownership record: Known,
+  // OwnershipUnknown, or empty when the request carried no ownership.
+  string ownership = 4;
+  // Deleted lists the claims whose owned configuration was deleted.
+  repeated string deleted = 5;
+  // DeleteBlocked lists claims that were not deleted, with the reason; they
+  // stay claimed and are tried again with the next generation.
+  repeated string delete_blocked = 6;
 }
 
 // The interface service definition.

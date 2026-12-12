@@ -42,7 +42,7 @@ type transactionOptions struct {
 
 // switchConfigDigest binds a generation to its exact entries.
 func switchConfigDigest(request *pb.ApplySwitchConfigRequest) (string, error) {
-	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(&pb.ApplySwitchConfigRequest{SwitchConfigUid: request.GetSwitchConfigUid(), Generation: request.GetGeneration(), Entries: request.GetEntries()})
+	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(&pb.ApplySwitchConfigRequest{SwitchConfigUid: request.GetSwitchConfigUid(), Generation: request.GetGeneration(), Entries: request.GetEntries(), Ownership: request.GetOwnership()})
 	if err != nil {
 		return "", err
 	}
@@ -104,13 +104,13 @@ func (f *inflightSwitchConfig) clear(digest string) {
 }
 
 // containedIn returns the in-flight request when request is a different
-// request of the same generation that contains every in-flight entry
-// unchanged, and its digest.
+// request of the same generation with the same ownership that contains every
+// in-flight entry unchanged, and its digest.
 func (f *inflightSwitchConfig) containedIn(request *pb.ApplySwitchConfigRequest, digest string) (*pb.ApplySwitchConfigRequest, string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	prior := f.request
-	if prior == nil || f.digest == digest || prior.GetSwitchConfigUid() != request.GetSwitchConfigUid() || prior.GetGeneration() != request.GetGeneration() {
+	if prior == nil || f.digest == digest || prior.GetSwitchConfigUid() != request.GetSwitchConfigUid() || prior.GetGeneration() != request.GetGeneration() || !proto.Equal(prior.GetOwnership(), request.GetOwnership()) {
 		return nil, ""
 	}
 	entries := map[string]*pb.SwitchConfigEntry{}
@@ -125,13 +125,21 @@ func (f *inflightSwitchConfig) containedIn(request *pb.ApplySwitchConfigRequest,
 	return proto.Clone(prior).(*pb.ApplySwitchConfigRequest), f.digest
 }
 
-// switchConfigPlan is the transaction plan of a validated request. The
-// responses of its apply and verify are stored in applied and verified.
-func (s *proxyServer) switchConfigPlan(request *pb.ApplySwitchConfigRequest, digest string, applied, verified **pb.ApplySwitchConfigResponse) txn.Plan {
+// switchConfigPlan is the transaction plan of a validated request. Its apply
+// first deletes the claims round drops, if any. The responses of its apply
+// and verify are stored in applied and verified.
+func (s *proxyServer) switchConfigPlan(request *pb.ApplySwitchConfigRequest, digest string, round *ownershipRound, applied, verified **pb.ApplySwitchConfigResponse) txn.Plan {
 	return txn.Plan{
 		Generation: txn.Generation{UID: request.GetSwitchConfigUid(), Number: request.GetGeneration(), Digest: digest},
 		Groups:     []string{sonic.NetworkTableGroup},
 		Apply: func(ctx context.Context) error {
+			// Dropped claims are deleted first, so that their fields are
+			// free for the entries of this generation.
+			if round != nil {
+				if err := s.deleteClaims(ctx, round); err != nil {
+					return err
+				}
+			}
 			*applied = s.dispatchSwitchConfig(ctx, request)
 			if (*applied).GetStatus().GetCode() != 0 {
 				return errors.New((*applied).GetStatus().GetMessage())
@@ -159,35 +167,24 @@ func (s *proxyServer) switchConfigPlan(request *pb.ApplySwitchConfigRequest, dig
 // it restarts during the confirm window it can send the same generation
 // with more entries than the transaction in flight. Such a request confirms
 // the transaction in flight when it contains every one of its entries
-// unchanged; it is then applied as a new transaction.
+// unchanged and the same ownership; it is then applied as a new
+// transaction.
 func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request *pb.ApplySwitchConfigRequest) *pb.ApplySwitchConfigResponse {
 	digest, err := switchConfigDigest(request)
 	if err != nil {
-		return switchConfigNotAttempted(request, agenterrors.SERVER_ERROR, err.Error())
+		return switchConfigNotAttempted(request, err.Error())
 	}
 	conn := hostConnection(ctx)
 	if prior, priorDigest := s.inflight.containedIn(request, digest); prior != nil {
-		var applied, verified *pb.ApplySwitchConfigResponse
-		report, err := s.transactions.Confirm(ctx, s.switchConfigPlan(prior, priorDigest, &applied, &verified), conn)
-		if report.Outcome != "" && report.Outcome != txn.OutcomeAwaitingConfirmation {
-			s.inflight.clear(priorDigest)
-		}
-		switch {
-		case errors.Is(err, txn.ErrNotInFlight), report.Outcome == txn.OutcomeApplied:
-			// Apply the request itself below.
-		case err != nil && report.Outcome == "":
-			return switchConfigNotAttempted(request, agenterrors.SERVER_ERROR, "transaction: "+err.Error())
-		default:
-			// Report the in-flight transaction's outcome on this request's
-			// entries; nothing of this request beyond it was applied.
-			out, _ := s.verifySwitchConfig(ctx, request)
-			return switchConfigTransactionResponse(out, request, report, err)
+		if out := s.confirmContained(ctx, request, prior, priorDigest, conn); out != nil {
+			return out
 		}
 	}
+	round := s.prepareOwnership(request)
 	var applied, verified *pb.ApplySwitchConfigResponse
-	report, err := s.transactions.Apply(ctx, s.switchConfigPlan(request, digest, &applied, &verified), conn)
+	report, err := s.transactions.Apply(ctx, s.switchConfigPlan(request, digest, round, &applied, &verified), conn)
 	if err != nil && report.Outcome == "" {
-		return switchConfigNotAttempted(request, agenterrors.SERVER_ERROR, "transaction: "+err.Error())
+		return switchConfigNotAttempted(request, "transaction: "+err.Error())
 	}
 	switch report.Outcome {
 	case txn.OutcomeAwaitingConfirmation:
@@ -205,15 +202,70 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 		// back again to report the persisted state.
 		out, _ = s.verifySwitchConfig(ctx, request)
 	}
+	if round != nil {
+		out.Ownership = round.state()
+		out.Deleted, out.DeleteBlocked = round.deleted, round.blocked
+	}
+	out = switchConfigTransactionResponse(out, request, report, err)
+	if report.Outcome == txn.OutcomeApplied {
+		if err := s.recordAppliedOwnership(ctx, request, round); err != nil {
+			out.Status = &pb.Status{Code: agenterrors.SERVER_ERROR, Message: err.Error()}
+		}
+	}
+	return out
+}
+
+// confirmContained confirms the in-flight transaction of prior with request,
+// which contains all of prior. It returns nil when request is to be applied
+// itself: prior was confirmed now, or is no longer in flight. Otherwise it
+// returns the answer to request.
+func (s *proxyServer) confirmContained(ctx context.Context, request, prior *pb.ApplySwitchConfigRequest, priorDigest, conn string) *pb.ApplySwitchConfigResponse {
+	round := s.prepareOwnership(prior)
+	var applied, verified *pb.ApplySwitchConfigResponse
+	report, err := s.transactions.Confirm(ctx, s.switchConfigPlan(prior, priorDigest, round, &applied, &verified), conn)
+	if report.Outcome != "" && report.Outcome != txn.OutcomeAwaitingConfirmation {
+		s.inflight.clear(priorDigest)
+	}
+	switch {
+	case errors.Is(err, txn.ErrNotInFlight):
+		return nil
+	case err != nil && report.Outcome == "":
+		return switchConfigNotAttempted(request, "transaction: "+err.Error())
+	case report.Outcome == txn.OutcomeApplied:
+		if err := s.recordAppliedOwnership(ctx, prior, round); err != nil {
+			out, _ := s.verifySwitchConfig(ctx, request)
+			out.Status = &pb.Status{Code: agenterrors.SERVER_ERROR, Message: err.Error()}
+			return out
+		}
+		return nil
+	}
+	// Report the in-flight transaction's outcome on this request's entries;
+	// nothing of this request beyond it was applied.
+	out, _ := s.verifySwitchConfig(ctx, request)
+	if round != nil {
+		out.Ownership = round.state()
+	}
 	return switchConfigTransactionResponse(out, request, report, err)
 }
 
+// recordAppliedOwnership saves the ownership record of an applied
+// generation, if the agent keeps one and ownership is known or confirmed.
+func (s *proxyServer) recordAppliedOwnership(ctx context.Context, request *pb.ApplySwitchConfigRequest, round *ownershipRound) error {
+	if round == nil || (!round.known && !round.confirmed) {
+		return nil
+	}
+	if err := s.recordOwnership(ctx, request, round); err != nil {
+		return fmt.Errorf("generation %d applied, but the ownership record was not saved: %v", request.GetGeneration(), err)
+	}
+	return nil
+}
+
 // switchConfigNotAttempted answers a request none of whose entries was
-// attempted.
-func switchConfigNotAttempted(request *pb.ApplySwitchConfigRequest, code uint32, message string) *pb.ApplySwitchConfigResponse {
-	out := &pb.ApplySwitchConfigResponse{Status: &pb.Status{Code: code, Message: message}, Generation: request.GetGeneration()}
+// attempted, with SERVER_ERROR.
+func switchConfigNotAttempted(request *pb.ApplySwitchConfigRequest, message string) *pb.ApplySwitchConfigResponse {
+	out := &pb.ApplySwitchConfigResponse{Status: &pb.Status{Code: agenterrors.SERVER_ERROR, Message: message}, Generation: request.GetGeneration()}
 	for _, entry := range request.GetEntries() {
-		out.Results = append(out.Results, &pb.SwitchConfigEntryResult{Source: entry.GetSource(), Status: &pb.Status{Code: code, Message: "not attempted: " + message}})
+		out.Results = append(out.Results, &pb.SwitchConfigEntryResult{Source: entry.GetSource(), Status: &pb.Status{Code: agenterrors.SERVER_ERROR, Message: "not attempted: " + message}})
 	}
 	return out
 }

@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package sonic
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+)
+
+// ConflictingFieldMessage starts the refusal of a network write whose field
+// holds a foreign value. The foreign value is left untouched.
+const ConflictingFieldMessage = "conflicting network field"
+
+// TrackedFieldMessage starts the refusal of a network write whose field is
+// recorded for another object.
+const TrackedFieldMessage = "network field already tracked by another identity"
+
+// DeleteBlockedError is a claim whose owned configuration the switch did
+// not delete. Nothing was written for it.
+type DeleteBlockedError struct{ Reason string }
+
+func (e *DeleteBlockedError) Error() string { return e.Reason }
+
+// IsDeleteBlocked reports whether err is a DeleteBlockedError.
+func IsDeleteBlocked(err error) bool {
+	var b *DeleteBlockedError
+	return errors.As(err, &b)
+}
+
+// networkDeleteOrder lists the kinds whose owned configuration the switch
+// deletes when a generation drops their claim, dependents first. Kinds that
+// are not listed are never deleted by the switch:
+//   - Port: the port row is hardware; its fields are released, not deleted.
+//   - BufferPool, BufferProfile, BufferPG, BufferQueue: adoption makes equal
+//     pre-existing values owned, so a delete could remove foreign buffers.
+//   - BGP: the traditional mode keeps FRR state that CONFIG_DB does not undo.
+//   - DHCPRelay: its runtime activation is not undone by CONFIG_DB.
+//   - MLAG, EVPN, EVPNPeer and FRRMigration: their writes are bound to
+//     peer, mapping or migration state outside the record.
+var networkDeleteOrder = []string{"ACLBinding", "QoSBinding", "ACLPolicy", "Scheduler", "QoSMap", "VLANVNI", "VXLANTunnel", "BGPPeer", "StaticRoute", "L3Interface", "PortChannel", "VRF"}
+
+// NetworkDeleteRank orders claims for deletion: dependents first. Kinds the
+// switch does not delete rank last.
+func NetworkDeleteRank(kind string) int {
+	if i := slices.Index(networkDeleteOrder, kind); i >= 0 {
+		return i
+	}
+	return len(networkDeleteOrder)
+}
+
+// NetworkClaims returns the claims ("<kind>/<owner>") of every record in the
+// network journal.
+func (m *SonicAgent) NetworkClaims(ctx context.Context) (map[string]bool, error) {
+	j, unlock, err := (&networkGroup{m: m}).lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	state, err := loadNetworkJournal(j)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, r := range state.Records {
+		out[agent.ClaimID(r.Kind, r.OwnerID)] = true
+	}
+	return out, nil
+}
+
+// NetworkPlannedKeys returns the CONFIG_DB keys and fields that the request
+// would write, as the write path plans them now. It writes nothing.
+func (m *SonicAgent) NetworkPlannedKeys(ctx context.Context, r *agent.NetworkRequest) (map[string][]string, error) {
+	if err := agent.ValidateNetworkRequest(r, true); err != nil {
+		return nil, err
+	}
+	identity, err := networkIdentity(r)
+	if err != nil {
+		return nil, err
+	}
+	j, unlock, err := (&networkGroup{m: m}).lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	state, err := loadNetworkJournal(j)
+	if err != nil {
+		return nil, err
+	}
+	db, _, err := m.vlanChangeSnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	planner := m.planNetwork
+	if planner == nil {
+		planner = planNetworkResource
+	}
+	p, err := planner(bufferPlanningDB(db, state.Records[identity]), r)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		return nil, fmt.Errorf("no network plan")
+	}
+	out := map[string][]string{}
+	for key, fields := range p.Desired {
+		out[key] = slices.Sorted(maps.Keys(fields))
+	}
+	return out, nil
+}
+
+var physicalPortName = regexp.MustCompile(`^Ethernet[0-9]+$`)
+
+// keyReferences returns a key of db that still depends on the fully removed
+// key: a child in the same table, a key in another table named after it, or
+// a field that refers to it by name. Physical port names are present
+// throughout CONFIG_DB, so for them only children count.
+func keyReferences(db vlanChangeDB, removed string) string {
+	table, name, ok := strings.Cut(removed, "|")
+	if !ok || name == "" {
+		return ""
+	}
+	physical := physicalPortName.MatchString(name)
+	keys := slices.Sorted(maps.Keys(db))
+	for _, key := range keys {
+		if key == removed {
+			continue
+		}
+		if strings.HasPrefix(key, removed+"|") {
+			return key
+		}
+		if physical {
+			continue
+		}
+		otherTable, rest, _ := strings.Cut(key, "|")
+		segments := strings.Split(rest, "|")
+		if otherTable != table && slices.Contains(segments, name) {
+			return key
+		}
+		if name == "default" {
+			continue
+		}
+		for _, value := range db[key] {
+			if value == name || strings.Contains(value, "|"+name+"]") || slices.Contains(strings.Split(value, ","), name) {
+				return key
+			}
+		}
+	}
+	return ""
+}
+
+// DeleteNetworkClaim deletes the owned configuration of every network
+// record of one claim and drops the records. Owned fields are those the
+// records created; adopted fields that existed before stay. It deletes
+// nothing and returns a DeleteBlockedError when the kind is not deleted by
+// the switch, a record is pending, an owned field drifted, or a key it would
+// remove is still referenced by configuration that stays. It must run
+// inside a transaction: the journal is updated before CONFIG_DB, so that a
+// rollback restores every field of the dropped records.
+//
+//nolint:gocyclo // Ordered safety-check sequence.
+func (m *SonicAgent) DeleteNetworkClaim(ctx context.Context, kind, ownerID string) error {
+	j, unlock, err := m.lockNetworkWriters(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := m.checkTransactionGuard(ctx); err != nil {
+		return err
+	}
+	state, err := loadNetworkJournal(j)
+	if err != nil {
+		return err
+	}
+	var identities []string
+	for identity, r := range state.Records {
+		if r.Kind == kind && r.OwnerID == ownerID {
+			identities = append(identities, identity)
+		}
+	}
+	if len(identities) == 0 {
+		return nil
+	}
+	sort.Strings(identities)
+	if NetworkDeleteRank(kind) == len(networkDeleteOrder) {
+		return &DeleteBlockedError{Reason: fmt.Sprintf("%s configuration is not deleted by the switch; release or remove it manually", kind)}
+	}
+	for identity, r := range state.Records {
+		if r.Pending != nil {
+			return &DeleteBlockedError{Reason: fmt.Sprintf("network operation %s is pending", identity)}
+		}
+	}
+	db, _, err := m.vlanChangeSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	remove := vlanChangeDB{}
+	for _, identity := range identities {
+		for key, fields := range state.Records[identity].Owned {
+			for field, value := range fields {
+				current, ok := db[key][field]
+				if !ok {
+					continue
+				}
+				if current != value {
+					return &DeleteBlockedError{Reason: fmt.Sprintf("owned field %s %s drifted; inspect before deleting", key, field)}
+				}
+				if remove[key] == nil {
+					remove[key] = map[string]string{}
+				}
+				remove[key][field] = value
+			}
+		}
+	}
+	// Fields recorded for another identity stay; the journal forbids that
+	// overlap, so this only guards against a damaged journal.
+	for identity, r := range state.Records {
+		if slices.Contains(identities, identity) {
+			continue
+		}
+		for key, fields := range remove {
+			for field := range fields {
+				if _, ok := r.Fields[key][field]; ok {
+					return &DeleteBlockedError{Reason: fmt.Sprintf("field %s %s is also recorded for %s", key, field, identity)}
+				}
+			}
+		}
+	}
+	post := vlanChangeDB{}
+	for key, fields := range db {
+		kept := maps.Clone(fields)
+		for field := range remove[key] {
+			delete(kept, field)
+		}
+		if len(kept) > 0 {
+			post[key] = kept
+		}
+	}
+	keys := slices.Collect(maps.Keys(remove))
+	// Children (more key segments) before their parents.
+	sort.Slice(keys, func(a, b int) bool {
+		if na, nb := strings.Count(keys[a], "|"), strings.Count(keys[b], "|"); na != nb {
+			return na > nb
+		}
+		return keys[a] < keys[b]
+	})
+	for _, key := range keys {
+		if post[key] != nil {
+			continue
+		}
+		if ref := keyReferences(post, key); ref != "" {
+			return &DeleteBlockedError{Reason: fmt.Sprintf("%s is still referenced by %s", key, ref)}
+		}
+	}
+	for _, identity := range identities {
+		delete(state.Records, identity)
+	}
+	if err := storeNetworkJournal(j, state); err != nil {
+		return fmt.Errorf("network journal update before delete: %w", err)
+	}
+	m.configDirty = true
+	for _, key := range keys {
+		current, raw, err := m.vlanChangeSnapshot(ctx)
+		if err != nil {
+			return err
+		}
+		from := vlanChangeDB{key: {}}
+		for field, value := range remove[key] {
+			if v, ok := current[key][field]; ok {
+				if v != value {
+					return fmt.Errorf("owned field %s %s changed during delete", key, field)
+				}
+				from[key][field] = v
+			}
+		}
+		if len(from[key]) == 0 {
+			continue
+		}
+		applied, err := m.casVLANChange(ctx, raw, from, vlanChangeDB{})
+		if err != nil {
+			return fmt.Errorf("delete %s: write outcome uncertain: %w", key, err)
+		}
+		if !applied {
+			return fmt.Errorf("CONFIG_DB changed during the delete of %s", key)
+		}
+	}
+	after, _, err := m.vlanChangeSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	for key, fields := range remove {
+		for field := range fields {
+			if _, ok := after[key][field]; ok {
+				return fmt.Errorf("delete of %s %s not verified in CONFIG_DB", key, field)
+			}
+		}
+	}
+	return nil
+}
+
+// lockNetworkWriters takes configMutex and the cooperating journal locks in
+// the order every writer uses, refuses while a VLAN or breakout operation
+// is pending, and returns the locked network journal.
+func (m *SonicAgent) lockNetworkWriters(ctx context.Context) (*vlanAuthorityJournal, func(), error) {
+	for !m.configMutex.TryLock() {
+		select {
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	var closers []func()
+	unlock := func() {
+		for i := len(closers) - 1; i >= 0; i-- {
+			closers[i]()
+		}
+		m.configMutex.Unlock()
+	}
+	fail := func(err error) (*vlanAuthorityJournal, func(), error) {
+		unlock()
+		return nil, nil, err
+	}
+	if m.journalDir != "" {
+		vj, err := m.lockVLANAuthorityJournal(ctx)
+		if err != nil {
+			return fail(err)
+		}
+		closers = append(closers, vj.close)
+		if err := vj.checkPending(0); err != nil {
+			return fail(err)
+		}
+	}
+	if m.breakoutJournalDir != "" {
+		bj, err := m.lockBreakoutJournal(ctx)
+		if err != nil {
+			return fail(err)
+		}
+		closers = append(closers, bj.close)
+		record, err := loadBreakoutRecord(bj)
+		if err != nil {
+			return fail(err)
+		}
+		if record != nil && record.Pending {
+			return fail(fmt.Errorf("pending breakout blocks network writes"))
+		}
+	}
+	nj, err := m.lockNetworkJournal(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	closers = append(closers, nj.close)
+	return nj, unlock, nil
+}

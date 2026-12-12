@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 )
 
 // switchConfigTestAgent applies deliveries in memory. It records every
@@ -52,6 +54,17 @@ func (a *switchConfigTestAgent) ApplySwitchConfig(_ context.Context, d *agent.Sw
 	}
 	a.current = &agent.NetworkResult{Exists: true, ConfigurationVerified: true, RuntimeVerified: true, PersistenceVerified: true, Observed: json.RawMessage(`{}`)}
 	return out, nil
+}
+
+// ownershipTestAgent also returns a configurable ownership report.
+type ownershipTestAgent struct {
+	*switchConfigTestAgent
+	report *agent.SwitchConfigReport
+}
+
+func (a *ownershipTestAgent) ApplySwitchConfigReport(ctx context.Context, d *agent.SwitchConfigDelivery) ([]agent.SwitchConfigEntryResult, *agent.SwitchConfigReport, error) {
+	out, err := a.ApplySwitchConfig(ctx, d)
+	return out, a.report, err
 }
 
 // switchConfigTxnConn is one connection to a switchConfigTestAgent that
@@ -365,6 +378,100 @@ var _ = Describe("SwitchConfig delivery", func() {
 		}
 	}
 
+	It("sends the claims of every existing object and the claims a deleted object drops, and reports the ownership", func() {
+		const name = "delivery-leaf-own-a"
+		_, vrfs, a, r := setup(name, "192.0.2.211")
+		r.Delivery.Ownership = true
+		owner := &ownershipTestAgent{switchConfigTestAgent: a}
+		r.Delivery.Network.NewAgentClient = func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error) {
+			return owner, nil
+		}
+		reconcile(r, name)
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1))
+		o := a.deliveries[0].Ownership
+		Expect(o).NotTo(BeNil())
+		for _, vrf := range vrfs {
+			Expect(o.Claims).To(ContainElement(agent.ClaimID("VRF", string(vrf.UID))))
+		}
+		Expect(o.Claims).To(ContainElement(agent.KindClaim("ACLPolicy")), "a kind behind a closed manager gate is never deleted")
+		Expect(o.Claims).NotTo(ContainElement(agent.KindClaim("VRF")))
+		Expect(o.ConfirmedGeneration).To(BeZero())
+
+		By("dropping the claim of a deleted object, in a delivery without entries")
+		Expect(k8sClient.Delete(ctx, vrfs[1])).To(Succeed())
+		owner.report = &agent.SwitchConfigReport{Ownership: agent.OwnershipKnown, Deleted: []string{agent.ClaimID("VRF", string(vrfs[1].UID))}}
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(2))
+		last := a.deliveries[1]
+		Expect(last.Entries).To(BeEmpty())
+		Expect(last.Ownership.Claims).To(ContainElement(agent.ClaimID("VRF", string(vrfs[0].UID))))
+		Expect(last.Ownership.Claims).NotTo(ContainElement(agent.ClaimID("VRF", string(vrfs[1].UID))))
+		sc := switchConfig(name)
+		Expect(last.Generation).To(Equal(sc.Generation))
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(2), "a generation's ownership is sent once")
+
+		addVRF := func(n string) {
+			GinkgoHelper()
+			vrf := &api.SwitchVRF{ObjectMeta: metav1.ObjectMeta{Name: name + "-" + strings.ToLower(n)}, Spec: api.SwitchVRFSpec{
+				NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: name}, ManagementPolicy: api.NetworkManagementPolicyManage},
+				Name:                n,
+			}}
+			Expect(k8sClient.Create(ctx, vrf)).To(Succeed())
+		}
+
+		By("reporting a lost ownership record and passing an operator's confirmation")
+		owner.report = &agent.SwitchConfigReport{Ownership: agent.OwnershipUnknown}
+		addVRF("VrfC")
+		reconcile(r, name)
+		reconcile(r, name)
+		sc = switchConfig(name)
+		c := meta.FindStatusCondition(sc.Status.Conditions, api.SwitchConfigConditionConfigured)
+		Expect(c).NotTo(BeNil())
+		Expect(c.Reason).To(Equal(api.SwitchConfigReasonOwnershipUnknown))
+		Expect(c.Message).To(ContainSubstring(switchConfigConfirmOwnershipAnnotation))
+
+		By("sending an operator's confirmation of the applied generation once")
+		sent := len(a.deliveries)
+		owner.report = &agent.SwitchConfigReport{Ownership: agent.OwnershipKnown}
+		if sc.Annotations == nil {
+			sc.Annotations = map[string]string{}
+		}
+		sc.Annotations[switchConfigConfirmOwnershipAnnotation] = strconv.FormatInt(sc.Generation, 10)
+		Expect(k8sClient.Update(ctx, sc)).To(Succeed())
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(sent + 1))
+		last = a.deliveries[sent]
+		Expect(last.Entries).To(BeEmpty())
+		Expect(last.Ownership.ConfirmedGeneration).To(Equal(sc.Generation))
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(sent+1), "a confirmation is sent once")
+		sc = switchConfig(name)
+		c = meta.FindStatusCondition(sc.Status.Conditions, api.SwitchConfigConditionConfigured)
+		Expect(c.Reason).To(Equal(switchConfigReasonApplied))
+
+		By("reporting deletes the switch refused")
+		owner.report = &agent.SwitchConfigReport{Ownership: agent.OwnershipKnown, DeleteBlocked: []string{"VRF/x: still referenced"}}
+		addVRF("VrfD")
+		reconcile(r, name)
+		reconcile(r, name)
+		sc = switchConfig(name)
+		c = meta.FindStatusCondition(sc.Status.Conditions, api.SwitchConfigConditionConfigured)
+		Expect(c.Status).To(Equal(metav1.ConditionFalse))
+		Expect(c.Reason).To(Equal(switchConfigReasonDeleteBlocked))
+		Expect(c.Message).To(ContainSubstring("still referenced"))
+	})
+
+	It("sends no ownership without the flag", func() {
+		const name = "delivery-leaf-own-b"
+		_, _, a, r := setup(name, "192.0.2.212")
+		reconcile(r, name)
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1))
+		Expect(a.deliveries[0].Ownership).To(BeNil())
+	})
+
 	It("confirms a transactional generation by sending it again over a new connection", func() {
 		const name = "delivery-leaf-txn-a"
 		_, vrfs, a, r := setup(name, "192.0.2.205")
@@ -662,5 +769,28 @@ func TestAwaitSwitchConfigReportsObjectsLeftOut(t *testing.T) {
 	vrf.Status.Conditions[0].Status, vrf.Status.Conditions[0].Reason = metav1.ConditionTrue, compiledReasonCompiled
 	if reason, message := run(); reason != networkReasonAwaitingSwitchConfig || !strings.Contains(message, "delivered") {
 		t.Fatalf("compiled: %s %s", reason, message)
+	}
+}
+
+// An operator's ownership confirmation changes only an annotation; it must
+// retrigger the delivery, which sends it. Other annotations and status do
+// not.
+func TestSwitchConfigConfirmOwnershipRetriggers(t *testing.T) {
+	old := &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Name: "s", Generation: 3}}
+	update := func(mutate func(*api.SwitchConfig)) bool {
+		n := old.DeepCopy()
+		mutate(n)
+		return switchConfigCompileInputChanged.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: n})
+	}
+	if !update(func(n *api.SwitchConfig) {
+		n.Annotations = map[string]string{switchConfigConfirmOwnershipAnnotation: "3"}
+	}) {
+		t.Fatal("a confirmation does not retrigger the delivery")
+	}
+	if update(func(n *api.SwitchConfig) { n.Annotations = map[string]string{"other": "x"} }) {
+		t.Fatal("another annotation retriggers the delivery")
+	}
+	if update(func(n *api.SwitchConfig) { n.Status.AppliedGeneration = 3 }) {
+		t.Fatal("status retriggers the delivery")
 	}
 }

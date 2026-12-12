@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
@@ -16,7 +17,7 @@ import (
 // switchConfigDeliveryFromProto converts the wire request. It does not
 // validate; ValidateSwitchConfigDelivery does.
 func switchConfigDeliveryFromProto(request *pb.ApplySwitchConfigRequest) *agent.SwitchConfigDelivery {
-	d := &agent.SwitchConfigDelivery{SwitchConfigUID: request.GetSwitchConfigUid(), Generation: request.GetGeneration()}
+	d := &agent.SwitchConfigDelivery{SwitchConfigUID: request.GetSwitchConfigUid(), Generation: request.GetGeneration(), Ownership: client.SwitchConfigOwnershipFromProto(request.GetOwnership())}
 	for _, e := range request.GetEntries() {
 		entry := agent.SwitchConfigEntry{Source: e.GetSource()}
 		if n := e.GetNetwork(); n != nil {
@@ -66,6 +67,15 @@ func (s *proxyServer) dispatchSwitchConfig(ctx context.Context, request *pb.Appl
 			result.Status = &pb.Status{Code: agenterrors.SERVER_ERROR, Message: "not attempted: " + interrupted.GetMessage()}
 			continue
 		}
+		if reason, message := s.ownershipRefusal(ctx, request.GetOwnership(), entry.GetNetwork()); reason != "" {
+			result.Attempted, result.Reason = true, reason
+			result.Status = &pb.Status{Code: agenterrors.OWNERSHIP_REFUSED, Message: message}
+			failures++
+			if failure == nil {
+				failure = &pb.Status{Code: agenterrors.OWNERSHIP_REFUSED, Message: fmt.Sprintf("%s refused: %s", entry.GetSource(), message)}
+			}
+			continue
+		}
 		result.Attempted = true
 		response, err := s.networkResource(ctx, entry.GetNetwork(), "ensure")
 		switch {
@@ -81,6 +91,7 @@ func (s *proxyServer) dispatchSwitchConfig(ctx context.Context, request *pb.Appl
 			if result.Status.GetCode() == 0 {
 				result.Status = &pb.Status{Code: agenterrors.SERVER_ERROR, Message: "backend returned no network result"}
 			}
+			result.Reason = entryReason(result.Status)
 			failures++
 			if failure == nil {
 				failure = &pb.Status{Code: result.Status.GetCode(), Message: fmt.Sprintf("%s failed: %s", entry.GetSource(), result.Status.GetMessage())}
