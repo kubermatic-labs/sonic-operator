@@ -362,6 +362,13 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 		_ = s.write(ctx, sc, st, 0)
 		return retryBackoff
 	}
+	return s.report(ctx, sc, st, res, resend, notApplied)
+}
+
+// report reports the agent's answer to one generation. resend and
+// notApplied are those of Sync.
+func (s *Switchlet) report(ctx context.Context, sc *api.SwitchConfig, st *api.SwitchConfigStatus, res ApplyResult, resend bool, notApplied func(reason, message string)) time.Duration {
+	gen := sc.Generation
 	switch res.Code {
 	case 0:
 		st.AppliedGeneration = gen

@@ -89,19 +89,19 @@ func statusEnv(t *testing.T) (client.Client, *kubeClients) {
 	return admin, k
 }
 
-func createSwitchConfig(t *testing.T, admin client.Client, name string) *api.SwitchConfig {
+func createSwitchConfig(t *testing.T, admin client.Client) *api.SwitchConfig {
 	t.Helper()
-	sc := &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: name}, Spec: api.SwitchConfigSpec{SchemaVersion: 1}}
+	sc := &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: "leaf"}, Spec: api.SwitchConfigSpec{SchemaVersion: 1}}
 	if err := admin.Create(t.Context(), sc); err != nil {
 		t.Fatal(err)
 	}
 	return sc
 }
 
-func getSwitchConfig(t *testing.T, admin client.Client, name string) *api.SwitchConfig {
+func getSwitchConfig(t *testing.T, admin client.Client) *api.SwitchConfig {
 	t.Helper()
 	sc := &api.SwitchConfig{}
-	if err := admin.Get(t.Context(), client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, sc); err != nil {
+	if err := admin.Get(t.Context(), client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: "leaf"}, sc); err != nil {
 		t.Fatal(err)
 	}
 	return sc
@@ -114,11 +114,11 @@ func getSwitchConfig(t *testing.T, admin client.Client, name string) *api.Switch
 func TestStatusWriteRefusesAReplacedSwitchConfig(t *testing.T) {
 	admin, k := statusEnv(t)
 	ctx := t.Context()
-	a := createSwitchConfig(t, admin, "leaf")
+	a := createSwitchConfig(t, admin)
 	if err := patchStatus(ctx, k, 10*time.Second, a.Namespace, a.Name, a.UID, map[string]any{"attemptedGeneration": 1}); err != nil {
 		t.Fatalf("status write of the current object: %v", err)
 	}
-	if got := getSwitchConfig(t, admin, "leaf"); got.Status.AttemptedGeneration != 1 {
+	if got := getSwitchConfig(t, admin); got.Status.AttemptedGeneration != 1 {
 		t.Fatalf("status not written: %+v", got.Status)
 	}
 
@@ -128,7 +128,7 @@ func TestStatusWriteRefusesAReplacedSwitchConfig(t *testing.T) {
 	if err := patchStatus(ctx, k, 10*time.Second, a.Namespace, a.Name, a.UID, map[string]any{"attemptedGeneration": 7}); !errors.Is(err, ErrReplaced) {
 		t.Fatalf("status write of a deleted object: %v", err)
 	}
-	b := createSwitchConfig(t, admin, "leaf")
+	b := createSwitchConfig(t, admin)
 	if b.UID == a.UID {
 		t.Fatal("same UID after re-creation")
 	}
@@ -139,7 +139,7 @@ func TestStatusWriteRefusesAReplacedSwitchConfig(t *testing.T) {
 	if !errors.Is(err, ErrReplaced) {
 		t.Fatalf("status write of the replaced object: %v", err)
 	}
-	if got := getSwitchConfig(t, admin, "leaf"); got.Status.AttemptedGeneration != 0 || got.Status.AppliedGeneration != 0 || len(got.Status.Conditions) != 0 {
+	if got := getSwitchConfig(t, admin); got.Status.AttemptedGeneration != 0 || got.Status.AppliedGeneration != 0 || len(got.Status.Conditions) != 0 {
 		t.Fatalf("the old object's status was written onto its replacement: %+v", got.Status)
 	}
 }
@@ -151,29 +151,29 @@ func TestStatusWriteResourceVersionIsAServerSidePrecondition(t *testing.T) {
 	admin, k := statusEnv(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	a := createSwitchConfig(t, admin, "leaf")
+	a := createSwitchConfig(t, admin)
 	stale := a.ResourceVersion
 	if err := admin.Delete(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	b := createSwitchConfig(t, admin, "leaf")
+	b := createSwitchConfig(t, admin)
 	// Even with the replacement's UID in the patch, a stale resourceVersion
 	// is refused.
 	err := patchStatusVersion(ctx, k, b.Namespace, b.Name, b.UID, stale, map[string]any{"attemptedGeneration": 7})
 	if !apierrors.IsConflict(err) {
 		t.Fatalf("patch with a stale resourceVersion: %v", err)
 	}
-	if got := getSwitchConfig(t, admin, "leaf"); got.Status.AttemptedGeneration != 0 {
+	if got := getSwitchConfig(t, admin); got.Status.AttemptedGeneration != 0 {
 		t.Fatalf("written despite the precondition: %+v", got.Status)
 	}
 	if err := patchStatusVersion(ctx, k, b.Namespace, b.Name, b.UID, b.ResourceVersion, map[string]any{"attemptedGeneration": 2}); err != nil {
 		t.Fatalf("patch with the current resourceVersion: %v", err)
 	}
-	if got := getSwitchConfig(t, admin, "leaf"); got.Status.AttemptedGeneration != 2 {
+	if got := getSwitchConfig(t, admin); got.Status.AttemptedGeneration != 2 {
 		t.Fatalf("not written: %+v", got.Status)
 	}
 	// A change by another writer in between is retried by patchStatus.
-	cur := getSwitchConfig(t, admin, "leaf")
+	cur := getSwitchConfig(t, admin)
 	cur.Annotations = map[string]string{"x": "y"}
 	if err := admin.Update(ctx, cur); err != nil {
 		t.Fatal(err)
@@ -181,7 +181,7 @@ func TestStatusWriteResourceVersionIsAServerSidePrecondition(t *testing.T) {
 	if err := patchStatus(ctx, k, 10*time.Second, b.Namespace, b.Name, b.UID, map[string]any{"attemptedGeneration": 3}); err != nil {
 		t.Fatal(err)
 	}
-	if got := getSwitchConfig(t, admin, "leaf"); got.Status.AttemptedGeneration != 3 {
+	if got := getSwitchConfig(t, admin); got.Status.AttemptedGeneration != 3 {
 		t.Fatalf("not written: %+v", got.Status)
 	}
 }
