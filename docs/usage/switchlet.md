@@ -4,8 +4,9 @@ In switchlet mode the agent on the switch fetches its configuration from
 kube-apiserver, the way a kubelet does, instead of waiting for the manager to
 push it over gRPC. The manager opens no connection to such a switch. The
 design is in `docs/design/target-architecture-revised.md`, "The switchlet".
-Switchlet mode is off by default: the agent flag `--switchlet` and the
-Switch field `spec.configDelivery: Switchlet` both have to be set.
+Switchlet mode is off by default: the agent flag `--switchlet`, the manager
+flag `--enable-switchlet-delivery` and the Switch field
+`spec.configDelivery: Switchlet` all have to be set.
 
 ## Requirements
 
@@ -32,7 +33,14 @@ spec:
   configDelivery: Switchlet   # default Push
 ```
 
-For a `Switchlet` switch the manager:
+The manager honours the field only when it runs with
+`--enable-switchlet-delivery` (default `false`). Without the flag every
+Switch is delivered by push as before, whatever the field says, so that
+editing a Switch alone cannot stop push delivery to it. A Switch that asks
+for `Switchlet` then reports `SwitchletConnected` `False` with reason
+`SwitchletDeliveryDisabled`.
+
+With the flag, for a `Switchlet` switch the manager:
 
 - never dials the agent. The shared client refuses with `ErrSwitchlet`,
   whatever controller asks for it;

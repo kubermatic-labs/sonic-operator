@@ -218,8 +218,10 @@ const (
 	ConfigDeliverySwitchlet ConfigDelivery = "Switchlet"
 )
 
-// UsesSwitchlet reports whether the switch receives its configuration as a
-// switchlet, so that nothing in the manager may dial it.
+// UsesSwitchlet reports whether spec.configDelivery asks for switchlet
+// delivery. The manager honours it only with --enable-switchlet-delivery
+// (switchutil.DeliveredBySwitchlet); without the flag the switch is
+// delivered by push.
 func (s *Switch) UsesSwitchlet() bool {
 	return s != nil && s.Spec.ConfigDelivery == ConfigDeliverySwitchlet
 }
@@ -321,7 +323,9 @@ type SwitchSpec struct {
 	// means the switch's agent watches its own SwitchConfig in kube-apiserver
 	// with its enrolled client certificate: the manager then opens no
 	// connection to the switch, neither to deliver SwitchConfig generations
-	// nor for any per-kind write or observation.
+	// nor for any per-kind write or observation. The manager honours
+	// Switchlet only when it runs with --enable-switchlet-delivery (off by
+	// default); without it the switch is delivered by push.
 	// +optional
 	// +kubebuilder:validation:Enum=Push;Switchlet
 	ConfigDelivery ConfigDelivery `json:"configDelivery,omitempty"`

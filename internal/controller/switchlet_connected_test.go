@@ -23,9 +23,18 @@ import (
 	switchUtil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 )
 
+// enableSwitchletDelivery sets the manager flag --enable-switchlet-delivery
+// for one test. Tests that call it must not run in parallel.
+func enableSwitchletDelivery(t *testing.T, on bool) {
+	t.Helper()
+	before := switchUtil.SwitchletDeliveryEnabled()
+	switchUtil.EnableSwitchletDelivery(on)
+	t.Cleanup(func() { switchUtil.EnableSwitchletDelivery(before) })
+}
+
 // A switchlet switch is never dialed: its connectivity is its Lease.
 func TestSwitchletSwitchIsNotDialed(t *testing.T) {
-	t.Parallel()
+	enableSwitchletDelivery(t, true)
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = api.AddToScheme(scheme)
@@ -58,6 +67,44 @@ func TestSwitchletSwitchIsNotDialed(t *testing.T) {
 	}
 	if _, err := switchUtil.NewAgentClientForSwitch(t.Context(), s); !errors.Is(err, switchUtil.ErrSwitchlet) {
 		t.Fatalf("new client: %v", err)
+	}
+}
+
+// Without the manager flag --enable-switchlet-delivery the field alone
+// changes nothing: the switch is dialed and delivered by push as before,
+// and SwitchletConnected says that the field is ignored.
+func TestSwitchletDeliveryNeedsTheManagerFlag(t *testing.T) {
+	enableSwitchletDelivery(t, false)
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = api.AddToScheme(scheme)
+	s := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf", UID: "switch-uid", Finalizers: []string{api.SwitchFinalizer}},
+		Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}, Status: api.SwitchStatus{State: api.SwitchStateReady}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(s).WithObjects(s).Build()
+	dialed := false
+	r := SwitchReconciler{Client: c, Scheme: scheme, APIReader: c,
+		NewAgentClient: func(context.Context, *api.Switch) (agentclient.SwitchAgentClient, error) {
+			dialed = true
+			return nil, errors.New("agent unreachable")
+		}}
+	if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(s)}); err != nil {
+		t.Fatal(err)
+	}
+	if !dialed {
+		t.Fatal("without --enable-switchlet-delivery the switch must be dialed as before")
+	}
+	got := &api.Switch{}
+	_ = c.Get(t.Context(), client.ObjectKeyFromObject(s), got)
+	cond := meta.FindStatusCondition(got.Status.Conditions, api.SwitchConditionSwitchletConnected)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != switchletReasonDeliveryDisabled {
+		t.Fatalf("status: %+v", got.Status)
+	}
+	if switchUtil.DeliveredBySwitchlet(s) {
+		t.Fatal("DeliveredBySwitchlet without the flag")
+	}
+	// The dialer does not refuse it either: the push path is unchanged.
+	if _, err := switchUtil.NewAgentClientForSwitch(t.Context(), s); errors.Is(err, switchUtil.ErrSwitchlet) {
+		t.Fatalf("new client refused a switch the manager delivers by push: %v", err)
 	}
 }
 

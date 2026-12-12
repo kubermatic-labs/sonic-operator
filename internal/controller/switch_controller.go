@@ -123,13 +123,23 @@ func (r *SwitchReconciler) reconcile(ctx context.Context, log logr.Logger, s *ne
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
-	if s.UsesSwitchlet() {
+	switch {
+	case switchUtil.DeliveredBySwitchlet(s):
 		// The manager never dials a switchlet. Its heartbeat is its Lease.
 		switchUtil.ForgetSwitch(s.UID)
 		r.setSwitchletConnected(ctx, s)
 		return ctrl.Result{RequeueAfter: switchletHeartbeatCheck}, nil
+	case s.UsesSwitchlet():
+		// The field alone changes nothing: without the manager flag the
+		// switch is delivered by push as before.
+		meta.SetStatusCondition(&s.Status.Conditions, metav1.Condition{
+			Type: networkingv1alpha1.SwitchConditionSwitchletConnected, Status: metav1.ConditionFalse,
+			Reason: switchletReasonDeliveryDisabled, ObservedGeneration: s.Generation,
+			Message: "spec.configDelivery is Switchlet, but the manager runs without --enable-switchlet-delivery: it delivers this switch by push as before",
+		})
+	default:
+		meta.RemoveStatusCondition(&s.Status.Conditions, networkingv1alpha1.SwitchConditionSwitchletConnected)
 	}
-	meta.RemoveStatusCondition(&s.Status.Conditions, networkingv1alpha1.SwitchConditionSwitchletConnected)
 
 	newAgentClient := r.NewAgentClient
 	if newAgentClient == nil {
@@ -292,6 +302,7 @@ const (
 	switchletReasonNeverRenewed       = "LeaseNeverRenewed"
 	switchletReasonLeaseExpired       = "LeaseExpired"
 	switchletReasonCertificateExpired = "CertificateExpired"
+	switchletReasonDeliveryDisabled   = "SwitchletDeliveryDisabled"
 )
 
 // setSwitchletConnected sets SwitchletConnected from the switch's Lease. The
