@@ -189,6 +189,9 @@ func (s *Server) event(sw *api.Switch, eventType, reason, action, note string, a
 // identityBinding returns the normalized serial and MAC a switch's tokens
 // are bound to.
 func identityBinding(sw *api.Switch) (serial, mac string, err error) {
+	if sw.UID == "" {
+		return "", "", fmt.Errorf("switch %q has no UID", sw.Name)
+	}
 	serial = strings.TrimSpace(sw.Spec.SerialNumber)
 	if serial == "" {
 		return "", "", fmt.Errorf("switch %q has no spec.serialNumber", sw.Name)
@@ -309,7 +312,8 @@ type EnrollRequest struct {
 	SerialNumber string `json:"serialNumber"`
 	MACAddress   string `json:"macAddress"`
 	// CertificateSigningRequest is a PEM PKCS#10 request for
-	// CN=switch:<name>:<provisioningGeneration>, O=sonic-operator:switches.
+	// CN=switch:<name>:<tag>:<provisioningGeneration> (the Username of the
+	// bootstrap), O=sonic-operator:switches.
 	CertificateSigningRequest string `json:"certificateSigningRequest"`
 }
 
@@ -409,7 +413,7 @@ func (s *Server) Redeem(ctx context.Context, req *EnrollRequest) (*EnrollRespons
 	}
 
 	// The token is genuine from here on.
-	der, csrErr := parseSwitchCSR(req.CertificateSigningRequest, sw.Name, sw.Spec.ProvisioningGeneration)
+	der, csrErr := parseSwitchCSR(req.CertificateSigningRequest, api.SwitchIdentityUsername(sw.Name, sw.UID, sw.Spec.ProvisioningGeneration))
 	if record.redeemed() {
 		if csrErr == nil && csrHash(der) == record.CSRHash {
 			return s.ensureCSR(ctx, sw, record.CSRName, der)
@@ -474,7 +478,7 @@ func (s *Server) Redeem(ctx context.Context, req *EnrollRequest) (*EnrollRespons
 func (s *Server) ensureCSR(ctx context.Context, sw *api.Switch, name string, der []byte) (*EnrollResponse, int, error) {
 	resp := &EnrollResponse{
 		CertificateSigningRequestName: name,
-		Username:                      api.SwitchIdentityUsername(sw.Name, sw.Spec.ProvisioningGeneration),
+		Username:                      api.SwitchIdentityUsername(sw.Name, sw.UID, sw.Spec.ProvisioningGeneration),
 		Approval:                      Approval(sw),
 	}
 	err := s.csrs.Create(ctx, newCSR(sw, name, der, *sw.Status.Enrollment.WindowExpiresAt))

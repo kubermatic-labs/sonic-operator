@@ -330,7 +330,7 @@ These were proposals when the spike was written. They have since been applied to
    - State that the manager creates the `SwitchConfig`, Secret, Lease and `SwitchCommand` before writing the RoleBinding, because `create` cannot be restricted by `resourceNames`.
    - If proposal 1 is adopted, the "name = switch name" header becomes "name = switch name and provisioning generation". The fleet view `kubectl get switchconfigs` then uses a label for the switch name.
 3. **Approver rules (Lifetime and renewal).** Spell out the checks, because the approver can get any identity except `system:masters` signed, including kubelet identities:
-   - The CN is `switch:<name>:<generation>` for an existing `Switch` at that generation, and the O set is exactly `{sonic-operator:switches}`.
+   - The CN is `switch:<name>:<generation>` for an existing `Switch` at that generation, and the O set is exactly `{sonic-operator:switches}`. (Adopted as `switch:<name>:<tag>:<generation>`, where `<tag>` comes from the `Switch` UID, so that an identity of a deleted `Switch` never matches a re-created one; see the target architecture.)
    - Usages are exactly `client auth` (and `digital signature`), and `expirationSeconds` stays within policy.
    - For enrollment, `spec.username` is the provisioning server's ServiceAccount and the request matches a redeemed join token.
    - For renewal, `spec.username` equals the CN and the RoleBinding exists. The `credential-id` in `spec.extra` can optionally be recorded or checked.

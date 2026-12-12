@@ -37,9 +37,9 @@ const (
 )
 
 // parseSwitchCSR parses a PEM PKCS#10 request and checks that it asks for
-// exactly the switch identity of the given generation, with a sound key and
+// exactly the switch identity wantCN (SwitchIdentityUsername), with a sound key and
 // nothing else: no SANs, no further subject fields, no extensions.
-func parseSwitchCSR(pemData string, switchName string, generation int64) ([]byte, error) {
+func parseSwitchCSR(pemData string, wantCN string) ([]byte, error) {
 	if len(pemData) > maxCSRBytes {
 		return nil, fmt.Errorf("certificate request is larger than %d bytes", maxCSRBytes)
 	}
@@ -57,7 +57,6 @@ func parseSwitchCSR(pemData string, switchName string, generation int64) ([]byte
 	if err := req.CheckSignature(); err != nil {
 		return nil, fmt.Errorf("certificate request signature: %w", err)
 	}
-	wantCN := api.SwitchIdentityUsername(switchName, generation)
 	if req.Subject.CommonName != wantCN {
 		return nil, fmt.Errorf("certificate request common name %q, want %q", req.Subject.CommonName, wantCN)
 	}

@@ -283,7 +283,9 @@ spec:
                   ProvisioningGeneration identifies the switch's current enrolled
                   identity. Setting it to a positive value, or increasing it, opens a
                   provisioning window in which the switch can redeem a single-use join
-                  token for a client certificate named switch:<name>:<generation>. Zero,
+                  token for a client certificate named switch:<name>:<tag>:<generation>,
+                  where tag is derived from the Switch's UID (see SwitchIdentityTag), so
+                  an identity never outlives the Switch object it was issued for. Zero,
                   the default, leaves the switch out of enrollment. It must not decrease.
                   Enrollment is active only when the manager runs with --enable-enrollment.
                 format: int64

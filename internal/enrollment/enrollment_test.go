@@ -46,12 +46,27 @@ func csrPEM(t *testing.T, key crypto.Signer, tmpl *x509.CertificateRequest) stri
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))
 }
 
+// leaf1Identity is the identity of the fixture's switch leaf-1 (UID
+// uid-leaf-1) at provisioning generation 3.
+var leaf1Identity = api.SwitchIdentityUsername("leaf-1", "uid-leaf-1", 3)
+
+func TestSwitchIdentityIsUniquePerObject(t *testing.T) {
+	a := api.SwitchIdentityUsername("leaf-1", "6f1c1f0e-0000-4000-8000-000000000001", 1)
+	b := api.SwitchIdentityUsername("leaf-1", "6f1c1f0e-0000-4000-8000-000000000002", 1)
+	if a == b {
+		t.Fatalf("two Switch objects named leaf-1 share the identity %s", a)
+	}
+	if !strings.HasPrefix(a, "switch:leaf-1:") || !strings.HasSuffix(a, ":1") || len(a) != len("switch:leaf-1::1")+api.SwitchIdentityTagLength {
+		t.Fatalf("unexpected identity format %q", a)
+	}
+}
+
 func TestParseSwitchCSR(t *testing.T) {
 	p256, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	p224, _ := ecdsa.GenerateKey(elliptic.P224(), rand.Reader)
 	_, ed, _ := ed25519.GenerateKey(rand.Reader)
 	rsa1024, _ := rsa.GenerateKey(rand.Reader, 1024)
-	subject := pkix.Name{CommonName: "switch:leaf-1:3", Organization: []string{api.SwitchIdentityGroup}}
+	subject := pkix.Name{CommonName: leaf1Identity, Organization: []string{api.SwitchIdentityGroup}}
 	good := csrPEM(t, p256, &x509.CertificateRequest{Subject: subject})
 
 	for _, tc := range []struct {
@@ -61,11 +76,13 @@ func TestParseSwitchCSR(t *testing.T) {
 	}{
 		{"p256", good, true},
 		{"ed25519", csrPEM(t, ed, &x509.CertificateRequest{Subject: subject}), true},
-		{"other switch", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:leaf-2:3", Organization: []string{api.SwitchIdentityGroup}}}), false},
-		{"other generation", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:leaf-1:2", Organization: []string{api.SwitchIdentityGroup}}}), false},
-		{"masters", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:leaf-1:3", Organization: []string{"system:masters"}}}), false},
-		{"extra group", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:leaf-1:3", Organization: []string{api.SwitchIdentityGroup, "system:masters"}}}), false},
-		{"extra subject field", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:leaf-1:3", Organization: []string{api.SwitchIdentityGroup}, OrganizationalUnit: []string{"x"}}}), false},
+		{"other switch", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: api.SwitchIdentityUsername("leaf-2", "uid-leaf-1", 3), Organization: []string{api.SwitchIdentityGroup}}}), false},
+		{"other generation", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: api.SwitchIdentityUsername("leaf-1", "uid-leaf-1", 2), Organization: []string{api.SwitchIdentityGroup}}}), false},
+		{"earlier Switch object", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: api.SwitchIdentityUsername("leaf-1", "uid-of-a-deleted-leaf-1", 3), Organization: []string{api.SwitchIdentityGroup}}}), false},
+		{"no object tag", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:leaf-1:3", Organization: []string{api.SwitchIdentityGroup}}}), false},
+		{"masters", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: leaf1Identity, Organization: []string{"system:masters"}}}), false},
+		{"extra group", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: leaf1Identity, Organization: []string{api.SwitchIdentityGroup, "system:masters"}}}), false},
+		{"extra subject field", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: leaf1Identity, Organization: []string{api.SwitchIdentityGroup}, OrganizationalUnit: []string{"x"}}}), false},
 		{"dns san", csrPEM(t, p256, &x509.CertificateRequest{Subject: subject, DNSNames: []string{"kubernetes"}}), false},
 		{"ip san", csrPEM(t, p256, &x509.CertificateRequest{Subject: subject, IPAddresses: []net.IP{net.ParseIP("10.0.0.1")}}), false},
 		{"extension", csrPEM(t, p256, &x509.CertificateRequest{Subject: subject, ExtraExtensions: []pkix.Extension{{Id: asn1.ObjectIdentifier{1, 2, 3, 4}, Value: []byte{5, 0}}}}), false},
@@ -76,7 +93,7 @@ func TestParseSwitchCSR(t *testing.T) {
 		{"wrong block", strings.Replace(good, "CERTIFICATE REQUEST", "CERTIFICATE", 2), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := parseSwitchCSR(tc.pem, "leaf-1", 3)
+			_, err := parseSwitchCSR(tc.pem, leaf1Identity)
 			if tc.valid && err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -142,7 +159,7 @@ func (f *fixture) request(t *testing.T, token string) *EnrollRequest {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	return &EnrollRequest{
 		Switch: "leaf-1", Token: token, SerialNumber: "SN1", MACAddress: "aa:bb:cc:dd:ee:01",
-		CertificateSigningRequest: csrPEM(t, key, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:leaf-1:3", Organization: []string{api.SwitchIdentityGroup}}}),
+		CertificateSigningRequest: csrPEM(t, key, &x509.CertificateRequest{Subject: pkix.Name{CommonName: leaf1Identity, Organization: []string{api.SwitchIdentityGroup}}}),
 	}
 }
 

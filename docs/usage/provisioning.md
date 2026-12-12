@@ -208,8 +208,11 @@ spec:
    token is redeemed replaces the token and raises a `JoinTokenReissued`
    event.
 3. The switch posts its serial number, MAC address, join token and a PKCS#10
-   request for `CN=switch:<name>:<provisioningGeneration>,
-   O=sonic-operator:switches` to `POST /enroll`. The provisioning server checks
+   request for `CN=switch:<name>:<tag>:<provisioningGeneration>,
+   O=sonic-operator:switches` to `POST /enroll`; the bootstrap's `username`
+   carries the exact CN. `<tag>` is the first 12 hex characters of the
+   SHA-256 of the Switch's UID, so a Switch deleted and created again under
+   the same name has a different identity. The provisioning server checks
    the token, the binding and the request, consumes the token and creates a
    `CertificateSigningRequest` for the `kubernetes.io/kube-apiserver-client`
    signer with a 30-day lifetime. It can create requests but not approve
