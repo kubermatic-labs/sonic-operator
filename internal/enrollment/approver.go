@@ -18,8 +18,8 @@ import (
 // The approver's checks are a security boundary. The
 // kubernetes.io/kube-apiserver-client signer signs whatever is approved, and
 // approval cannot be restricted by subject, so the approver allowlists the
-// subject exactly: CN switch:<name>:<generation> of an existing Switch at that
-// generation, O exactly [sonic-operator:switches], no SANs, no extensions,
+// subject exactly: CN switch:<name>:<tag>:<generation> of an existing Switch
+// object (tag from its UID) at that generation, O exactly [sonic-operator:switches], no SANs, no extensions,
 // client authentication only, and a bounded lifetime
 // (docs/design/spikes/k8s-mechanics.md, Q2 and Q3).
 
@@ -70,23 +70,55 @@ func ClassifyCSR(csr *certificatesv1.CertificateSigningRequest, enrollmentReques
 	return CSRNotOurs
 }
 
-// ParseSwitchUsername splits a switch identity switch:<name>:<generation>.
-// Container identities (switch:<name>:<generation>:<container>) and anything
-// else are not switch identities.
-func ParseSwitchUsername(username string) (name string, generation int64, ok bool) {
+// SwitchIdentity is a parsed switch user name
+// switch:<name>:<tag>:<generation>.
+type SwitchIdentity struct {
+	Name       string
+	Tag        string
+	Generation int64
+}
+
+// Username returns the user name the identity was parsed from.
+func (id SwitchIdentity) Username() string {
+	return fmt.Sprintf("switch:%s:%s:%d", id.Name, id.Tag, id.Generation)
+}
+
+// Of reports whether the identity belongs to this Switch object at the
+// given generation: same name, same object (UID tag) and same generation.
+func (id SwitchIdentity) Of(sw *api.Switch, generation int64) bool {
+	return sw != nil && sw.UID != "" && id.Name == sw.Name && id.Tag == api.SwitchIdentityTag(sw.UID) && id.Generation == generation
+}
+
+// ParseSwitchUsername splits a switch identity switch:<name>:<tag>:<generation>.
+// Container identities (switch:<name>:<tag>:<generation>:<container>), the
+// format without a tag used before, and anything else are not switch
+// identities.
+func ParseSwitchUsername(username string) (SwitchIdentity, bool) {
 	rest, found := strings.CutPrefix(username, "switch:")
 	if !found {
-		return "", 0, false
+		return SwitchIdentity{}, false
 	}
 	parts := strings.Split(rest, ":")
-	if len(parts) != 2 || parts[0] == "" {
-		return "", 0, false
+	if len(parts) != 3 || parts[0] == "" || !isIdentityTag(parts[1]) {
+		return SwitchIdentity{}, false
 	}
-	gen, err := strconv.ParseInt(parts[1], 10, 64)
-	if err != nil || gen <= 0 || strconv.FormatInt(gen, 10) != parts[1] {
-		return "", 0, false
+	gen, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil || gen <= 0 || strconv.FormatInt(gen, 10) != parts[2] {
+		return SwitchIdentity{}, false
 	}
-	return parts[0], gen, true
+	return SwitchIdentity{Name: parts[0], Tag: parts[1], Generation: gen}, true
+}
+
+func isIdentityTag(s string) bool {
+	if len(s) != api.SwitchIdentityTagLength {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // IsApproved, IsDenied and IsFailed report the request's final conditions.
@@ -145,22 +177,21 @@ func checkSpec(csr *certificatesv1.CertificateSigningRequest) error {
 // the requester must be a switch identity, and the request must ask for
 // exactly that identity. Whether the identity still has access (Switch at
 // that generation, RoleBinding present) is checked by the caller. It returns
-// the switch name and generation of the requester.
-func CheckRenewal(csr *certificatesv1.CertificateSigningRequest) (string, int64, error) {
-	name, gen, ok := ParseSwitchUsername(csr.Spec.Username)
+// the requester's identity.
+func CheckRenewal(csr *certificatesv1.CertificateSigningRequest) (SwitchIdentity, error) {
+	id, ok := ParseSwitchUsername(csr.Spec.Username)
 	if !ok {
-		return "", 0, fmt.Errorf("requester %q in group %s is not a switch identity switch:<name>:<generation>", csr.Spec.Username, api.SwitchIdentityGroup)
+		return SwitchIdentity{}, fmt.Errorf("requester %q in group %s is not a switch identity switch:<name>:<tag>:<generation>", csr.Spec.Username, api.SwitchIdentityGroup)
 	}
 	if err := checkSpec(csr); err != nil {
-		return name, gen, err
+		return id, err
 	}
-	// parseSwitchCSR requires CN == switch:<name>:<generation> of the
-	// requester and O exactly [sonic-operator:switches]: a switch can only
-	// renew its own identity.
-	if _, err := parseSwitchCSR(string(csr.Spec.Request), name, gen); err != nil {
-		return name, gen, fmt.Errorf("requester %s: %w", csr.Spec.Username, err)
+	// parseSwitchCSR requires CN == the requester's user name and O exactly
+	// [sonic-operator:switches]: a switch can only renew its own identity.
+	if _, err := parseSwitchCSR(string(csr.Spec.Request), csr.Spec.Username); err != nil {
+		return id, fmt.Errorf("requester %s: %w", csr.Spec.Username, err)
 	}
-	return name, gen, nil
+	return id, nil
 }
 
 // EnrollmentDecision is the outcome of CheckEnrollment for a valid request.
@@ -196,7 +227,7 @@ func CheckEnrollment(csr *certificatesv1.CertificateSigningRequest, sw *api.Swit
 	if err := checkSpec(csr); err != nil {
 		return 0, err
 	}
-	der, err := parseSwitchCSR(string(csr.Spec.Request), sw.Name, gen)
+	der, err := parseSwitchCSR(string(csr.Spec.Request), api.SwitchIdentityUsername(sw.Name, sw.UID, gen))
 	if err != nil {
 		return 0, err
 	}

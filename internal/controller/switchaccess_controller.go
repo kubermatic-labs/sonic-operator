@@ -41,7 +41,8 @@ const (
 
 // SwitchAccessReconciler writes the per-switch RBAC in sonic-switches: one
 // Role and one RoleBinding per enrolled switch, both named after the switch
-// and bound to the user switch:<name>:<provisioningGeneration>. Every rule is
+// and bound to the user switch:<name>:<tag>:<provisioningGeneration>, where
+// tag comes from the Switch's UID. Every rule is
 // restricted by resourceNames to the switch's own objects. It also creates
 // the switch's Lease, because create cannot be restricted by resourceNames
 // and the switch therefore can never create it itself.
@@ -231,7 +232,7 @@ func (r *SwitchAccessReconciler) ensureRoleBinding(ctx context.Context, sw *api.
 		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: sw.Name},
 		Subjects: []rbacv1.Subject{{
 			Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName,
-			Name: api.SwitchIdentityUsername(sw.Name, sw.Spec.ProvisioningGeneration),
+			Name: api.SwitchIdentityUsername(sw.Name, sw.UID, sw.Spec.ProvisioningGeneration),
 		}},
 	}
 	current := &rbacv1.RoleBinding{}

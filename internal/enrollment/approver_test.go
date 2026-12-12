@@ -21,26 +21,44 @@ import (
 )
 
 func TestParseSwitchUsername(t *testing.T) {
+	tag := api.SwitchIdentityTag("uid-leaf-1")
 	for _, tc := range []struct {
 		in   string
-		name string
-		gen  int64
+		want SwitchIdentity
 		ok   bool
 	}{
-		{"switch:leaf-1:3", "leaf-1", 3, true},
-		{"switch:leaf-1:0", "", 0, false},
-		{"switch:leaf-1:-1", "", 0, false},
-		{"switch:leaf-1:03", "", 0, false},
-		{"switch:leaf-1", "", 0, false},
-		{"switch::1", "", 0, false},
-		{"switch:leaf-1:3:wirelet", "", 0, false},
-		{"system:node:leaf-1", "", 0, false},
-		{"leaf-1:3", "", 0, false},
+		{"switch:leaf-1:" + tag + ":3", SwitchIdentity{"leaf-1", tag, 3}, true},
+		{"switch:leaf-1:3", SwitchIdentity{}, false},
+		{"switch:leaf-1:" + tag + ":0", SwitchIdentity{}, false},
+		{"switch:leaf-1:" + tag + ":-1", SwitchIdentity{}, false},
+		{"switch:leaf-1:" + tag + ":03", SwitchIdentity{}, false},
+		{"switch:leaf-1:" + strings.ToUpper(tag) + ":3", SwitchIdentity{}, false},
+		{"switch:leaf-1:" + tag[:11] + ":3", SwitchIdentity{}, false},
+		{"switch:leaf-1:" + tag, SwitchIdentity{}, false},
+		{"switch::" + tag + ":1", SwitchIdentity{}, false},
+		{"switch:leaf-1:" + tag + ":3:wirelet", SwitchIdentity{}, false},
+		{"system:node:leaf-1", SwitchIdentity{}, false},
+		{"leaf-1:3", SwitchIdentity{}, false},
 	} {
-		name, gen, ok := ParseSwitchUsername(tc.in)
-		if name != tc.name || gen != tc.gen || ok != tc.ok {
-			t.Errorf("ParseSwitchUsername(%q) = %q, %d, %v; want %q, %d, %v", tc.in, name, gen, ok, tc.name, tc.gen, tc.ok)
+		got, ok := ParseSwitchUsername(tc.in)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("ParseSwitchUsername(%q) = %+v, %v; want %+v, %v", tc.in, got, ok, tc.want, tc.ok)
 		}
+		if ok && got.Username() != tc.in {
+			t.Errorf("Username() = %q, want %q", got.Username(), tc.in)
+		}
+	}
+}
+
+func TestSwitchIdentityOf(t *testing.T) {
+	sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf-1", UID: "uid-new"}}
+	old, _ := ParseSwitchUsername(api.SwitchIdentityUsername("leaf-1", "uid-deleted", 1))
+	cur, _ := ParseSwitchUsername(api.SwitchIdentityUsername("leaf-1", "uid-new", 1))
+	if old.Of(sw, 1) {
+		t.Error("an identity of a deleted Switch object matches the re-created one")
+	}
+	if !cur.Of(sw, 1) || cur.Of(sw, 2) {
+		t.Error("Of does not match exactly the object and generation")
 	}
 }
 
@@ -94,54 +112,61 @@ func renewalCSR(t *testing.T, requester, cn string, orgs ...string) *certificate
 
 func TestCheckRenewal(t *testing.T) {
 	g := api.SwitchIdentityGroup
+	a1 := api.SwitchIdentityUsername("a", "uid-a", 1)
 	for _, tc := range []struct {
 		name   string
 		csr    func() *certificatesv1.CertificateSigningRequest
 		errSub string
 	}{
-		{"own identity", func() *certificatesv1.CertificateSigningRequest { return renewalCSR(t, "switch:a:1", "switch:a:1", g) }, ""},
+		{"own identity", func() *certificatesv1.CertificateSigningRequest { return renewalCSR(t, a1, a1, g) }, ""},
 		{"another switch's identity", func() *certificatesv1.CertificateSigningRequest {
-			return renewalCSR(t, "switch:a:1", "switch:b:1", g)
+			return renewalCSR(t, a1, api.SwitchIdentityUsername("b", "uid-a", 1), g)
 		}, "common name"},
 		{"another generation", func() *certificatesv1.CertificateSigningRequest {
-			return renewalCSR(t, "switch:a:1", "switch:a:2", g)
+			return renewalCSR(t, a1, api.SwitchIdentityUsername("a", "uid-a", 2), g)
 		}, "common name"},
+		{"identity of an earlier Switch object", func() *certificatesv1.CertificateSigningRequest {
+			return renewalCSR(t, a1, api.SwitchIdentityUsername("a", "uid-of-the-deleted-a", 1), g)
+		}, "common name"},
+		{"identity without object tag", func() *certificatesv1.CertificateSigningRequest {
+			return renewalCSR(t, "switch:a:1", "switch:a:1", g)
+		}, "not a switch identity"},
 		{"extra group", func() *certificatesv1.CertificateSigningRequest {
-			return renewalCSR(t, "switch:a:1", "switch:a:1", "sonic-operator:admins", g)
+			return renewalCSR(t, a1, a1, "sonic-operator:admins", g)
 		}, "organization"},
 		{"system:masters", func() *certificatesv1.CertificateSigningRequest {
-			return renewalCSR(t, "switch:a:1", "switch:a:1", "system:masters")
+			return renewalCSR(t, a1, a1, "system:masters")
 		}, "organization"},
 		{"container identity as requester", func() *certificatesv1.CertificateSigningRequest {
-			return renewalCSR(t, "switch:a:1:wirelet", "switch:a:1:wirelet", g)
+			return renewalCSR(t, a1+":wirelet", a1+":wirelet", g)
 		}, "not a switch identity"},
 		{"no lifetime", func() *certificatesv1.CertificateSigningRequest {
-			c := renewalCSR(t, "switch:a:1", "switch:a:1", g)
+			c := renewalCSR(t, a1, a1, g)
 			c.Spec.ExpirationSeconds = nil
 			return c
 		}, "expirationSeconds"},
 		{"lifetime too long", func() *certificatesv1.CertificateSigningRequest {
-			c := renewalCSR(t, "switch:a:1", "switch:a:1", g)
+			c := renewalCSR(t, a1, a1, g)
 			c.Spec.ExpirationSeconds = ptr.To(int32((365 * 24 * time.Hour).Seconds()))
 			return c
 		}, "expirationSeconds"},
 		{"server auth", func() *certificatesv1.CertificateSigningRequest {
-			c := renewalCSR(t, "switch:a:1", "switch:a:1", g)
+			c := renewalCSR(t, a1, a1, g)
 			c.Spec.Usages = append(c.Spec.Usages, certificatesv1.UsageServerAuth)
 			return c
 		}, "not allowed"},
 		{"no client auth", func() *certificatesv1.CertificateSigningRequest {
-			c := renewalCSR(t, "switch:a:1", "switch:a:1", g)
+			c := renewalCSR(t, a1, a1, g)
 			c.Spec.Usages = []certificatesv1.KeyUsage{certificatesv1.UsageDigitalSignature}
 			return c
 		}, "client auth"},
 	} {
-		name, gen, err := CheckRenewal(tc.csr())
+		id, err := CheckRenewal(tc.csr())
 		switch {
 		case tc.errSub == "" && err != nil:
 			t.Errorf("%s: unexpected error %v", tc.name, err)
-		case tc.errSub == "" && (name != "a" || gen != 1):
-			t.Errorf("%s: got %q %d", tc.name, name, gen)
+		case tc.errSub == "" && id.Username() != a1:
+			t.Errorf("%s: got %+v", tc.name, id)
 		case tc.errSub != "" && (err == nil || !strings.Contains(err.Error(), tc.errSub)):
 			t.Errorf("%s: got %v, want an error containing %q", tc.name, err, tc.errSub)
 		}
@@ -161,8 +186,8 @@ func TestCheckEnrollment(t *testing.T) {
 		}
 	}
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	reqPEM := csrPEM(t, key, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:a:2", Organization: []string{api.SwitchIdentityGroup}}})
-	der, err := parseSwitchCSR(reqPEM, "a", 2)
+	reqPEM := csrPEM(t, key, &x509.CertificateRequest{Subject: pkix.Name{CommonName: api.SwitchIdentityUsername("a", "uid-a", 2), Organization: []string{api.SwitchIdentityGroup}}})
+	der, err := parseSwitchCSR(reqPEM, api.SwitchIdentityUsername("a", "uid-a", 2))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,11 +237,12 @@ func TestCheckEnrollment(t *testing.T) {
 		{"token of another switch", func(f *fixture) { f.secret.OwnerReferences[0].UID = "other" }, "no join token"},
 		{"different request under the redeemed name", func(f *fixture) {
 			other, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-			f.csr.Spec.Request = []byte(csrPEM(t, other, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "switch:a:2", Organization: []string{api.SwitchIdentityGroup}}}))
+			f.csr.Spec.Request = []byte(csrPEM(t, other, &x509.CertificateRequest{Subject: pkix.Name{CommonName: api.SwitchIdentityUsername("a", "uid-a", 2), Organization: []string{api.SwitchIdentityGroup}}}))
 		}, "not the one"},
 		{"different name", func(f *fixture) { f.csr.Name = "something-else" }, "not the one"},
 		{"annotation names another switch", func(f *fixture) { f.csr.Annotations[CSRAnnotationSwitch] = "b" }, "names switch"},
 		{"lifetime too long", func(f *fixture) { f.csr.Spec.ExpirationSeconds = ptr.To(int32(400 * 24 * 3600)) }, "expirationSeconds"},
+		{"Switch object re-created since", func(f *fixture) { f.sw.UID = "uid-a-recreated"; f.secret.OwnerReferences[0].UID = "uid-a-recreated" }, "common name"},
 		{"switch being deleted", func(f *fixture) { f.sw.DeletionTimestamp = &metav1.Time{Time: opened} }, "being deleted"},
 	} {
 		f := setup()

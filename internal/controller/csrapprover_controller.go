@@ -82,10 +82,11 @@ type CSRApproverReconciler struct {
 // The approver's own permissions (list, watch and delete of CSRs, update of
 // their approval, approve on the kube-apiserver-client signer) are in
 // config/switch-access, not in the generated ClusterRole. They are bound to
-// the manager's ServiceAccount, which also runs the provisioning server, so
-// as shipped that ServiceAccount can both create and approve; the split the
-// spike asks for (docs/design/spikes/k8s-mechanics.md, Q2) needs the
-// provisioning server under an identity of its own.
+// the approver's own ServiceAccount, which runs this reconciler and the
+// switch access controller in a Deployment of their own (--enable-csr-approver)
+// and cannot create CSRs; the manager's ServiceAccount, which runs the
+// provisioning server, can create CSRs and cannot approve them
+// (docs/design/spikes/k8s-mechanics.md, Q2).
 
 func (r *CSRApproverReconciler) enrollmentNamespace() string {
 	if r.EnrollmentNamespace == "" {
@@ -194,7 +195,7 @@ func (r *CSRApproverReconciler) reconcileEnrollment(ctx context.Context, csr *ce
 	}
 	csrApproverDecisions.WithLabelValues(enrollment.CSREnrollment.String(), "approved").Inc()
 	r.event(sw, corev1.EventTypeNormal, "EnrollmentApproved", "Approved CertificateSigningRequest %s for %s",
-		csr.Name, api.SwitchIdentityUsername(sw.Name, sw.Spec.ProvisioningGeneration))
+		csr.Name, api.SwitchIdentityUsername(sw.Name, sw.UID, sw.Spec.ProvisioningGeneration))
 	log.Info("Approving enrollment request", "csr", csr.Name, "switch", sw.Name, "provisioningGeneration", sw.Spec.ProvisioningGeneration)
 	return r.setCondition(ctx, csr, certificatesv1.CertificateApproved,
 		fmt.Sprintf("Enrollment of switch %s at provisioning generation %d inside its provisioning window", sw.Name, sw.Spec.ProvisioningGeneration))
@@ -262,24 +263,24 @@ func (r *CSRApproverReconciler) confirmGrant(ctx context.Context, granted *api.S
 	}
 	if err != nil {
 		return fmt.Errorf("switch %q changed while access for %s was granted, and correcting its access failed: %w",
-			granted.Name, api.SwitchIdentityUsername(granted.Name, granted.Spec.ProvisioningGeneration), err)
+			granted.Name, api.SwitchIdentityUsername(granted.Name, granted.UID, granted.Spec.ProvisioningGeneration), err)
 	}
 	return fmt.Errorf("switch %q changed while access for %s was granted; access follows the current Switch, the request is checked again",
-		granted.Name, api.SwitchIdentityUsername(granted.Name, granted.Spec.ProvisioningGeneration))
+		granted.Name, api.SwitchIdentityUsername(granted.Name, granted.UID, granted.Spec.ProvisioningGeneration))
 }
 
 func (r *CSRApproverReconciler) reconcileRenewal(ctx context.Context, csr *certificatesv1.CertificateSigningRequest) error {
 	log := logf.FromContext(ctx)
-	name, gen, checkErr := enrollment.CheckRenewal(csr)
+	id, checkErr := enrollment.CheckRenewal(csr)
 	var sw *api.Switch
-	if name != "" {
+	if id.Name != "" {
 		var err error
-		if sw, err = r.getSwitch(ctx, name); err != nil {
+		if sw, err = r.getSwitch(ctx, id.Name); err != nil {
 			return err
 		}
 	}
 	if checkErr == nil {
-		reason, err := r.checkRenewalAccess(ctx, sw, name, gen)
+		reason, err := r.checkRenewalAccess(ctx, sw, id)
 		if err != nil {
 			return err
 		}
@@ -304,31 +305,34 @@ func (r *CSRApproverReconciler) reconcileRenewal(ctx context.Context, csr *certi
 }
 
 // checkRenewalAccess checks that the identity still has access: the Switch
-// exists at that generation and is enrolled, and its RoleBinding binds
-// exactly this identity. It returns the reason to deny, or "".
-func (r *CSRApproverReconciler) checkRenewalAccess(ctx context.Context, sw *api.Switch, name string, gen int64) (string, error) {
-	username := api.SwitchIdentityUsername(name, gen)
+// object it was issued for still exists (same UID), is at that generation
+// and enrolled, and its RoleBinding binds exactly this identity. It returns
+// the reason to deny, or "".
+func (r *CSRApproverReconciler) checkRenewalAccess(ctx context.Context, sw *api.Switch, id enrollment.SwitchIdentity) (string, error) {
+	username := id.Username()
 	switch {
 	case sw == nil:
-		return fmt.Sprintf("switch %q does not exist", name), nil
+		return fmt.Sprintf("switch %q does not exist", id.Name), nil
 	case !sw.DeletionTimestamp.IsZero():
-		return fmt.Sprintf("switch %q is being deleted", name), nil
-	case sw.Spec.ProvisioningGeneration != gen:
-		return fmt.Sprintf("%s belongs to provisioning generation %d; the switch is at %d", username, gen, sw.Spec.ProvisioningGeneration), nil
-	case !switchEnrolled(sw):
-		return fmt.Sprintf("switch %q is not enrolled at provisioning generation %d", name, gen), nil
+		return fmt.Sprintf("switch %q is being deleted", id.Name), nil
+	case id.Tag != api.SwitchIdentityTag(sw.UID):
+		return fmt.Sprintf("%s belongs to an earlier Switch object named %q, which was deleted", username, id.Name), nil
+	case sw.Spec.ProvisioningGeneration != id.Generation:
+		return fmt.Sprintf("%s belongs to provisioning generation %d; the switch is at %d", username, id.Generation, sw.Spec.ProvisioningGeneration), nil
+	case !switchEnrolled(sw) || !id.Of(sw, sw.Spec.ProvisioningGeneration):
+		return fmt.Sprintf("switch %q is not enrolled at provisioning generation %d", id.Name, id.Generation), nil
 	}
 	binding := &rbacv1.RoleBinding{}
-	err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: r.Access.namespace(), Name: name}, binding)
+	err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: r.Access.namespace(), Name: id.Name}, binding)
 	if apierrors.IsNotFound(err) {
-		return fmt.Sprintf("the RoleBinding of switch %q does not exist; its access was revoked", name), nil
+		return fmt.Sprintf("the RoleBinding of switch %q does not exist; its access was revoked", id.Name), nil
 	}
 	if err != nil {
 		return "", err
 	}
-	if !ownedBy(binding, name, string(sw.UID)) || len(binding.Subjects) != 1 ||
+	if !ownedBy(binding, id.Name, string(sw.UID)) || len(binding.Subjects) != 1 ||
 		binding.Subjects[0].Kind != rbacv1.UserKind || binding.Subjects[0].Name != username {
-		return fmt.Sprintf("the RoleBinding of switch %q does not bind %s", name, username), nil
+		return fmt.Sprintf("the RoleBinding of switch %q does not bind %s", id.Name, username), nil
 	}
 	return "", nil
 }
