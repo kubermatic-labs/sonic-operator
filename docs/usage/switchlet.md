@@ -46,10 +46,12 @@ For a `Switchlet` switch the manager:
   | `LeaseMissing` | The Lease does not exist or cannot be read. The switch has not enrolled yet. |
   | `LeaseNeverRenewed` | The approver created the Lease, but the switchlet has not renewed it yet. |
   | `LeaseExpired` | The switchlet is down or cannot reach kube-apiserver. It keeps its last applied configuration. |
-  | `CertificateExpired` | The client certificate expired. Set `spec.enrollment.reopenWindow` to a new value so that the switch re-enrolls with its existing key. |
+  | `CertificateExpired` | The client certificate expired. Set `spec.enrollment.reopenWindow` to a new value and run ZTP on the switch again while the window is open; see [Re-enrollment after expiry](#re-enrollment-after-expiry). |
 
-The manager reads Leases in `sonic-switches` with the Role from
-`config/switch-access/access_role.yaml`.
+The manager reads Leases in `sonic-switches` with the Role
+`sonic-operator-switchconfig-compiler` from `config/switchconfig`
+(`get` only), so apply `config/switchconfig` for a Switchlet switch. Without
+it every Switchlet switch reports `LeaseMissing` with a `forbidden` message.
 
 Per-kind objects (`SwitchVRF` and so on) are still written by dialing the
 switch. Do not combine them with a `Switchlet` switch. The push path is
@@ -83,7 +85,10 @@ switchlet generations exactly as they apply to gRPC requests.
    for the bootstrap's identity, the switchlet generates an ECDSA P-256 key
    in `client.pem` (mode `0600`). It sends a request for that key with the
    join token to `POST /enroll` and polls for the certificate. The key never
-   leaves the switch.
+   leaves the switch. The request is stored in `enrollment.csr` and every
+   attempt sends the same bytes, also after the agent restarts: the
+   provisioning server accepts a redeemed token again only with the
+   identical request and reports any other as `EnrollmentConflict`.
 2. **Watch.** An informer watches
    `switchconfigs.sonic.k8c.io` in `sonic-switches` with the field selector
    `metadata.name=<switch>`. This is all the per-switch Role allows. A
@@ -117,8 +122,8 @@ switchlet generations exactly as they apply to gRPC requests.
    notBefore and notAfter), the switchlet creates a
    `CertificateSigningRequest` under a fixed name derived from its identity,
    for a new key. See [Known gaps](#known-gaps). After expiry it re-enrolls
-   through the bootstrap with its existing key once an operator reopens the
-   window.
+   with its existing key; see
+   [Re-enrollment after expiry](#re-enrollment-after-expiry).
 
 ### What it applies
 
@@ -146,6 +151,29 @@ switchlet mode is not supported yet: reprovision it.
 Referenced Secret keys are read from the switch's own Secret
 `sonic-switches/<switch>`. A missing key is reported as `SecretMissing`.
 
+### Re-enrollment after expiry
+
+Once the certificate expired, the switchlet cannot reach kube-apiserver and
+the Switch reports `CertificateExpired`. The switchlet then retries
+enrollment every minute with the join token in its bootstrap. That token
+belongs to the window the switch first enrolled in and is refused. To
+re-enroll:
+
+1. Set `spec.enrollment.reopenWindow` on the Switch to a new value (for
+   example a timestamp). This opens a new window for the same generation and
+   identity.
+2. Run ZTP on the switch again while the window is open. The generated
+   script fetches the new window's join token and rewrites
+   `bootstrap.json`.
+3. The switchlet reads the bootstrap again on its next attempt and enrolls
+   with its existing key and its stored request. With manual approval, an
+   operator approves the request as for the first enrollment.
+
+The switchlet does not fetch a join token itself. If the switch is
+re-enrolled under a new identity (a bumped `spec.provisioningGeneration`),
+the switchlet renews its Lease and requests renewals as the identity of the
+new certificate.
+
 ## Known gaps
 
 - **Renewal cannot be collected.** The per-switch grant lets the switch
@@ -153,7 +181,11 @@ Referenced Secret keys are read from the switch's own Secret
   cannot fetch its renewed certificate. The switchlet logs
   `ErrRenewalUnreadable`, keeps its current certificate and retries hourly.
   When the certificate expires, the Switch reports `CertificateExpired`, and
-  an operator reopens the window. The switch needs `get` on its own renewal
+  an operator re-enrolls the switch (see
+  [Re-enrollment after expiry](#re-enrollment-after-expiry)). The switch needs `get` on its own renewal
   request, by name, before rotation works end to end.
+- **Re-enrollment needs a ZTP run.** After expiry the switchlet uses the
+  join token of its bootstrap and does not fetch a new one. An operator has
+  to reopen the window and run ZTP on the switch again.
 - The key is a file. A TPM-backed key is not implemented.
 - OpenTelemetry tracing is not implemented.

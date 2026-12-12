@@ -33,6 +33,9 @@ const (
 	// renewalFile holds the key of a renewal whose certificate has not
 	// been collected yet.
 	renewalFile = "renewal.pem"
+	// enrollmentRequestFile holds the certificate request of client.pem's
+	// key that enrollment sends. It holds no secret.
+	enrollmentRequestFile = "enrollment.csr"
 )
 
 // Credentials is the switch's private key and client certificate in a
@@ -210,6 +213,55 @@ func (c *Credentials) DropRenewal() error {
 		return err
 	}
 	return nil
+}
+
+// EnrollmentRequest returns the certificate request of the switch's key for
+// username that enrollment sends, generating the key if there is none. The
+// request is created once and stored next to the key, so that every
+// attempt sends the identical bytes, also after the agent restarts: ECDSA
+// signatures are randomized, and the provisioning server accepts a redeemed
+// join token again only with the identical request; any other request is
+// an enrollment conflict. A stored request for another key or identity is
+// replaced.
+func (c *Credentials) EnrollmentRequest(username string) ([]byte, error) {
+	key, err := c.Key()
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(c.dir, enrollmentRequestFile)
+	data, err := readPrivate(path)
+	switch {
+	case err == nil:
+		if requestOf(data, key.Public(), username) {
+			return data, nil
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return nil, err
+	}
+	data, err = CertificateRequest(key, username)
+	if err != nil {
+		return nil, err
+	}
+	if err := writePrivate(path, data); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// requestOf reports whether requestPEM is a validly signed request of pub
+// for exactly the switch identity username.
+func requestOf(requestPEM []byte, pub crypto.PublicKey, username string) bool {
+	block, _ := pem.Decode(requestPEM)
+	if block == nil || block.Type != "CERTIFICATE REQUEST" {
+		return false
+	}
+	req, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil || req.CheckSignature() != nil {
+		return false
+	}
+	p, ok := req.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
+	return ok && p.Equal(pub) && req.Subject.CommonName == username &&
+		len(req.Subject.Organization) == 1 && req.Subject.Organization[0] == api.SwitchIdentityGroup
 }
 
 // CertificateRequest returns a PEM PKCS#10 request of key for the switch

@@ -131,6 +131,19 @@ func (a *switchletApplier) Claims(ctx context.Context) ([]string, error) {
 	return slices.Sorted(maps.Keys(claims)), nil
 }
 
+func (a *switchletApplier) OwnershipUnknown(context.Context) (bool, error) {
+	if a.server.ownership == nil {
+		return false, nil
+	}
+	record, err := a.server.ownership.load()
+	if err != nil {
+		// An unusable record is not trusted: ownership is unknown, as in
+		// prepareOwnership.
+		return true, nil
+	}
+	return record == nil, nil
+}
+
 // switchletOptions are the switchlet's command line settings.
 type switchletOptions struct {
 	BootstrapFile  string
@@ -262,15 +275,16 @@ func enrollSwitch(ctx context.Context, creds *switchlet.Credentials, o switchlet
 	if err != nil {
 		return err
 	}
-	key, err := creds.Key()
-	if err != nil {
-		return err
-	}
-	csr, err := switchlet.CertificateRequest(key, b.Username)
+	// The same request on every attempt: a redeemed token is accepted
+	// again only with the identical request.
+	csr, err := creds.EnrollmentRequest(b.Username)
 	if err != nil {
 		return err
 	}
 	certPEM, err := (&switchlet.Enroller{Logf: o.Logf}).Enroll(ctx, b, dev, csr)
+	if errors.Is(err, switchlet.ErrEnrollmentRefused) {
+		return fmt.Errorf("%w; the join token in %s is spent or belongs to an earlier provisioning window: open a new window (spec.provisioningGeneration or spec.enrollment.reopenWindow) and run ZTP on the switch again, which writes a new token; the switchlet picks it up on its next attempt", err, o.BootstrapFile)
+	}
 	if err != nil {
 		return err
 	}

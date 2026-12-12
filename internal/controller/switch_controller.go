@@ -337,7 +337,7 @@ func switchletCondition(ctx context.Context, reader client.Reader, namespace, na
 	}
 	if notAfter, err := time.Parse(time.RFC3339, lease.Annotations[networkingv1alpha1.LeaseAnnotationClientCertificateNotAfter]); err == nil && !now.Before(notAfter) {
 		c.Reason = switchletReasonCertificateExpired
-		c.Message = fmt.Sprintf("The switch's client certificate expired at %s and the switchlet can no longer reach kube-apiserver. Set spec.enrollment.reopenWindow to a new value so that the switch re-enrolls with its existing key", notAfter.UTC().Format(time.RFC3339))
+		c.Message = fmt.Sprintf("The switch's client certificate expired at %s and the switchlet can no longer reach kube-apiserver. To re-enroll it with its existing key, set spec.enrollment.reopenWindow to a new value and run ZTP on the switch again while the window is open: the switchlet enrolls with the join token that ZTP writes to its bootstrap; it does not fetch one itself", notAfter.UTC().Format(time.RFC3339))
 		return c
 	}
 	c.Reason = switchletReasonLeaseExpired

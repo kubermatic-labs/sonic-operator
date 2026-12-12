@@ -5,9 +5,11 @@ package agent_server
 import (
 	"context"
 	"crypto/x509"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +29,7 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/controller"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet"
 )
@@ -387,5 +390,88 @@ func TestSwitchletApplierEnforcesTheWriteCeiling(t *testing.T) {
 	res, err := newSwitchletApplier(s, network).ApplySwitchConfig(t.Context(), d)
 	if err != nil || res.Code != agenterrors.CONFIRMATION_REQUIRED {
 		t.Fatalf("apply without confirmation hook: %+v %v", res, err)
+	}
+}
+
+// A switch that lost its ownership record keeps reporting OwnershipUnknown
+// on every pass, not only on the pass that applied the generation, and an
+// operator's confirmation of the applied generation is sent to the agent
+// even though the generation did not change. From then on dropped claims
+// are deleted again.
+func TestSwitchletOwnershipUnknownUntilConfirmed(t *testing.T) {
+	e := newSwitchletEnv(t, "sl-own")
+	ctx := t.Context()
+	own := &ownBackend{txBackend: e.backend, blocked: map[string]bool{}}
+	e.server.SwitchAgent = own
+	writes, err := ceiling.Parse("base,network")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.server.writes = writes
+	dir := filepath.Join(t.TempDir(), "own")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "ownership.json")
+	if err := configureOwnership(ctx, e.server, path, true); err != nil {
+		t.Fatal(err)
+	}
+	red, blue, green := switchlet.OwnerID("VRF", "Vrf-red"), switchlet.OwnerID("VRF", "Vrf-blue"), switchlet.OwnerID("VRF", "Vrf-green")
+	configured := func(gen int64, reason string) bool {
+		sc := e.switchConfig()
+		c := condition(sc, api.SwitchConfigConditionConfigured)
+		return sc.Status.AppliedGeneration == gen && c != nil && c.ObservedGeneration == gen && c.Status == metav1.ConditionTrue && c.Reason == reason
+	}
+
+	gen1 := e.setSpec(vrfs("Vrf-red", "Vrf-blue"))
+	e.run()
+	eventually(t, "generation 1 applied", func() bool { return configured(gen1, switchlet.ReasonApplied) })
+
+	// The record is lost; the next generation drops Vrf-blue, which is
+	// not deleted.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	gen2 := e.setSpec(vrfs("Vrf-red"))
+	eventually(t, "generation 2 reported OwnershipUnknown", func() bool { return configured(gen2, switchlet.ReasonOwnershipUnknown) })
+	// Later passes (the status write itself wakes the switchlet) keep the
+	// warning.
+	time.Sleep(time.Second)
+	for range 3 {
+		if r := e.sl.Sync(ctx); r != 0 {
+			t.Fatalf("sync: %v", r)
+		}
+	}
+	c := condition(e.switchConfig(), api.SwitchConfigConditionConfigured)
+	if c.Reason != switchlet.ReasonOwnershipUnknown || !strings.Contains(c.Message, fmt.Sprintf("%s=%d", switchlet.ConfirmOwnershipAnnotation, gen2)) {
+		t.Fatalf("the OwnershipUnknown warning was not kept: %+v", c)
+	}
+	if len(own.deletes) != 0 || !own.applied[blue] {
+		t.Fatalf("deleted while ownership is unknown: %v", own.deletes)
+	}
+
+	// The operator confirms generation 2. The generation does not change,
+	// yet the confirmation reaches the agent, which records the claims.
+	sc := e.switchConfig()
+	sc.Annotations = map[string]string{switchlet.ConfirmOwnershipAnnotation: fmt.Sprint(gen2)}
+	if err := e.admin.Update(ctx, sc); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "confirmation recorded", func() bool {
+		r, err := (&ownershipStore{path: path}).load()
+		return err == nil && r != nil && configured(gen2, switchlet.ReasonApplied)
+	})
+	if got := recordedClaims(t, path); !slices.Equal(got, []string{agent.ClaimID("VRF", red)}) {
+		t.Fatalf("recorded claims %v", got)
+	}
+	if len(own.deletes) != 0 || !own.applied[blue] {
+		t.Fatalf("the confirmation deleted: %v", own.deletes)
+	}
+
+	// Dropped claims are deleted again.
+	gen3 := e.setSpec(vrfs("Vrf-green"))
+	eventually(t, "generation 3 applied", func() bool { return configured(gen3, switchlet.ReasonApplied) })
+	if !slices.Equal(own.deletes, []string{agent.ClaimID("VRF", red)}) || own.applied[red] || !own.applied[green] {
+		t.Fatalf("deletes after confirmation: %v", own.deletes)
 	}
 }

@@ -50,6 +50,10 @@ type Applier interface {
 	// Claims returns the claims of the network journal and of the
 	// ownership record.
 	Claims(ctx context.Context) ([]string, error)
+	// OwnershipUnknown reports whether the agent keeps an ownership record
+	// (--switchconfig-ownership-file) and has lost it: it then deletes
+	// nothing until an operator confirms the claims of a generation.
+	OwnershipUnknown(ctx context.Context) (bool, error)
 }
 
 // ApplyResult is the agent's answer to one generation.
@@ -95,7 +99,11 @@ type Config struct {
 	Name string
 	// Namespace holds them. Default sonic-switches.
 	Namespace string
-	// Username is the switch identity, switch:<name>:<tag>:<generation>.
+	// Username is the switch identity, switch:<name>:<tag>:<generation>,
+	// until a certificate is installed: from then on the identity is the
+	// one the current certificate carries, so that a re-enrollment under a
+	// new provisioning generation renews the Lease and requests renewals
+	// as the new identity.
 	Username string
 	// Applier applies generations.
 	Applier Applier
@@ -282,8 +290,9 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 	case gen <= 0:
 		return s.write(ctx, sc, st, 0)
 	case engine.Applied != nil && engine.Applied.UID == string(sc.UID) && engine.Applied.Number == gen:
-		markApplied(st, gen, "")
-		return s.write(ctx, sc, st, 0)
+		if retry, done := s.syncApplied(ctx, sc, st); done {
+			return retry
+		}
 	case engine.Failed != nil && engine.Failed.Generation.UID == string(sc.UID) && engine.Failed.Generation.Number == gen && engine.Entry == nil:
 		markFailed(st, gen, engine.Failed.Reason)
 		return s.write(ctx, sc, st, 0)
@@ -343,7 +352,7 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 		st.AppliedGeneration = gen
 		note := ""
 		if res.Ownership == agent.OwnershipUnknown {
-			note = "the switch lost its ownership record and deletes nothing until an operator confirms the claims (annotation " + ConfirmOwnershipAnnotation + ")"
+			note = ownershipUnknownNote(gen)
 		}
 		markApplied(st, gen, note)
 		s.cfg.Logf("generation %d applied, confirmed and persisted", gen)
@@ -360,6 +369,30 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 	s.cfg.Logf("generation %d not applied: %s", gen, res.Message)
 	_ = s.write(ctx, sc, st, 0)
 	return retryBackoff
+}
+
+// syncApplied reports the generation the engine applied. It returns done
+// false when the generation is to be sent again: the agent lost its
+// ownership record and the operator confirmed the claims of this
+// generation, so that the agent records them and deletes dropped claims
+// again from the next generation. Until then the OwnershipUnknown warning
+// stays on every pass.
+func (s *Switchlet) syncApplied(ctx context.Context, sc *api.SwitchConfig, st *api.SwitchConfigStatus) (time.Duration, bool) {
+	gen := sc.Generation
+	unknown, err := s.cfg.Applier.OwnershipUnknown(ctx)
+	switch {
+	case err != nil:
+		s.cfg.Logf("reading the ownership record: %v", err)
+		return retryBackoff, true
+	case !unknown:
+		markApplied(st, gen, "")
+		return s.write(ctx, sc, st, 0), true
+	case confirmedOwnership(sc) != gen:
+		markApplied(st, gen, ownershipUnknownNote(gen))
+		return s.write(ctx, sc, st, 0), true
+	}
+	s.cfg.Logf("the operator confirmed the claims of generation %d; sending it again with the confirmation", gen)
+	return 0, false
 }
 
 // base sets what the switchlet reports about itself.
@@ -385,6 +418,11 @@ func markApplied(st *api.SwitchConfigStatus, gen int64, note string) {
 		reason, message = ReasonOwnershipUnknown, message+"; "+note
 	}
 	setConditions(st, gen, metav1.ConditionTrue, reason, message, api.SwitchConfigConditionConfigured)
+}
+
+// ownershipUnknownNote tells the operator how to confirm the claims of gen.
+func ownershipUnknownNote(gen int64) string {
+	return fmt.Sprintf("the switch lost its record of owned configuration and deletes nothing until an operator confirms the claims of this generation: annotate this SwitchConfig with %s=%d", ConfirmOwnershipAnnotation, gen)
 }
 
 func markFailed(st *api.SwitchConfigStatus, gen int64, why string) {
@@ -528,7 +566,7 @@ func (s *Switchlet) RenewLease(ctx context.Context) error {
 		return err
 	}
 	now := metav1.NewMicroTime(s.cfg.Now())
-	holder := s.cfg.Username
+	holder := s.Username()
 	seconds := int32(s.cfg.LeaseDuration / time.Second)
 	if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != holder || lease.Spec.AcquireTime == nil {
 		lease.Spec.AcquireTime = &now
@@ -563,7 +601,7 @@ func (s *Switchlet) rotate(ctx context.Context) {
 				s.cfg.Logf("the client certificate expired and re-enrollment is not configured")
 				return
 			}
-			s.cfg.Logf("the client certificate is not valid; re-enrolling with the existing key through a new provisioning window")
+			s.cfg.Logf("the client certificate is not valid; re-enrolling with the existing key. This needs a new provisioning window (spec.enrollment.reopenWindow or spec.provisioningGeneration) and a ZTP run on the switch that writes its join token")
 			if err := r.Reenroll(ctx); err != nil {
 				if ctx.Err() != nil {
 					return
@@ -582,9 +620,10 @@ func (s *Switchlet) rotate(ctx context.Context) {
 			}
 			continue
 		}
-		pem, err := renew(ctx, s.clients.core, s.cfg.Credentials, s.cfg.Username, leaf.NotAfter.Sub(leaf.NotBefore))
+		username := s.Username()
+		pem, err := renew(ctx, s.clients.core, s.cfg.Credentials, username, leaf.NotAfter.Sub(leaf.NotBefore))
 		if err == nil {
-			err = s.cfg.Credentials.InstallRenewal(pem, s.cfg.Username)
+			err = s.cfg.Credentials.InstallRenewal(pem, username)
 		}
 		s.mu.Lock()
 		s.renewalProblem = err
@@ -613,6 +652,16 @@ func (s *Switchlet) rotate(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// Username returns the switch identity: the subject of the current client
+// certificate, which Credentials checked against the identity it was
+// requested for, or Config.Username while there is none.
+func (s *Switchlet) Username() string {
+	if _, leaf := s.cfg.Credentials.Current(); leaf != nil && leaf.Subject.CommonName != "" {
+		return leaf.Subject.CommonName
+	}
+	return s.cfg.Username
 }
 
 // RenewalProblem returns the last rotation error, or nil.

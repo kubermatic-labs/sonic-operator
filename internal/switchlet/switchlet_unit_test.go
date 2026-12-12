@@ -3,6 +3,7 @@
 package switchlet
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -31,6 +32,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
 )
@@ -379,5 +381,106 @@ func TestPushDeliveryClaims(t *testing.T) {
 	got := PushDeliveryClaims([]string{"VRF/" + OwnerID("VRF", "a"), "VRF/7b1d-uid", "ACLPolicy/7b1d-uid", "VRF/*"})
 	if !slices.Equal(got, []string{"VRF/7b1d-uid"}) {
 		t.Fatalf("%v", got)
+	}
+}
+
+// Every enrollment attempt sends the identical request of the switch's key,
+// also after a restart; a request for another identity is a new one.
+func TestEnrollmentRequestIsStable(t *testing.T) {
+	dir := credentialDir(t)
+	c, err := OpenCredentials(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := c.EnrollmentRequest(testUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _ := c.EnrollmentRequest(testUser)
+	reopened, err := OpenCredentials(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := reopened.EnrollmentRequest(testUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(first) != string(again) || string(first) != string(restarted) {
+		t.Fatal("the enrollment request changed between attempts")
+	}
+	key, _ := reopened.Key()
+	if !requestOf(restarted, key.Public(), testUser) {
+		t.Fatal("the request is not of the switch's key and identity")
+	}
+	info, err := os.Stat(filepath.Join(dir, enrollmentRequestFile))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("request file: %v %v", info, err)
+	}
+	const next = "switch:leaf1:0123456789ab:2"
+	other, err := reopened.EnrollmentRequest(next)
+	if err != nil || string(other) == string(first) || !requestOf(other, key.Public(), next) {
+		t.Fatalf("request for a new identity: %v", err)
+	}
+}
+
+// nopApplier applies nothing; rotation does not use it.
+type nopApplier struct{}
+
+func (nopApplier) ApplySwitchConfig(context.Context, *agent.SwitchConfigDelivery) (ApplyResult, error) {
+	return ApplyResult{}, errors.New("not used")
+}
+func (nopApplier) EngineStatus(context.Context) (txn.Status, error) { return txn.Status{}, nil }
+func (nopApplier) Claims(context.Context) ([]string, error)         { return nil, nil }
+func (nopApplier) OwnershipUnknown(context.Context) (bool, error)   { return false, nil }
+
+// Once the certificate expired, rotation re-enrolls. A re-enrollment under a
+// new identity (a bumped provisioning generation) makes the switchlet renew
+// its Lease and request renewals as the identity of the new certificate.
+func TestReenrollmentAfterExpiryTakesTheNewIdentity(t *testing.T) {
+	ca := newTestCA(t)
+	creds, err := OpenCredentials(credentialDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := creds.Key()
+	now := time.Now()
+	if err := creds.Install(ca.signRequest(t, mustCSR(t, key, testUser), now.Add(-2*time.Hour), now.Add(-time.Hour)), testUser); err != nil {
+		t.Fatal(err)
+	}
+	const newUser = "switch:leaf1:0123456789ab:2"
+	csr, err := creds.EnrollmentRequest(newUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued := ca.signRequest(t, csr, now.Add(-time.Minute), now.Add(time.Hour))
+	reenrolled := make(chan struct{})
+	s, err := New(Config{
+		Endpoint: Endpoint{Server: "https://127.0.0.1:1"}, Credentials: creds, Name: "leaf1", Username: testUser, Applier: nopApplier{}, Logf: t.Logf,
+		Renewal: &RenewalConfig{Retry: 10 * time.Millisecond, Reenroll: func(context.Context) error {
+			if err := creds.Install(issued, newUser); err != nil {
+				return err
+			}
+			close(reenrolled)
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Username() != testUser {
+		t.Fatalf("identity before re-enrollment: %s", s.Username())
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); s.rotate(ctx) }()
+	select {
+	case <-reenrolled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("an expired certificate did not lead to re-enrollment")
+	}
+	cancel()
+	<-done
+	if _, leaf := creds.Current(); !Valid(leaf, time.Now()) || s.Username() != newUser {
+		t.Fatalf("after re-enrollment: identity %s", s.Username())
 	}
 }
