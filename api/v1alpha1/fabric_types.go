@@ -1,0 +1,263 @@
+// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package v1alpha1
+
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+)
+
+// FabricLabel on a Switch names the Fabric the switch belongs to. A label has
+// one value, so a switch belongs to at most one Fabric.
+const FabricLabel = "sonic.k8c.io/fabric"
+
+// FabricRolloutPhase is the state of a Fabric's staged rollout.
+type FabricRolloutPhase string
+
+const (
+	// FabricRolloutComplete means no switch of the fabric waits for a newer
+	// SwitchConfig revision.
+	FabricRolloutComplete FabricRolloutPhase = "Complete"
+	// FabricRolloutProgressing means a batch is released or the next batch
+	// is about to be.
+	FabricRolloutProgressing FabricRolloutPhase = "Progressing"
+	// FabricRolloutPaused means no further batch is released until the
+	// cause clears (Manual) or an operator resumes the rollout (Failed,
+	// ProgressDeadlineExceeded).
+	FabricRolloutPaused FabricRolloutPhase = "Paused"
+	// FabricRolloutAborted means an operator aborted the rollout: every
+	// revision that was pending then is held until it changes or the rollout
+	// is resumed.
+	FabricRolloutAborted FabricRolloutPhase = "Aborted"
+)
+
+// Reasons of a Fabric rollout phase.
+const (
+	FabricRolloutReasonManual           = "Manual"
+	FabricRolloutReasonFailed           = "Failed"
+	FabricRolloutReasonDeadlineExceeded = "ProgressDeadlineExceeded"
+	FabricRolloutReasonAborted          = "Aborted"
+	FabricRolloutReasonBatchReleased    = "BatchReleased"
+	FabricRolloutReasonComplete         = "Complete"
+)
+
+// FabricRolloutStage selects the switches of one rollout stage.
+type FabricRolloutStage struct {
+	// Name identifies the stage in status and events.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Name string `json:"name"`
+
+	// Selector selects the switches of this stage by label. A switch belongs
+	// to the first stage whose selector matches it.
+	// +required
+	Selector metav1.LabelSelector `json:"selector"`
+}
+
+// FabricRollout releases new SwitchConfig revisions to the switches of a
+// fabric in batches. A switch whose batch is not released keeps its current
+// SwitchConfig.
+// +kubebuilder:validation:XValidation:rule="!has(self.stages) || self.stages.all(s, self.stages.exists_one(t, t.name == s.name))",message="stage names must be unique"
+type FabricRollout struct {
+	// BatchSize is the largest number of switches released together.
+	// +optional
+	// +kubebuilder:default=1
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=500
+	BatchSize int32 `json:"batchSize,omitempty"`
+
+	// Stages orders the rollout. Every switch of a stage is updated before
+	// any switch of a later stage; switches that no stage selects come last.
+	// Within a stage, switches are released in name order. The two members
+	// of an MLAG pair (from SwitchMLAG objects) are never released in the
+	// same batch.
+	// +optional
+	// +kubebuilder:validation:MaxItems=16
+	// +listType=atomic
+	Stages []FabricRolloutStage `json:"stages,omitempty"`
+
+	// SpineSelector selects the spines. At most one of them is released per
+	// batch.
+	// +optional
+	SpineSelector *metav1.LabelSelector `json:"spineSelector,omitempty"`
+
+	// PauseOnFailure pauses the rollout when a switch of the batch rolls
+	// back its new revision (failedGeneration). Later batches then keep
+	// their previous SwitchConfig until an operator resumes the rollout.
+	// Without it a failed switch is recorded and the rollout continues.
+	// +optional
+	// +kubebuilder:default=true
+	PauseOnFailure *bool `json:"pauseOnFailure,omitempty"`
+
+	// ProgressDeadlineSeconds is how long a batch may take to converge. A
+	// batch that has not converged by then, for example because a switch is
+	// unreachable, pauses the rollout with reason ProgressDeadlineExceeded
+	// and lists the switches in status.rollout.stalled.
+	// +optional
+	// +kubebuilder:default=600
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=86400
+	ProgressDeadlineSeconds int32 `json:"progressDeadlineSeconds,omitempty"`
+
+	// Paused stops the release of further batches while it is true. A batch
+	// that is already released still converges.
+	// +optional
+	Paused bool `json:"paused,omitempty"`
+
+	// Resume continues a rollout paused by a failure or the progress
+	// deadline, and releases revisions held by an abort, when it is set to a
+	// new value, for example a timestamp. The failed and stalled switches of
+	// the current batch are left as they are.
+	// +optional
+	// +kubebuilder:validation:MaxLength=63
+	Resume string `json:"resume,omitempty"`
+
+	// Abort stops the rollout when it is set to a new value. No further
+	// batch is released, and every revision pending at that moment is held
+	// until the switch's compiled revision changes again or the rollout is
+	// resumed. Switches that were already updated keep their new revision;
+	// to undo it, revert the change.
+	// +optional
+	// +kubebuilder:validation:MaxLength=63
+	Abort string `json:"abort,omitempty"`
+}
+
+// FabricSpec defines the desired state of a Fabric. Switches join a Fabric
+// with the label sonic.k8c.io/fabric=<fabric name>.
+type FabricSpec struct {
+	// Rollout releases new SwitchConfig revisions in batches. Without it,
+	// each switch gets a new revision as soon as it is compiled. It takes
+	// effect only while the manager runs with --switchconfig-staged-rollout.
+	// +optional
+	Rollout *FabricRollout `json:"rollout,omitempty"`
+}
+
+// FabricRolloutRelease names one switch and one revision of its SwitchConfig.
+type FabricRolloutRelease struct {
+	// Switch is the name of the Switch.
+	// +required
+	// +kubebuilder:validation:MaxLength=253
+	Switch string `json:"switch"`
+	// Revision is the SwitchConfig revision (see Switch
+	// status.switchConfigRevision).
+	// +required
+	// +kubebuilder:validation:MaxLength=64
+	Revision string `json:"revision"`
+}
+
+// FabricRolloutStatus is the state of a Fabric's staged rollout. It is all
+// the state the rollout has: a restarted manager continues from it.
+type FabricRolloutStatus struct {
+	// Phase is Complete, Progressing, Paused or Aborted.
+	// +optional
+	Phase FabricRolloutPhase `json:"phase,omitempty"`
+	// Reason explains the phase.
+	// +optional
+	Reason string `json:"reason,omitempty"`
+	// Message describes the phase for humans.
+	// +optional
+	Message string `json:"message,omitempty"`
+
+	// Batch lists the switches and revisions of the current batch. The
+	// compiler writes a held revision only while it is listed here. A
+	// switch leaves the batch when it has applied the revision with
+	// healthy conditions, when a newer revision supersedes it, or when it
+	// leaves the fabric.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=500
+	Batch []FabricRolloutRelease `json:"batch,omitempty"`
+	// BatchNumber counts the batches released by this Fabric.
+	// +optional
+	BatchNumber int64 `json:"batchNumber,omitempty"`
+	// BatchStartedAt is when the current batch was released, or resumed.
+	// +optional
+	BatchStartedAt *metav1.Time `json:"batchStartedAt,omitempty"`
+
+	// PendingSwitches counts the switches that wait for a newer revision,
+	// including held ones.
+	// +optional
+	PendingSwitches int32 `json:"pendingSwitches,omitempty"`
+
+	// Failed lists switches that rolled back the revision they were
+	// released with, until the switch's revision changes.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=5000
+	Failed []FabricRolloutRelease `json:"failed,omitempty"`
+	// Stalled lists the switches of the batch that had not converged when
+	// the progress deadline passed.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=500
+	Stalled []string `json:"stalled,omitempty"`
+	// Held lists the revisions an abort holds back.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=5000
+	Held []FabricRolloutRelease `json:"held,omitempty"`
+
+	// ObservedResume is the spec.rollout.resume value last acted on.
+	// +optional
+	ObservedResume string `json:"observedResume,omitempty"`
+	// ObservedAbort is the spec.rollout.abort value last acted on.
+	// +optional
+	ObservedAbort string `json:"observedAbort,omitempty"`
+}
+
+// FabricStatus defines the observed state of a Fabric.
+type FabricStatus struct {
+	// Rollout reports the staged rollout. It is written only while the
+	// manager runs with --switchconfig-staged-rollout and spec.rollout is set.
+	// +optional
+	Rollout *FabricRolloutStatus `json:"rollout,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:scope=Cluster
+// +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.rollout.phase`
+// +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.rollout.reason`
+// +kubebuilder:printcolumn:name="Batch",type=integer,JSONPath=`.status.rollout.batchNumber`
+// +kubebuilder:printcolumn:name="Pending",type=integer,JSONPath=`.status.rollout.pendingSwitches`
+// +kubebuilder:printcolumn:name="BatchSize",type=integer,JSONPath=`.spec.rollout.batchSize`,priority=1
+// +kubebuilder:printcolumn:name="Message",type=string,JSONPath=`.status.rollout.message`,priority=1
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+
+// Fabric groups switches for fabric-wide operations, today the staged
+// rollout of SwitchConfig revisions. A Switch belongs to the Fabric named by
+// its label sonic.k8c.io/fabric.
+type Fabric struct {
+	metav1.TypeMeta `json:",inline"`
+
+	// metadata is a standard object metadata
+	// +optional
+	metav1.ObjectMeta `json:"metadata,omitempty,omitzero"`
+
+	// spec defines the desired state of the Fabric.
+	// +optional
+	Spec FabricSpec `json:"spec,omitempty"`
+
+	// status defines the observed state of the Fabric.
+	// +optional
+	Status FabricStatus `json:"status,omitempty,omitzero"`
+}
+
+// +kubebuilder:object:root=true
+
+// FabricList contains a list of Fabric.
+type FabricList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Fabric `json:"items"`
+}
+
+func init() {
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion, &Fabric{}, &FabricList{})
+		return nil
+	})
+}
