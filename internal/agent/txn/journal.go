@@ -50,11 +50,13 @@ const (
 
 // Generation identifies one generation of desired configuration: UID and
 // Number name the generation, Digest binds the exact content that was
-// journaled. All three are the identity of a transaction, of the
-// failed-generation latch and of the crash counter: a caller may send one
-// generation number with different entry sets (the controller sends only
-// the entries that are not in sync yet), and a confirmation can only confirm
-// what was applied.
+// journaled. All three are the identity of a transaction and of the crash
+// counter: a caller may send one generation number with different entry sets
+// (the controller sends only the entries that are not in sync yet, and an
+// entry carries its owner), and a confirmation can only confirm what was
+// applied. The failed-generation latch matches UID and Number only (see
+// SameNumber), so that no entry set of a rolled-back generation starts a new
+// transaction.
 type Generation struct {
 	UID    string `json:"uid"`
 	Number int64  `json:"number"`
@@ -65,6 +67,12 @@ type Generation struct {
 // with the same content.
 func (g Generation) Same(o Generation) bool {
 	return g.UID == o.UID && g.Number == o.Number && g.Digest == o.Digest
+}
+
+// SameNumber reports whether g and o are the same generation of the same
+// object, whatever their content.
+func (g Generation) SameNumber(o Generation) bool {
+	return g.UID == o.UID && g.Number == o.Number
 }
 
 func (g Generation) String() string { return fmt.Sprintf("%s/%d", g.UID, g.Number) }
