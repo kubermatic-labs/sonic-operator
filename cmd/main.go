@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"flag"
@@ -164,6 +165,22 @@ func main() {
 		disableProvisionsingServer = true
 		setupLog.Info("ZTP and ONIE provisioning server disabled; set --http-server-address to enable it")
 	}
+	var otherFeatures []string
+	for name, on := range map[string]bool{
+		"--observe-only=false": !observeOnly, "--enable-switchconfig-compiler": enableSwitchConfigCompiler,
+		"--deliver-switchconfig": deliverSwitchConfig, "--allow-authoritative-vlans": allowAuthoritativeVLANs,
+		"--allow-breakout": allowBreakout, "--allow-network-config": allowNetworkConfig, "--allow-host-config": allowHostConfig,
+		"--allow-artifacts": allowArtifacts, "--allow-frr-migration": allowFRRMigration,
+		"--allow-traffic-policy": allowTrafficPolicy, "--allow-redundancy": allowRedundancy,
+	} {
+		if on {
+			otherFeatures = append(otherFeatures, name)
+		}
+	}
+	if err := enrollmentOpts.validateApprover(httpServerAddr != "0" && httpServerAddr != "", otherFeatures); err != nil {
+		setupLog.Error(err, "invalid CSR approver configuration")
+		os.Exit(1)
+	}
 	if enrollmentOpts.enabled && !disableProvisionsingServer && ztpMode != "generated" {
 		setupLog.Error(nil, "--enable-enrollment requires --ztp-mode=generated: only generated scripts can carry a join token")
 		os.Exit(1)
@@ -234,6 +251,15 @@ func main() {
 		metricsServerOptions.CertDir = metricsCertPath
 		metricsServerOptions.CertName = metricsCertName
 		metricsServerOptions.KeyName = metricsCertKey
+	}
+
+	if enrollmentOpts.csrApprover {
+		// The approver runs alone, under its own identity.
+		if err := runCSRApprover(ctrl.GetConfigOrDie(), metricsServerOptions, probeAddr, enableLeaderElection, &enrollmentOpts); err != nil {
+			setupLog.Error(err, "CSR approver failed")
+			os.Exit(1)
+		}
+		return
 	}
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
@@ -346,6 +372,13 @@ func main() {
 			Recorder: mgr.GetEventRecorder("sonic-enrollment"),
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "Enrollment")
+			os.Exit(1)
+		}
+		// The provisioning server creates CertificateSigningRequests for
+		// unauthenticated callers; its identity must not be able to
+		// approve them.
+		if err := checkCannotApprove(context.Background(), mgr.GetConfig()); err != nil {
+			setupLog.Error(err, "refusing to run enrollment")
 			os.Exit(1)
 		}
 		if !disableProvisionsingServer {

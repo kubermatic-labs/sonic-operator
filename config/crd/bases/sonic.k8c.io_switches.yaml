@@ -439,6 +439,17 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              enrolledProvisioningGeneration:
+                description: |-
+                  EnrolledProvisioningGeneration is the provisioning generation whose
+                  enrollment certificate request was approved, by the manager's approver
+                  or by an operator. While it equals spec.provisioningGeneration, the
+                  manager grants the identity switch:<name>:<generation> access to the
+                  switch's own objects in sonic-switches. Bumping
+                  spec.provisioningGeneration or deleting the Switch removes that access.
+                  It is written only while the CSR approver is enabled.
+                format: int64
+                type: integer
               enrollment:
                 description: |-
                   Enrollment reports the provisioning window and enrollment of the

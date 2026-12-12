@@ -6,6 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
@@ -24,6 +26,9 @@ type enrollmentFlags struct {
 	switchletDigest  string
 	switchletKeyFile string
 	readFile         func(string) ([]byte, error)
+
+	csrApprover         bool
+	enrollmentRequester string
 }
 
 func (f *enrollmentFlags) bind(fs *flag.FlagSet) {
@@ -39,6 +44,41 @@ func (f *enrollmentFlags) bind(fs *flag.FlagSet) {
 	fs.StringVar(&f.switchletURL, "switchlet-artifact-url", "", "Download URL of the switchlet artifact, written into the enrollment bootstrap.")
 	fs.StringVar(&f.switchletDigest, "switchlet-artifact-digest", "", "Digest (sha256:<hex>) of the switchlet artifact, written into the enrollment bootstrap.")
 	fs.StringVar(&f.switchletKeyFile, "switchlet-artifact-signing-key-file", "", "PEM public key that verifies the switchlet artifact signature, written into the enrollment bootstrap.")
+	fs.BoolVar(&f.csrApprover, "enable-csr-approver", false,
+		"Run this process as the CSR approver and nothing else: approve switch client certificates and write per-switch RBAC in the sonic-switches namespace. "+
+			"Enrollment requests are approved only inside an open provisioning window (or by an operator with spec.enrollment.approval: Manual), renewals only for the "+
+			"requester's own identity while its RoleBinding exists. Bumping spec.provisioningGeneration or deleting the Switch removes the RoleBinding. "+
+			"The approver must run under its own identity, never in the process that runs enrollment or the provisioning server: it refuses to start with "+
+			"--enable-enrollment, --http-server-address or any other controller flag, or if its identity can create CertificateSigningRequests. "+
+			"Requires --csr-approver-enrollment-requester and the Deployment and RBAC from config/switch-access.")
+	fs.StringVar(&f.enrollmentRequester, "csr-approver-enrollment-requester", "",
+		"User name of the provisioning server (the manager running with --enable-enrollment), the only creator of enrollment requests the approver accepts, "+
+			"e.g. system:serviceaccount:sonic-operator-system:sonic-operator-controller-manager. Required with --enable-csr-approver; it must not be the approver's own user name.")
+}
+
+// validateApprover checks the CSR approver flags. The approver can get
+// client certificates signed; the provisioning server creates certificate
+// requests for unauthenticated callers. They must never share a process or
+// an identity, so the approver refuses to start next to anything else.
+// There is deliberately no flag to override this.
+func (f *enrollmentFlags) validateApprover(httpServerRequested bool, otherFeatures []string) error {
+	if !f.csrApprover {
+		return nil
+	}
+	if f.enabled {
+		return fmt.Errorf("--enable-csr-approver cannot be combined with --enable-enrollment: the approver must run in a process of its own, under an identity that cannot create CertificateSigningRequests (config/switch-access)")
+	}
+	if httpServerRequested {
+		return fmt.Errorf("--enable-csr-approver cannot be combined with --http-server-address: the approver must never run next to the provisioning server")
+	}
+	if len(otherFeatures) > 0 {
+		slices.Sort(otherFeatures)
+		return fmt.Errorf("--enable-csr-approver runs only the approver and cannot be combined with %s", strings.Join(otherFeatures, ", "))
+	}
+	if f.enrollmentRequester == "" {
+		return fmt.Errorf("--enable-csr-approver requires --csr-approver-enrollment-requester, the provisioning server's user name")
+	}
+	return nil
 }
 
 // ztpOptions validates the flags and returns the generated-ZTP enrollment options.

@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/prometheus/client_golang/prometheus"
+	certificatesv1 "k8s.io/api/certificates/v1"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/retry"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+
+	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
+)
+
+// Reasons on CertificateSigningRequest conditions the approver writes.
+const (
+	csrReasonApproved = "SonicOperatorApproved"
+	csrReasonDenied   = "SonicOperatorDenied"
+)
+
+var csrApproverDecisions = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "sonic_csr_approver_decisions_total",
+	Help: "CertificateSigningRequests of switches the approver approved, denied or left for an operator, by kind (enrollment, renewal).",
+}, []string{"kind", "decision"})
+
+func init() {
+	metrics.Registry.MustRegister(csrApproverDecisions)
+}
+
+// CSRApproverReconciler approves the client certificate requests of switches
+// and denies those that fail its checks. It acts on two kinds of request for
+// the kubernetes.io/kube-apiserver-client signer and leaves every other
+// request alone:
+//
+//   - Enrollment: created by the provisioning server (EnrollmentRequester)
+//     for a redeemed join token. Approved only if it is exactly the request
+//     the current window's token was redeemed for, asks for the switch's
+//     current identity, and was created inside the open window. With
+//     spec.enrollment.approval: Manual it waits for an operator. Before it
+//     approves, the approver records the enrolled generation on the Switch
+//     and writes the switch's Role and RoleBinding, so the new certificate is
+//     never refused for lack of access.
+//   - Renewal: every request from a member of sonic-operator:switches.
+//     Approved only if the requester asks for its own identity, the Switch is
+//     still at that generation and enrolled, and its RoleBinding still binds
+//     that identity. Otherwise it is denied and deleted at once, so a switch
+//     cannot hold a request name, and a revoked switch, which keeps the
+//     group-wide create on CSRs, gets nothing
+//     (docs/design/spikes/k8s-mechanics.md, Q3).
+type CSRApproverReconciler struct {
+	client.Client
+	// APIReader reads Switches, join token Secrets and RoleBindings
+	// uncached: approval decisions are made on current state.
+	APIReader client.Reader
+	// EnrollmentRequester is the user name of the provisioning server, the
+	// only creator of enrollment requests.
+	EnrollmentRequester string
+	// EnrollmentNamespace holds the join token Secrets. Defaults to
+	// enrollment.DefaultNamespace.
+	EnrollmentNamespace string
+	// Access writes the per-switch RBAC. Its Namespace is where renewals
+	// look for the RoleBinding.
+	Access *SwitchAccessReconciler
+	// Recorder emits events on Switches. Optional.
+	Recorder events.EventRecorder
+}
+
+// The approver's own permissions (list, watch and delete of CSRs, update of
+// their approval, approve on the kube-apiserver-client signer) are in
+// config/switch-access, not in the generated ClusterRole. They are bound to
+// the approver's own ServiceAccount, which runs this reconciler and the
+// switch access controller in a Deployment of their own (--enable-csr-approver)
+// and cannot create CSRs; the manager's ServiceAccount, which runs the
+// provisioning server, can create CSRs and cannot approve them
+// (docs/design/spikes/k8s-mechanics.md, Q2).
+
+func (r *CSRApproverReconciler) enrollmentNamespace() string {
+	if r.EnrollmentNamespace == "" {
+		return enrollment.DefaultNamespace
+	}
+	return r.EnrollmentNamespace
+}
+
+func (r *CSRApproverReconciler) event(sw *api.Switch, eventType, reason, note string, args ...any) {
+	if r.Recorder != nil && sw != nil {
+		r.Recorder.Eventf(sw, nil, eventType, reason, "ApproveCertificateSigningRequest", note, args...)
+	}
+}
+
+func (r *CSRApproverReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	csr := &certificatesv1.CertificateSigningRequest{}
+	if err := r.Get(ctx, req.NamespacedName, csr); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	kind := enrollment.ClassifyCSR(csr, r.EnrollmentRequester)
+	if kind == enrollment.CSRNotOurs || !csr.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, nil
+	}
+	if enrollment.IsDenied(csr) || enrollment.IsFailed(csr) {
+		return ctrl.Result{}, nil
+	}
+	switch kind {
+	case enrollment.CSREnrollment:
+		return ctrl.Result{}, r.reconcileEnrollment(ctx, csr)
+	case enrollment.CSRRenewal:
+		if enrollment.IsApproved(csr) {
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, r.reconcileRenewal(ctx, csr)
+	}
+	return ctrl.Result{}, nil
+}
+
+func (r *CSRApproverReconciler) getSwitch(ctx context.Context, name string) (*api.Switch, error) {
+	if name == "" {
+		// An enrollment request without the switch annotation names no
+		// Switch; it is denied like one for a Switch that does not exist.
+		return nil, nil
+	}
+	sw := &api.Switch{}
+	if err := r.APIReader.Get(ctx, client.ObjectKey{Name: name}, sw); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return sw, nil
+}
+
+func (r *CSRApproverReconciler) reconcileEnrollment(ctx context.Context, csr *certificatesv1.CertificateSigningRequest) error {
+	log := logf.FromContext(ctx)
+	sw, err := r.getSwitch(ctx, csr.Annotations[enrollment.CSRAnnotationSwitch])
+	if err != nil {
+		return err
+	}
+	var decision enrollment.EnrollmentDecision
+	checkErr := fmt.Errorf("switch %q does not exist", csr.Annotations[enrollment.CSRAnnotationSwitch])
+	if sw != nil {
+		secret := &corev1.Secret{}
+		err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: r.enrollmentNamespace(), Name: sw.Name}, secret)
+		switch {
+		case apierrors.IsNotFound(err):
+			secret = nil
+		case err != nil:
+			return err
+		}
+		decision, checkErr = enrollment.CheckEnrollment(csr, sw, secret)
+	}
+
+	if enrollment.IsApproved(csr) {
+		// Approved by an operator (spec.enrollment.approval: Manual), or by
+		// this approver before a restart. Access follows only a request that
+		// passes the same checks; the approval itself cannot be undone.
+		if checkErr != nil {
+			if sw != nil && sw.Status.EnrolledProvisioningGeneration != sw.Spec.ProvisioningGeneration {
+				r.event(sw, corev1.EventTypeWarning, "EnrollmentNotGranted",
+					"CertificateSigningRequest %s was approved, but the manager grants no API access for it: %v", csr.Name, checkErr)
+			}
+			log.Info("Approved enrollment request fails the approver's checks; granting no access", "csr", csr.Name, "reason", checkErr.Error())
+			return nil
+		}
+		return r.grant(ctx, sw)
+	}
+
+	if checkErr != nil {
+		// Denied enrollment requests are kept until the signer's cleanup,
+		// so that the provisioning server can tell the switch it was
+		// denied. Their names cannot be taken by switches: they are derived
+		// from the window and the redeemed request.
+		csrApproverDecisions.WithLabelValues(enrollment.CSREnrollment.String(), "denied").Inc()
+		r.event(sw, corev1.EventTypeWarning, "EnrollmentDenied", "Denied CertificateSigningRequest %s: %v", csr.Name, checkErr)
+		log.Info("Denying enrollment request", "csr", csr.Name, "reason", checkErr.Error())
+		return r.setCondition(ctx, csr, certificatesv1.CertificateDenied, "Enrollment request denied: "+checkErr.Error())
+	}
+	if decision == enrollment.EnrollmentWaitForOperator {
+		csrApproverDecisions.WithLabelValues(enrollment.CSREnrollment.String(), "manual").Inc()
+		r.event(sw, corev1.EventTypeNormal, "EnrollmentAwaitsApproval",
+			"CertificateSigningRequest %s passed the approver's checks and waits for an operator (spec.enrollment.approval: Manual)", csr.Name)
+		return nil
+	}
+
+	// Access before approval: a binding for a user name with no
+	// certificate grants nothing.
+	if err := r.grant(ctx, sw); err != nil {
+		return err
+	}
+	csrApproverDecisions.WithLabelValues(enrollment.CSREnrollment.String(), "approved").Inc()
+	r.event(sw, corev1.EventTypeNormal, "EnrollmentApproved", "Approved CertificateSigningRequest %s for %s",
+		csr.Name, api.SwitchIdentityUsername(sw.Name, sw.UID, sw.Spec.ProvisioningGeneration))
+	log.Info("Approving enrollment request", "csr", csr.Name, "switch", sw.Name, "provisioningGeneration", sw.Spec.ProvisioningGeneration)
+	return r.setCondition(ctx, csr, certificatesv1.CertificateApproved,
+		fmt.Sprintf("Enrollment of switch %s at provisioning generation %d inside its provisioning window", sw.Name, sw.Spec.ProvisioningGeneration))
+}
+
+// grant records the enrolled generation on the Switch and writes its RBAC.
+func (r *CSRApproverReconciler) grant(ctx context.Context, sw *api.Switch) error {
+	gen := sw.Spec.ProvisioningGeneration
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current := &api.Switch{}
+		if err := r.APIReader.Get(ctx, client.ObjectKeyFromObject(sw), current); err != nil {
+			return err
+		}
+		if current.UID != sw.UID || current.Spec.ProvisioningGeneration != gen {
+			return fmt.Errorf("switch %q changed while its enrollment was approved", sw.Name)
+		}
+		if current.Status.EnrolledProvisioningGeneration == gen {
+			sw = current
+			return nil
+		}
+		original := current.DeepCopy()
+		current.Status.EnrolledProvisioningGeneration = gen
+		if err := r.Status().Patch(ctx, current, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
+			return err
+		}
+		sw = current
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	granted := sw
+	if err := r.Access.Grant(ctx, granted); err != nil {
+		return err
+	}
+	return r.confirmGrant(ctx, granted)
+}
+
+// confirmGrant re-reads the Switch after its RBAC was written for granted.
+// If the Switch was deleted, re-created or moved to another provisioning
+// generation in the meantime, the switch access controller may already have
+// revoked the old identity before the binding above was written; nothing
+// would remove that binding until the Switch changes again. confirmGrant
+// then writes the RBAC for the current state (revoking, or granting the
+// current identity) and returns an error, so the request is not approved and
+// is checked again. A change after this check reaches the switch access
+// controller as an event and finds the binding already written, so it is
+// revoked there.
+func (r *CSRApproverReconciler) confirmGrant(ctx context.Context, granted *api.Switch) error {
+	current, err := r.getSwitch(ctx, granted.Name)
+	if err != nil {
+		return err
+	}
+	if current != nil && current.UID == granted.UID && switchEnrolled(current) &&
+		current.Spec.ProvisioningGeneration == granted.Spec.ProvisioningGeneration {
+		return nil
+	}
+	switch {
+	case current == nil:
+		err = r.Access.Revoke(ctx, granted.Name, "")
+	case switchEnrolled(current):
+		err = r.Access.Grant(ctx, current)
+	default:
+		err = r.Access.Revoke(ctx, current.Name, string(current.UID))
+	}
+	if err != nil {
+		return fmt.Errorf("switch %q changed while access for %s was granted, and correcting its access failed: %w",
+			granted.Name, api.SwitchIdentityUsername(granted.Name, granted.UID, granted.Spec.ProvisioningGeneration), err)
+	}
+	return fmt.Errorf("switch %q changed while access for %s was granted; access follows the current Switch, the request is checked again",
+		granted.Name, api.SwitchIdentityUsername(granted.Name, granted.UID, granted.Spec.ProvisioningGeneration))
+}
+
+func (r *CSRApproverReconciler) reconcileRenewal(ctx context.Context, csr *certificatesv1.CertificateSigningRequest) error {
+	log := logf.FromContext(ctx)
+	id, checkErr := enrollment.CheckRenewal(csr)
+	var sw *api.Switch
+	if id.Name != "" {
+		var err error
+		if sw, err = r.getSwitch(ctx, id.Name); err != nil {
+			return err
+		}
+	}
+	if checkErr == nil {
+		reason, err := r.checkRenewalAccess(ctx, sw, id)
+		if err != nil {
+			return err
+		}
+		if reason != "" {
+			checkErr = errors.New(reason)
+		}
+	}
+	if checkErr != nil {
+		csrApproverDecisions.WithLabelValues(enrollment.CSRRenewal.String(), "denied").Inc()
+		r.event(sw, corev1.EventTypeWarning, "RenewalDenied", "Denied CertificateSigningRequest %s from %s: %v", csr.Name, csr.Spec.Username, checkErr)
+		log.Info("Denying and deleting renewal request", "csr", csr.Name, "requester", csr.Spec.Username, "reason", checkErr.Error())
+		if err := r.setCondition(ctx, csr, certificatesv1.CertificateDenied, "Renewal denied: "+checkErr.Error()); err != nil {
+			return err
+		}
+		uid := csr.UID
+		return client.IgnoreNotFound(r.Delete(ctx, csr, client.Preconditions{UID: &uid}))
+	}
+	csrApproverDecisions.WithLabelValues(enrollment.CSRRenewal.String(), "approved").Inc()
+	r.event(sw, corev1.EventTypeNormal, "RenewalApproved", "Approved certificate renewal %s for %s", csr.Name, csr.Spec.Username)
+	log.Info("Approving renewal request", "csr", csr.Name, "requester", csr.Spec.Username)
+	return r.setCondition(ctx, csr, certificatesv1.CertificateApproved, "Renewal of "+csr.Spec.Username+" by the same identity")
+}
+
+// checkRenewalAccess checks that the identity still has access: the Switch
+// object it was issued for still exists (same UID), is at that generation
+// and enrolled, and its RoleBinding binds exactly this identity. It returns
+// the reason to deny, or "".
+func (r *CSRApproverReconciler) checkRenewalAccess(ctx context.Context, sw *api.Switch, id enrollment.SwitchIdentity) (string, error) {
+	username := id.Username()
+	switch {
+	case sw == nil:
+		return fmt.Sprintf("switch %q does not exist", id.Name), nil
+	case !sw.DeletionTimestamp.IsZero():
+		return fmt.Sprintf("switch %q is being deleted", id.Name), nil
+	case id.Tag != api.SwitchIdentityTag(sw.UID):
+		return fmt.Sprintf("%s belongs to an earlier Switch object named %q, which was deleted", username, id.Name), nil
+	case sw.Spec.ProvisioningGeneration != id.Generation:
+		return fmt.Sprintf("%s belongs to provisioning generation %d; the switch is at %d", username, id.Generation, sw.Spec.ProvisioningGeneration), nil
+	case !switchEnrolled(sw) || !id.Of(sw, sw.Spec.ProvisioningGeneration):
+		return fmt.Sprintf("switch %q is not enrolled at provisioning generation %d", id.Name, id.Generation), nil
+	}
+	binding := &rbacv1.RoleBinding{}
+	err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: r.Access.namespace(), Name: id.Name}, binding)
+	if apierrors.IsNotFound(err) {
+		return fmt.Sprintf("the RoleBinding of switch %q does not exist; its access was revoked", id.Name), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !ownedBy(binding, id.Name, string(sw.UID)) || len(binding.Subjects) != 1 ||
+		binding.Subjects[0].Kind != rbacv1.UserKind || binding.Subjects[0].Name != username {
+		return fmt.Sprintf("the RoleBinding of switch %q does not bind %s", id.Name, username), nil
+	}
+	return "", nil
+}
+
+func (r *CSRApproverReconciler) setCondition(ctx context.Context, csr *certificatesv1.CertificateSigningRequest, t certificatesv1.RequestConditionType, msg string) error {
+	reason := csrReasonApproved
+	if t == certificatesv1.CertificateDenied {
+		reason = csrReasonDenied
+	}
+	csr = csr.DeepCopy()
+	csr.Status.Conditions = append(csr.Status.Conditions, certificatesv1.CertificateSigningRequestCondition{
+		Type: t, Status: corev1.ConditionTrue, Reason: reason, Message: msg, LastUpdateTime: metav1.Now(),
+	})
+	return r.SubResource("approval").Update(ctx, csr)
+}
+
+// SetupWithManager sets up the controller with the Manager.
+func (r *CSRApproverReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if r.Access == nil {
+		return fmt.Errorf("the CSR approver needs the switch access reconciler")
+	}
+	if r.EnrollmentRequester == "" {
+		return fmt.Errorf("the CSR approver needs the provisioning server's user name")
+	}
+	signer := predicate.NewPredicateFuncs(func(o client.Object) bool {
+		csr, ok := o.(*certificatesv1.CertificateSigningRequest)
+		return ok && csr.Spec.SignerName == certificatesv1.KubeAPIServerClientSignerName
+	})
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&certificatesv1.CertificateSigningRequest{}, builder.WithPredicates(signer)).
+		Named("csrapprover").
+		Complete(r)
+}

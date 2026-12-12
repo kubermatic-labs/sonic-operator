@@ -1,0 +1,66 @@
+# The CSR approver. Together with create on CSRs this can get any identity
+# except system:masters signed by the kube-apiserver-client signer, so the
+# approver's subject checks are a security boundary
+# (docs/design/spikes/k8s-mechanics.md, Q2). It is bound only to the
+# approver's own ServiceAccount (sonic-operator-csr-approver), which runs in
+# its own Deployment and holds no create on CSRs; the manager, which runs the
+# provisioning server and creates enrollment requests, holds none of this.
+# internal/enrollment's TestShippedRBACSeparatesCreateAndApprove guards both.
+# approve is restricted to the one signer. delete removes denied renewal
+# requests at once, so that a switch cannot hold a request name. The Switch
+# rules let the approver record status.enrolledProvisioningGeneration and
+# run the per-switch RBAC controller.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: sonic-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: sonic-operator-csr-approver
+rules:
+- apiGroups:
+  - certificates.k8s.io
+  resources:
+  - certificatesigningrequests
+  verbs:
+  - get
+  - list
+  - watch
+  - delete
+- apiGroups:
+  - certificates.k8s.io
+  resources:
+  - certificatesigningrequests/approval
+  verbs:
+  - update
+- apiGroups:
+  - certificates.k8s.io
+  resources:
+  - signers
+  resourceNames:
+  - kubernetes.io/kube-apiserver-client
+  verbs:
+  - approve
+- apiGroups:
+  - sonic.k8c.io
+  resources:
+  - switches
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - sonic.k8c.io
+  resources:
+  - switches/status
+  verbs:
+  - get
+  - update
+  - patch
+- apiGroups:
+  - events.k8s.io
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
