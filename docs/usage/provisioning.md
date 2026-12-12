@@ -223,7 +223,11 @@ spec:
    (`spec.provisioningGeneration > 0`) whose name and generation digits have
    more than 43 characters together: at most 42 characters of name for
    generations 1 to 9, 41 for 10 to 99. Switches that do not enroll keep
-   the usual name limit. The provisioning server checks
+   the usual name limit. The rule is checked on create and when
+   `spec.provisioningGeneration` changes, not on other updates, so a Switch
+   created before the rule existed still takes status, label and finalizer
+   writes and can be deleted; only enrolling it again is refused. The
+   provisioning server checks
    the token, the binding and the request, consumes the token and creates a
    `CertificateSigningRequest` for the `kubernetes.io/kube-apiserver-client`
    signer with a 30-day lifetime. It can create requests but not approve

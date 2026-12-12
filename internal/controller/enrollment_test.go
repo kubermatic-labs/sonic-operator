@@ -28,6 +28,7 @@ import (
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -524,6 +525,82 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 		sw = getSwitch(name42)
 		sw.Spec.ProvisioningGeneration = 10
 		Expect(apierrors.IsInvalid(k8sClient.Update(ctx, sw))).To(BeTrue())
+	})
+
+	It("keeps a Switch that predates the CN rule writable and deletable", func() {
+		// The CN-length rule must not lock out a Switch created before it
+		// existed: status, label and finalizer writes and the deletion
+		// must still work, or every reconciler fails and the Switch stays
+		// Terminating. Only a change of spec.provisioningGeneration is
+		// checked again.
+		crdScheme := runtime.NewScheme()
+		Expect(apiextensionsv1.AddToScheme(crdScheme)).To(Succeed())
+		crdClient, err := client.New(cfg, client.Options{Scheme: crdScheme})
+		Expect(err).NotTo(HaveOccurred())
+		crdKey := client.ObjectKey{Name: "switches." + api.GroupVersion.Group}
+		setRootRules := func(rules apiextensionsv1.ValidationRules) {
+			GinkgoHelper()
+			Eventually(func() error {
+				crd := &apiextensionsv1.CustomResourceDefinition{}
+				if err := crdClient.Get(ctx, crdKey, crd); err != nil {
+					return err
+				}
+				crd.Spec.Versions[0].Schema.OpenAPIV3Schema.XValidations = rules
+				return crdClient.Update(ctx, crd)
+			}).Should(Succeed())
+		}
+		crd := &apiextensionsv1.CustomResourceDefinition{}
+		Expect(crdClient.Get(ctx, crdKey, crd)).To(Succeed())
+		Expect(crd.Spec.Versions).To(HaveLen(1))
+		shipped := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.XValidations
+		Expect(shipped).NotTo(BeEmpty())
+		DeferCleanup(func() { setRootRules(shipped) })
+
+		// A Switch created under a CRD without the rule.
+		setRootRules(nil)
+		legacy := "leaf-rack01-row02-pod03-dc-frankfurt-north1"
+		Expect(legacy).To(HaveLen(43))
+		mk := func(name string) *api.Switch {
+			return &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name, Finalizers: []string{"sonic.k8c.io/test"}},
+				Spec: api.SwitchSpec{MacAddress: "aa:bb:cc:00:00:21", ProvisioningGeneration: 1}}
+		}
+		Eventually(func() error { return k8sClient.Create(ctx, mk(legacy)) }).Should(Succeed())
+
+		// The rule is back: a new Switch like it is refused.
+		setRootRules(shipped)
+		Eventually(func() bool {
+			probe := mk(strings.Repeat("c", 43))
+			probe.Finalizers = nil
+			err := k8sClient.Create(ctx, probe)
+			if err == nil {
+				Expect(k8sClient.Delete(ctx, probe)).To(Succeed())
+			}
+			return apierrors.IsInvalid(err)
+		}).Should(BeTrue())
+
+		// The existing one still takes status, label and finalizer writes.
+		sw := getSwitch(legacy)
+		patched := sw.DeepCopy()
+		patched.Status.SwitchConfigGeneration = 7
+		Expect(k8sClient.Status().Patch(ctx, patched, client.MergeFrom(sw))).To(Succeed())
+		sw = getSwitch(legacy)
+		patched = sw.DeepCopy()
+		patched.Labels = map[string]string{"rack": "01"}
+		Expect(k8sClient.Patch(ctx, patched, client.MergeFrom(sw))).To(Succeed())
+		// A generation bump is checked again and refused.
+		sw = getSwitch(legacy)
+		sw.Spec.ProvisioningGeneration = 2
+		err = k8sClient.Update(ctx, sw)
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%v", err)
+		Expect(err.Error()).To(ContainSubstring("64"))
+		// It can be deleted.
+		Expect(k8sClient.Delete(ctx, getSwitch(legacy))).To(Succeed())
+		sw = getSwitch(legacy)
+		sw.Finalizers = nil
+		Expect(k8sClient.Update(ctx, sw)).To(Succeed())
+		Eventually(func() bool {
+			return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: legacy}, &api.Switch{}))
+		}).Should(BeTrue())
 	})
 
 	It("does not open a window without serial number and MAC address, and leaves non-enrolling switches alone", func() {
