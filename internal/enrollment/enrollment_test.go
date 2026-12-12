@@ -90,6 +90,24 @@ func TestParseSwitchCSR(t *testing.T) {
 		{"extension", csrPEM(t, p256, &x509.CertificateRequest{Subject: subject, ExtraExtensions: []pkix.Extension{{Id: asn1.ObjectIdentifier{1, 2, 3, 4}, Value: []byte{5, 0}}}}), false},
 		{"p224", csrPEM(t, p224, &x509.CertificateRequest{Subject: subject}), false},
 		{"rsa1024", csrPEM(t, rsa1024, &x509.CertificateRequest{Subject: subject}), false},
+		// Parsing leaves ExtraNames empty: unknown attributes and repeated
+		// CN or O show only in Subject.Names and the raw subject.
+		{"unknown subject attribute", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: leaf1Identity, Organization: []string{api.SwitchIdentityGroup},
+			ExtraNames: []pkix.AttributeTypeAndValue{{Type: asn1.ObjectIdentifier{0, 9, 2342, 19200300, 100, 1, 1}, Value: "uid"}}}}), false},
+		{"second common name", csrPEM(t, p256, &x509.CertificateRequest{Subject: pkix.Name{CommonName: leaf1Identity, Organization: []string{api.SwitchIdentityGroup},
+			ExtraNames: []pkix.AttributeTypeAndValue{{Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: "system:node:leaf-1"}}}}), false},
+		{"common name hidden before the expected one", csrPEM(t, p256, &x509.CertificateRequest{RawSubject: rawSubject(t,
+			pkix.RelativeDistinguishedNameSET{{Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: "system:node:leaf-1"}},
+			pkix.RelativeDistinguishedNameSET{{Type: asn1.ObjectIdentifier{2, 5, 4, 10}, Value: api.SwitchIdentityGroup}},
+			pkix.RelativeDistinguishedNameSET{{Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: leaf1Identity}})}), false},
+		{"multi-valued RDN", csrPEM(t, p256, &x509.CertificateRequest{RawSubject: rawSubject(t,
+			pkix.RelativeDistinguishedNameSET{{Type: asn1.ObjectIdentifier{2, 5, 4, 10}, Value: api.SwitchIdentityGroup}, {Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: leaf1Identity}})}), false},
+		{"subject in raw order CN, O", csrPEM(t, p256, &x509.CertificateRequest{RawSubject: rawSubject(t,
+			pkix.RelativeDistinguishedNameSET{{Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: leaf1Identity}},
+			pkix.RelativeDistinguishedNameSET{{Type: asn1.ObjectIdentifier{2, 5, 4, 10}, Value: api.SwitchIdentityGroup}})}), true},
+		{"challenge password attribute", csrPEM(t, p256, &x509.CertificateRequest{Subject: subject, Attributes: []pkix.AttributeTypeAndValueSET{{
+			Type: asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 7}, Value: [][]pkix.AttributeTypeAndValue{{{Type: asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 7}, Value: "secret"}}},
+		}}}), false},
 		{"not pem", "garbage", false},
 		{"trailing data", good + "trailing", false},
 		{"wrong block", strings.Replace(good, "CERTIFICATE REQUEST", "CERTIFICATE", 2), false},
@@ -104,6 +122,15 @@ func TestParseSwitchCSR(t *testing.T) {
 			}
 		})
 	}
+}
+
+func rawSubject(t *testing.T, rdns ...pkix.RelativeDistinguishedNameSET) []byte {
+	t.Helper()
+	der, err := asn1.Marshal(pkix.RDNSequence(rdns))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
 }
 
 func TestTokenHashing(t *testing.T) {

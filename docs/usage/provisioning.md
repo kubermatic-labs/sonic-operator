@@ -342,7 +342,12 @@ are denied (and kept, so `GET /enroll/certificate/<name>` reports `Denied`):
 - the subject is `CN=switch:<name>:<tag>:<provisioningGeneration>,
   O=sonic-operator:switches` for the current Switch object (`<tag>` from its
   UID) at its current generation, with no
-  SANs or extensions, client authentication only, and at most 30 days.
+  SANs or extensions, client authentication only, and at most 30 days. The
+  raw subject must be exactly these two single-valued attributes, one CN and
+  one O, in either order; any other subject attribute (also one Go's parser
+  does not know), a second CN or O, a multi-valued RDN, or a CSR attribute
+  other than `extensionRequest` (such as `challengePassword`) is refused.
+  Renewals are checked the same way.
 
 With `spec.enrollment.approval: Manual` a request that passes these checks
 waits for an operator (`kubectl certificate approve <name>`). Before
