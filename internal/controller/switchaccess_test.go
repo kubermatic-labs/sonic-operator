@@ -18,8 +18,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	certificatesv1 "k8s.io/api/certificates/v1"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	certificatesv1 "k8s.io/api/certificates/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	flowcontrolv1 "k8s.io/api/flowcontrol/v1"
@@ -45,7 +45,7 @@ import (
 
 var _ = Describe("Switch API access", Ordered, func() {
 	const (
-		managerUser  = "switch-access-test-manager"
+		managerUser = "switch-access-test-manager"
 		// The approver's ServiceAccount user name, which the shipped
 		// admission policy on its RBAC writes matches.
 		approverUser = "system:serviceaccount:sonic-operator-system:sonic-operator-csr-approver"
