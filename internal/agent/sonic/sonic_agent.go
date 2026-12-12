@@ -67,6 +67,14 @@ type SonicAgent struct {
 	hostJournalDir       string
 	hostRecoverySnapshot func(context.Context) (host.Snapshot, error)
 	planNetwork          func(vlanChangeDB, *agent.NetworkRequest) (*networkPlan, error)
+	// transactionGuard, when set, refuses writes outside an in-flight
+	// transaction of the transaction engine (SetTransactionGuard).
+	transactionGuard func(context.Context) error
+	// txnPersistChecks are the saved-configuration checks of network writes
+	// made inside the in-flight transaction. Those writes do not save; the
+	// network table group saves after confirmation and runs these checks.
+	// Guarded by configMutex.
+	txnPersistChecks []func(context.Context, *SonicAgent) (bool, error)
 }
 
 func getRedisDBIDByName(name string) int {

@@ -311,6 +311,9 @@ func (m *SonicAgent) guardNetworkWrites(ctx context.Context) (func(), error) {
 // Return the validated state under the same lock so specialized writers can
 // check confirmed ownership too. The caller must hold the lock through save.
 func (m *SonicAgent) guardNetworkWriteState(ctx context.Context) (*networkJournalState, func(), error) {
+	if err := m.checkTransactionGuard(ctx); err != nil {
+		return nil, nil, err
+	}
 	if err := m.artifactAdmission(ctx); err != nil {
 		return nil, nil, err
 	}

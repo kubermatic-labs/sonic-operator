@@ -12,8 +12,10 @@ import (
 	"net"
 	"strconv"
 
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
 	hp "github.com/kubermatic-labs/sonic-operator/internal/agent/hostproto"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/transport"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
 	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
@@ -32,25 +34,88 @@ var (
 	port                    = flag.Int("port", 50051, "The server port")
 	redisAddr               = flag.String("redis-addr", "127.0.0.1:6379", "The Redis address")
 	bindAddress             = flag.String("bind-address", "127.0.0.1", "The server bind address")
-	readOnly                = flag.Bool("read-only", true, "Serve only read RPCs and reject all writes, streaming and unknown RPCs. Set to false to enable the write features selected by the --allow-* flags")
+	readOnly                = flag.Bool("read-only", true, "Deprecated: use --write-ceiling=observe-only. Serve only read RPCs and reject all writes, streaming and unknown RPCs. Set to false to enable the write features selected by the --allow-* flags")
 	tlsCertFile             = flag.String("tls-cert-file", "", "Required PEM server certificate file")
 	tlsKeyFile              = flag.String("tls-key-file", "", "Required PEM server private key file")
 	tlsClientCAFile         = flag.String("tls-client-ca-file", "", "Required PEM CA bundle trusted to issue client certificates")
-	allowAuthoritativeVLANs = flag.Bool("allow-authoritative-vlans", false, "Allow authoritative VLAN reconciliation and ownership release when read-only is disabled")
+	allowAuthoritativeVLANs = flag.Bool("allow-authoritative-vlans", false, "Deprecated: use the write ceiling group authoritative-vlans. Allow authoritative VLAN reconciliation and ownership release when read-only is disabled")
 	vlanAuthorityJournalDir = flag.String("vlan-authority-journal-dir", "", "Persistent root-only VLAN authority journal directory; required for authoritative writes")
-	allowBreakout           = flag.Bool("allow-breakout", false, "Allow port breakout reconciliation when read-only is disabled")
+	allowBreakout           = flag.Bool("allow-breakout", false, "Deprecated: use the write ceiling group breakout. Allow port breakout reconciliation when read-only is disabled")
 	breakoutJournalDir      = flag.String("breakout-journal-dir", "", "Private persistent absolute breakout journal directory; required for breakout writes")
-	allowNetworkConfig      = flag.Bool("allow-network-config", false, "Allow network configuration when read-only is disabled")
-	allowFRRMigration       = flag.Bool("allow-frr-migration", false, "Allow FRR migration when network configuration is enabled and read-only is disabled")
-	allowTrafficPolicy      = flag.Bool("allow-traffic-policy", false, "Allow ACL and QoS configuration when network configuration is enabled and read-only is disabled")
-	allowRedundancy         = flag.Bool("allow-redundancy", false, "Allow MLAG and EVPN/VXLAN configuration when network configuration is enabled and read-only is disabled")
+	allowNetworkConfig      = flag.Bool("allow-network-config", false, "Deprecated: use the write ceiling group network. Allow network configuration when read-only is disabled")
+	allowFRRMigration       = flag.Bool("allow-frr-migration", false, "Deprecated: use the write ceiling group frr-migration. Allow FRR migration when network configuration is enabled and read-only is disabled")
+	allowTrafficPolicy      = flag.Bool("allow-traffic-policy", false, "Deprecated: use the write ceiling group traffic-policy. Allow ACL and QoS configuration when network configuration is enabled and read-only is disabled")
+	allowRedundancy         = flag.Bool("allow-redundancy", false, "Deprecated: use the write ceiling group redundancy. Allow MLAG and EVPN/VXLAN configuration when network configuration is enabled and read-only is disabled")
 	networkJournalDir       = flag.String("network-journal-dir", "", "Private persistent absolute network journal directory; required for network writes and all cooperating writers after first use")
+	writeCeiling            = flag.String("write-ceiling", "", "Local write ceiling, fixed on the switch: \""+ceiling.ObserveOnly+"\" or a comma-separated list of the table groups the agent may write (base, network, traffic-policy, redundancy, frr-migration, authoritative-vlans, breakout, host, artifacts). The controller cannot raise it. Replaces --read-only and the --allow-* write flags; when those are also given, only what both permit is allowed. Unset: the deprecated flags apply, which default to observe-only")
 )
+
+// legacyWriteFlags are the deprecated flags that --write-ceiling replaces.
+var legacyWriteFlags = []string{"read-only", "allow-authoritative-vlans", "allow-breakout", "allow-network-config", "allow-frr-migration", "allow-traffic-policy", "allow-redundancy", "allow-host-config", "allow-artifacts"}
+
+// resolveWriteCeiling returns the effective local write ceiling from the
+// parsed command line.
+func resolveWriteCeiling(fs *flag.FlagSet) (ceiling.Ceiling, error) {
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	var legacyNames []string
+	for _, name := range legacyWriteFlags {
+		if set[name] {
+			legacyNames = append(legacyNames, "--"+name)
+		}
+	}
+	legacy := ceiling.Legacy{
+		ReadOnly: *readOnly, AuthoritativeVLANs: *allowAuthoritativeVLANs, Breakout: *allowBreakout, Network: *allowNetworkConfig,
+		FRRMigration: *allowFRRMigration, TrafficPolicy: *allowTrafficPolicy, Redundancy: *allowRedundancy, Host: *allowHostConfig, Artifacts: *allowArtifacts,
+	}
+	c, warning, err := ceiling.Resolve(*writeCeiling, set["write-ceiling"], legacy, len(legacyNames) > 0)
+	if err != nil {
+		return ceiling.Ceiling{}, fmt.Errorf("--write-ceiling: %w", err)
+	}
+	if len(legacyNames) > 0 {
+		log.Printf("WARNING: %v are deprecated; set --write-ceiling=%s instead", legacyNames, ceiling.FromLegacy(legacy))
+	}
+	if warning != "" {
+		log.Printf("WARNING: %s", warning)
+	}
+	return c, nil
+}
+
+// ceilingWriteGate enforces the per-group write gates of the ceiling.
+func ceilingWriteGate(c ceiling.Ceiling) grpc.UnaryServerInterceptor {
+	return writeGateInterceptor(c.ObserveOnly(), c.Allows(ceiling.AuthoritativeVLANs), c.Allows(ceiling.Breakout), c.Allows(ceiling.Network),
+		c.Allows(ceiling.FRRMigration), c.Allows(ceiling.TrafficPolicy), c.Allows(ceiling.Redundancy))
+}
+
+// baseWriteGate refuses the ungated write RPCs unless the ceiling permits
+// the base group. The deprecated --read-only=false permitted them.
+func baseWriteGate(c ceiling.Ceiling) grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		switch info.FullMethod {
+		case pb.SwitchAgentService_SetInterfaceAdminStatus_FullMethodName, pb.SwitchAgentService_SetInterfaceAliasName_FullMethodName,
+			pb.SwitchAgentService_SaveConfig_FullMethodName, pb.SwitchAgentService_EnsureVLAN_FullMethodName:
+			if !c.Allows(ceiling.Base) {
+				return nil, grpcstatus.Errorf(codes.PermissionDenied, "outside the local write ceiling (%s): requires group %s", c, ceiling.Base)
+			}
+		}
+		return handler(ctx, req)
+	}
+}
 
 type proxyServer struct {
 	pb.UnimplementedSwitchAgentServiceServer
 
 	SwitchAgent switchAgent.SwitchAgent
+	// transactions, when set, applies SwitchConfig generations through the
+	// transaction engine (--switchconfig-transactions).
+	transactions *txn.Engine
+	// ownership, when set, keeps the claims of the last applied generation
+	// and deletes dropped claims (--switchconfig-ownership-file).
+	ownership *ownershipStore
+	// writes is the local write ceiling; it bounds deletes as well.
+	writes ceiling.Ceiling
+	// inflight is the request of the transaction awaiting confirmation.
+	inflight inflightSwitchConfig
 }
 
 func (s *proxyServer) GetDeviceInfo(ctx context.Context, request *pb.GetDeviceInfoRequest) (*pb.GetDeviceInfoResponse, error) {
@@ -340,7 +405,7 @@ func readOnlyInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInf
 		pb.SwitchAgentService_GetInterfaceNeighbor_FullMethodName:
 		return handler(ctx, req)
 	default:
-		return nil, grpcstatus.Error(codes.PermissionDenied, "agent is read-only: RPC is not allowed")
+		return nil, grpcstatus.Error(codes.PermissionDenied, "agent is read-only (local write ceiling observe-only): RPC is not allowed")
 	}
 }
 
@@ -349,16 +414,16 @@ func readOnlyInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInf
 // backend dispatch.
 func networkKindGate(kind string, allowMigration, allowTraffic, allowRedundancy bool) error {
 	if kind == "FRRMigration" && !allowMigration {
-		return grpcstatus.Error(codes.PermissionDenied, "FRR migration requires --allow-frr-migration=true")
+		return grpcstatus.Error(codes.PermissionDenied, "FRR migration requires the frr-migration group in the local write ceiling (deprecated: --allow-frr-migration=true)")
 	}
 	switch kind {
 	case "MLAG", "VXLANTunnel", "VLANVNI", "EVPNPeer", "EVPN":
 		if !allowRedundancy {
-			return grpcstatus.Error(codes.PermissionDenied, "redundancy requires --allow-redundancy=true")
+			return grpcstatus.Error(codes.PermissionDenied, "redundancy requires the redundancy group in the local write ceiling (deprecated: --allow-redundancy=true)")
 		}
 	case "BufferPool", "BufferProfile", "BufferPG", "BufferQueue", "ACLPolicy", "ACLBinding", "QoSMap", "Scheduler", "QoSBinding":
 		if !allowTraffic {
-			return grpcstatus.Error(codes.PermissionDenied, "traffic policy requires --allow-traffic-policy=true")
+			return grpcstatus.Error(codes.PermissionDenied, "traffic policy requires the traffic-policy group in the local write ceiling (deprecated: --allow-traffic-policy=true)")
 		}
 	}
 	return nil
@@ -372,7 +437,7 @@ func writeGateInterceptor(readOnly, allowAuthoritative, allowBreakout, allowNetw
 		switch info.FullMethod {
 		case pb.SwitchAgentService_EnsureNetworkResource_FullMethodName, pb.SwitchAgentService_RecoverNetworkResource_FullMethodName:
 			if !allowNetwork || readOnly {
-				return nil, grpcstatus.Error(codes.PermissionDenied, "network configuration requires --allow-network-config=true and --read-only=false")
+				return nil, grpcstatus.Error(codes.PermissionDenied, "network configuration requires the network group in the local write ceiling (deprecated: --allow-network-config=true and --read-only=false)")
 			}
 			// Gate the envelope kind before spec parsing.
 			r, ok := req.(*pb.NetworkRequest)
@@ -386,7 +451,7 @@ func writeGateInterceptor(readOnly, allowAuthoritative, allowBreakout, allowNetw
 			// A generation is admitted only if every entry would be admitted
 			// on its own by EnsureNetworkResource; otherwise nothing is applied.
 			if !allowNetwork || readOnly {
-				return nil, grpcstatus.Error(codes.PermissionDenied, "SwitchConfig delivery requires --allow-network-config=true and --read-only=false")
+				return nil, grpcstatus.Error(codes.PermissionDenied, "SwitchConfig delivery requires the network group in the local write ceiling (deprecated: --allow-network-config=true and --read-only=false)")
 			}
 			r, ok := req.(*pb.ApplySwitchConfigRequest)
 			if !ok || r == nil {
@@ -402,18 +467,21 @@ func writeGateInterceptor(readOnly, allowAuthoritative, allowBreakout, allowNetw
 			}
 		case pb.SwitchAgentService_ReconcileVLANAuthority_FullMethodName, pb.SwitchAgentService_ReleaseVLANAuthority_FullMethodName:
 			if !allow {
-				return nil, grpcstatus.Error(codes.PermissionDenied, "authoritative VLANs require --allow-authoritative-vlans=true and --read-only=false")
+				return nil, grpcstatus.Error(codes.PermissionDenied, "authoritative VLANs require the authoritative-vlans group in the local write ceiling (deprecated: --allow-authoritative-vlans=true and --read-only=false)")
 			}
 		case pb.SwitchAgentService_ReconcilePortBreakout_FullMethodName:
 			if !allowBreakout || readOnly {
-				return nil, grpcstatus.Error(codes.PermissionDenied, "port breakout requires --allow-breakout=true and --read-only=false")
+				return nil, grpcstatus.Error(codes.PermissionDenied, "port breakout requires the breakout group in the local write ceiling (deprecated: --allow-breakout=true and --read-only=false)")
 			}
 		}
 		return handler(ctx, req)
 	}
 }
 
-func newGRPCServerWithTLSProof(certFile, keyFile, clientCAFile string, readOnly, allowAuthoritative, allowBreakout, allowNetwork, allowMigration, allowTraffic, allowRedundancy bool) (*grpc.Server, *transport.LoadedTLS, error) {
+// newGRPCServerWithCeiling builds the server whose write gates enforce the
+// local write ceiling c. An observe-only ceiling serves only read RPCs.
+func newGRPCServerWithCeiling(certFile, keyFile, clientCAFile string, c ceiling.Ceiling) (*grpc.Server, *transport.LoadedTLS, error) {
+	readOnly := c.ObserveOnly()
 	tlsConfig, proof, err := transport.LoadTLSConfigWithEvidence(certFile, keyFile, clientCAFile)
 	if err != nil {
 		return nil, nil, err
@@ -423,15 +491,15 @@ func newGRPCServerWithTLSProof(certFile, keyFile, clientCAFile string, readOnly,
 	tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
 	admission := newArtifactAdmission()
 	opts := []grpc.ServerOption{grpc.Creds(credentials.NewTLS(tlsConfig)), grpc.MaxRecvMsgSize(4 << 20), grpc.InTapHandle(admission.tap), grpc.StatsHandler(combinedStats{handlers: []stats.Handler{hostConnectionStats{}, admission}})}
-	opts = append(opts, grpc.ChainUnaryInterceptor(writeGateInterceptor(readOnly, allowAuthoritative, allowBreakout, allowNetwork, allowMigration, allowTraffic, allowRedundancy)))
+	opts = append(opts, grpc.ChainUnaryInterceptor(ceilingWriteGate(c), baseWriteGate(c)))
 	if readOnly {
 		opts = append(opts, grpc.ChainUnaryInterceptor(readOnlyInterceptor),
 			// Streaming RPCs, including reflection, and unknown methods are rejected.
 			grpc.StreamInterceptor(func(any, grpc.ServerStream, *grpc.StreamServerInfo, grpc.StreamHandler) error {
-				return grpcstatus.Error(codes.PermissionDenied, "agent is read-only: streaming RPCs are not allowed")
+				return grpcstatus.Error(codes.PermissionDenied, "agent is read-only (local write ceiling observe-only): streaming RPCs are not allowed")
 			}),
 			grpc.UnknownServiceHandler(func(any, grpc.ServerStream) error {
-				return grpcstatus.Error(codes.PermissionDenied, "agent is read-only: unknown RPC is not allowed")
+				return grpcstatus.Error(codes.PermissionDenied, "agent is read-only (local write ceiling observe-only): unknown RPC is not allowed")
 			}),
 		)
 	}
@@ -440,12 +508,17 @@ func newGRPCServerWithTLSProof(certFile, keyFile, clientCAFile string, readOnly,
 
 func StartServer() {
 	flag.Parse()
-	if *allowArtifacts && (!*artifactReservationV1 || *vlanAuthorityJournalDir == "" || *breakoutJournalDir == "" || *networkJournalDir == "") {
+	writes, err := resolveWriteCeiling(flag.CommandLine)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("local write ceiling: %s", writes)
+	if writes.Allows(ceiling.Artifacts) && (!*artifactReservationV1 || *vlanAuthorityJournalDir == "" || *breakoutJournalDir == "" || *networkJournalDir == "") {
 		log.Fatal("artifact writes require reservation-v1 and all cooperating journals")
 	}
 
 	// Validate security configuration before opening a listener or contacting the backend.
-	s, proof, err := newGRPCServerWithTLSProof(*tlsCertFile, *tlsKeyFile, *tlsClientCAFile, *readOnly, *allowAuthoritativeVLANs, *allowBreakout, *allowNetworkConfig, *allowFRRMigration, *allowTrafficPolicy, *allowRedundancy)
+	s, proof, err := newGRPCServerWithCeiling(*tlsCertFile, *tlsKeyFile, *tlsClientCAFile, writes)
 	if err != nil {
 		log.Fatalf("invalid agent TLS configuration: %v", err)
 	}
@@ -453,13 +526,13 @@ func StartServer() {
 	if err := transport.PublishLoadedTLS(transport.LoadedTLSPath, proof); err != nil {
 		log.Fatal("cannot publish process-bound TLS load evidence")
 	}
-	if *allowAuthoritativeVLANs && !*readOnly && *vlanAuthorityJournalDir == "" {
+	if writes.Allows(ceiling.AuthoritativeVLANs) && *vlanAuthorityJournalDir == "" {
 		log.Fatal("--vlan-authority-journal-dir is required when authoritative VLANs are enabled")
 	}
-	if *allowBreakout && !*readOnly && *breakoutJournalDir == "" {
+	if writes.Allows(ceiling.Breakout) && *breakoutJournalDir == "" {
 		log.Fatal("--breakout-journal-dir is required when breakout writes are enabled")
 	}
-	if *allowNetworkConfig && !*readOnly && *networkJournalDir == "" {
+	if writes.Allows(ceiling.Network) && *networkJournalDir == "" {
 		log.Fatal("--network-journal-dir is required when network writes are enabled")
 	}
 
@@ -467,21 +540,28 @@ func StartServer() {
 	if err != nil {
 		log.Fatalf("failed to create SonicRedisAgent: %v", err)
 	}
-	if err := configureVLANAuthorityJournal(swAgent, *vlanAuthorityJournalDir, *allowAuthoritativeVLANs, *readOnly); err != nil {
+	if err := configureVLANAuthorityJournal(swAgent, *vlanAuthorityJournalDir, writes.Allows(ceiling.AuthoritativeVLANs), writes.ObserveOnly()); err != nil {
 		log.Fatalf("invalid VLAN authority journal configuration: %v", err)
 	}
-	if err := configureBreakoutJournal(swAgent, *breakoutJournalDir, *allowBreakout, *readOnly); err != nil {
+	if err := configureBreakoutJournal(swAgent, *breakoutJournalDir, writes.Allows(ceiling.Breakout), writes.ObserveOnly()); err != nil {
 		log.Fatalf("invalid breakout journal configuration: %v", err)
 	}
-	if err := configureNetworkJournal(swAgent, *networkJournalDir, *allowNetworkConfig, *readOnly); err != nil {
+	if err := configureNetworkJournal(swAgent, *networkJournalDir, writes.Allows(ceiling.Network), writes.ObserveOnly()); err != nil {
 		log.Fatalf("invalid network journal configuration: %v", err)
 	}
 
-	pb.RegisterSwitchAgentServiceServer(s, NewProxyServer(swAgent))
-	if err := registerHost(s, swAgent); err != nil {
+	server := &proxyServer{SwitchAgent: swAgent, writes: writes}
+	if err := configureTransactions(context.Background(), swAgent, server, transactionOptions{Enabled: *switchConfigTransactions, Dir: *transactionJournalDir, Deadline: *transactionDeadline, ConfirmSettle: *transactionConfirmSettle, AllowWithoutWatchdog: *allowTransactionsWithoutWatchdog}); err != nil {
+		log.Fatalf("invalid transaction engine configuration: %v", err)
+	}
+	if err := configureOwnership(context.Background(), server, *switchConfigOwnershipFile, *switchConfigTransactions); err != nil {
+		log.Fatalf("invalid ownership configuration: %v", err)
+	}
+	pb.RegisterSwitchAgentServiceServer(s, server)
+	if err := registerHost(s, swAgent, writes.Allows(ceiling.Host)); err != nil {
 		log.Fatal("host recovery initialization failed")
 	}
-	pb.RegisterArtifactServiceServer(s, &artifactServer{allow: *allowArtifacts && !*readOnly, execute: artifact.SupervisorRequest})
+	pb.RegisterArtifactServiceServer(s, &artifactServer{allow: writes.Allows(ceiling.Artifacts), execute: artifact.SupervisorRequest})
 
 	lis, err := net.Listen("tcp", net.JoinHostPort(*bindAddress, strconv.Itoa(*port)))
 	if err != nil {

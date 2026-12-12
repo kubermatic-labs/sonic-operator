@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // The host recovery binary is independently installed from the agent. Its local
 // systemd timer remains operational when the agent or cluster connection stops.
+// Every run recovers expired management transactions and, when the recovery
+// configuration names a transaction journal, is one pass of the independent
+// rollback watchdog of the agent's transaction engine.
 package main
 
 import (
@@ -14,6 +17,7 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 )
 
 func main() {
@@ -80,7 +84,36 @@ func main() {
 	if err != nil {
 		log.Fatal("host recovery journal unavailable")
 	}
+	failed := false
 	if e.RecoverExpired(ctx) != nil {
-		log.Fatal("host management recovery remains pending")
+		log.Print("host management recovery remains pending")
+		failed = true
 	}
+	if cfg.TransactionJournalDir != "" {
+		if err := watchTransactions(ctx, cfg.TransactionJournalDir, m); err != nil {
+			log.Printf("transaction rollback watchdog: %v", err)
+			failed = true
+		}
+	}
+	if failed {
+		os.Exit(1)
+	}
+}
+
+// watchTransactions is one pass of the independent rollback watchdog: it
+// restores the snapshot of a generation that passed its deadline without
+// confirmation, with the same journal code and table group drivers as the
+// agent, and then refreshes the heartbeat the agent requires before it
+// applies.
+func watchTransactions(ctx context.Context, dir string, m *sonic.SonicAgent) error {
+	group, err := m.NetworkTransactionGroup()
+	if err != nil {
+		return err
+	}
+	engine, err := txn.Open(dir, []txn.Group{group}, txn.Options{})
+	if err != nil {
+		return err
+	}
+	_, err = engine.Watch(ctx)
+	return err
 }

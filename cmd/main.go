@@ -66,6 +66,8 @@ func main() {
 	var allowNetworkConfig bool
 	var enableSwitchConfigCompiler bool
 	var deliverSwitchConfig bool
+	var switchConfigOwnership bool
+	var switchConfigRecoveryOnSwitch bool
 	var allowHostConfig bool
 	var allowFRRMigration bool
 	var allowTrafficPolicy bool
@@ -106,6 +108,10 @@ func main() {
 		"Compile the device resources of each Switch into its SwitchConfig and Secret in the sonic-switches namespace, which must exist (config/switchconfig creates it). Adds Compiled and Applied conditions to source objects and a Compiled condition to each Switch. The compiler writes no device configuration.")
 	flag.BoolVar(&deliverSwitchConfig, "deliver-switchconfig", false,
 		"Deliver each SwitchConfig generation to the switch agent over the existing mTLS channel and report appliedGeneration, attemptedGeneration, conditions and per-object Applied conditions. Requires enable-switchconfig-compiler=true. Delivered network kinds are then no longer written by their per-kind reconcilers; every per-kind check, manager and agent write gate still applies. Port, MLAG, EVPN, EVPNPeer, FRRMigration, VLAN, breakout, management and system keep their per-kind write path.")
+	flag.BoolVar(&switchConfigRecoveryOnSwitch, "switchconfig-recovery-on-switch", false,
+		"Leave recovery of the kinds delivered through SwitchConfig to the switch's transaction engine: the manager no longer adds the network recovery finalizer or the recorded request to those objects and calls no recovery RPC for them. Objects that still carry the finalizer are recovered once, then the finalizer is removed. Every delivery then requires the agent's transaction engine; an agent without --switchconfig-transactions refuses it and writes nothing. Kinds on their per-kind write path keep controller-driven recovery. Requires deliver-switchconfig=true.")
+	flag.BoolVar(&switchConfigOwnership, "switchconfig-ownership", false,
+		"Send each SwitchConfig generation with its ownership: the claims of every existing object of a delivered kind, spec.ownership and an operator's confirmation (annotation sonic.k8c.io/confirm-ownership=<generation>). An agent with --switchconfig-ownership-file then deletes the configuration of objects a generation drops, and refuses observed keys. Kinds whose write gates are closed are never deleted. Requires deliver-switchconfig=true.")
 	flag.BoolVar(&allowHostConfig, "allow-host-config", false, "Allow typed management and system configuration with switch-local management rollback; requires observe-only=false and per-resource Manage policy.")
 	flag.IntVar(&artifactConcurrency, "artifact-concurrency", 4, "Number of SwitchArtifacts (switches) reconciled in parallel.")
 	flag.BoolVar(&allowArtifacts, "allow-artifacts", false, "Allow immutable declared artifact lifecycle with an independently installed switch-local recovery supervisor.")
@@ -138,6 +144,14 @@ func main() {
 	}
 	if deliverSwitchConfig && !enableSwitchConfigCompiler {
 		setupLog.Error(nil, "--deliver-switchconfig requires --enable-switchconfig-compiler")
+		os.Exit(1)
+	}
+	if switchConfigOwnership && !deliverSwitchConfig {
+		setupLog.Error(nil, "--switchconfig-ownership requires --deliver-switchconfig")
+		os.Exit(1)
+	}
+	if switchConfigRecoveryOnSwitch && !deliverSwitchConfig {
+		setupLog.Error(nil, "--switchconfig-recovery-on-switch requires --deliver-switchconfig")
 		os.Exit(1)
 	}
 	if observeOnly {
@@ -295,6 +309,7 @@ func main() {
 			AllowRedundancy:    allowRedundancy,
 			// Only with delivery enabled do delivered kinds stop writing here.
 			DeliverThroughSwitchConfig: deliverSwitchConfig,
+			RecoveryOnSwitch:           switchConfigRecoveryOnSwitch,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create network controller", "controller", "Switch"+kind)
 			os.Exit(1)
@@ -315,7 +330,8 @@ func main() {
 				AllowFRRMigration:  allowFRRMigration,
 				AllowTrafficPolicy: allowTrafficPolicy,
 				AllowRedundancy:    allowRedundancy,
-			}}
+				RecoveryOnSwitch:   switchConfigRecoveryOnSwitch,
+			}, Ownership: switchConfigOwnership}
 		}
 		if err := (&controller.SwitchConfigReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Delivery: delivery}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "SwitchConfig")

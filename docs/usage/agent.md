@@ -33,16 +33,25 @@ state.
 | `--tls-cert-file` | | Required PEM server certificate file. |
 | `--tls-key-file` | | Required PEM server private key file. |
 | `--tls-client-ca-file` | | Required PEM CA bundle trusted to issue client certificates. |
-| `--read-only` | `true` | Serve only read RPCs; writes, streaming and unknown RPCs are rejected. Every write feature also needs `--read-only=false` plus its own `--allow-*` flag. |
-| `--allow-authoritative-vlans` | `false` | Allow authoritative VLAN reconciliation and ownership release. |
+| `--write-ceiling` | unset | Local write ceiling, fixed on the switch: `observe-only`, or a comma-separated list of table groups (see [Local write ceiling](#local-write-ceiling)). Unset: the deprecated flags below apply, which default to observe-only. |
+| `--read-only` | `true` | Deprecated; use `--write-ceiling`. Serve only read RPCs; writes, streaming and unknown RPCs are rejected. |
+| `--allow-authoritative-vlans` | `false` | Deprecated; ceiling group `authoritative-vlans`. |
 | `--vlan-authority-journal-dir` | | Persistent, root-only VLAN authority journal directory. Required for authoritative writes. |
-| `--allow-breakout` | `false` | Allow port breakout reconciliation. |
+| `--allow-breakout` | `false` | Deprecated; ceiling group `breakout`. |
 | `--breakout-journal-dir` | | Private, persistent, absolute breakout journal directory. Required for breakout writes. |
-| `--allow-network-config` | `false` | Allow network configuration. |
-| `--allow-frr-migration` | `false` | Allow FRR migration. Requires network configuration. |
-| `--allow-traffic-policy` | `false` | Allow ACL and QoS configuration. Requires network configuration. |
-| `--allow-redundancy` | `false` | Allow MLAG and EVPN/VXLAN configuration. Requires network configuration. |
+| `--allow-network-config` | `false` | Deprecated; ceiling group `network`. |
+| `--allow-frr-migration` | `false` | Deprecated; ceiling group `frr-migration`. |
+| `--allow-traffic-policy` | `false` | Deprecated; ceiling group `traffic-policy`. |
+| `--allow-redundancy` | `false` | Deprecated; ceiling group `redundancy`. |
+| `--allow-host-config` | `false` | Deprecated; ceiling group `host`. |
+| `--allow-artifacts` | `false` | Deprecated; ceiling group `artifacts`. |
 | `--network-journal-dir` | | Private, persistent, absolute network journal directory. Required for network writes and for all cooperating writers after first use. |
+| `--switchconfig-transactions` | `false` | Apply SwitchConfig generations through the transaction engine (see below). Requires `--transaction-journal-dir` and `--network-journal-dir`. |
+| `--transaction-journal-dir` | | Private (0700), persistent, absolute transaction journal directory, separate from the other journals. Required with `--switchconfig-transactions`. |
+| `--transaction-deadline` | `60s` | Commit-confirm deadline of a SwitchConfig generation, on the boot-relative clock. |
+| `--allow-transactions-without-watchdog` | `false` | Apply SwitchConfig generations although the independent rollback watchdog is not running. Lab use only: a crashed or hung agent then cannot roll back. |
+| `--transaction-confirm-settle` | `5s` | How long after verification a confirmation is refused as too early. Capped at half the confirm window (a quarter of the deadline). |
+| `--switchconfig-ownership-file` | | Private, absolute path of the local ownership record (see [Ownership and deletes](#ownership-and-deletes)). Requires `--switchconfig-transactions`. Unset: the agent never deletes. |
 
 The agent requires mTLS. The controller connects using the
 `SONIC_AGENT_TLS_CERT_FILE`, `SONIC_AGENT_TLS_KEY_FILE`,
@@ -51,3 +60,227 @@ The agent requires mTLS. The controller connects using the
 Keep journal directories across agent restarts. They are used to recover
 interrupted operations and to track ownership; never delete them to force
 recovery.
+
+## Local write ceiling
+
+The ceiling bounds what the agent writes, whatever the controller asks. It
+is a switch-local setting: the controller cannot raise it. The manager's own
+write gates and observe-only mode can be stricter; they never widen it.
+
+| Group | Covers | Former flag |
+| --- | --- | --- |
+| `base` | Interface admin state and alias, plain VLANs, config save | `--read-only=false` |
+| `network` | Network kinds and SwitchConfig generations | `--allow-network-config` |
+| `traffic-policy` | ACL, QoS and buffer kinds; requires `network` | `--allow-traffic-policy` |
+| `redundancy` | MLAG and EVPN/VXLAN kinds; requires `network` | `--allow-redundancy` |
+| `frr-migration` | FRR migration; requires `network` | `--allow-frr-migration` |
+| `authoritative-vlans` | Authoritative VLAN reconciliation and release | `--allow-authoritative-vlans` |
+| `breakout` | Port breakout | `--allow-breakout` |
+| `host` | Management and system configuration | `--allow-host-config` |
+| `artifacts` | Declared site artifacts | `--allow-artifacts` |
+
+`observe-only` serves read RPCs only, exactly as `--read-only=true` did.
+
+The deprecated flags keep working and map onto a ceiling that permits
+exactly what they permitted; the agent logs the equivalent
+`--write-ceiling` value. If `--write-ceiling` is given together with any
+deprecated flag, only the groups both permit are allowed, so adding the
+ceiling to an existing unit can never widen it. For example,
+`--read-only=false --allow-network-config --allow-traffic-policy` is
+`--write-ceiling=base,network,traffic-policy`.
+
+## Ownership and deletes
+
+With `--switchconfig-ownership-file` and a manager running with
+`--switchconfig-ownership`, every SwitchConfig generation carries its
+ownership: the claims (`<kind>/<object UID>`) of every existing object of a
+delivered kind, the observed and shared keys of `spec.ownership`, and an
+operator's confirmation.
+
+- **Owned, observed, foreign.** The agent writes only the fields its
+  network journal records for an object. An entry that would write an
+  observed key, or a field of a shared key that is not owned, is refused
+  with reason `Observed` or `SharedField` and nothing is written. An entry
+  whose field holds a foreign value is refused with reason
+  `ForeignConflict`; the foreign value stays.
+- **Deletes.** The agent keeps the claims of the last applied generation in
+  the ownership file. A claim of that generation that a new generation drops
+  is deleted inside the new generation's transaction, dependents first, so a
+  rollback restores it. A claim that was never recorded is never deleted.
+  A delete removes only the fields the object's records created; fields
+  that existed before (adopted) and foreign fields stay. It is blocked,
+  writes nothing and stays claimed when the kind is outside the write
+  ceiling or behind a closed manager write gate, an owned field drifted, or
+  a key it would remove is still referenced by other configuration. Port,
+  BGP, DHCPRelay, buffer, MLAG, EVPN, EVPNPeer and FRRMigration
+  configuration is never deleted by the agent.
+- **OwnershipUnknown.** A switch that starts without an ownership file and
+  holds no network records starts with an empty record. If the file is
+  missing or unusable on a switch that holds network records, the agent
+  reports `OwnershipUnknown`, applies generations without deleting anything,
+  and does not write the file. An operator confirms the claims of the
+  current generation by annotating the SwitchConfig with
+  `sonic.k8c.io/confirm-ownership=<generation>`; once that generation is
+  applied, its claims become the record. Configuration of objects dropped
+  before the confirmation stays on the switch.
+
+The SwitchConfig `Configured` condition reports `OwnershipUnknown` and
+blocked deletes (`DeleteBlocked`).
+
+## Transactions
+
+With `--switchconfig-transactions`, every SwitchConfig generation runs
+through one sequence: snapshot of the table groups it writes (CONFIG_DB, the
+network journal and the saved configuration `/etc/sonic/config_db.json`),
+an fsynced journal entry, apply, verify, confirm, persist and report.
+Apply and verify must finish within the deadline minus the confirm window
+(a quarter of the deadline).
+
+- **Persist after confirm.** Writes inside a transaction do not save the
+  configuration. It is saved once, after confirmation, so an unconfirmed
+  generation does not reach `config_db.json` and does not come back after a
+  reboot during the confirm window. Until then the agent reports
+  `persistenceVerified=false` for every network resource, so the controller
+  neither skips an unconfirmed entry as in sync nor records the generation
+  as applied.
+- **Snapshots hold the full CONFIG_DB.** A transaction snapshot contains the
+  whole CONFIG_DB and the saved `config_db.json`, which may include secrets.
+  The files are written with mode 0600 in the 0700 journal directory and
+  removed when the transaction is confirmed or rolled back.
+
+- **Commit-confirm.** The agent answers the first delivery of a generation
+  with status `CONFIRMATION_REQUIRED` (301). The controller confirms it by
+  sending the same generation again over a new connection. Without that
+  confirmation before the deadline, the agent restores the snapshot. A change
+  that cuts the management path is therefore rolled back. A confirmation
+  that arrives less than `--transaction-confirm-settle` after verification
+  is refused as too early, and the controller sends it again over a new
+  connection, so a cut that shows a few seconds late is not confirmed. A
+  cut that shows later than that is not detected. The controller sends only
+  the entries that are not in sync, so after a controller restart during the
+  confirm window it may send the same generation with more entries: a
+  request that contains every entry of the in-flight transaction unchanged
+  confirms it, and its additional entries are then applied as a new
+  transaction that needs its own confirmation.
+- **Rollback restores the saved configuration.** Restore puts back the
+  CONFIG_DB fields the generation wrote and leaves `config_db.json` alone
+  when it is unchanged since the snapshot. Only when it changed (the
+  generation reached persist and then failed, or something else saved) is
+  the restored running configuration saved, because the agent cannot write
+  `config_db.json` directly.
+- **Writes are frozen** while a generation is in flight: network, VLAN and
+  breakout writes outside it are refused until it is confirmed or rolled
+  back.
+- **Crash recovery.** On start, a journal entry that never reached persist
+  is rolled back and counted as an attempt. Writes are refused until this
+  recovery has completed. A delivery request that ends while its generation
+  is applied (client timeout, controller restart) is counted the same way:
+  the generation is rolled back, and latched only on the second time.
+- **Failed-generation latch.** A generation that is rolled back, or that the
+  agent restarted on twice, is answered with `ROLLED_BACK` (302). The
+  controller records it in `status.failedGeneration` and neither side tries
+  it again until the generation changes. The latch holds for the generation
+  number with any entry set: a later request of that generation with other
+  entries, for example after a replacement object with the same content and
+  a different owner, or from a controller that restarted before it saw the
+  rollback, is answered `ROLLED_BACK` and applies nothing. A transaction
+  that is already in flight still confirms. The crash counter and a
+  confirmation use the generation with its exact entry set (the request
+  digest).
+
+### Independent rollback watchdog
+
+The deadline timer inside the agent is backed by an independent watchdog: the
+`sonic-operator-host-recovery` binary, run every 5 seconds by its own systemd
+timer on the host. It is a separate artifact from the agent and is installed
+and upgraded separately. When its recovery configuration
+(`/etc/sonic/sonic-operator-host-recovery.json`) sets `transactionJournalDir`
+(and `networkJournalDir`, the same directories the agent uses), every run is
+also one pass over the transaction journal, with the same journal code and
+table group drivers as the agent:
+
+- A generation that passed its deadline on this boot without confirmation is
+  restored from its snapshot and latched as failed. The watchdog waits 3
+  seconds past the deadline, so a running agent rolls back first.
+- An incomplete rollback is resumed.
+- An entry from an earlier boot is rolled back and counted as a crash, as the
+  agent does on start.
+- A generation inside its deadline is left alone, also when the agent is not
+  running.
+
+After every successful pass the watchdog writes a heartbeat
+(`watchdog.json`) into the transaction journal directory. The agent refuses
+to apply a generation unless the heartbeat is from this boot, at most 20
+seconds old and covers every table group it writes; with the watchdog's
+timer stopped, apply is refused within 20 seconds.
+
+The watchdog takes the journal lock. The agent holds it while it applies and
+verifies a generation, not while the generation waits for confirmation, so a
+generation that cuts the management path is rolled back also when the agent
+was killed or hangs during the confirm window. An agent that hangs while it
+holds the lock (inside apply or verify) blocks the watchdog until it is
+killed.
+
+An agent started while a recovery configuration is installed refuses to
+start unless that configuration names exactly its own journals, including
+`transactionJournalDir` when it runs with `--switchconfig-transactions`
+(and therefore `--host-journal-dir` as well).
+
+The fleet recovery layout (`FleetRecoveryConfig`) does not set
+`transactionJournalDir` yet; the lab installs the watchdog with
+`test/emulation/clos/install_watchdog.sh`.
+
+### Recovery without the controller
+
+With the manager flag `--switchconfig-recovery-on-switch` (off by default,
+needs `--deliver-switchconfig`), the manager no longer drives recovery of the
+kinds that SwitchConfig delivers. The agent's transaction engine and the
+watchdog complete or roll back those writes:
+
+- The manager binds only the target of a delivered object. It adds no
+  `sonic.k8c.io/network-recovery` finalizer and no
+  `sonic.k8c.io/network-request` annotation, and it calls no
+  `RecoverNetworkResource` for these objects.
+- An object that still carries the finalizer from the per-kind path is
+  recovered once. Then the finalizer and the recorded request are removed.
+  A pending network journal record would otherwise block every transaction
+  on the switch ("network operation ... is pending").
+- Every delivery sets `require_transaction`. An agent without
+  `--switchconfig-transactions` refuses it with `TRANSACTION_REQUIRED` (304)
+  and writes nothing. The objects report `Applied=False`, reason
+  `NotTransactional`. An agent that answers without `transactional` (one
+  built before this field) has applied the generation without the engine.
+  The manager reports `NotTransactional` and sends nothing more to that
+  switch until it restarts. That block is kept in memory, so after a manager
+  restart such an agent gets one more generation without the engine.
+- Before a generation that sets `require_transaction`, an agent with
+  `--switchconfig-transactions` looks at its pending network journal
+  records. A record can be left by an earlier write that crashed, for example
+  one of an agent without the engine. The agent completes a record, with
+  `RecoverNetworkResource` and the request the record holds, only when the
+  delivery authorises it. Three conditions must all hold:
+  - the record's kind is delivered through SwitchConfig;
+  - the kind is inside the local write ceiling;
+  - the delivery carries an entry for the same kind, owner and target.
+
+  The manager stages an entry only when every manager and resource write gate
+  of its object is open (including `ManagementPolicy: Manage`), its recovery
+  finalizer is drained, and its target and claims are checked. So completing
+  that object's recorded operation needs no authority the manager did not
+  give. Every other record stays pending for its own recovery: the
+  controller's recovery finalizer, under the gates of the per-kind recovery,
+  or a later delivery that carries the object. Examples are a record of a
+  per-kind kind such as MLAG, or one of an object the manager did not stage
+  because of `--allow-redundancy=false` or `Observe`. In that case, or when
+  completion fails, the agent does not start the transaction and writes
+  nothing. It answers `NETWORK_OPERATION_PENDING` (305) and names each record
+  and why it stays. The objects report `Applied=False`, reason
+  `NetworkOperationPending`, and the manager sends the generation again on
+  its next round. A generation that is latched as failed is answered
+  `ROLLED_BACK` before pending records are looked at: no record is completed
+  for it.
+
+Kinds that stay on their per-kind write path (Port, MLAG, EVPN, EVPNPeer,
+FRRMigration, VLAN, breakout, management and system) and every per-kind
+`Ensure` write keep controller-driven recovery, finalizers and their own
+journals.

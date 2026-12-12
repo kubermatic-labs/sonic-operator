@@ -7,26 +7,32 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
+	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// switchConfigDeliveredKinds are the kinds whose writes go through
-// SwitchConfig delivery when it is enabled. Each is a network kind whose
-// complete pre-write check sequence (NetworkReconciler) runs for the
-// delivery and whose last checks can be repeated immediately before the
-// generation is sent.
+// switchConfigDelivers reports whether writes of kind go through
+// SwitchConfig delivery when it is enabled (agent.SwitchConfigDeliveredKind).
+// Each such kind is a network kind whose complete pre-write check sequence
+// (NetworkReconciler) runs for the delivery and whose last checks can be
+// repeated immediately before the generation is sent. The agent uses the
+// same list to decide which pending network operations a delivery may
+// complete.
 //
 // Kinds that stay on their per-kind write path:
 //   - Port: SwitchInterface also carries admin state, written by the
@@ -39,14 +45,7 @@ import (
 //     same reconcile.
 //   - VLAN, PortBreakout, Management and System: they use their own agent
 //     RPCs, journals and recovery, not EnsureNetworkResource.
-var switchConfigDeliveredKinds = map[string]bool{
-	"PortChannel": true, "VRF": true, "L3Interface": true, "StaticRoute": true, "BGP": true, "BGPPeer": true, "DHCPRelay": true,
-	"ACLPolicy": true, "ACLBinding": true, "QoSMap": true, "Scheduler": true, "QoSBinding": true,
-	"BufferPool": true, "BufferProfile": true, "BufferPG": true, "BufferQueue": true,
-	"VXLANTunnel": true, "VLANVNI": true,
-}
-
-func switchConfigDelivers(kind string) bool { return switchConfigDeliveredKinds[kind] }
+func switchConfigDelivers(kind string) bool { return agent.SwitchConfigDeliveredKind(kind) }
 
 // Reasons of the Applied condition and the SwitchConfig conditions written by
 // the delivery.
@@ -54,6 +53,15 @@ const (
 	appliedReasonFailed         = "ApplyFailed"
 	appliedReasonOutcomeUnknown = "WriteOutcomeUnknown"
 	appliedReasonNotVerified    = "NotVerified"
+	// appliedReasonNotTransactional: the manager leaves recovery to the
+	// switch, and the switch's agent does not apply through its
+	// transaction engine.
+	appliedReasonNotTransactional = "NotTransactional"
+	// appliedReasonOperationPending: a pending network operation on the
+	// switch that this delivery may not complete blocks the transaction,
+	// for example one of a per-kind kind or of an object whose write gates
+	// are closed. Its own recovery has to complete it first.
+	appliedReasonOperationPending = "NetworkOperationPending"
 
 	networkReasonSwitchConfigStaged  = "SwitchConfigStaged"
 	networkReasonSwitchConfigPending = "SwitchConfigPending"
@@ -69,7 +77,68 @@ const (
 	// the switch on a 15-second observation cycle.
 	switchConfigDeliveryRetry    = 15 * time.Second
 	switchConfigDeliveryMaxRetry = 5 * time.Minute
+
+	// switchConfigConfirmInterval is the wait before each confirmation of
+	// a transactional generation. The agent refuses a confirmation that
+	// arrives within its settle time after verification
+	// (-transaction-confirm-settle), so that a change that cuts the
+	// management path with a delay is not confirmed before the cut shows;
+	// the controller sends it again, each time over a new connection,
+	// until the agent accepts it or rolls the generation back.
+	switchConfigConfirmInterval = 2 * time.Second
+	// switchConfigConfirmTimeout bounds the confirmation attempts of one
+	// round. The agent's deadline ends them earlier.
+	switchConfigConfirmTimeout = 5 * time.Minute
 )
+
+// confirm confirms a generation that the agent's transaction engine applied
+// and verified: the engine rolls it back unless the same generation arrives
+// again over a new connection before its deadline. Reaching the agent again
+// is the proof that the change kept the management path. A confirmation
+// sent too early is answered with CONFIRMATION_REQUIRED again; it is
+// repeated after an interval, over a new connection each time. A non-empty
+// problem means the confirmation could not be sent; results and err are
+// always those of the last send.
+func (d *SwitchConfigDelivery) confirm(ctx context.Context, connect func() (agentclient.SwitchConfigClient, string), delivery *agent.SwitchConfigDelivery, results []agent.SwitchConfigEntryResult, report *agent.SwitchConfigReport, err error) ([]agent.SwitchConfigEntryResult, *agent.SwitchConfigReport, string, error) {
+	interval, timeout := d.ConfirmInterval, d.ConfirmTimeout
+	if interval <= 0 {
+		interval = switchConfigConfirmInterval
+	}
+	if timeout <= 0 {
+		timeout = switchConfigConfirmTimeout
+	}
+	for stop := time.Now().Add(timeout); results != nil && agentclient.SwitchConfigStatusCode(err) == agenterrors.CONFIRMATION_REQUIRED && time.Now().Before(stop); {
+		select {
+		case <-ctx.Done():
+			return results, report, fmt.Sprintf("the round ended (%v)", ctx.Err()), err
+		case <-time.After(interval):
+		}
+		deliverer, problem := connect()
+		if deliverer == nil {
+			return results, report, fmt.Sprintf("a new connection failed (%s)", problem), err
+		}
+		var confirmed *agent.SwitchConfigReport
+		results, confirmed, err = applySwitchConfig(ctx, deliverer, delivery)
+		if confirmed != nil {
+			// The confirmation does not apply again; keep what the apply
+			// deleted, and take the ownership state of the confirmation.
+			confirmed.Deleted = append(confirmed.Deleted, report.GetDeleted()...)
+			confirmed.DeleteBlocked = append(confirmed.DeleteBlocked, report.GetDeleteBlocked()...)
+			report = confirmed
+		}
+	}
+	return results, report, "", err
+}
+
+// applySwitchConfig sends one delivery and returns the agent's
+// generation-level report when the client provides it.
+func applySwitchConfig(ctx context.Context, deliverer agentclient.SwitchConfigClient, delivery *agent.SwitchConfigDelivery) ([]agent.SwitchConfigEntryResult, *agent.SwitchConfigReport, error) {
+	if reporter, ok := deliverer.(agentclient.SwitchConfigReportClient); ok {
+		return reporter.ApplySwitchConfigReport(ctx, delivery)
+	}
+	results, err := deliverer.ApplySwitchConfig(ctx, delivery)
+	return results, nil, err
+}
 
 // SwitchConfigDelivery sends each SwitchConfig generation to the switch's
 // agent over the existing mTLS channel and reports the outcome in the
@@ -84,12 +153,204 @@ const (
 type SwitchConfigDelivery struct {
 	// Network carries the manager write gates and the agent client factory
 	// for the per-kind checks. Its Kind is set per object.
+	//
+	// Network.RecoveryOnSwitch (--switchconfig-recovery-on-switch) is the
+	// single setting that leaves recovery of the delivered kinds to the
+	// switch's transaction engine: the per-kind checks then persist no
+	// recorded request and no recovery finalizer, and every delivery
+	// requires the transaction engine. The delivery reads it only from
+	// here, so binding without recovery state and requiring the engine
+	// cannot be configured apart. An agent without --switchconfig-transactions
+	// refuses such a delivery and writes nothing. An agent that answers
+	// without the transaction engine (one that predates the requirement) is
+	// not sent to again until the manager restarts.
 	Network NetworkReconciler
+
+	// ConfirmInterval and ConfirmTimeout override
+	// switchConfigConfirmInterval and switchConfigConfirmTimeout.
+	ConfirmInterval time.Duration
+	ConfirmTimeout  time.Duration
+
+	// Ownership sends the generation's ownership with every delivery: the
+	// claims of every existing object of a delivered kind, the observed
+	// and shared keys of spec.ownership and an operator's confirmation
+	// (annotation sonic.k8c.io/confirm-ownership). An agent with
+	// --switchconfig-ownership-file then deletes the claims a generation
+	// drops. A generation with no entry to send is still sent once, for
+	// its deletes.
+	Ownership bool
 
 	mu sync.Mutex
 	// unapplied counts consecutive unapplied rounds per switch for the
 	// current generation; it sets the retry backoff.
 	unapplied map[string]unappliedRounds
+	// ownershipSent is the last ownership per switch that the agent
+	// accepted in a delivery.
+	ownershipSent map[string]ownershipSent
+	// switchReports keeps the agent's last ownership report per switch, so
+	// that rounds that send nothing still report it.
+	switchReports map[string]generationReport
+	// notTransactional holds, per switch name, the UID of a switch whose
+	// agent applied a delivery without its transaction engine although
+	// Network.RecoveryOnSwitch required it.
+	notTransactional map[string]types.UID
+}
+
+// ownershipSent is the generation and confirmation an agent accepted.
+type ownershipSent struct {
+	generation, confirmed int64
+}
+
+type generationReport struct {
+	generation int64
+	report     *agent.SwitchConfigReport
+}
+
+func (d *SwitchConfigDelivery) rememberReport(switchName string, generation int64, report *agent.SwitchConfigReport) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.switchReports == nil {
+		d.switchReports = map[string]generationReport{}
+	}
+	d.switchReports[switchName] = generationReport{generation: generation, report: report}
+}
+
+func (d *SwitchConfigDelivery) lastReport(switchName string, generation int64) *agent.SwitchConfigReport {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if r, ok := d.switchReports[switchName]; ok && r.generation == generation {
+		return r.report
+	}
+	return nil
+}
+
+// switchConfigConfirmOwnershipAnnotation on a SwitchConfig confirms the
+// claims of the named generation after the switch reported
+// OwnershipUnknown. Its value is the generation number.
+const switchConfigConfirmOwnershipAnnotation = "sonic.k8c.io/confirm-ownership"
+
+// Reasons of the Configured condition for the switch's ownership report.
+const (
+	switchConfigReasonOwnershipUnknown = api.SwitchConfigReasonOwnershipUnknown
+	switchConfigReasonDeleteBlocked    = "DeleteBlocked"
+)
+
+// ownership builds the ownership section of a delivery. Claims are taken
+// from the uncached reader as well as from the compiled sources, so that an
+// object the cache has not seen yet is never dropped. Only objects that are
+// not being deleted are claimed. It returns nil when the claims cannot be
+// listed: the delivery then carries no ownership and nothing is deleted.
+func (d *SwitchConfigDelivery) ownership(ctx context.Context, sc *api.SwitchConfig, sources []compileSource) *agent.SwitchConfigOwnership {
+	claims := map[string]bool{}
+	add := func(kind string, obj client.Object) {
+		if switchConfigDelivers(kind) && obj.GetDeletionTimestamp().IsZero() && obj.GetUID() != "" {
+			claims[agent.ClaimID(kind, string(obj.GetUID()))] = true
+		}
+	}
+	for _, s := range sources {
+		add(s.Kind, s.Obj)
+	}
+	reader := d.Network.APIReader
+	if reader == nil {
+		return nil
+	}
+	for _, kind := range compileOrder {
+		if !switchConfigDelivers(kind) {
+			continue
+		}
+		_, list := compileObjects(kind)
+		if list == nil {
+			return nil
+		}
+		if err := reader.List(ctx, list); err != nil {
+			ctrl.LoggerFrom(ctx).Error(err, "list claims; delivering without ownership", "kind", kind)
+			return nil
+		}
+		if err := meta.EachListItem(list, func(item runtime.Object) error {
+			obj := item.(client.Object)
+			if compileSourceSwitch(obj) == sc.Name {
+				add(kind, obj)
+			}
+			return nil
+		}); err != nil {
+			return nil
+		}
+	}
+	// The manager may not write a kind whose write gates are closed, so it
+	// asks for none of its deletes either: the kind claim keeps them all.
+	for _, kind := range compileOrder {
+		if switchConfigDelivers(kind) && d.network(kind).networkWritesDisabled(&api.NetworkResourceSpec{ManagementPolicy: api.NetworkManagementPolicyManage}) {
+			claims[agent.KindClaim(kind)] = true
+		}
+	}
+	out := &agent.SwitchConfigOwnership{Claims: make([]string, 0, len(claims))}
+	for c := range claims {
+		out.Claims = append(out.Claims, c)
+	}
+	sort.Strings(out.Claims)
+	if o := sc.Spec.Ownership; o != nil {
+		for _, t := range o.Observed {
+			if ownershipFieldShared[string(t.Table)] {
+				continue
+			}
+			table := agent.SwitchConfigObservedTable{Table: string(t.Table)}
+			for _, k := range t.Keys {
+				table.Keys = append(table.Keys, string(k))
+			}
+			out.Observed = append(out.Observed, table)
+		}
+		for _, k := range o.Shared {
+			out.Shared = append(out.Shared, agent.SwitchConfigSharedKey{Table: string(k.Table), Key: string(k.Key), Fields: append([]string(nil), k.Fields...)})
+		}
+	}
+	out.ConfirmedGeneration = confirmedOwnership(sc)
+	return out
+}
+
+// confirmedOwnership returns the generation an operator confirmed with the
+// confirm-ownership annotation, or 0.
+func confirmedOwnership(sc *api.SwitchConfig) int64 {
+	if value, ok := sc.Annotations[switchConfigConfirmOwnershipAnnotation]; ok {
+		if generation, err := strconv.ParseInt(value, 10, 64); err == nil && generation > 0 {
+			return generation
+		}
+	}
+	return 0
+}
+
+// ownershipFieldShared are tables whose keys the compiler marks observed for
+// one kind while a delivered kind owns other fields of the same key: VLAN
+// (observed VLANs, DHCPRelay owns dhcp_servers@) and ACL_TABLE (ACLPolicy
+// and ACLBinding own disjoint fields). The compiler does not list these as
+// shared keys yet, so their observation is not sent; the agent's field
+// ownership in the network journal still keeps foreign fields untouched.
+var ownershipFieldShared = map[string]bool{"VLAN": true, "ACL_TABLE": true}
+
+// sendOwnershipOnly reports whether a generation without entries to send
+// must still be sent for its deletes.
+func (d *SwitchConfigDelivery) sendOwnershipOnly(sc *api.SwitchConfig) bool {
+	if !d.Ownership || sc.Status.FailedGeneration == sc.Generation || d.Network.ObserveOnly || !d.Network.AllowNetworkConfig {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	sent := d.ownershipSent[sc.Name]
+	if sent.generation != sc.Generation {
+		return true
+	}
+	// An operator's confirmation of this generation is sent once more,
+	// also when the generation is already applied.
+	confirmed := confirmedOwnership(sc)
+	return confirmed == sc.Generation && sent.confirmed != confirmed
+}
+
+func (d *SwitchConfigDelivery) ownershipDelivered(switchName string, o *agent.SwitchConfigOwnership, generation int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ownershipSent == nil {
+		d.ownershipSent = map[string]ownershipSent{}
+	}
+	d.ownershipSent[switchName] = ownershipSent{generation: generation, confirmed: o.ConfirmedGeneration}
 }
 
 type unappliedRounds struct {
@@ -128,6 +389,8 @@ func (d *SwitchConfigDelivery) forget(switchName string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.unapplied, switchName)
+	delete(d.ownershipSent, switchName)
+	delete(d.switchReports, switchName)
 }
 
 // sourceApply is the delivery state of one compiled source object.
@@ -167,6 +430,10 @@ func truncateMessage(m string) string {
 type deliveryReport struct {
 	sources map[string]sourceApply
 	applied bool
+	// rolledBack: the switch rolled the generation back and latched it.
+	rolledBack bool
+	// switchReport is the agent's ownership report of the last send.
+	switchReport *agent.SwitchConfigReport
 }
 
 // stagedEntry is one checked request waiting to be sent.
@@ -177,6 +444,12 @@ type stagedEntry struct {
 	sw      *api.Switch
 	target  string
 	request *agent.NetworkRequest
+}
+
+// recoveryOnSwitch reports whether the manager leaves recovery of the
+// delivered kinds to the switch's transaction engine.
+func (d *SwitchConfigDelivery) recoveryOnSwitch() bool {
+	return d.Network.RecoveryOnSwitch
 }
 
 func (d *SwitchConfigDelivery) network(kind string) *NetworkReconciler {
@@ -211,11 +484,29 @@ func (d *SwitchConfigDelivery) deliver(ctx context.Context, sc *api.SwitchConfig
 		}
 	}
 	staged = d.recheck(ctx, staged, report)
-	if len(staged) > 0 {
+	if len(staged) > 0 && sc.Status.FailedGeneration == sc.Generation {
+		// The switch latched this generation; it is not sent again until
+		// the generation changes.
+		for _, e := range staged {
+			report.sources[e.id] = failedApply(appliedReasonRolledBack, fmt.Sprintf("The switch rolled back generation %d; it is not attempted again until the SwitchConfig changes", sc.Generation))
+		}
+		staged = nil
+	}
+	var ownership *agent.SwitchConfigOwnership
+	if d.Ownership && (len(staged) > 0 || (!report.pending() && d.sendOwnershipOnly(sc))) {
+		ownership = d.ownership(ctx, sc, sources)
+	}
+	if len(staged) > 0 || ownership != nil {
 		if err := d.writeStatus(ctx, sc, func(st *api.SwitchConfigStatus) { st.AttemptedGeneration = sc.Generation }); err != nil {
 			return nil, err
 		}
-		d.send(ctx, sc, staged, report)
+		d.send(ctx, sc, staged, ownership, report)
+		if ownership != nil && report.switchReport != nil {
+			d.rememberReport(sc.Name, sc.Generation, report.switchReport)
+		}
+	}
+	if report.switchReport == nil && d.Ownership {
+		report.switchReport = d.lastReport(sc.Name, sc.Generation)
 	}
 	return report, d.writeStatus(ctx, sc, func(st *api.SwitchConfigStatus) { report.summarize(sc.Generation, st) })
 }
@@ -289,41 +580,87 @@ func sameSwitchTarget(a, b *api.Switch) bool {
 }
 
 // send delivers the staged entries as one generation and records each result.
-func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, staged []*stagedEntry, report *deliveryReport) {
+func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, staged []*stagedEntry, ownership *agent.SwitchConfigOwnership, report *deliveryReport) {
 	fail := func(reason, message string) {
 		for _, e := range staged {
 			report.sources[e.id] = failedApply(reason, message)
 		}
 	}
-	sw := staged[0].sw
+	var sw *api.Switch
+	if len(staged) > 0 {
+		sw = staged[0].sw
+	} else {
+		// A delivery without entries, for the generation's deletes.
+		sw = &api.Switch{}
+		if err := d.Network.APIReader.Get(ctx, client.ObjectKey{Name: sc.Name}, sw); err != nil {
+			ctrl.LoggerFrom(ctx).Error(err, "get the switch for an ownership-only delivery")
+			return
+		}
+	}
+	if message := d.notTransactionalBlock(sw); message != "" {
+		fail(appliedReasonNotTransactional, message)
+		return
+	}
 	factory := d.Network.NewAgentClient
 	if factory == nil {
 		factory = switchutil.NewAgentClientFromSwitchRef
 	}
-	a, err := factory(ctx, networkBoundReader{Reader: d.Network.APIReader, target: sw}, &corev1.LocalObjectReference{Name: sw.Name}, "")
-	if err != nil {
-		fail(appliedReasonFailed, fmt.Sprintf("connect to the agent: %v", err))
-		return
-	}
-	if a == nil || (reflect.ValueOf(a).Kind() == reflect.Pointer && reflect.ValueOf(a).IsNil()) {
-		fail(appliedReasonFailed, "agent client is nil")
-		return
-	}
+	// connect opens a new connection; each call is a new transport, which
+	// is what makes a repeated send a confirmation.
+	var current agentclient.SwitchAgentClient
 	defer func() {
-		if err := closeAgentClient(a); err != nil {
-			ctrl.LoggerFrom(ctx).Error(err, "close agent client")
+		if current != nil {
+			if err := closeAgentClient(current); err != nil {
+				ctrl.LoggerFrom(ctx).Error(err, "close agent client")
+			}
 		}
 	}()
-	deliverer, ok := a.(agentclient.SwitchConfigClient)
-	if !ok {
-		fail(appliedReasonFailed, "agent client does not support SwitchConfig delivery")
+	connect := func() (agentclient.SwitchConfigClient, string) {
+		if current != nil {
+			if err := closeAgentClient(current); err != nil {
+				ctrl.LoggerFrom(ctx).Error(err, "close agent client")
+			}
+			current = nil
+		}
+		a, err := factory(ctx, networkBoundReader{Reader: d.Network.APIReader, target: sw}, &corev1.LocalObjectReference{Name: sw.Name}, "")
+		if err != nil {
+			return nil, fmt.Sprintf("connect to the agent: %v", err)
+		}
+		if a == nil || (reflect.ValueOf(a).Kind() == reflect.Pointer && reflect.ValueOf(a).IsNil()) {
+			return nil, "agent client is nil"
+		}
+		current = a
+		deliverer, ok := a.(agentclient.SwitchConfigClient)
+		if !ok {
+			return nil, "agent client does not support SwitchConfig delivery"
+		}
+		return deliverer, ""
+	}
+	deliverer, problem := connect()
+	if deliverer == nil {
+		fail(appliedReasonFailed, problem)
 		return
 	}
-	delivery := &agent.SwitchConfigDelivery{SwitchConfigUID: string(sc.UID), Generation: sc.Generation}
+	delivery := &agent.SwitchConfigDelivery{SwitchConfigUID: string(sc.UID), Generation: sc.Generation, Ownership: ownership, RequireTransaction: d.recoveryOnSwitch()}
 	for _, e := range staged {
 		delivery.Entries = append(delivery.Entries, agent.SwitchConfigEntry{Source: e.id, Network: e.request})
 	}
-	results, err := deliverer.ApplySwitchConfig(ctx, delivery)
+	results, switchReport, err := applySwitchConfig(ctx, deliverer, delivery)
+	results, switchReport, problem, err = d.confirm(ctx, connect, delivery, results, switchReport, err)
+	if message := d.appliedWithoutEngine(sw, sc.Generation, results, switchReport, err); message != "" {
+		fail(appliedReasonNotTransactional, message)
+		return
+	}
+	if ownership != nil {
+		report.switchReport = switchReport
+		if err == nil && problem == "" {
+			d.ownershipDelivered(sc.Name, ownership, sc.Generation)
+		}
+	}
+	if problem != "" {
+		fail(appliedReasonOutcomeUnknown, fmt.Sprintf("generation %d awaits confirmation, but %s; the switch rolls it back at the deadline", sc.Generation, problem))
+		return
+	}
 	if results == nil {
 		message := "no result"
 		if err != nil {
@@ -332,29 +669,98 @@ func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, s
 		fail(appliedReasonOutcomeUnknown, fmt.Sprintf("deliver SwitchConfig generation %d (outcome may be pending): %s", sc.Generation, message))
 		return
 	}
-	for i, e := range staged {
-		r := results[i]
-		switch {
-		case !r.Attempted:
-			message := "Not attempted"
-			if r.Status != nil && r.Status.Message != "" {
-				message = "Not attempted: " + r.Status.Message
-			}
-			report.sources[e.id] = pendingApply(message)
-		case r.Failed():
-			message := "the agent returned no result"
-			if r.Status != nil && r.Status.Code != 0 {
-				message = r.Status.String()
-			}
-			state := failedApply(appliedReasonFailed, message)
-			if r.Network != nil {
-				state.configured, state.running, state.persisted = r.Network.ConfigurationVerified, r.Network.RuntimeVerified, r.Network.PersistenceVerified
-			}
-			report.sources[e.id] = state
-		default:
-			report.sources[e.id] = networkApply(api.NetworkResourceStatus{Exists: r.Network.Exists, ConfigurationVerified: r.Network.ConfigurationVerified, RuntimeVerified: r.Network.RuntimeVerified, PersistenceVerified: r.Network.PersistenceVerified}, networkRuntimeManaged(e.obj))
+	switch agentclient.SwitchConfigStatusCode(err) {
+	case agenterrors.TRANSACTION_REQUIRED:
+		fail(appliedReasonNotTransactional, err.Error())
+		return
+	case agenterrors.NETWORK_OPERATION_PENDING:
+		fail(appliedReasonOperationPending, err.Error())
+		return
+	case agenterrors.CONFIRMATION_REQUIRED:
+		for _, e := range staged {
+			report.sources[e.id] = pendingApply(fmt.Sprintf("Applied by the switch, not confirmed: %v", err))
 		}
+		return
+	case agenterrors.ROLLED_BACK:
+		report.rolledBack = true
+		fail(appliedReasonRolledBack, err.Error())
+		return
 	}
+	for i, e := range staged {
+		report.sources[e.id] = entryApply(results[i], e.obj)
+	}
+}
+
+// entryApply is the delivery state of one entry of a generation that the
+// agent answered.
+func entryApply(r agent.SwitchConfigEntryResult, obj client.Object) sourceApply {
+	switch {
+	case !r.Attempted:
+		message := "Not attempted"
+		if r.Status != nil && r.Status.Message != "" {
+			message = "Not attempted: " + r.Status.Message
+		}
+		return pendingApply(message)
+	case r.Failed():
+		message := "the agent returned no result"
+		if r.Status != nil && r.Status.Code != 0 {
+			message = r.Status.String()
+		}
+		reason := appliedReasonFailed
+		if r.Reason != "" {
+			// Observed, SharedField or ForeignConflict.
+			reason = r.Reason
+		}
+		state := failedApply(reason, message)
+		if r.Network != nil {
+			state.configured, state.running, state.persisted = r.Network.ConfigurationVerified, r.Network.RuntimeVerified, r.Network.PersistenceVerified
+		}
+		return state
+	default:
+		return networkApply(api.NetworkResourceStatus{Exists: r.Network.Exists, ConfigurationVerified: r.Network.ConfigurationVerified, RuntimeVerified: r.Network.RuntimeVerified, PersistenceVerified: r.Network.PersistenceVerified}, networkRuntimeManaged(obj))
+	}
+}
+
+// notTransactionalBlock returns why nothing is sent to this switch: with
+// Network.RecoveryOnSwitch, its agent applied an earlier delivery without its
+// transaction engine. It is empty otherwise.
+func (d *SwitchConfigDelivery) notTransactionalBlock(sw *api.Switch) string {
+	if !d.recoveryOnSwitch() || !d.isNotTransactional(sw) {
+		return ""
+	}
+	return "The switch's agent applied an earlier delivery without its transaction engine, and the manager does not recover delivered kinds (--switchconfig-recovery-on-switch). Nothing is sent to it until the manager restarts; run the agent with --switchconfig-transactions"
+}
+
+// appliedWithoutEngine checks an answered delivery with
+// Network.RecoveryOnSwitch: an agent that answered with results, did not
+// refuse the requirement and did not report its transaction engine predates
+// the requirement and applied the generation without the engine. Nothing
+// recovers such a write, so the switch is marked and not sent to again. It
+// returns the message to report, or empty.
+func (d *SwitchConfigDelivery) appliedWithoutEngine(sw *api.Switch, generation int64, results []agent.SwitchConfigEntryResult, report *agent.SwitchConfigReport, err error) string {
+	if !d.recoveryOnSwitch() || results == nil || agentclient.SwitchConfigStatusCode(err) == agenterrors.TRANSACTION_REQUIRED || (report != nil && report.Transactional) {
+		return ""
+	}
+	d.markNotTransactional(sw)
+	return fmt.Sprintf("The switch's agent applied generation %d without its transaction engine, and the manager does not recover delivered kinds (--switchconfig-recovery-on-switch). Nothing is sent to it until the manager restarts; run an agent with --switchconfig-transactions", generation)
+}
+
+// isNotTransactional reports whether this switch's agent applied a delivery
+// without its transaction engine.
+func (d *SwitchConfigDelivery) isNotTransactional(sw *api.Switch) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	uid, ok := d.notTransactional[sw.Name]
+	return ok && uid == sw.UID
+}
+
+func (d *SwitchConfigDelivery) markNotTransactional(sw *api.Switch) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.notTransactional == nil {
+		d.notTransactional = map[string]types.UID{}
+	}
+	d.notTransactional[sw.Name] = sw.UID
 }
 
 // networkRuntimeManaged mirrors the in-sync rule of the per-kind reconciler:
@@ -450,6 +856,9 @@ func (r *deliveryReport) summarize(generation int64, st *api.SwitchConfigStatus)
 	// unchanged. The one exception is a generation found verified on the
 	// switch without a send: the switch holds it, so it counts as attempted
 	// and attemptedGeneration never trails appliedGeneration.
+	if r.rolledBack {
+		st.FailedGeneration = generation
+	}
 	if r.applied {
 		st.AppliedGeneration = generation
 		if st.AttemptedGeneration < generation {
@@ -477,6 +886,30 @@ func (r *deliveryReport) summarize(generation int64, st *api.SwitchConfigStatus)
 		}
 		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: c.name, Status: status, Reason: condReason, Message: truncateMessage(message), ObservedGeneration: generation})
 	}
+	r.summarizeOwnership(generation, st)
+}
+
+// summarizeOwnership reports the switch's ownership state on the Configured
+// condition: a lost ownership record, or deletes the switch refused.
+func (r *deliveryReport) summarizeOwnership(generation int64, st *api.SwitchConfigStatus) {
+	sr := r.switchReport
+	if sr == nil {
+		return
+	}
+	c := meta.FindStatusCondition(st.Conditions, api.SwitchConfigConditionConfigured)
+	if c == nil {
+		return
+	}
+	switch {
+	case len(sr.DeleteBlocked) > 0:
+		c.Status, c.Reason = metav1.ConditionFalse, switchConfigReasonDeleteBlocked
+		c.Message = truncateMessage(fmt.Sprintf("Generation %d: the switch kept the configuration of dropped objects: %s", generation, summarizeIDs(sr.DeleteBlocked)))
+	case sr.Ownership == agent.OwnershipUnknown:
+		// The generation's own configuration may be in place; what is
+		// unknown is whether configuration of dropped objects remains.
+		c.Reason = switchConfigReasonOwnershipUnknown
+		c.Message = truncateMessage(fmt.Sprintf("Generation %d: the switch lost its record of owned configuration and deletes nothing until an operator confirms the claims: annotate this SwitchConfig with %s=%d. %s", generation, switchConfigConfirmOwnershipAnnotation, generation, c.Message))
+	}
 }
 
 func summarizeIDs(ids []string) string {
@@ -497,6 +930,18 @@ func (d *SwitchConfigDelivery) writeStatus(ctx context.Context, sc *api.SwitchCo
 		return fmt.Errorf("update SwitchConfig status: %w", err)
 	}
 	return nil
+}
+
+// pending reports whether a source still waits for binding, a check or the
+// switch. A delivery without entries is sent only when none does: the
+// claims then ride along with the entries once they are staged.
+func (r *deliveryReport) pending() bool {
+	for _, s := range r.sources {
+		if !s.applied && s.status == metav1.ConditionUnknown {
+			return true
+		}
+	}
+	return false
 }
 
 // source returns the delivery state of one source; a nil report has none.
