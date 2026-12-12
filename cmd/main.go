@@ -491,13 +491,16 @@ func setupProvisioningServer(addr string, onieImagesDir string, onieConfigPath s
 		enrollmentServer.Register(mux)
 	}
 
-	// The server answers unauthenticated clients. There is no WriteTimeout:
-	// it also serves ONIE installer images, whose download may take long.
-	return &http.Server{
-		Addr:              addr,
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-	}, nil
+	srv := &http.Server{Addr: addr, Handler: mux}
+	if enrollmentServer != nil {
+		// With enrollment the server issues credentials to unauthenticated
+		// clients, so a client that sends its headers or body slowly must
+		// not hold a connection forever. There is no WriteTimeout: the
+		// server also serves ONIE installer images, whose download may take
+		// long. Without enrollment the server keeps its earlier settings.
+		srv.ReadHeaderTimeout = 10 * time.Second
+		srv.ReadTimeout = 30 * time.Second
+		srv.IdleTimeout = 2 * time.Minute
+	}
+	return srv, nil
 }
