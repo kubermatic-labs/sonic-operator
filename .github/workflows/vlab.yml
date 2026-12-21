@@ -146,8 +146,9 @@ jobs:
           # --allow-frr-migration runs the FRR migration scenario (085); it
           # restarts the agent of one switch with frr-migration in its write
           # ceiling and the Docker socket itself.
-          # --allow-artifacts runs the upgrade scenario (080): it declares a
-          # SwitchArtifact for one switch; no other scenario declares one.
+          # --allow-artifacts runs the upgrade scenario (080) and the fleet
+          # install scenario (082): each declares a SwitchArtifact for one
+          # switch and removes it again; no other scenario declares one.
           # --switchconfig-staged-rollout runs the staged rollout scenario
           # (090). It acts only on switches labelled with a Fabric that has
           # spec.rollout; only 090 creates one, so the other scenarios see
