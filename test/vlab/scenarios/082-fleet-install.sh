@@ -896,7 +896,10 @@ vlab::sync_saved_config "${ip}"
 saved_kill="$(vlab::keep_saved_config "${ip}")"
 [[ -n "${saved_kill}" ]] || vlab::die "${sw}: cannot read the saved configuration"
 watchdog_since="$(vlab::ssh "${ip}" "date '+%Y-%m-%d %H:%M:%S'" | tr -d '\r')"
+# The loop writes its own log: its output is not the SSH session's, which
+# ends before the generation is sent.
 read -r -d '' killer <<EOF || true
+exec >${KILL_LOG} 2>&1
 for _ in \$(seq 1 3000); do
   if grep -q '"phase":"Verified"' ${TXN_DIR}/journal.json 2>/dev/null &&
     [ -n "\$(sonic-db-cli CONFIG_DB KEYS '${cut_key}')" ]; then
@@ -933,10 +936,11 @@ until ssh_ok && ! cut_present; do
   sleep 2
 done
 rolled_back_after=$((SECONDS - sent_at))
-kill_log="$(vlab::ssh "${ip}" "sudo cat ${KILL_LOG} 2>/dev/null" | tr -d '\r')"
+kill_log="$(vlab::ssh "${ip}" "sudo cat ${KILL_LOG} 2>/dev/null" | tr -d '\r')" || true
 grep -q '^killed ' <<<"${kill_log}" || vlab::die "${sw}: the agent was not killed: ${kill_log:-no kill log}"
 grep -qF "cut ${cut_key}" <<<"${kill_log}" || vlab::die "${sw}: ${cut_key} was not in CONFIG_DB when the agent was killed: ${kill_log}"
-agent_state="$(vlab::ssh "${ip}" "systemctl is-active sonic-operator-agent" | tr -d '\r')"
+# is-active exits non-zero for a stopped unit, which is the expected state.
+agent_state="$(vlab::ssh "${ip}" "systemctl is-active sonic-operator-agent" | tr -d '\r')" || true
 [[ "${agent_state}" != active && "${agent_state}" != activating ]] ||
   vlab::die "${sw}: the native agent is ${agent_state} again; the rollback was not done without it"
 vlab::log "5. rolled back with the agent ${agent_state}, ${rolled_back_after}s after the send (deadline ${TXN_DEADLINE}s, limit ${limit}s)"
