@@ -56,8 +56,9 @@
 # Not tested, because the feature does not exist yet (each part logs a SKIP
 # line with its issue):
 # - the switchlet as an artifact: the generated agent unit cannot carry
-#   --switchlet, --switchconfig-transactions or --write-ceiling, and a
-#   switchlet refuses every artifact operation (SwitchletRefusesPush);
+#   --switchlet, and a switchlet refuses every artifact operation
+#   (SwitchletRefusesPush). The unit's transaction options are tested by
+#   scenario 082;
 # - the watchdog upgraded separately from the agent: bootstrap.hostRecovery,
 #   which carries the watchdog, is immutable;
 #

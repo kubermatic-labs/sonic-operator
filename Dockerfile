@@ -42,9 +42,14 @@ ENTRYPOINT ["/manager"]
 
 # State 1: Build agent binaries
 FROM builder AS agent-builder
+# As for the manager: the version is passed in (see internal/version).
+ARG VERSION
+ARG COMMIT
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg \
-    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o switch-agent-server cmd/agent/main.go && \
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a \
+    -ldflags "-X github.com/kubermatic-labs/sonic-operator/internal/version.version=${VERSION} -X github.com/kubermatic-labs/sonic-operator/internal/version.commit=${COMMIT}" \
+    -o switch-agent-server cmd/agent/main.go && \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o switch-agent-client cmd/agent_cli/main.go
 
 # Stage 2: Final agent image. It holds only the agent binaries: the agent

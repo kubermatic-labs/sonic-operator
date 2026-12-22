@@ -6,10 +6,11 @@ check what the operator sees, and then let it manage one object through the
 agent's transaction engine. It was written for a Dell Z9100 with SONiC
 202511; nothing in it is specific to that model.
 
-Some steps depend on work that is not on `main` yet. They are marked **Not
-yet available**. Do not replace them with commands from the lab scripts on a
-production switch: the lab takes shortcuts (a shared certificate name, a
-watchdog installed by a lab script, password SSH) that are wrong there.
+The manage stage has run end to end in the virtual lab only (scenario
+`082-fleet-install` in `test/vlab`), not yet on hardware. Do not replace any
+step with commands from the lab scripts on a production switch: the lab takes
+shortcuts (a shared certificate name, a watchdog installed by a lab script,
+password SSH) that are wrong there.
 
 ## 1. Install the cluster side
 
@@ -29,26 +30,35 @@ this walkthrough the agent needs, in two stages:
 | Observe | `--tls-cert-file`, `--tls-key-file`, `--tls-client-ca-file` (the files of [On the switch](/installation/kustomize#on-the-switch)); `--bind-address` set to the management address (the default `127.0.0.1` is not reachable from the cluster); `--port` equal to `spec.management.port`; `--write-ceiling=observe-only` |
 | Manage | additionally `--write-ceiling=base,network`, `--switchconfig-transactions` with `--transaction-journal-dir` and `--network-journal-dir` (private, persistent, separate directories), the [independent rollback watchdog](/usage/agent#independent-rollback-watchdog) running with the same journal directories, and `--sonic-container-socket` for the checks of static routes and BGP ([SONiC container access](/usage/agent#sonic-container-access)) |
 
-**Not yet available:**
+For the manage stage, do not write these flags by hand. Install the agent
+and the watchdog with a `SwitchArtifact` ([Site artifacts](/site-artifacts)),
+in two generations:
 
-- **A supported way to install and run the agent on a production switch.**
-  The published image (`ghcr.io/kubermatic-labs/sonic-agent`) and the agent
-  unit that `SwitchArtifact` installs ([Site artifacts](/site-artifacts)) exist,
-  but the unit has no options for the transaction engine yet
-  (`--switchconfig-transactions`, its journal directory, `--write-ceiling`,
-  container access). Tracked in the agent unit options work on
-  `internal/artifact/model.go` and the `SwitchArtifact` API.
-- **The rollback watchdog with the transaction journal.** The fleet recovery
-  layout does not set `transactionJournalDir` yet; only the lab installs the
-  watchdog that way (`test/emulation/clos/install_watchdog.sh`). Without the
-  watchdog's heartbeat the agent refuses every generation. Tracked in the
-  watchdog fleet layout work on `internal/agent/host`.
-  `--allow-transactions-without-watchdog` exists for the lab only: a crashed
-  or hung agent then cannot roll back.
-- **Checks that the published image cannot run.** Some checks start programs
-  the distroless image does not contain. Tracked in #149.
+1. **Bootstrap.** Declare `bootstrap.hostRecovery` with
+   `journalLayout: FleetHostV2`. This installs the rollback watchdog and
+   creates its transaction journal directory. Choose `FleetHostV2` now: a
+   switch keeps the layout it was bootstrapped with
+   ([The fleet layouts](/usage/agent#the-fleet-layouts)).
+2. **Transactions.** Once generation 1 is confirmed, set
+   `agent.switchConfigTransactions`, `agent.switchConfigOwnership` and
+   `agent.writeCeiling` (`base`, `network`, `artifacts`), and
+   `agent.sonicContainerAccess` for the checks of static routes and BGP
+   ([Transaction engine options](/site-artifacts#transaction-engine-options)).
+   The supervisor restarts the agent with the new unit and rolls it back if
+   the manager cannot confirm it within five minutes.
 
-The observe stage needs none of these and can be tried as soon as an agent
+Both generations in one would fail: an agent with transactions does not start
+before the bootstrap has created the journal directory.
+
+Two things are still manual:
+
+- **The seed.** The first native agent, its unit and its TLS files are put on
+  the switch by hand ([Seed unit](/site-artifacts#seed-unit)).
+- **The host profile.** `bootstrap.hostRecovery` needs the host profile of the
+  switch's SONiC image. There is no command that measures it yet; the
+  profiles of the qualified images are in `config/agent/profiles/`.
+
+The observe stage needs none of this and can be tried as soon as an agent
 runs with the settings above. The lab's
 `test/emulation/clos/redeploy_agent.sh` shows how the lab runs the agent as a
 container; read it, do not run it against a production switch.
@@ -156,8 +166,8 @@ compiler. Nothing is written.
 
 ## 6. Manage the object
 
-1. Switch the agent to the manage stage of step 2 (**not yet available** on a
-   production switch, see above).
+1. Switch the agent to the manage stage of step 2, and wait until the
+   `SwitchArtifact` of its second generation is confirmed.
 2. Switch the manager to the `push-managed` profile:
 
    ```sh
