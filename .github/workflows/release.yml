@@ -95,9 +95,22 @@ jobs:
           persist-credentials: false
 
       # No build cache: a release is built from nothing but the tagged source.
+      # The Go release of the container images (the builder image in the
+      # Dockerfile), not the minimum in go.mod: every binary of a release is
+      # built with the same compiler and standard library.
+      - name: Read the Go version of the image build
+        id: go
+        run: |
+          version="$(sed -n 's/^FROM .*golang:\([0-9][0-9.]*\) AS builder$/\1/p' Dockerfile)"
+          if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Cannot read the Go version from the builder image in the Dockerfile (found '${version}'). The release binaries are built with that version: keep the line 'FROM ... golang:X.Y.Z AS builder'."
+            exit 1
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: go.mod
+          go-version: ${{ steps.go.outputs.version }}
           cache: false
 
       - name: Build the binaries and generate the host-artifact-v1 metadata
@@ -111,12 +124,18 @@ jobs:
           done
 
       - name: Check the reported version
+        env:
+          GO_VERSION: ${{ steps.go.outputs.version }}
         run: |
           bin/host-artifact-release/agent --release-info
           for pair in agent:agent supervisor:artifact-supervisor watchdog:host-recovery controller:manager; do
             role="${pair%%:*}"; name="sonic-operator-${pair#*:}"
             out="$("bin/host-artifact-release/${role}" --version)"
             echo "${out}"
+            if [[ "${out}" != *" go${GO_VERSION}" ]]; then
+              echo "::error::${role} reports '${out}', expected a build with go${GO_VERSION}, the Go version of the Dockerfile"
+              exit 1
+            fi
             if [[ "${GITHUB_REF_TYPE}" == tag && "${out}" != "${name} ${VERSION} commit ${GITHUB_SHA} "* ]]; then
               echo "::error::${role} reports '${out}', expected '${name} ${VERSION} commit ${GITHUB_SHA} ...'"
               exit 1
@@ -159,18 +178,37 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # The Go release of the container images (the builder image in the
+      # Dockerfile), not the minimum in go.mod: every binary of a release is
+      # built with the same compiler and standard library.
+      - name: Read the Go version of the image build
+        id: go
+        run: |
+          version="$(sed -n 's/^FROM .*golang:\([0-9][0-9.]*\) AS builder$/\1/p' Dockerfile)"
+          if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Cannot read the Go version from the builder image in the Dockerfile (found '${version}'). The release binaries are built with that version: keep the line 'FROM ... golang:X.Y.Z AS builder'."
+            exit 1
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: go.mod
+          go-version: ${{ steps.go.outputs.version }}
           cache: false
 
       - name: Build
         run: make release-kubectl-sonic RELEASE_DIR=bin/release
 
       - name: Check the reported version
+        env:
+          GO_VERSION: ${{ steps.go.outputs.version }}
         run: |
           out="$(bin/release/kubectl-sonic-linux-amd64 --version)"
           echo "${out}"
+          if [[ "${out}" != *" go${GO_VERSION}" ]]; then
+            echo "::error::kubectl-sonic reports '${out}', expected a build with go${GO_VERSION}, the Go version of the Dockerfile"
+            exit 1
+          fi
           if [[ "${GITHUB_REF_TYPE}" == tag && "${out}" != "kubectl-sonic version ${VERSION} commit ${GITHUB_SHA} "* ]]; then
             echo "::error::kubectl-sonic reports '${out}'"
             exit 1

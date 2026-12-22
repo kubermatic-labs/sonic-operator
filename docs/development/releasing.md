@@ -14,8 +14,8 @@ release-drafter without `publish: true`, and `release.yml` only uploads
 assets to the draft. A maintainer reviews the draft and publishes it by hand.
 
 > [!NOTE]
-> The release workflow has not run yet. Do a [dry run](#dry-run) first and go
-> through [What the first run must check](#what-the-first-run-must-check).
+> The workflow ran end to end for the first time with `v0.1.0-rc.1`. Before a
+> release, a [dry run](#dry-run) on the commit is still a cheap check.
 
 ## What a release contains
 
@@ -40,6 +40,10 @@ linux/arm64. Use the digests from `images.txt`, not the tags.
 
 The host artifact binaries exist for Linux amd64 only: the release metadata
 generator (`internal/releasebundle`) refuses any other architecture.
+
+The binaries are built with the Go release of the container images, the
+builder image in the `Dockerfile`, not with the minimum version in `go.mod`.
+The workflow fails if a binary reports another Go version.
 
 Every binary reports its build: `<binary> --version` prints the version (the
 tag), the commit and the Go version; the manager, the agent and the
@@ -158,25 +162,9 @@ Use a plain clone for this, not a git worktree that lies inside another
 checkout: Go then stamps the outer checkout's commit and `vcs.modified=true`,
 and the release metadata generator refuses the build.
 
-### What the first run must check
+### Pre-releases
 
-The workflow has only been checked with actionlint. Its make targets, the
-release metadata generator, the rebuild comparison, the version check, syft
-and `SHA256SUMS` were run locally with Go 1.26. The first dry run and the
-first real release must confirm:
-
-- the reproducibility comparison passes on the runner;
-- the binaries report the tag as their version (Go stamps it from the tag
-  only when the checkout has the tag and is clean);
-- the SBOM lists the Go modules of the binaries (the job fails under 20
-  packages);
-- `actions/download-artifact` puts all build artifacts flat into `dist/`;
-- on the first tag: `publish-docker.yml` signs the images, the image job
-  finds and verifies them, `cosign verify-blob` succeeds in the sign job,
-  `actions/attest` accepts `SHA256SUMS` as `subject-checksums`, and `gh
-  release upload` finds the draft release by its tag.
-
-A pre-release tag such as `v0.1.0-rc.1` is a good first real run.
+A pre-release tag such as `v0.1.0-rc.1` tests a candidate on real switches.
 release-drafter does not draft pre-releases, so create the draft first, then
 push the tag:
 
