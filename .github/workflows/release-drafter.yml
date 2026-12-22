@@ -5,29 +5,45 @@ on:
     branches:
       - main
       - release-**
-  pull_request_target:
+  # Not pull_request_target: GitHub blocks it on public repositories by
+  # default, and the run then fails at startup.
+  pull_request:
     types: [ opened, reopened, synchronize ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  update_release_draft:
-    name: Run release drafter
+  # Labels PRs based on branch, title, files, and body patterns
+  autolabel:
+    name: Label pull request
+    # The token of a pull request from a fork is read-only and cannot label.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     permissions:
-      # write permission is required to create a github release
-      contents: write
-      # write permission is required for autolabeler
-      # otherwise, read permission is required at least
+      # the configuration is read from the repository
+      contents: read
+      # write permission is required to add labels
       pull-requests: write
     runs-on: ubuntu-latest
     steps:
-      # Labels PRs based on branch, title, files, and body patterns
       - uses: release-drafter/release-drafter/autolabeler@34d80673e067bdc0c24568d3af899c216adcfaa9 # v7.7.0
-        if: github.event_name == 'pull_request_target'
         with:
           config-name: release-drafter.yml
           token: ${{ secrets.GITHUB_TOKEN }}
-      # Drafts your next Release notes as Pull Requests are merged into "main"
-      # or a release branch
+
+  # Drafts your next Release notes as Pull Requests are merged into "main"
+  # or a release branch
+  update_release_draft:
+    name: Run release drafter
+    if: github.event_name != 'pull_request'
+    permissions:
+      # write permission is required to create a github release
+      contents: write
+      # merged pull requests are read for the release notes
+      pull-requests: read
+    runs-on: ubuntu-latest
+    steps:
       - uses: release-drafter/release-drafter@34d80673e067bdc0c24568d3af899c216adcfaa9 # v7.7.0
         with:
           config-name: release-drafter.yml
