@@ -502,8 +502,14 @@ Apply and verify must finish within the deadline minus the confirm window
   `VLANVNI` entries in one delivery, with at least 4 entries of the other
   EVPN kinds. It relies only on the agent's last answer, for at most 15
   minutes: the first delivery, and the one after an agent did not answer or
-  the controller restarted, carry at most 8 EVPN entries again. The limit of
-  256 is not measured on switch hardware yet.
+  the controller restarted, carry at most 8 EVPN entries again. If a larger
+  delivery still awaits its confirmation after a controller restart, the
+  agent refuses the smaller one, and the controller then sends every entry
+  of the round confirm-only, which confirms the larger one. This must happen
+  before the transaction's deadline. The controller first reads every entry
+  that is not in sync from the agent, so with hundreds of them on a slow
+  switch it can be too late, and the generation is rolled back and latched.
+  The limit of 256 is not measured on switch hardware yet.
 - **Rollback restores the saved configuration.** Restore puts back the
   CONFIG_DB fields the generation wrote and leaves `config_db.json` alone
   when it is unchanged since the snapshot. Only when it changed (the

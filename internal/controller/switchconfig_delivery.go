@@ -221,6 +221,59 @@ func confirmOnlyIgnored(sent *agent.SwitchConfigDelivery, results []agent.Switch
 	return sent.ConfirmOnly && results != nil && agentclient.SwitchConfigStatusCode(err) == agenterrors.CONFIRMATION_REQUIRED && (report == nil || !report.ConfirmOnlySupported)
 }
 
+// confirmUncut confirms a transaction in flight that the round's delivery
+// does not match because limitEVPNEntries cut it (#221).
+//
+// A manager that restarted, or took over as leader, while a batch of VLANVNI
+// entries awaited its confirmation knows neither the batch nor that the agent
+// takes one. It sends the few entries an older agent gets, which is another
+// set, so the agent refuses it as busy and attempts nothing. Without the
+// confirmation the switch would roll the batch back at its deadline and latch
+// the generation. That answer carries the agent's capabilities. When it
+// reports both the batch and confirm-only support, every entry of the round
+// is sent at once, before the cut and confirm-only: the agent confirms the
+// transaction in flight when they contain all of its entries unchanged, also
+// when other entries have become stageable since, and never writes any of
+// them (which is why no limit applies). An agent without the capabilities is
+// not sent more than before.
+//
+// The round still has to reach its first send before the switch's deadline.
+// Staging reads every entry that is not in sync from the agent, one at a time,
+// so with many of them on a slow switch it can come too late.
+//
+// It returns the arguments unchanged when it sends nothing or when the second
+// send confirms nothing: the first answer then stands. It sends at most once
+// per round.
+func (d *SwitchConfigDelivery) confirmUncut(ctx context.Context, sc *api.SwitchConfig, deliverer agentclient.SwitchConfigClient, staged []*stagedEntry, delivery *agent.SwitchConfigDelivery, results []agent.SwitchConfigEntryResult, switchReport *agent.SwitchConfigReport, err error, report *deliveryReport) ([]*stagedEntry, *agent.SwitchConfigDelivery, []agent.SwitchConfigEntryResult, *agent.SwitchConfigReport, error) {
+	if len(report.uncut) == 0 || delivery.ConfirmOnly || switchReport == nil || !switchReport.VLANVNIBatchSupported || !switchReport.ConfirmOnlySupported ||
+		agentclient.SwitchConfigStatusCode(err) != agenterrors.SERVER_ERROR || anyAttempted(results) {
+		return staged, delivery, results, switchReport, err
+	}
+	all := d.newDelivery(sc, report.uncut, delivery.Ownership, report)
+	all.ConfirmOnly = true
+	allResults, allReport, allErr := applySwitchConfig(ctx, deliverer, all)
+	if !anyAttempted(allResults) {
+		// Not answered, or nothing of it was in flight.
+		return staged, delivery, results, switchReport, err
+	}
+	report.uncutSent, report.deferred = true, false
+	return report.uncut, all, allResults, allReport, allErr
+}
+
+func anyAttempted(results []agent.SwitchConfigEntryResult) bool {
+	return slices.ContainsFunc(results, func(r agent.SwitchConfigEntryResult) bool { return r.Attempted })
+}
+
+// rememberable returns the entries of a send that rememberInFlight may keep:
+// none of one that confirmUncut sent, which may contain more entries than the
+// transaction in flight and than a delivery may carry.
+func (r *deliveryReport) rememberable(staged []*stagedEntry) []*stagedEntry {
+	if r.uncutSent {
+		return nil
+	}
+	return staged
+}
+
 // applySwitchConfig sends one delivery and returns the agent's
 // generation-level report when the client provides it.
 func applySwitchConfig(ctx context.Context, deliverer agentclient.SwitchConfigClient, delivery *agent.SwitchConfigDelivery) ([]agent.SwitchConfigEntryResult, *agent.SwitchConfigReport, error) {
@@ -670,6 +723,10 @@ type deliveryReport struct {
 	// deferred: entries were left for the next round because one
 	// delivery carries a limited number of EVPN entries (limitEVPNEntries).
 	deferred bool
+	// uncut are the round's entries before limitEVPNEntries deferred some
+	// of them, for confirmUncut; uncutSent: it sent them, confirm-only.
+	uncut     []*stagedEntry
+	uncutSent bool
 	// restaged holds the IDs of the entries restageInFlight sent again
 	// without this round's checks; a delivery that carries one is
 	// confirm-only (confirmOnly).
@@ -1081,7 +1138,7 @@ func (d *SwitchConfigDelivery) limitEVPNEntries(sc *api.SwitchConfig, staged []*
 		cut = cut || !budget.take(e.kind)
 		if cut {
 			report.sources[e.id] = pendingApply("Deferred to the next round: one SwitchConfig transaction carries " + limits + " within the transaction's deadline")
-			report.deferred = true
+			report.deferred, report.uncut = true, staged
 			continue
 		}
 		kept = append(kept, e)
@@ -1507,8 +1564,9 @@ func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, s
 		fail(appliedReasonAgentUnsupported, fmt.Sprintf("the switch's agent does not serve ApplySwitchConfig (%v); nothing was applied or deleted. Upgrade the agent to the manager's release", err))
 		return nil
 	}
+	staged, delivery, results, switchReport, err = d.confirmUncut(ctx, sc, deliverer, staged, delivery, results, switchReport, err, report)
 	results, switchReport, problem, err = d.confirm(ctx, connect, delivery, results, switchReport, err)
-	d.rememberInFlight(sc, staged, delivery, results, switchReport, err)
+	d.rememberInFlight(sc, report.rememberable(staged), delivery, results, switchReport, err)
 	d.rememberVLANVNIBatch(sw, switchReport)
 	if refused, ok := switchletRefused(sw.Name, err); ok {
 		// Refused before any handler ran: the outcome is known, nothing

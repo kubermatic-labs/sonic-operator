@@ -4,8 +4,10 @@ package agent_server
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
@@ -96,5 +98,56 @@ func TestSwitchConfigVLANVNIBatchWithAnOlderManager(t *testing.T) {
 	field := (&pb.ApplySwitchConfigResponse{}).ProtoReflect().Descriptor().Fields().ByName("vlanvni_batch_supported")
 	if field == nil || field.Number() != 9 {
 		t.Fatalf("field %v", field)
+	}
+}
+
+// A manager that lost its memory while a batch awaits its confirmation sends
+// the few entries an older agent gets. The agent attempts none of them, and
+// its answer says that it takes batches, which is what the manager needs to
+// confirm the batch: a confirm-only request with every entry of the
+// generation, which may contain more than the batch, confirms it and writes
+// nothing (#221; confirmUncut in internal/controller).
+func TestSwitchConfigBusyAnswerLeadsToTheConfirmationOfABatch(t *testing.T) {
+	t.Parallel()
+	entry := func(i int) [2]string { return [2]string{"VLANVNI", fmt.Sprintf("n%d", i)} }
+	var batch [][2]string
+	for i := range 20 {
+		batch = append(batch, entry(i))
+	}
+	for name, more := range map[string][][2]string{"same entries": nil, "one more entry": {entry(20)}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, b := vlanVNITxServer(t, true)
+			if out, err := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), switchConfigRequest(batch...)); err != nil || out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED {
+				t.Fatalf("%+v %v", out.GetStatus(), err)
+			}
+			out, err := s.ApplySwitchConfig(onConnection(t.Context(), "c2"), switchConfigRequest(batch[:8]...))
+			if err != nil || out.GetStatus().GetCode() != agenterrors.SERVER_ERROR || !out.GetVlanvniBatchSupported() || !out.GetConfirmOnlySupported() {
+				t.Fatalf("busy answer %+v %v", out, err)
+			}
+			for _, r := range out.GetResults() {
+				if r.GetAttempted() {
+					t.Fatalf("%s attempted while another transaction is in flight", r.GetSource())
+				}
+			}
+			all := switchConfigRequest(append(slices.Clone(batch), more...)...)
+			all.ConfirmOnly = true
+			out, err = s.ApplySwitchConfig(onConnection(t.Context(), "c2"), all)
+			want := uint32(0)
+			if more != nil {
+				want = agenterrors.NOT_IN_FLIGHT
+			}
+			if err != nil || out.GetStatus().GetCode() != want {
+				t.Fatalf("confirmation %+v %v", out.GetStatus(), err)
+			}
+			for i, r := range out.GetResults() {
+				if r.GetAttempted() != (i < len(batch)) || i < len(batch) && r.GetStatus().GetCode() != 0 {
+					t.Fatalf("%s: %+v", r.GetSource(), r)
+				}
+			}
+			if !slices.Equal(b.runs, []int{20}) {
+				t.Fatalf("written runs %v, want the batch only", b.runs)
+			}
+		})
 	}
 }
