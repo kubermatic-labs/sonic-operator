@@ -73,7 +73,9 @@ sonic-db-cli CONFIG_DB hget 'DEVICE_METADATA|localhost' mac
 
 Create the `Switch`. Set `spec.management` and `spec.macAddress` to their final
 values now: every network object binds to them on its first write, and a later
-change is refused with `TargetChanged` (#234).
+change is refused with `TargetChanged`. Only a MAC address that was empty can be
+set later: the objects are bound again once the agent reports it
+([Target binding](/usage/network-resources#when-the-binding-no-longer-matches)).
 
 ```yaml
 apiVersion: sonic.k8c.io/v1alpha1

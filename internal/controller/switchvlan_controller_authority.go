@@ -175,7 +175,23 @@ func (r *SwitchVLANReconciler) reconcileVLANAuthority(ctx context.Context, req c
 		return result, fmt.Errorf("finalized VLAN lost its target binding; restore the binding before any ownership or cleanup operation")
 	}
 	if (binding != "" && binding != identity) || (v.Status.TargetIdentity != "" && v.Status.TargetIdentity != identity) {
-		return result, fmt.Errorf("switch identity or endpoint changed; restore the original target before reconciling or releasing ownership")
+		rebind := &targetRebind{
+			reader: r.APIReader, factory: r.NewAgentClient, sw: s, saved: staleTarget(binding, v.Status.TargetIdentity, identity),
+			identity:   func(s *api.Switch) string { return vlanAuthorityTargetIdentity(v, s) },
+			annotation: vlanAuthorityTargetAnnotation, covers: "spec.vlanID",
+		}
+		if err := rebind.confirm(ctx); err != nil {
+			return result, err
+		}
+		if err := persistBinding(ctx, r.Client, v, vlanAuthorityTargetAnnotation, identity); err != nil {
+			return result, err
+		}
+		// The finalizer and status.ownerID stay: the ownership on the switch
+		// is still to be confirmed or released.
+		original.ResourceVersion = v.ResourceVersion
+		v.Status.TargetIdentity = identity
+		reason, message = reasonTargetBound, targetReboundMessage
+		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 	if err := r.checkVLANAuthorityCurrent(ctx, v, s); err != nil {
 		return result, err

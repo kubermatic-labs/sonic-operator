@@ -159,8 +159,8 @@ func (r *NetworkReconciler) checkEVPNStaged(ctx context.Context, obj *api.Switch
 	if err := fresh(); err != nil {
 		return nil, err
 	}
-	if saved := shared.Annotations[networkTargetAnnotation]; saved != "" && saved != networkBinding(shared, sw, "BGPPeer", sharedTarget) {
-		return nil, fmt.Errorf("shared BGP target changed")
+	if err := r.checkPeerBinding(shared, sw, "BGPPeer", sharedTarget); err != nil {
+		return nil, err
 	}
 	readCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	result, err := nc.GetNetworkResource(readCtx, sharedRequest)

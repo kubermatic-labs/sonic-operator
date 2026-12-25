@@ -55,10 +55,15 @@ type networkTestAgent struct {
 	deviceErr error
 	// deviceInfoCalls counts GetDeviceInfo calls.
 	deviceInfoCalls int
+	// device, when set, answers GetDeviceInfo.
+	device func() (*agent.SwitchDevice, error)
 }
 
 func (a *networkTestAgent) GetDeviceInfo(context.Context) (*agent.SwitchDevice, error) {
 	a.deviceInfoCalls++
+	if a.device != nil {
+		return a.device()
+	}
 	if a.deviceErr != nil {
 		return nil, a.deviceErr
 	}

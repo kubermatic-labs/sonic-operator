@@ -68,6 +68,18 @@ than removing the binding. Hostname/DNS reuse and endpoint reassignment must be
 controlled operationally; Kubernetes endpoint metadata alone is not hardware
 attestation. Maintain mTLS trust and stable Switch identity.
 
+One change binds the claim again: `spec.macAddress` of the Switch was empty when
+the claim was bound, is set now, nothing else changed, and the agent reports that
+MAC address. The manager then updates the annotation and `status.targetIdentity`,
+reports reason `TargetBound` and writes nothing to the switch in that reconcile.
+If the agent does not answer or reports another MAC address, the claim stays
+refused with reason `AuthorityBlocked`, and the message names the cause. Make the agent
+reachable or correct `spec.macAddress`. The finalizer and the ownership on
+the switch stay, and a deletion continues after the claim is bound again. For a
+switch delivered by its switchlet, see
+[Switchlet](switchlet.md): the finalizer is held with reason
+`SwitchletAuthorityPending`.
+
 `status.ownerID` records the last confirmed agent owner UID. Every reconcile
 reads agent ownership again; status alone never permits pruning or deletion.
 Ownership cannot transfer silently between CRs, including a recreated CR with

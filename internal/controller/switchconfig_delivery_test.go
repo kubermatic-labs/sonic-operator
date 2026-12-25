@@ -737,6 +737,38 @@ var _ = Describe("SwitchConfig delivery", func() {
 		}
 	})
 
+	It("delivers an object that was bound before spec.macAddress was set", func() {
+		const name = "delivery-leaf-mac"
+		sw, vrfs, a, r := setup(name, "192.0.2.234")
+		recoveryOnSwitch(a, r, &agent.SwitchConfigReport{Transactional: true}, nil)
+		reconcile(r, name)
+		bound := map[string]string{}
+		for _, vrf := range vrfs {
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(vrf), vrf)).To(Succeed())
+			bound[vrf.Name] = vrf.Annotations[networkTargetAnnotation]
+			Expect(bound[vrf.Name]).NotTo(BeEmpty())
+		}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(sw), sw)).To(Succeed())
+		sw.Spec.MacAddress = rebindMAC
+		Expect(k8sClient.Update(ctx, sw)).To(Succeed())
+
+		By("binding again without sending anything")
+		reconcile(r, name)
+		Expect(a.deliveries).To(BeEmpty())
+		for _, vrf := range vrfs {
+			c := applied(vrf)
+			Expect(c.Message).To(ContainSubstring(reasonTargetBound))
+			Expect(vrf.Annotations[networkTargetAnnotation]).NotTo(Equal(bound[vrf.Name]))
+		}
+
+		By("delivering in the next round")
+		reconcile(r, name)
+		Expect(a.deliveries).To(HaveLen(1))
+		for _, vrf := range vrfs {
+			Expect(applied(vrf)).To(HaveField("Status", metav1.ConditionTrue))
+		}
+	})
+
 	It("reports an agent that refuses the requirement, and sends again", func() {
 		const name = "delivery-leaf-rec-b"
 		_, vrfs, a, r := setup(name, "192.0.2.222")

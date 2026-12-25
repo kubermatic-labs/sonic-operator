@@ -147,8 +147,14 @@ func (r *NetworkReconciler) recoverNetwork(ctx context.Context, obj client.Objec
 		return err
 	}
 	binding := obj.GetAnnotations()[networkTargetAnnotation]
-	if binding == "" || sw.UID == "" || !sw.DeletionTimestamp.IsZero() || networkBinding(obj, sw, r.Kind, target) != binding {
-		return fmt.Errorf("recorded Switch identity or endpoint changed; retaining finalizer")
+	if binding == "" || sw.UID == "" || !sw.DeletionTimestamp.IsZero() {
+		return fmt.Errorf("the recorded target binding or a live Switch is missing; retaining finalizer")
+	}
+	if networkBinding(obj, sw, r.Kind, target) != binding {
+		if err := r.rebindNetwork(ctx, obj, sw, target); err != nil {
+			return fmt.Errorf("recorded operation not recovered; retaining finalizer: %w", err)
+		}
+		return errTargetRebound
 	}
 	checkCurrent := func() error {
 		latest, _, _ := networkObjects(r.Kind)

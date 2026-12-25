@@ -33,6 +33,11 @@ type breakoutTestAgent struct {
 	requests          []agent.PortBreakoutRequest
 	onRead, onWrite   func()
 	closes            int
+	device            func() (*agent.SwitchDevice, error)
+}
+
+func (a *breakoutTestAgent) GetDeviceInfo(context.Context) (*agent.SwitchDevice, error) {
+	return a.device()
 }
 
 func (a *breakoutTestAgent) GetPortBreakout(_ context.Context, port string) (*agent.PortBreakout, error) {
