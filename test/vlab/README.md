@@ -17,7 +17,7 @@ it on demand.
 | `lib.sh` | Settings (overridable from the environment) and helpers |
 | `up.sh` | Brings up the lab with `deploy.sh`, makes sure the agents use this checkout's lab CA, installs the CRDs and starts the manager |
 | `run.sh` | Runs scenarios and prints a summary |
-| `selftest.sh` | Tests `run.sh` and the switch-side scripts of `085` (restore, IPv6 replay) against stubs, without a lab; about a minute |
+| `selftest.sh` | Tests `run.sh`, `vlab::sync_saved_config` and the switch-side scripts of `085` (restore, IPv6 replay) against stubs, without a lab; about a minute |
 | `switchlet.sh` | Helpers of the switchlet scenarios `050` to `070` |
 | `collect.sh` | Collects logs and object state into `$VLAB_WORK_DIR/artifacts` |
 | `down.sh` | Stops the manager and tears the lab down with `destroy.sh` |
@@ -70,6 +70,8 @@ make vlab-down
 | `VLAB_SCENARIO_TIMEOUT` | `1800` | Seconds `run.sh` gives each scenario. A scenario that needs longer says so with a line `# vlab-scenario-timeout: SECONDS` (`080` asks for 2700, `082` for 3000). A scenario that times out gets `SIGTERM` and runs its cleanup, with its diagnostics, as for any other failure |
 | `VLAB_SCENARIO_KILL_AFTER` | `600` | Seconds a timed-out scenario has for its cleanup before `run.sh` kills it. A scenario whose cleanup needs longer says so with a line `# vlab-scenario-kill-after: SECONDS` (`082` asks for 900, `085` for 1800) |
 | `VLAB_RUN_DEADLINE` | empty | Seconds since the epoch. `run.sh` starts a scenario only if its timeout and kill grace both fit before then; otherwise the scenario is not started and counts as failed. A timeout is never shortened. The workflow sets it to its `timeout-minutes` minus 15 minutes |
+| `VLAB_TXN_DIRS` | the lab agents' and `082`'s transaction journal directories | Directories (separated by spaces) whose journal a scenario checks and locks on a switch before it saves the running configuration. Set it if the agents keep their transaction journal elsewhere |
+| `VLAB_TXN_SETTLE_WAIT` | `180` | Seconds such a save waits for a SwitchConfig transaction in flight to be confirmed or rolled back. If it stays in flight, nothing is saved and the scenario fails with the reason |
 | `VLAB_ENROLLMENT` | empty | `1` sets up switch enrollment for `050` to `070` (see below) |
 | `VLAB_CERT_LIFETIME` | `10m` | Lifetime of enrolled switch certificates with `VLAB_ENROLLMENT=1` |
 | `VLAB_PROVISIONING_PORT` | `18090` | Port of the provisioning server with `VLAB_ENROLLMENT=1` |
@@ -140,6 +142,11 @@ scenario's cleanup. Scenarios run
 against the same lab in order, so each one must leave the lab converged for
 the next. After a scenario ends, `run.sh` kills any local process it left
 running.
+
+A scenario saves a switch's running configuration only with
+`vlab::sync_saved_config`, never with `config save` directly: it holds the
+transaction journal's lock across the check and the save, so an unconfirmed
+SwitchConfig change never reaches `config_db.json`.
 
 A scenario that times out gets `SIGTERM` and runs its cleanup. If the cleanup
 does not finish within the kill grace, `run.sh` kills the scenario. The lab's

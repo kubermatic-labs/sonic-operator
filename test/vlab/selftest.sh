@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Tests of the VLAB harness itself, without a lab: run.sh against stub
-# scenarios, and the switch-side scripts of 085 (the restore and the IPv6
+# scenarios, vlab::sync_saved_config, and the switch-side scripts of 085 (the restore and the IPv6
 # replay) against stub docker, systemctl, config and ip commands in a
 # temporary directory. Needs bash, python3 and timeout(1); runs in about a
 # minute.
@@ -104,6 +104,93 @@ expect "run.sh: header values 0 and 0900 are ignored" grep -q 'scenario zero (ti
 for v in VLAB_SCENARIO_KILL_AFTER=0 VLAB_SCENARIO_TIMEOUT=0900 VLAB_RUN_DEADLINE=0123; do
   if runsh "${d}" "${v}"; then fail "run.sh: ${v} is refused"; else expect "run.sh: ${v} is refused" grep -q ERROR "${d}/out"; fi
 done
+
+# ---- lib.sh: vlab::sync_saved_config ----------------------------------------
+
+mkdir -p "${T}/syncbin"
+printf '#!/bin/bash\nexec "$@"\n' >"${T}/syncbin/sudo"
+printf '#!/bin/bash\ncat "$SIM/running.json"\n' >"${T}/syncbin/sonic-cfggen"
+cat >"${T}/syncbin/config" <<'EOF'
+#!/bin/bash
+# The save, and whether the journal had an entry or a free lock meanwhile.
+echo "config $*" >>"$SIM/calls"
+if [ -d "$SIM/txn" ]; then
+  if flock -n "$SIM/txn/.lock" true; then echo "lock free" >>"$SIM/calls"; fi
+  if grep -q '"entry"' "$SIM/txn/journal.json" 2>/dev/null; then echo "in flight" >>"$SIM/calls"; fi
+fi
+cp "$SIM/running.json" "$SIM/saved.json"
+exit "${SAVE_RC:-0}"
+EOF
+chmod +x "${T}/syncbin/"*
+idle='{"version":1,"checksum":"x","applied":{"uid":"u","number":5}}'
+flying='{"version":1,"checksum":"x","entry":{"id":"e","phase":"Verified"}}'
+# syncsim NAME [JOURNAL]: a switch whose running configuration differs from
+# the saved one, with JOURNAL as its transaction journal ("none": the
+# directory without a journal; without it: no directory at all).
+syncsim() {
+  SIM="${T}/s-$1"
+  mkdir -p "${SIM}"
+  : >"${SIM}/calls"
+  echo '{"VLAN":{"Vlan1":{"vlanid":"1"}},"SECRETS":{"k":{"password":"hunter2"}}}' >"${SIM}/running.json"
+  echo '{"VLAN":{}}' >"${SIM}/saved.json"
+  (($# > 1)) || return 0
+  mkdir -p "${SIM}/txn"
+  [[ "$2" == none ]] || echo "$2" >"${SIM}/txn/journal.json"
+}
+# sync_saved [VAR=VALUE...]: lib.sh's vlab::sync_saved_config against SIM,
+# with an ssh that runs the command here.
+sync_saved() {
+  env SIM="${SIM}" PATH="${T}/syncbin:${PATH}" VLAB_TXN_DIRS="${SIM}/txn ${SIM}/txn2" VLAB_TXN_SETTLE_WAIT=2 "$@" bash -c '
+    set -euo pipefail
+    source "$1"
+    vlab::ssh() { shift; sed "s#/etc/sonic/config_db.json#${SIM}/saved.json#g" | bash -c "$*"; }
+    vlab::sync_saved_config 192.0.2.1' sync "${VLAB_DIR}/lib.sh" >"${SIM}/out" 2>&1 </dev/null
+}
+saves() { grep -c '^config save -y$' "${SIM}/calls" || true; }
+unsaved() { [[ "$(saves)" == 0 && "$(cat "${SIM}/saved.json")" == '{"VLAN":{}}' ]]; }
+
+syncsim nojournal
+expect "sync_saved_config: a switch without a transaction journal is saved" sync_saved
+expect "sync_saved_config: ... once" test "$(saves)" = 1
+expect "sync_saved_config: ... naming the keys that differ" grep -q 'only running: VLAN|Vlan1' "${SIM}/out"
+expect "sync_saved_config: ... without their values" bash -c "! grep -q hunter2 '${SIM}/out'"
+expect "sync_saved_config: ... and no journal directory is created" test ! -e "${SIM}/txn"
+expect "sync_saved_config: an equal configuration passes" sync_saved
+expect "sync_saved_config: ... and is not saved again" test "$(saves)" = 1
+syncsim empty none
+expect "sync_saved_config: a journal directory without a journal is saved" sync_saved
+expect "sync_saved_config: ... under the journal's lock" test "$(cat "${SIM}/calls")" = 'config save -y'
+expect "sync_saved_config: ... whose file is private, as the engine wants it" test "$(stat -c %a "${SIM}/txn/.lock")" = 600
+syncsim idle "${idle}"
+expect "sync_saved_config: a journal without an entry is saved" sync_saved
+expect "sync_saved_config: ... under the journal's lock" test "$(cat "${SIM}/calls")" = 'config save -y'
+syncsim flying "${flying}"
+if sync_saved; then fail "sync_saved_config: a transaction that stays in flight refuses"; else ok "sync_saved_config: a transaction that stays in flight refuses"; fi
+expect "sync_saved_config: ... and nothing is saved" unsaved
+expect "sync_saved_config: ... and the reason names the journal and the phase" grep -q "ERROR: .*in flight in ${SIM}/txn/journal.json (Verified).*was not saved" "${SIM}/out"
+syncsim second "${idle}"
+mkdir -p "${SIM}/txn2"
+echo "${flying}" >"${SIM}/txn2/journal.json"
+if sync_saved; then fail "sync_saved_config: a transaction in the second journal refuses"; else ok "sync_saved_config: a transaction in the second journal refuses"; fi
+expect "sync_saved_config: ... and nothing is saved" unsaved
+syncsim settles "${flying}"
+(sleep 2 && echo "${idle}" >"${SIM}/txn/journal.new" && mv "${SIM}/txn/journal.new" "${SIM}/txn/journal.json") &
+expect "sync_saved_config: a transaction that settles is waited for" sync_saved VLAB_TXN_SETTLE_WAIT=20
+wait
+expect "sync_saved_config: ... and saved after it" test "$(cat "${SIM}/calls")" = 'config save -y'
+syncsim locked "${idle}"
+flock "${SIM}/txn/.lock" sleep 6 &
+sleep 0.5
+if sync_saved; then fail "sync_saved_config: a journal lock that stays held refuses"; else ok "sync_saved_config: a journal lock that stays held refuses"; fi
+expect "sync_saved_config: ... and nothing is saved" unsaved
+wait
+for bad in '{"version":1,' '[]' '{"version":2}' '{}'; do
+  syncsim unreadable "${bad}"
+  if sync_saved; then fail "sync_saved_config: the journal ${bad} refuses"; else expect "sync_saved_config: the journal ${bad} refuses" unsaved; fi
+done
+syncsim savefails "${idle}"
+if sync_saved SAVE_RC=1; then fail "sync_saved_config: a failed config save fails"; else ok "sync_saved_config: a failed config save fails"; fi
+expect "only vlab::sync_saved_config runs config save" bash -c "! grep -nE 'vlab::ssh .*config save' '${VLAB_DIR}/switchlet.sh' '${VLAB_DIR}'/scenarios/*.sh"
 
 # ---- 085: the restore ------------------------------------------------------
 
