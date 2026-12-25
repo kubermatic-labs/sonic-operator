@@ -377,6 +377,93 @@ func TestBreakoutResumedRollbackNamesReference(t *testing.T) {
 	})
 }
 
+// kubermatic-labs/sonic-operator#228: when orchagent does not remove the
+// deleted ports in time, the report names the default-table rows CONFIG_DB
+// holds for them, buffermgrd's own as such. A lossless row does not stop a
+// rollback whose ports are removed, and a CONFIG_DB that cannot be read again
+// does not hide the timeout.
+func TestBreakoutRollbackTimeoutNamesDefaultRows(t *testing.T) {
+	const (
+		timeout  = "ports Ethernet0,Ethernet1,Ethernet2,Ethernet3 were not removed from ASIC_DB/APPL_DB within 1m0s: ASIC_DB still has port"
+		foreign  = "CONFIG_DB holds CABLE_LENGTH|AZURE field Ethernet3, QUEUE|Ethernet1|3 for them, which the rollback does not delete"
+		lossless = "CONFIG_DB also holds BUFFER_PG|Ethernet2|3-4 for them, lossless rows as buffermgrd writes them itself"
+	)
+	rows := vlanChangeDB{
+		"QUEUE|Ethernet1|3":       {"scheduler": "foreign"},
+		"CABLE_LENGTH|AZURE":      {"Ethernet3": "300m"},
+		"BUFFER_PG|Ethernet2|3-4": {"profile": "pg_lossless_25000_5m_profile"},
+	}
+	for _, tc := range []struct {
+		name           string
+		rows           []string
+		removed        bool
+		unreadable     bool
+		want, unwanted []string
+	}{
+		{name: "foreign and lossless", rows: slices.Sorted(maps.Keys(rows)), want: []string{timeout, foreign, lossless, breakoutRemovalHint}},
+		{name: "lossless only", rows: []string{"BUFFER_PG|Ethernet2|3-4"}, want: []string{timeout, lossless, breakoutRemovalHint}, unwanted: []string{"does not delete"}},
+		{name: "no rows", want: []string{timeout, breakoutRemovalHint}, unwanted: []string{"CONFIG_DB"}},
+		{name: "unreadable", rows: slices.Sorted(maps.Keys(rows)), unreadable: true, want: []string{timeout, "CONFIG_DB could not be read again to name the rows it still holds for them: connection refused", breakoutRemovalHint}},
+		{name: "ports removed", rows: []string{"BUFFER_PG|Ethernet2|3-4"}, removed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, db, _, _ := breakoutFixture(t)
+				failVerification(m, "4x25G[10G]", nil)
+				snapshot := m.breakoutSnapshot
+				waiting := false
+				m.breakoutSnapshot = func(ctx context.Context) (vlanChangeDB, string, error) {
+					if waiting && tc.unreadable {
+						return nil, "", fmt.Errorf("connection refused")
+					}
+					return snapshot(ctx)
+				}
+				m.breakoutRemoved = func(context.Context, []string, map[string]string) (bool, error) {
+					if readBreakoutJournalFile(t, m).Phase != breakoutPhaseRollingBack {
+						return true, nil
+					}
+					if !waiting {
+						waiting = true
+						for _, key := range tc.rows {
+							(*db)[key] = maps.Clone(rows[key])
+						}
+					}
+					if !tc.removed {
+						return false, fmt.Errorf("ASIC_DB still has port")
+					}
+					return true, nil
+				}
+				got, status := m.ReconcilePortBreakout(t.Context(), splitRequest())
+				if tc.removed {
+					if status == nil || got.Pending || !strings.Contains(status.Message, "was rolled back") {
+						t.Fatalf("the rows stopped the rollback: %+v %+v", got, status)
+					}
+				} else if status == nil || !got.Pending {
+					t.Fatalf("expected a stalled rollback: %+v %+v", got, status)
+				}
+				for _, want := range tc.want {
+					if !strings.Contains(status.Message, want) {
+						t.Errorf("report lacks %q:\n%s", want, status.Message)
+					}
+				}
+				for _, unwanted := range tc.unwanted {
+					if strings.Contains(status.Message, unwanted) {
+						t.Errorf("report has %q:\n%s", unwanted, status.Message)
+					}
+				}
+				if r := readBreakoutJournalFile(t, m); r.Pending == tc.removed || !tc.removed && !strings.Contains(r.RollbackError, timeout) {
+					t.Errorf("journal: pending=%v %q", r.Pending, r.RollbackError)
+				}
+				for _, key := range tc.rows {
+					if !reflect.DeepEqual((*db)[key], rows[key]) {
+						t.Errorf("%s changed: %v", key, (*db)[key])
+					}
+				}
+			})
+		})
+	}
+}
+
 // PR 217 review finding 3: a foreign change of a port the rollback deletes
 // stops it before its first write; the report says which field to remove.
 func TestBreakoutRollbackKeepsForeignStalePortChange(t *testing.T) {
