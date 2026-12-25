@@ -175,6 +175,27 @@ reports `Ready=False`, reason `RequiresSwitchConfigDelivery`.
   `--switchconfig-ownership` on the manager and `--switchconfig-ownership-file`
   on the agent, the old claim is released with the next generation.
 
+### `Owned` on a switchlet switch: the `Downgraded` condition
+
+A switch in [switchlet mode](/usage/switchlet#vlans) applies every VLAN as
+`Additive`, because the SwitchConfig does not carry the policy of a
+`SwitchVLAN`. A `SwitchVLAN` in `Manage` with `reconcilePolicy: Owned` on such a
+switch gets the condition `Downgraded=True`, reason `SwitchletAdditive`. Its
+message names the switch and what is not in effect: a member removed from the
+spec stays on the switch and, with `deletionPolicy: Delete`, so do the VLAN and
+its members after the `SwitchVLAN` is deleted. Remove them on the switch by hand.
+
+```sh
+kubectl get switchvlans -o custom-columns='NAME:.metadata.name,DOWNGRADED:.status.conditions[?(@.type=="Downgraded")].message'
+```
+
+The condition does not change `Compiled`, `Applied` or `Ready`. It is removed once
+the policy is `Additive`, the `SwitchVLAN` is in `Observe`, or the switch is
+delivered by push. An `Authoritative` `SwitchVLAN` never gets it: it is not
+delivered to a switchlet switch at all (`Compiled=False`, reason
+`NotRepresentable`). `SwitchVLAN`s that a `Subnet` produces are `Owned` with
+`--deliver-switchconfig`, so they carry the condition on switchlet switches too.
+
 ### Deleting the VLAN: `deletionPolicy: Delete`
 
 `Owned` with `deletionPolicy: Delete` also needs ownership: the manager flag
