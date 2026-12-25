@@ -201,7 +201,8 @@ alone, in a list or in a range (`100`, `10,100`, `[1-200]`, `1..200`, `1:200`,
 or `vid`, and in the key and every value of a table whose name contains `VLAN`.
 IP and MAC addresses are not read as numbers, nor are fields such as `mtu` or
 `admin_status` of those tables. A name followed by a smaller number
-(`Vlan100-2`, `Vlan100 - 3rd floor`) still counts. It errs on the side of finding
+(`Vlan100-2`, `Vlan100 - 3rd floor`) still counts, and so does a range directly
+after a letter (`x50-100`). It errs on the side of finding
 too much. If any such row is not one of the members the delete removes, or
 someone changed the VLAN's row or a member's tagging mode, the delete is
 blocked. It fails closed: nothing is written, the claim stays, and the
