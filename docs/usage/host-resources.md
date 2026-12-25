@@ -222,6 +222,9 @@ ID, PID, boot-relative start ticks and opaque file identity.
   `RuntimeVerified=false`. `Manage` performs a qualified activation to establish
   proof. A reboot, a different process or a modified config requires a fresh
   activation. `Observe` cannot create this proof from matching files or Redis.
+- A receipt of an earlier revision of the same object still counts when every
+  setting and file is as declared. A change that alters no setting, for example of
+  `managementPolicy`, therefore restarts nothing.
 
 ### Stopped SNMP container
 

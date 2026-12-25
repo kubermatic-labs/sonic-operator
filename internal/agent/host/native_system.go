@@ -113,7 +113,7 @@ func (n *Native) observeSystem(ctx context.Context, q Request, db, saved Databas
 		out.RuntimeVerified = out.RuntimeVerified && equal && e == nil && matches(s.NTP.Servers, b)
 		b, e = n.run(ctx, "systemctl", "is-active", profile.service)
 		out.RuntimeVerified = out.RuntimeVerified && e == nil && strings.TrimSpace(string(b)) == "active"
-		out.RuntimeVerified = out.RuntimeVerified && n.daemonLoaded(ctx, p.NTPBackend, generated, q, p)
+		out.RuntimeVerified = out.RuntimeVerified && n.daemonLoaded(ctx, p.NTPBackend, generated, q, p, equal)
 	}
 	if s.SNMP != nil {
 		if e = n.verifyConsumers(ctx, p, "snmp"); e != nil {
@@ -147,10 +147,11 @@ func (n *Native) observeSystem(ctx context.Context, q Request, db, saved Databas
 		installedSupervisor, e := n.run(ctx, "docker", "exec", "snmp", "cat", "/etc/supervisor/conf.d/supervisord.conf")
 		equal = equal && e == nil && bytes.Equal(supervisor, installedSupervisor)
 		bootstrap, e := n.read(snmpBootstrapPath)
-		out.PersistenceVerified = out.PersistenceVerified && e == nil && snmpBootstrapMatches(bootstrap, *s.SNMP)
+		settled := e == nil && snmpBootstrapMatches(bootstrap, *s.SNMP)
+		out.PersistenceVerified = out.PersistenceVerified && settled
 		// Protocol GET proves the running agent loaded the credential and settings;
 		// neither Redis equality nor process liveness alone establishes this.
-		out.RuntimeVerified = out.RuntimeVerified && equal && n.daemonLoaded(ctx, "snmp", generated, q, p)
+		out.RuntimeVerified = out.RuntimeVerified && equal && n.daemonLoaded(ctx, "snmp", generated, q, p, equal && settled)
 		if s.SNMP.Community != "" {
 			verify := func() error { return probeSNMP(ctx, *s.SNMP, "127.0.0.1:161") }
 			if n.SNMPExchange != nil {

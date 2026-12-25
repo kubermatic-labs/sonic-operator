@@ -148,6 +148,67 @@ func TestSystemTableGroupRollsBackAndPersists(t *testing.T) {
 	}
 }
 
+// A new revision of an object whose settings are all in place and proven
+// (its management policy changed, for example) is claimed without a daemon
+// restart. Everything else about the proof still counts: another owner's or
+// target's receipt, a rewritten configuration file, a different process, a
+// changed setting or a file that is not as declared (#253).
+func TestNewRevisionOfProvenSystemDoesNotRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		change  func(*systemFixture, *Request)
+		restart bool
+	}{
+		{"revision only", func(*systemFixture, *Request) {}, false},
+		{"receipt of another owner", func(f *systemFixture, _ *Request) {
+			f.changeReceipt(func(r *daemonReceipt) { r.Claim.Owner = "other" })
+		}, true},
+		{"receipt of another target", func(f *systemFixture, _ *Request) {
+			f.changeReceipt(func(r *daemonReceipt) { r.Claim.Target = "other" })
+		}, true},
+		{"file rewritten", func(f *systemFixture, _ *Request) { f.stamp.ChangedNS++ }, true},
+		{"other process", func(f *systemFixture, _ *Request) { f.pid++ }, true},
+		{"setting changed", func(_ *systemFixture, q *Request) { q.System.SNMP.Location = "rack-8" }, true},
+		{"bootstrap file differs", func(f *systemFixture, _ *Request) { f.files[snmpBootstrapPath] = []byte("snmp_location: other\n") }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSystemTransaction(t)
+			q := s.f.request(SNMP{Location: "rack-7", Users: []SNMPUser{fixtureUSMUser(SNMPAuthPriv)}})
+			for _, connection := range []string{"c1", "c2"} {
+				if _, err := s.engine.Apply(t.Context(), s.plan(1, q), connection); err != nil {
+					t.Fatal(err)
+				}
+			}
+			q.Revision = "2"
+			tc.change(s.f, &q)
+			restarts := s.f.restarts
+			for _, connection := range []string{"c3", "c4"} {
+				r, err := s.engine.Apply(t.Context(), s.plan(2, q), connection)
+				if err != nil || (connection == "c4") != (r.Outcome == txn.OutcomeApplied) {
+					t.Fatalf("%s: %+v %v", connection, r, err)
+				}
+			}
+			if (s.f.restarts != restarts) != tc.restart {
+				t.Fatalf("%d restarts, want a restart: %v", s.f.restarts-restarts, tc.restart)
+			}
+			if out, err := s.f.engine.Get(t.Context(), q, ""); err != nil || !out.Ready() || out.Owner != q.Owner {
+				t.Fatalf("not ready: %+v %v", out, err)
+			}
+		})
+	}
+}
+
+func (f *systemFixture) changeReceipt(change func(*daemonReceipt)) {
+	r, err := f.n.readDaemonReceipt("snmp")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	change(r)
+	if err := f.n.writeRuntime("snmp.receipt.json", r); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // A host entry is applied only inside a transaction, and only by its owner.
 func TestEnsureWithinRefusals(t *testing.T) {
 	s := newSystemTransaction(t)
