@@ -2727,8 +2727,14 @@ type ApplySwitchConfigResponse struct {
 	// agent that does not set it ignores the field and would apply such a
 	// request as a new transaction.
 	ConfirmOnlySupported bool `protobuf:"varint,8,opt,name=confirm_only_supported,json=confirmOnlySupported,proto3" json:"confirm_only_supported,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// VlanvniBatchSupported is set by an agent that applies this generation
+	// through its transaction engine and checks and writes each run of
+	// consecutive VLANVNI entries together. An agent that does not set it
+	// handles them one at a time, and hundreds of them do not fit into the
+	// transaction's deadline: the manager sends them only a few per request.
+	VlanvniBatchSupported bool `protobuf:"varint,9,opt,name=vlanvni_batch_supported,json=vlanvniBatchSupported,proto3" json:"vlanvni_batch_supported,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *ApplySwitchConfigResponse) Reset() {
@@ -2813,6 +2819,13 @@ func (x *ApplySwitchConfigResponse) GetTransactional() bool {
 func (x *ApplySwitchConfigResponse) GetConfirmOnlySupported() bool {
 	if x != nil {
 		return x.ConfirmOnlySupported
+	}
+	return false
+}
+
+func (x *ApplySwitchConfigResponse) GetVlanvniBatchSupported() bool {
+	if x != nil {
+		return x.VlanvniBatchSupported
 	}
 	return false
 }
@@ -3004,7 +3017,7 @@ const file_pkg_agent_proto_switch_agent_proto_rawDesc = "" +
 	"\x06status\x18\x02 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x127\n" +
 	"\anetwork\x18\x03 \x01(\v2\x1d.switchagent.v1.NetworkResultR\anetwork\x12\x1c\n" +
 	"\tattempted\x18\x04 \x01(\bR\tattempted\x12\x16\n" +
-	"\x06reason\x18\x05 \x01(\tR\x06reason\"\xe9\x02\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\"\xa1\x03\n" +
 	"\x19ApplySwitchConfigResponse\x12.\n" +
 	"\x06status\x18\x01 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x12\x1e\n" +
 	"\n" +
@@ -3015,7 +3028,8 @@ const file_pkg_agent_proto_switch_agent_proto_rawDesc = "" +
 	"\adeleted\x18\x05 \x03(\tR\adeleted\x12%\n" +
 	"\x0edelete_blocked\x18\x06 \x03(\tR\rdeleteBlocked\x12$\n" +
 	"\rtransactional\x18\a \x01(\bR\rtransactional\x124\n" +
-	"\x16confirm_only_supported\x18\b \x01(\bR\x14confirmOnlySupported2\xd4\x0e\n" +
+	"\x16confirm_only_supported\x18\b \x01(\bR\x14confirmOnlySupported\x126\n" +
+	"\x17vlanvni_batch_supported\x18\t \x01(\bR\x15vlanvniBatchSupported2\xd4\x0e\n" +
 	"\x12SwitchAgentService\x12\\\n" +
 	"\rGetDeviceInfo\x12$.switchagent.v1.GetDeviceInfoRequest\x1a%.switchagent.v1.GetDeviceInfoResponse\x12_\n" +
 	"\x0eListInterfaces\x12%.switchagent.v1.ListInterfacesRequest\x1a&.switchagent.v1.ListInterfacesResponse\x12z\n" +

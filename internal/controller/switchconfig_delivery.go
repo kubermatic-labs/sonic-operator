@@ -105,8 +105,33 @@ const (
 	// apply and verify. At up to 0.25 s per command and a switch CPU four
 	// times slower, 8 entries take about 38 s.
 	switchConfigMaxEVPNEntries = 8
+	// switchConfigMaxVLANVNIEntries bounds the VLANVNI entries that one
+	// delivery sends to an agent that checks and writes them together
+	// (SwitchConfigReport.VLANVNIBatchSupported, #221).
+	//
+	// NOT MEASURED ON HARDWARE. It is derived from a run against a local
+	// Redis (TestNetworkVLANVNIDeliveryLimitBudget in internal/agent/sonic): 256
+	// entries on a switch with 1024 mappings, 3000 more CONFIG_DB rows and
+	// 20000 routes took up to 1.6 s to apply and 1.4 s to observe, with 8
+	// container commands in all. With the assumptions of
+	// switchConfigMaxEVPNEntries (0.25 s per command, a switch CPU four
+	// times slower) that is about 14 s of the 45 s a transaction has, next
+	// to the 4 entries that are checked one at a time and may still come
+	// with it (evpnBudget, 19 s).
+	// The observation, about 6 s, also has to fit the 15 s the agent allows
+	// for one, and the write its 120 s. The rest is the margin for what this
+	// does not show, such as FRR and orchagent taking the mappings over.
+	// Raise the limit only with a measurement on a switch.
+	switchConfigMaxVLANVNIEntries = 256
+	// switchConfigVLANVNIBatchTTL is how long an agent's report that it
+	// handles VLANVNI entries together is trusted. The agent may have been
+	// replaced by an older one since, which the manager does not notice while
+	// it sends nothing; the next delivery then starts with
+	// switchConfigMaxEVPNEntries again and learns it anew. It is longer than
+	// a round of a large switch takes to check its objects.
+	switchConfigVLANVNIBatchTTL = 15 * time.Minute
 	// switchConfigContinueRetry is the wait before the round that sends the
-	// entries a round deferred because of switchConfigMaxEVPNEntries, once
+	// entries a round deferred because of the limits above, once
 	// that round applied what it sent.
 	switchConfigContinueRetry = 2 * time.Second
 
@@ -243,8 +268,10 @@ type SwitchConfigDelivery struct {
 	ConfirmInterval time.Duration
 	ConfirmTimeout  time.Duration
 
-	// MaxEVPNEntries overrides switchConfigMaxEVPNEntries.
-	MaxEVPNEntries int
+	// MaxEVPNEntries overrides switchConfigMaxEVPNEntries, and
+	// MaxVLANVNIEntries switchConfigMaxVLANVNIEntries.
+	MaxEVPNEntries    int
+	MaxVLANVNIEntries int
 
 	// Ownership sends the generation's ownership with every delivery: the
 	// claims of every existing object of a delivered kind, the observed
@@ -273,6 +300,9 @@ type SwitchConfigDelivery struct {
 	// the switch applied and verified and that awaits its confirmation
 	// (restageInFlight).
 	inflight map[string]inflightDelivery
+	// vlanVNIBatch holds, per switch name, the last answer of a switch whose
+	// agent handles VLANVNI entries together (batchesVLANVNIs).
+	vlanVNIBatch map[string]vlanVNIBatchReport
 	// refusalProbed holds, per switch name, when clearStaleRefusal last
 	// asked the switch's agent.
 	refusalProbed map[string]time.Time
@@ -290,6 +320,40 @@ type inflightDelivery struct {
 	// until bounds how long the entries are kept; the switch's deadline
 	// ends the transaction earlier.
 	until time.Time
+}
+
+// vlanVNIBatchReport is an agent's report that it handles VLANVNI entries
+// together: the switch it came from, and until when it is trusted.
+type vlanVNIBatchReport struct {
+	target *api.Switch
+	until  time.Time
+}
+
+// rememberVLANVNIBatch keeps what the last send to sw said about VLANVNI
+// batches. Any answer without the report, and no answer (nil), forgets it.
+func (d *SwitchConfigDelivery) rememberVLANVNIBatch(sw *api.Switch, report *agent.SwitchConfigReport) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if report == nil || !report.VLANVNIBatchSupported {
+		delete(d.vlanVNIBatch, sw.Name)
+		return
+	}
+	if d.vlanVNIBatch == nil {
+		d.vlanVNIBatch = map[string]vlanVNIBatchReport{}
+	}
+	d.vlanVNIBatch[sw.Name] = vlanVNIBatchReport{target: sw.DeepCopy(), until: time.Now().Add(switchConfigVLANVNIBatchTTL)}
+}
+
+// batchesVLANVNIs reports whether the last answer from sw, at the same
+// endpoint, said that its agent handles VLANVNI entries together.
+func (d *SwitchConfigDelivery) batchesVLANVNIs(sw *api.Switch) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if sw == nil {
+		return false
+	}
+	r, ok := d.vlanVNIBatch[sw.Name]
+	return ok && sameSwitchTarget(r.target, sw) && time.Now().Before(r.until)
 }
 
 // ownershipSent is the generation and confirmation an agent accepted.
@@ -519,6 +583,7 @@ func (d *SwitchConfigDelivery) forget(switchName string) {
 	delete(d.ownershipSent, switchName)
 	delete(d.switchReports, switchName)
 	delete(d.inflight, switchName)
+	delete(d.vlanVNIBatch, switchName)
 }
 
 // sourceApply is the delivery state of one compiled source object.
@@ -603,7 +668,7 @@ type deliveryReport struct {
 	// record lost). It is recorded in status.ownershipAcceptedGeneration.
 	ownershipAccepted bool
 	// deferred: entries were left for the next round because one
-	// delivery carries at most switchConfigMaxEVPNEntries EVPN entries.
+	// delivery carries a limited number of EVPN entries (limitEVPNEntries).
 	deferred bool
 	// restaged holds the IDs of the entries restageInFlight sent again
 	// without this round's checks; a delivery that carries one is
@@ -924,8 +989,52 @@ func (d *SwitchConfigDelivery) restageInFlight(ctx context.Context, sc *api.Swit
 
 // switchConfigEVPNKinds are the kinds whose entries the switch checks with
 // container commands (FRR and swss) one at a time; see
-// switchConfigMaxEVPNEntries.
-var switchConfigEVPNKinds = map[string]bool{"VXLANTunnel": true, "VLANVNI": true, "EVPN": true, "EVPNPeer": true}
+// switchConfigMaxEVPNEntries. An agent that reports VLANVNIBatchSupported
+// checks VLANVNI entries together; see switchConfigMaxVLANVNIEntries.
+var switchConfigEVPNKinds = map[string]bool{"VXLANTunnel": true, kindVLANVNI: true, "EVPN": true, "EVPNPeer": true}
+
+const kindVLANVNI = "VLANVNI"
+
+// evpnBudget is what one delivery may still carry of the EVPN kinds.
+type evpnBudget struct {
+	// evpn is the number of entries handled one at a time.
+	evpn int
+	// batched: the agent handles VLANVNI entries together. vni is then how
+	// many of them the delivery may carry, and charged how many of them
+	// still count towards evpn too: a full batch gets half of the time that
+	// the entries checked one at a time would otherwise have.
+	batched      bool
+	vni, charged int
+}
+
+func (d *SwitchConfigDelivery) newEVPNBudget(batched bool) evpnBudget {
+	b := evpnBudget{evpn: d.MaxEVPNEntries, vni: d.MaxVLANVNIEntries, batched: batched}
+	if b.evpn <= 0 {
+		b.evpn = switchConfigMaxEVPNEntries
+	}
+	if b.vni <= 0 {
+		b.vni = switchConfigMaxVLANVNIEntries
+	}
+	b.charged = b.evpn / 2
+	return b
+}
+
+// take takes an entry of kind out of the budget and reports whether it fits.
+func (b *evpnBudget) take(kind string) bool {
+	switch {
+	case !switchConfigEVPNKinds[kind]:
+		return true
+	case b.batched && kind == kindVLANVNI:
+		b.vni--
+		if b.charged > 0 {
+			b.charged--
+			b.evpn--
+		}
+		return b.vni >= 0 && b.evpn >= 0
+	}
+	b.evpn--
+	return b.evpn >= 0
+}
 
 // limitEVPNEntries keeps the staged entries up to and including the last
 // EVPN entry within the limit, in their order, and defers the rest to the
@@ -934,38 +1043,44 @@ var switchConfigEVPNKinds = map[string]bool{"VXLANTunnel": true, "VLANVNI": true
 // deferred, not only EVPN entries: a later entry may depend on a deferred
 // one.
 //
+// To an agent whose last answer said that it handles VLANVNI entries
+// together, a delivery carries up to switchConfigMaxVLANVNIEntries of them
+// (#221), of which only the first few count towards the limit of the entries
+// handled one at a time. To any other agent, and before the first answer,
+// every VLANVNI entry counts.
+//
 // The entries of the generation awaiting its confirmation on the switch
 // (inflightIDs) are never deferred (#180): the switch confirms the
 // transaction only when it receives every one of them unchanged, and an
 // entry earlier in compile order that has become stageable since must not
-// push one of them past the cut. They were cut by the same limit when they
-// were sent, so they fit; the limit applies to the other entries with what
-// is left of it.
+// push one of them past the cut. They were cut by the same limits when they
+// were sent, so they fit; the limits apply to the other entries with what
+// is left of them.
 func (d *SwitchConfigDelivery) limitEVPNEntries(sc *api.SwitchConfig, staged []*stagedEntry, report *deliveryReport) []*stagedEntry {
-	limit := d.MaxEVPNEntries
-	if limit <= 0 {
-		limit = switchConfigMaxEVPNEntries
+	if len(staged) == 0 {
+		return staged
+	}
+	budget := d.newEVPNBudget(d.batchesVLANVNIs(staged[0].sw))
+	limits := fmt.Sprintf("at most %d EVPN entries, because the switch checks them one at a time", budget.evpn)
+	if budget.batched {
+		limits = fmt.Sprintf("at most %d VLANVNI entries and %d other EVPN entries, because the switch has to check them", budget.vni, budget.evpn)
 	}
 	inflight := d.inflightIDs(sc)
-	left := limit
 	for _, e := range staged {
-		if inflight[e.id] && switchConfigEVPNKinds[e.kind] {
-			left--
+		if inflight[e.id] {
+			budget.take(e.kind)
 		}
 	}
-	n, cut := 0, false
+	cut := false
 	kept := make([]*stagedEntry, 0, len(staged))
 	for _, e := range staged {
 		if inflight[e.id] {
 			kept = append(kept, e)
 			continue
 		}
-		if !cut && switchConfigEVPNKinds[e.kind] {
-			n++
-			cut = n > left
-		}
+		cut = cut || !budget.take(e.kind)
 		if cut {
-			report.sources[e.id] = pendingApply(fmt.Sprintf("Deferred to the next round: one SwitchConfig transaction carries at most %d EVPN entries, because the switch checks them one at a time within the transaction's deadline", limit))
+			report.sources[e.id] = pendingApply("Deferred to the next round: one SwitchConfig transaction carries " + limits + " within the transaction's deadline")
 			report.deferred = true
 			continue
 		}
@@ -1315,6 +1430,9 @@ func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, s
 	if sw == nil {
 		return nil
 	}
+	// Only the agent's answer to this send says what it supports now: a round
+	// without one leaves the manager with the limits for an older agent.
+	d.rememberVLANVNIBatch(sw, nil)
 	factory := d.Network.NewAgentClient
 	if factory == nil {
 		factory = switchutil.NewAgentClientFromSwitchRef
@@ -1391,6 +1509,7 @@ func (d *SwitchConfigDelivery) send(ctx context.Context, sc *api.SwitchConfig, s
 	}
 	results, switchReport, problem, err = d.confirm(ctx, connect, delivery, results, switchReport, err)
 	d.rememberInFlight(sc, staged, delivery, results, switchReport, err)
+	d.rememberVLANVNIBatch(sw, switchReport)
 	if refused, ok := switchletRefused(sw.Name, err); ok {
 		// Refused before any handler ran: the outcome is known, nothing
 		// was written. The round fails as a whole, also a delivery of the
