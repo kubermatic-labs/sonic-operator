@@ -3,10 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Tests of the VLAB harness itself, without a lab: run.sh against stub
-# scenarios, vlab::sync_saved_config, and the switch-side scripts of 085 (the restore and the IPv6
-# replay) against stub docker, systemctl, config and ip commands in a
-# temporary directory. Needs bash, python3 and timeout(1); runs in about a
-# minute.
+# scenarios, vlab::sync_saved_config, the cleanup of 042, and the switch-side
+# scripts of 085 (the restore and the IPv6 replay), against stubs of the
+# switch's commands and kubectl in a temporary directory. Needs bash, python3,
+# jq and timeout(1); runs in about two minutes.
 #
 #   test/vlab/selftest.sh
 
@@ -191,6 +191,137 @@ done
 syncsim savefails "${idle}"
 if sync_saved SAVE_RC=1; then fail "sync_saved_config: a failed config save fails"; else ok "sync_saved_config: a failed config save fails"; fi
 expect "only vlab::sync_saved_config runs config save" bash -c "! grep -nE 'vlab::ssh .*config save' '${VLAB_DIR}/switchlet.sh' '${VLAB_DIR}'/scenarios/*.sh"
+
+# ---- 042: the cleanup --------------------------------------------------------
+
+S042="${VLAB_DIR}/scenarios/042-vlan-delivery.sh"
+awk '/^# ---- cleanup/{p=1} p; /^trap cleanup EXIT$/{exit}' "${S042}" >"${T}/cleanup042.sh"
+expect "042: found its cleanup" grep -q '^cleanup() {' "${T}/cleanup042.sh"
+mkdir -p "${T}/vlanbin"
+cp "${T}/syncbin/sudo" "${T}/vlanbin/"
+# CONFIG_DB is a JSON file of rows; APPL_DB has the members of CONFIG_DB, and
+# keeps them with APPL_STUCK (an orchagent that does not follow).
+cat >"${T}/vlanbin/sonic-db-cli" <<'EOF'
+#!/usr/bin/env python3
+import json, os, sys
+path = os.environ["SIM"] + "/db.json"
+db = json.load(open(path))
+name, op, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+if name == "APPL_DB":
+    key = args[0].replace("VLAN_MEMBER_TABLE:", "VLAN_MEMBER|").replace(":", "|")
+    print(1 if key in db or os.environ.get("APPL_STUCK") else 0)
+elif op == "EXISTS":
+    print(1 if args[0] in db else 0)
+elif op == "DEL":
+    print(len([db.pop(k) for k in args if k in db]))
+elif op == "HSET":
+    db.setdefault(args[0], {})[args[1]] = args[2]
+json.dump(db, open(path, "w"))
+EOF
+cat >"${T}/vlanbin/sonic-cfggen" <<'EOF'
+#!/usr/bin/env python3
+import json, os
+out = {}
+for key, row in json.load(open(os.environ["SIM"] + "/db.json")).items():
+    table, _, name = key.partition("|")
+    out.setdefault(table, {})[name] = {k: v for k, v in row.items() if k != "NULL"}
+print(json.dumps(out))
+EOF
+printf '#!/bin/bash\n[ -z "${SAVE_RC:-}" ] || exit "$SAVE_RC"\nsonic-cfggen >"$SIM/saved.json"\n' >"${T}/vlanbin/config"
+printf '#!/bin/bash\nexit 0\n' >"${T}/vlanbin/pkill"
+printf '#!/bin/bash\necho "${VLANMGRD:-Sl}"\n' >"${T}/vlanbin/ps"
+printf '#!/bin/bash\nexit 0\n' >"${T}/vlanbin/sleep"
+# The SwitchVLANs of the scenario and the SwitchConfig. Deleting them gives
+# generation 8, which is applied unless STUCK_GENERATION is set; the agent
+# then drops its records, unless KEEP_RECORD is set.
+cat >"${T}/vlanbin/kubectl" <<'EOF'
+#!/bin/bash
+case "$*" in
+*"delete switchvlan"*)
+  [ -z "${STUCK_OBJECT:-}" ] || exit 1
+  rm -f "$SIM/objects"
+  if [ -n "${STUCK_GENERATION:-}" ]; then
+    echo '{"metadata":{"generation":8},"spec":{"vlans":[{"id":10}]},"status":{"appliedGeneration":7,"failedGeneration":8}}' >"$SIM/sc.json"
+  else
+    echo '{"metadata":{"generation":8},"spec":{"vlans":[{"id":10}]},"status":{"appliedGeneration":8}}' >"$SIM/sc.json"
+    [ -n "${KEEP_RECORD:-}" ] || cp "$SIM/records-before.json" "$SIM/journal/network.json"
+    echo '{"claims":["VLAN/a"]}' >"$SIM/ownership.json"
+  fi
+  ;;
+*"get switchvlan"*) if [ -e "$SIM/objects" ]; then cat "$SIM/objects"; fi ;;
+*"get switchconfig"*) cat "$SIM/sc.json" ;;
+esac
+EOF
+chmod +x "${T}/vlanbin/"*
+# cleanup042 NAME RC [VAR=VALUE...]: a switch as a scenario that ended with RC
+# in the middle leaves it, and the scenario's cleanup; prints its exit code.
+cleanup042() {
+  local name="$1" rc="$2"
+  shift 2
+  local SIM="${T}/v-${name}" out=0
+  mkdir -p "${SIM}/journal" "${SIM}/txn" "${SIM}/art"
+  # Vlan10 is not the scenario's.
+  local foreign='"VLAN|Vlan10":{"vlanid":"10"},"VLAN_MEMBER|Vlan10|Ethernet0":{"tagging_mode":"tagged"}'
+  echo "{${foreign},\"INTERFACE|Ethernet120\":{\"NULL\":\"NULL\"},\"INTERFACE|Ethernet120|10.0.0.60/31\":{\"NULL\":\"NULL\"}}" >"${SIM}/db.json"
+  echo '{"records":{"VLAN|10":{"kind":"VLAN","owner_id":"a"}}}' >"${SIM}/records-before.json"
+  cp "${SIM}/records-before.json" "${SIM}/journal/network.json"
+  echo '{"claims":["VLAN/a"]}' >"${SIM}/ownership.json"
+  env SIM="${SIM}" PATH="${T}/vlanbin:${PATH}" VLAB_TXN_DIRS="${SIM}/txn" VLAB_TXN_SETTLE_WAIT=1 "$@" bash -c '
+    set -euo pipefail
+    source "$1"
+    kubectl() { command kubectl "$@"; }
+    # The waits of the cleanup, one try each.
+    vlab::wait_for() { shift 3; "$@"; }
+    vlab::ssh() { shift; [[ -z "${NO_SSH:-}" || ! -e "${SIM}/seeded" ]] || return 255; sed "s#/etc/sonic/config_db.json#${SIM}/saved.json#g" | bash -c "$*"; }
+    sw=leaf ip=192.0.2.1 P=vlab-042 V1=742 V2=743 V3=744 SC_NAMESPACE=x VLAB_ARTIFACTS_DIR="${SIM}/art"
+    ports=(Ethernet116 Ethernet120 Ethernet124)
+    journal_dir="${SIM}/journal" ownership_file="${SIM}/ownership.json"
+    cdb() { vlab::ssh "${ip}" "sonic-db-cli CONFIG_DB $*" </dev/null; }
+    sc_field() { echo "?"; }
+    source "$2"
+    printf "INTERFACE|Ethernet120\nINTERFACE|Ethernet120|10.0.0.60/31\n" >"${work}/interfaces"
+    switch_state running >"${work}/running" </dev/null
+    switch_state records >"${work}/records" </dev/null
+    if [[ -z "${NOT_SEEDED:-}" ]]; then
+      seeded=1
+      touch "${SIM}/seeded"
+      cp "${SIM}/db.json" "${SIM}/db-before.json"
+      # In the middle of the scenario, saved by a confirmed transaction.
+      echo "{'"${foreign//\"/\\\"}"',\"VLAN|Vlan742\":{\"vlanid\":\"742\"},\"VLAN_MEMBER|Vlan742|Ethernet116\":{\"tagging_mode\":\"tagged\"},\"VLAN|Vlan743\":{\"vlanid\":\"743\"},\"VLAN_MEMBER|Vlan743|Ethernet120\":{\"tagging_mode\":\"untagged\"}}" >"${SIM}/db.json"
+      sonic-cfggen >"${SIM}/saved.json"
+      echo "{\"records\":{\"VLAN|10\":{\"owner_id\":\"a\"},\"VLAN|742\":{\"owner_id\":\"v1\"},\"VLAN|743\":{\"owner_id\":\"v2\"}}}" >"${SIM}/journal/network.json"
+      echo "{\"claims\":[\"VLAN/a\",\"VLAN/v1\",\"VLAN/v2\"]}" >"${SIM}/ownership.json"
+      echo "{\"metadata\":{\"generation\":7},\"spec\":{\"vlans\":[{\"id\":10},{\"id\":742}]},\"status\":{\"appliedGeneration\":7}}" >"${SIM}/sc.json"
+      echo switchvlan/vlab-042-1 >"${SIM}/objects"
+    fi
+    exit '"${rc}" clean042 "${VLAB_DIR}/lib.sh" "${T}/cleanup042.sh" >"${SIM}/out" 2>&1 </dev/null || out=$?
+  echo "${out}"
+}
+report042() { cat "${T}/v-$1/art/scenarios/vlan-delivery-cleanup.log"; }
+left042() { grep -qE "LEFT ON leaf: .*$2" <<<"$(report042 "$1")"; }
+clean042() { grep -q 'finished' <<<"$(report042 "$1")" && ! grep -q 'LEFT ON' <<<"$(report042 "$1")" && cmp -s <(jq -S . "${T}/v-$1/db.json") <(jq -S . "${T}/v-$1/db-before.json"); }
+
+expect "042 cleanup: a failed scenario keeps its exit code" test "$(cleanup042 fails 1)" = 1
+expect "042 cleanup: ... and leaves the switch as before" clean042 fails
+expect "042 cleanup: ... with that saved" bash -c "! grep -q 'Vlan74' '${T}/v-fails/saved.json' && grep -q 10.0.0.60/31 '${T}/v-fails/saved.json'"
+expect "042 cleanup: a passed scenario passes" test "$(cleanup042 passes 0)" = 0
+expect "042 cleanup: a scenario that changed nothing keeps its exit code" test "$(cleanup042 unseeded 77 NOT_SEEDED=1)" = 77
+expect "042 cleanup: a generation that is not applied exits 78" test "$(cleanup042 stuck 1 STUCK_GENERATION=1)" = 78
+expect "042 cleanup: ... says so" left042 stuck 'no generation without .* was applied'
+expect "042 cleanup: ... and removes nothing by hand" grep -q 'Vlan742|Ethernet116' "${T}/v-stuck/db.json"
+expect "042 cleanup: ... and names the records left" left042 stuck 'VLAN records .*VLAN.742 owner v1'
+expect "042 cleanup: a SwitchVLAN that stays exits 78" test "$(cleanup042 object 1 STUCK_OBJECT=1)" = 78
+expect "042 cleanup: ... and is named" left042 object 'SwitchVLANs left: switchvlan/vlab-042-1'
+expect "042 cleanup: a journal record that stays exits 78, also after a pass" test "$(cleanup042 record 0 KEEP_RECORD=1)" = 78
+expect "042 cleanup: ... and is named" left042 record 'network journal record VLAN.742'
+expect "042 cleanup: a port that stays in APPL_DB exits 78" test "$(cleanup042 appl 1 APPL_STUCK=1)" = 78
+expect "042 cleanup: ... and is reported" left042 appl 'stay in its VLANs in APPL_DB'
+expect "042 cleanup: a failed save exits 78" test "$(cleanup042 save 1 SAVE_RC=1)" = 78
+expect "042 cleanup: ... and is reported" left042 save 'config_db.json is not as before'
+expect "042 cleanup: a halted vlanmgrd exits 78" test "$(cleanup042 vlanmgrd 1 VLANMGRD=Tl)" = 78
+expect "042 cleanup: ... and is reported" left042 vlanmgrd 'vlanmgrd does not run'
+expect "042 cleanup: a switch that does not answer exits 78" test "$(cleanup042 nossh 1 NO_SSH=1)" = 78
+expect "042 cleanup: ... and is reported" left042 nossh 'cannot be read'
 
 # ---- 085: the restore ------------------------------------------------------
 
