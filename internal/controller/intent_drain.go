@@ -46,10 +46,10 @@ const (
 // It reports whether to wait. A SwitchVLAN is released as before, without
 // waiting, when the Subnet does not carry its own finalizer (nothing would
 // keep its record) or has a status without member records (legacyRecord),
-// its switch is gone, delivered by a switchlet (which
-// does not take VLANs yet), the SwitchVLAN is not one the delivery can
-// write (not Manage and Owned, another SwitchVLAN claims its VLAN, its
-// generation was not compiled), or the drain takes longer than
+// its switch is gone, delivered by a switchlet (which writes every VLAN as
+// Additive and so never removes a member), the SwitchVLAN is not one the
+// delivery can write (not Manage and Owned, another SwitchVLAN claims its
+// VLAN, its generation was not compiled), or the drain takes longer than
 // intentDrainTimeout.
 func (r *SubnetReconciler) drainSubnetVLANs(ctx context.Context, owner intentOwner, subnet *api.Subnet) (bool, error) {
 	if !r.DeliverThroughSwitchConfig || !controllerutil.ContainsFinalizer(subnet, intentSubnetFinalizer) || subnetFinalized(subnet) || subnet.Status.VLANID == 0 ||
