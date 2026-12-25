@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -212,7 +214,8 @@ func lagL3DependencyGrammar(key string, fields map[string]string) error {
 		if len(parts) != 2 || !lagL3PortChannelName.MatchString(name) {
 			return fmt.Errorf("noncanonical LAG dependency")
 		}
-		for field, value := range fields {
+		for _, field := range slices.Sorted(maps.Keys(fields)) {
+			value := fields[field]
 			switch field {
 			case "admin_status":
 				if value != "up" && value != "down" {
@@ -259,7 +262,8 @@ func lagL3DependencyGrammar(key string, fields map[string]string) error {
 				return fmt.Errorf("unknown L3 address fields")
 			}
 		} else {
-			for field, value := range fields {
+			for _, field := range slices.Sorted(maps.Keys(fields)) {
+				value := fields[field]
 				switch field {
 				case "NULL":
 					if value != "NULL" {
@@ -293,19 +297,20 @@ func lagL3DependencyGrammar(key string, fields map[string]string) error {
 // requested additions would miss an incompatible member retained by additive merge.
 func lagL3Members(db vlanChangeDB, name string) ([]string, error) {
 	members := []string{}
-	for key, fields := range db {
+	for _, key := range slices.Sorted(maps.Keys(db)) {
+		fields := db[key]
 		if !strings.HasPrefix(key, "PORTCHANNEL_MEMBER|") {
 			continue
 		}
 		parts := strings.Split(key, "|")
 		if len(parts) != 3 || !lagL3PortChannelName.MatchString(parts[1]) {
-			return nil, fmt.Errorf("unknown LAG member grammar")
+			return nil, fmt.Errorf("unknown LAG member grammar in CONFIG_DB row %s", key)
 		}
 		if _, ok := ethernetNumber(parts[2]); !ok {
-			return nil, fmt.Errorf("noncanonical LAG member")
+			return nil, fmt.Errorf("noncanonical LAG member in CONFIG_DB row %s", key)
 		}
 		if len(fields) != 1 || fields["NULL"] != "NULL" {
-			return nil, fmt.Errorf("unsupported LAG member fields")
+			return nil, fmt.Errorf("unsupported LAG member fields in CONFIG_DB row %s", key)
 		}
 		if parts[1] == name {
 			members = append(members, parts[2])
@@ -321,36 +326,41 @@ func lagL3PortFree(db vlanChangeDB, name, ownLAG string) error {
 		return err
 	}
 	ref := regexp.MustCompile(`(^|[^a-zA-Z0-9])` + regexp.QuoteMeta(name) + `([^a-zA-Z0-9]|$)`)
-	for key, fields := range db {
+	// Sorted, so that a refusal names the same row or table on every attempt.
+	for _, key := range slices.Sorted(maps.Keys(db)) {
+		fields := db[key]
+		malformed := func(err error) error {
+			return fmt.Errorf("cannot rule out that CONFIG_DB row %s concerns interface %s: %w", key, name, err)
+		}
 		table, _, _ := strings.Cut(key, "|")
 		switch table {
 		case "PREFIX_SET", "PREFIX", "DHCPV4_RELAY", "DHCP_RELAY":
 			if err := lagL3CrossFeatureGrammar(db, key, fields); err != nil {
-				return err
+				return malformed(err)
 			}
 			if table == "PREFIX_SET" || table == "PREFIX" {
 				continue
 			}
 		case "PORTCHANNEL", "PORTCHANNEL_MEMBER", "INTERFACE", "PORTCHANNEL_INTERFACE", "VLAN_INTERFACE", "LOOPBACK_INTERFACE", "VRF":
 			if err := lagL3DependencyGrammar(key, fields); err != nil {
-				return err
+				return malformed(err)
 			}
 		case "VLAN", "VLAN_MEMBER":
 			parts := strings.Split(key, "|")
 			if len(parts) < 2 || lagL3InterfaceTable(parts[1]) != "VLAN_INTERFACE" {
-				return fmt.Errorf("unknown VLAN dependency identity")
+				return malformed(fmt.Errorf("unknown VLAN dependency identity"))
 			}
 			if table == "VLAN" {
 				if len(parts) != 2 || fields["vlanid"] != strings.TrimPrefix(parts[1], "Vlan") {
-					return fmt.Errorf("invalid VLAN dependency")
+					return malformed(fmt.Errorf("invalid VLAN dependency"))
 				}
 				for field := range fields {
 					if field != "vlanid" && field != "description" && field != "dhcp_servers@" {
-						return fmt.Errorf("unknown or legacy VLAN dependency field")
+						return malformed(fmt.Errorf("unknown or legacy VLAN dependency field"))
 					}
 				}
 			} else if len(parts) != 3 || !vlanMemberNameValid(parts[2]) || len(fields) != 1 || (fields["tagging_mode"] != "tagged" && fields["tagging_mode"] != "untagged") {
-				return fmt.Errorf("unknown VLAN membership selector")
+				return malformed(fmt.Errorf("unknown VLAN membership selector"))
 			}
 		}
 		if key == "PORT|"+name || key == "PORTCHANNEL|"+name {
@@ -359,12 +369,15 @@ func lagL3PortFree(db vlanChangeDB, name, ownLAG string) error {
 		if table == "BREAKOUT_CFG" {
 			_, identity, _ := strings.Cut(key, "|")
 			if _, valid := ethernetNumber(identity); !valid || len(fields) != 1 || !vlanAuthorityBreakoutMode.MatchString(fields["brkout_mode"]) {
-				return fmt.Errorf("unknown breakout grammar")
+				return malformed(fmt.Errorf("unknown breakout grammar"))
 			}
 			continue
 		}
 		if ownLAG != "" && key == "PORTCHANNEL_MEMBER|"+ownLAG+"|"+name {
 			continue
+		}
+		if strings.HasPrefix(table, "BUFFER_") && table != "BUFFER_POOL" && table != "BUFFER_PROFILE" && (ref.MatchString(key) || lagL3BufferKeyCovers(key, name)) {
+			return fmt.Errorf("interface %s dependency in %s: a routed interface or LAG member with its own buffer rows is not supported", name, key)
 		}
 		if ref.MatchString(key) {
 			return fmt.Errorf("interface %s dependency in %s", name, key)
@@ -375,9 +388,13 @@ func lagL3PortFree(db vlanChangeDB, name, ownLAG string) error {
 			}
 		}
 		switch table {
+		case "BUFFER_POOL", "BUFFER_PROFILE", "BUFFER_PG", "BUFFER_QUEUE":
+			if err := lagL3BufferGrammar(db, key, fields); err != nil {
+				return malformed(err)
+			}
 		case "PORT", "PORTCHANNEL", "PORTCHANNEL_MEMBER", "INTERFACE", "PORTCHANNEL_INTERFACE", "VLAN_INTERFACE", "LOOPBACK_INTERFACE", "VLAN", "VLAN_MEMBER", "VRF", "STATIC_ROUTE", "DHCPV4_RELAY", "DHCP_RELAY", "CONFIG_DB_INITIALIZED", "DEVICE_METADATA", "AUTO_TECHSUPPORT", "AUTO_TECHSUPPORT_FEATURE", "BANNER_MESSAGE", "BGP_DEVICE_GLOBAL", "BGP_NEIGHBOR", "BGP_GLOBALS", "BGP_GLOBALS_AF", "BGP_GLOBALS_AF_NETWORK", "BGP_NEIGHBOR_AF", "CRM", "FEATURE", "FLEX_COUNTER_TABLE", "KDUMP", "LOGGER", "MGMT_INTERFACE", "MGMT_PORT", "MGMT_VRF_CONFIG", "NTP", "NTP_SERVER", "PASSW_HARDENING", "SNMP", "SNMP_COMMUNITY", "SNMP_USER", "SNMP_LOCATION", "SNMP_CONTACT", "SYSLOG_CONFIG", "SYSLOG_CONFIG_FEATURE", "SYSLOG_SERVER", "SYSTEM_DEFAULTS", "VERSIONS", "TACPLUS", "TACPLUS_SERVER", "AAA", "DNS_NAMESERVER":
 		default:
-			return fmt.Errorf("unsupported dependency table %s; inspect before assigning %s", table, name)
+			return fmt.Errorf("unsupported table %s elsewhere in CONFIG_DB, not a problem with %s itself: the agent cannot tell whether the rows in %s concern %s; inspect them, %s cannot be observed or managed while the table has rows", table, name, table, name, name)
 		}
 	}
 	return nil
@@ -469,7 +486,7 @@ func planNetworkPortChannel(db vlanChangeDB, r *agent.NetworkRequest) (*networkP
 		return nil, fmt.Errorf("minLinks exceeds resulting member count")
 	}
 	speed := ""
-	for member := range seen {
+	for _, member := range slices.Sorted(maps.Keys(seen)) {
 		if err := lagL3PortFree(db, member, spec.Name); err != nil {
 			return nil, err
 		}

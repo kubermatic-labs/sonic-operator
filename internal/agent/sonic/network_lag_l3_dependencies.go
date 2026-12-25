@@ -131,3 +131,60 @@ func lagL3CrossFeatureGrammar(db vlanChangeDB, key string, fields map[string]str
 	}
 	return nil
 }
+
+// lagL3BufferPortRange matches a port range in a buffer row's key. SONiC does
+// not read ranges there, so such a row is always refused; the range decides only
+// whether the refusal names the interface.
+var lagL3BufferPortRange = regexp.MustCompile(`^Ethernet([0-9]+)-(?:Ethernet)?([0-9]+)$`)
+
+// lagL3BufferKeyCovers reports whether a port range in the key of a buffer row
+// includes the interface. The caller finds a port that the key spells out.
+func lagL3BufferKeyCovers(key, name string) bool {
+	number, ok := ethernetNumber(name)
+	if !ok {
+		return false
+	}
+	for _, item := range strings.FieldsFunc(key, func(r rune) bool { return r == '|' || r == ',' || r == ' ' }) {
+		match := lagL3BufferPortRange.FindStringSubmatch(item)
+		if match == nil {
+			continue
+		}
+		lo, e1 := strconv.Atoi(match[1])
+		hi, e2 := strconv.Atoi(match[2])
+		if e1 != nil || e2 != nil || (number >= min(lo, hi) && number <= max(lo, hi)) {
+			return true
+		}
+	}
+	return false
+}
+
+// lagL3BufferGrammar accepts the buffer rows that can stay next to a routed
+// interface or a LAG member: pools and profiles, which name no port, and PG and
+// queue bindings of existing physical ports, alone or in SONiC's comma-separated
+// list. The caller refuses rows that name the interface itself. It shares its
+// checks with vlanAuthorityBufferDependency, but also accepts the headroom fields
+// a SwitchBufferProfile writes. The BUFFER_PORT_*_PROFILE_LIST tables have no
+// validation and stay unsupported.
+func lagL3BufferGrammar(db vlanChangeDB, key string, fields map[string]string) error {
+	table, name, _ := strings.Cut(key, "|")
+	switch table {
+	case "BUFFER_POOL", "BUFFER_PROFILE":
+		if !vlanAuthorityBufferName(name) {
+			return fmt.Errorf("invalid %s name", table)
+		}
+		if table == "BUFFER_POOL" {
+			return bufferPoolRow(fields)
+		}
+		return bufferProfileRow(db, fields, "")
+	}
+	parts := strings.Split(key, "|")
+	if len(parts) != 3 {
+		return fmt.Errorf("unsupported buffer binding grammar or fields")
+	}
+	for _, port := range strings.Split(parts[1], ",") {
+		if err := bufferBindingRow(db, table, port, parts[2], fields); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -59,6 +59,33 @@ known option fields. Unknown fields and opaque selectors are rejected. A
 relay's `source_interface` that references a physical port or LAG counts as a
 dependency.
 
+### Buffer settings
+
+Buffer rows of other ports do not block a routed Ethernet or port channel
+interface or a `SwitchPortChannel`. The agent accepts these rows and never
+changes them on behalf of the interface:
+
+- `BUFFER_POOL` and `BUFFER_PROFILE` rows with the fields that
+  [`SwitchBufferPool` and `SwitchBufferProfile`](./buffers.md) write;
+- `BUFFER_PG` rows (PG 0–7) and `BUFFER_QUEUE` rows (queue 0–15, not on VOQ
+  switches) of existing Ethernet ports. The key may list several ports, for
+  example `Ethernet4,Ethernet8|3`.
+
+The agent refuses to observe or manage the interface when:
+
+- a buffer row names the interface itself or a member of its port channel, also
+  inside a list or a range such as `Ethernet0-11|7`. The message names the row:
+  `interface Ethernet0 dependency in BUFFER_PG|Ethernet0|7`;
+- a buffer row is malformed, has unknown fields or refers to a missing profile,
+  pool or port. The message names the row;
+- CONFIG_DB has rows in a table that the checker does not support, such as
+  `BUFFER_PORT_INGRESS_PROFILE_LIST`, `BUFFER_PORT_EGRESS_PROFILE_LIST` or
+  `PORT_QOS_MAP`. The message starts with
+  `unsupported table <table> elsewhere in CONFIG_DB`: the problem is that table,
+  not the interface.
+
+A refusal changes nothing on the switch.
+
 ### Supported mode combinations
 
 | Routing feature | `frr_mgmt_framework_config` | Routing config mode |
