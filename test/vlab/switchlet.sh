@@ -331,8 +331,13 @@ sl::open_window() {
   kubectl patch switch "${SL_SW}" --type=merge -p "${patch}" >/dev/null
   # shellcheck disable=SC2329 # called by vlab::wait_for
   window_open() { [[ "$(sl::condition "${SL_SW}" ProvisioningWindowOpen status)" == "True" ]]; }
-  vlab::wait_for 120 2 "the provisioning window of ${SL_SW}" window_open >&2 ||
+  if ! vlab::wait_for 120 2 "the provisioning window of ${SL_SW}" window_open >&2; then
+    # Whether the manager opened it (status.enrollment, "Opened provisioning
+    # window") and the condition was lost, or it never got that far.
+    kubectl get switch "${SL_SW}" -o yaml >&2 || true
+    grep -F "${SL_SW}" "${VLAB_MANAGER_LOG}" | grep -iE '"controller": ?"(enrollment|switch)"|provisioning window' | tail -n 30 >&2 || true
     vlab::die "${SL_SW}: no provisioning window opened for generation ${next}"
+  fi
   printf '%s\n' "${next}"
 }
 

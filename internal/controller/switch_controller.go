@@ -123,7 +123,11 @@ func (r *SwitchReconciler) reconcile(ctx context.Context, log logr.Logger, s *ne
 			// must not cost a status write on every pass.
 			return
 		}
-		if err := r.Status().Patch(ctx, s, client.MergeFrom(original)); err != nil {
+		// With an optimistic lock: a merge patch replaces the whole list of
+		// conditions, and other controllers write theirs to the same Switch
+		// (ProvisioningWindowOpen, SwitchConfig delivery). Written from an
+		// older read, it would drop them; a conflict reconciles again.
+		if err := r.Status().Patch(ctx, s, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
 			retErr = errors.Join(retErr, fmt.Errorf("update Switch status: %w", err))
 		}
 	}()
