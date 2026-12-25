@@ -400,10 +400,17 @@ func TestSwitchletEnrollmentHonoursRetryAfter(t *testing.T) {
 		o.RateLimit = enrollment.RateLimit{PerSource: 0.2, PerSourceBurst: 1}
 	})
 	f2.ztp()
-	if _, err := f2.enroll(200 * time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+	// Any request takes the one token of the burst. An enrollment attempt with
+	// a short deadline may end before it sends one on a slow machine.
+	resp, err := http.Get(f2.url + enrollment.CertificatePath + "none")
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, err := f2.enroll(time.Second)
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		t.Fatal("the first request was rate-limited")
+	}
+	_, err = f2.enroll(4 * time.Second)
 	if got := switchlet.RetryAfter(err); got != 5*time.Second {
 		t.Fatalf("rate-limited enrollment request: %v (Retry-After %s), want Retry-After 5s", err, got)
 	}
