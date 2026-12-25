@@ -1650,6 +1650,40 @@ var _ = Describe("Switch API access", Ordered, func() {
 		}
 	})
 
+	// kubermatic-labs/sonic-operator#226: the manager stops right after the
+	// withdrawal is written, so the re-check never runs. That is reported
+	// like a re-check that failed.
+	It("reports a re-check after a withdrawal that the end of the context cut short", func() {
+		s := newSwitch("access-recheck-cut-short", "198.51.100.140", "")
+		r0 := grantedNotApproved(s)
+
+		stopping := *approver
+		stopCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		stopping.Client = interceptor.NewClient(approverClient, interceptor.Funcs{
+			SubResourcePatch: func(ctx context.Context, cl client.Client, sub string, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+				if err := cl.SubResource(sub).Patch(ctx, obj, patch, opts...); err != nil {
+					return err
+				}
+				if sw, ok := obj.(*api.Switch); ok && sub == "status" && sw.Name == s.name && sw.Status.EnrolledProvisioningGeneration == 0 {
+					stop()
+				}
+				return nil
+			},
+		})
+		reopen(s.name, "again")
+		_, err := stopping.Reconcile(stopCtx, ctrl.Request{NamespacedName: types.NamespacedName{Name: r0}})
+		Expect(err).To(MatchError(context.Canceled), "the access cannot be removed any more")
+		// The withdrawal itself is unchanged.
+		sw := getSwitch(s.name)
+		Expect(sw.Status.EnrolledProvisioningGeneration).To(BeZero())
+		Expect(sw.Status.PendingEnrollmentGrant).To(BeNil())
+		Expect(recorder.has(s.name, "EnrollmentGrantWithdrawn")).To(BeTrue())
+		Expect(recorder.notes(s.name, "EnrollmentGrantRecheckFailed")).To(ConsistOf(And(
+			ContainSubstring("stopped before it could check"),
+			ContainSubstring("spec.enrollment.reopenWindow"))))
+	})
+
 	// kubermatic-labs/sonic-operator#196, item 1: a marked request that was
 	// approved and then failed by the signer has no certificate, so a later
 	// request of the generation takes the marker over, and its denial takes
