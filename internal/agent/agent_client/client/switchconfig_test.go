@@ -88,7 +88,7 @@ func TestApplySwitchConfigValidatesBeforeSending(t *testing.T) {
 
 func TestSwitchConfigTimeout(t *testing.T) {
 	t.Parallel()
-	if switchConfigTimeout(0) != 120*time.Second || switchConfigTimeout(3) != 360*time.Second || switchConfigTimeout(1000) != 15*time.Minute {
+	if switchConfigTimeout(0) != 180*time.Second || switchConfigTimeout(1) != 180*time.Second || switchConfigTimeout(3) != 360*time.Second || switchConfigTimeout(1000) != 15*time.Minute {
 		t.Fatal("unexpected delivery timeout")
 	}
 }

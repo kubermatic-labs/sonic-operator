@@ -23,7 +23,7 @@ import (
 var (
 	switchConfigTransactions         = flag.Bool("switchconfig-transactions", false, "Apply SwitchConfig generations through the transaction engine: snapshot, journal, commit-confirm with rollback at the deadline, and a failed-generation latch. Requires --transaction-journal-dir and --network-journal-dir")
 	transactionJournalDir            = flag.String("transaction-journal-dir", "", "Private persistent absolute directory of the transaction journal; required with --switchconfig-transactions")
-	transactionDeadline              = flag.Duration("transaction-deadline", txn.DefaultDeadline, "Commit-confirm deadline of a SwitchConfig generation on the boot-relative clock")
+	transactionDeadline              = flag.Duration("transaction-deadline", txn.DefaultDeadline, "Commit-confirm deadline of a SwitchConfig generation on the boot-relative clock. A generation with a management or system entry has at least 120s")
 	allowTransactionsWithoutWatchdog = flag.Bool("allow-transactions-without-watchdog", false, "Apply SwitchConfig generations although the independent rollback watchdog (sonic-operator-host-recovery with transactionJournalDir) is not running. Then only the agent's own deadline timer rolls back, and a crashed or hung agent cannot. Lab use only")
 	transactionConfirmSettle         = flag.Duration("transaction-confirm-settle", txn.DefaultConfirmSettle, "How long after verification a confirmation of a SwitchConfig generation is refused as too early, so that a delayed cut of the management path shows first; capped at half the confirm window (a quarter of the deadline)")
 )

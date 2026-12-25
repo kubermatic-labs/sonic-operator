@@ -292,7 +292,7 @@ func TestSNMPRollbackDoesNotStopSnmpdWithoutEveryStep(t *testing.T) {
 	s.f.n.Host = &missingHost{}
 	s.f.n.ContainerAccess = func() bool { return access }
 
-	s.clock.seconds += txn.DefaultDeadline.Seconds()
+	s.clock.seconds += SystemDeadline.Seconds()
 	done, err := s.engine.Expire(ctx)
 	if done || err == nil {
 		t.Fatalf("expire without the SNMP container's commands: %v %v", done, err)
@@ -441,7 +441,7 @@ func TestSystemRollbackRefusedWhenADestinationIsNotWritable(t *testing.T) {
 	s.f.n.ContainerAccess = func() bool { return true }
 	s.f.n.dirWritable = readOnly("/etc/sonic")
 
-	s.clock.seconds += txn.DefaultDeadline.Seconds()
+	s.clock.seconds += SystemDeadline.Seconds()
 	done, err := s.engine.Expire(ctx)
 	if done || err == nil || !strings.Contains(err.Error(), "/etc/sonic: read-only file system") {
 		t.Fatalf("expire with a read-only /etc/sonic: %v %v", done, err)

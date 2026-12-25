@@ -88,7 +88,7 @@ type Group interface {
 	Name() string
 	// Deadline is the commit-confirm deadline this group needs. Zero means
 	// DefaultDeadline. Only groups with a slow apply (breakout, config
-	// reload) declare a longer one.
+	// reload, the restarts of the host groups) declare a longer one.
 	Deadline() time.Duration
 	// Snapshot captures the owned keys and the saved configuration, so that
 	// Restore can put them back.
@@ -680,7 +680,14 @@ func (e *Engine) Apply(ctx context.Context, plan Plan, conn string) (Report, err
 	// counted like a crash and the rollback runs detached from the request.
 	// An apply that failed with ErrNotReady is counted the same way. The
 	// rollback is the same in every case; only the latch differs.
-	failed := func(reason string, cause error) (Report, error) {
+	failed := func(phase string, err, cause error) (Report, error) {
+		reason := phase + " failed: "
+		if ctx.Err() == nil && errors.Is(applyCtx.Err(), context.DeadlineExceeded) {
+			// The error is often only that of the command that was cut
+			// short, which does not say why it ended (#253).
+			reason += fmt.Sprintf("out of time, the %s for apply and verify of the %s commit-confirm deadline passed: ", deadline-e.confirmWindow(deadline), deadline)
+		}
+		reason += err.Error()
 		why, latch := "", true
 		rctx := inner
 		if ended := ctx.Err(); ended != nil {
@@ -702,11 +709,11 @@ func (e *Engine) Apply(ctx context.Context, plan Plan, conn string) (Report, err
 		return Report{}, errors.Join(fmt.Errorf("generation %s rolled back: %s", plan.Generation, reason), rerr)
 	}
 	if err := plan.Apply(applyCtx); err != nil {
-		return failed("apply failed: "+err.Error(), err)
+		return failed("apply", err, err)
 	}
 	if err := plan.Verify(applyCtx); err != nil {
 		// A verification failure is a verdict on the generation.
-		return failed("verification failed: "+err.Error(), nil)
+		return failed("verification", err, nil)
 	}
 	left, sameBoot := e.remaining(ent)
 	if !sameBoot || left == 0 {
@@ -806,13 +813,18 @@ func (e *Engine) confirm(ctx context.Context, st *state, plan Plan) (Report, err
 	if sameBoot && left > 0 {
 		vctx, cancel := context.WithTimeout(ctx, left)
 		err := plan.Verify(vctx)
+		expired := errors.Is(vctx.Err(), context.DeadlineExceeded)
 		cancel()
 		if err != nil && ctx.Err() != nil {
 			// The confirming request ended; the deadline still applies.
 			return Report{Outcome: OutcomeAwaitingConfirmation, Generation: ent.Generation, Transaction: ent.ID, Remaining: left}, ctx.Err()
 		}
 		if err != nil {
-			reason := "verification failed at confirmation: " + err.Error()
+			reason := "verification failed at confirmation: "
+			if expired {
+				reason += fmt.Sprintf("out of time, the %s commit-confirm deadline passed: ", e.deadline(ent.Groups))
+			}
+			reason += err.Error()
 			return rolledBack(ent.Generation, ent.ID, reason, e.rollback(ctx, st, reason, true))
 		}
 		left, sameBoot = e.remaining(ent)

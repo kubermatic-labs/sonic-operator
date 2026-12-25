@@ -396,6 +396,56 @@ func TestVerifyFailureRollsBack(t *testing.T) {
 	}
 }
 
+// A generation that ran out of its time says so: the error of a command that
+// was cut short does not (#253). Other failures do not mention the deadline.
+func TestReasonNamesTheExceededDeadline(t *testing.T) {
+	cut := func(ctx context.Context) error {
+		<-ctx.Done()
+		return errors.New("could not be read back")
+	}
+	const window = "out of time, the 300ms for apply and verify of the 400ms commit-confirm deadline passed: could not be read back"
+	for name, tc := range map[string]struct {
+		change func(*Plan)
+		want   string
+	}{
+		"apply":  {func(p *Plan) { p.Apply = cut }, "apply failed: " + window},
+		"verify": {func(p *Plan) { p.Verify = cut }, "verification failed: " + window},
+		"other":  {func(p *Plan) { p.Apply = func(context.Context) error { return errors.New("refused") } }, "apply failed: refused"},
+		"confirmation": {func(p *Plan) {
+			verify, calls := p.Verify, 0
+			p.Verify = func(ctx context.Context) error {
+				if calls++; calls > 1 {
+					return cut(ctx)
+				}
+				return verify(ctx)
+			}
+		}, "verification failed at confirmation: out of time, the 400ms commit-confirm deadline passed: could not be read back"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.e = f.open(t, Options{Deadline: 400 * time.Millisecond})
+			p := f.plan(1, "a")
+			tc.change(&p)
+			r, err := f.e.Apply(t.Context(), p, "c1")
+			if name == "confirmation" {
+				if err != nil || r.Outcome != OutcomeAwaitingConfirmation {
+					t.Fatalf("%+v %v", r, err)
+				}
+				r, err = f.e.Apply(t.Context(), p, "c2")
+			}
+			if err != nil || r.Outcome != OutcomeRolledBack || r.Reason != tc.want {
+				t.Fatalf("%+v %v", r, err)
+			}
+			if s := f.status(t); s.Failed == nil || s.Failed.Reason != tc.want {
+				t.Fatalf("latched reason: %+v", s.Failed)
+			}
+			if _, ok := f.dev.get("VRF"); ok {
+				t.Fatal("not restored")
+			}
+		})
+	}
+}
+
 func TestVerifyFailureAtConfirmationRollsBack(t *testing.T) {
 	f := newFixture(t)
 	p := f.plan(1, "a")

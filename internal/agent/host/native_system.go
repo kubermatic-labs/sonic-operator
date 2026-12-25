@@ -12,49 +12,52 @@ import (
 
 const snmpTemplate = "/usr/share/sonic/templates/snmpd.conf.j2"
 
-func (n *Native) validateSystem(ctx context.Context, s System, p NativeProfile, db Database) error {
+// validateSystem checks s against the switch without a write. It returns the
+// daemon configurations it rendered, so that ApplySystem does not render them
+// again: one render takes seconds on a slow switch CPU (#253).
+func (n *Native) validateSystem(ctx context.Context, s System, p NativeProfile, db Database) (ntp, snmp []byte, err error) {
 	if err := validateNTPImage(p, s.NTP); err != nil {
-		return err
+		return nil, nil, err
 	}
 	after, e := systemDatabase(db, s)
 	if e != nil {
-		return e
+		return nil, nil, e
 	}
 	if s.NTP != nil {
 		if e = n.verifyConsumers(ctx, p, p.NTPBackend); e != nil {
-			return e
+			return nil, nil, e
 		}
 		profile, e := n.ntpProfile(p)
 		if e != nil {
-			return e
+			return nil, nil, e
 		}
-		candidate, e := n.render(ctx, after, profile.template, false)
+		ntp, e = n.render(ctx, after, profile.template, false)
 		if e != nil {
-			return e
+			return nil, nil, e
 		}
 		f := n.runner()
 		if p.NTPBackend != "ntpsec" {
-			if _, e = f(ctx, []string{"chronyd", "-p", "-f", "/dev/stdin"}, candidate); e != nil {
-				return ErrNative
+			if _, e = f(ctx, []string{"chronyd", "-p", "-f", "/dev/stdin"}, ntp); e != nil {
+				return nil, nil, ErrNative
 			}
 		}
 	}
 	if s.SNMP != nil {
 		if e = n.validateSNMPBootstrap(); e != nil {
-			return e
+			return nil, nil, e
 		}
 		if e = n.verifyConsumers(ctx, p, "snmp"); e != nil {
-			return e
+			return nil, nil, e
 		}
 		b, e := n.containerFile(ctx, snmpTemplate)
 		if e != nil || !hashMatches(b, p.SNMPSHA256) {
-			return ErrNative
+			return nil, nil, ErrNative
 		}
-		if _, e = n.render(ctx, after, snmpTemplate, true); e != nil {
-			return e
+		if snmp, e = n.render(ctx, after, snmpTemplate, true); e != nil {
+			return nil, nil, e
 		}
 	}
-	return nil
+	return ntp, snmp, nil
 }
 func systemTables(s System) []string {
 	var t []string
@@ -212,24 +215,13 @@ func (n *Native) ApplySystem(ctx context.Context, q Request) error {
 		if e != nil {
 			return e
 		}
-		if e = n.validateSystem(ctx, s, p, db); e != nil {
+		ntp, snmp, e := n.validateSystem(ctx, s, p, db)
+		if e != nil {
 			return e
 		}
-		var chrony []byte
-		var snmp []byte
 		var ntpProfile ntpNativeProfile
 		if s.NTP != nil {
 			ntpProfile, e = n.ntpProfile(p)
-			if e != nil {
-				return e
-			}
-			chrony, e = n.render(ctx, after, ntpProfile.template, false)
-			if e != nil {
-				return e
-			}
-		}
-		if s.SNMP != nil {
-			snmp, e = n.render(ctx, after, snmpTemplate, true)
 			if e != nil {
 				return e
 			}
@@ -238,7 +230,7 @@ func (n *Native) ApplySystem(ctx context.Context, q Request) error {
 			return e
 		}
 		if s.NTP != nil {
-			if e = n.write(ntpProfile.output, chrony, 0644); e != nil {
+			if e = n.write(ntpProfile.output, ntp, 0644); e != nil {
 				return e
 			}
 			if p.NTPBackend == "chrony" {
@@ -246,7 +238,7 @@ func (n *Native) ApplySystem(ctx context.Context, q Request) error {
 					return e
 				}
 			}
-			if e = n.activateDaemon(ctx, q, p, p.NTPBackend, ntpProfile.service, chrony); e != nil {
+			if e = n.activateDaemon(ctx, q, p, p.NTPBackend, ntpProfile.service, ntp); e != nil {
 				return e
 			}
 		}

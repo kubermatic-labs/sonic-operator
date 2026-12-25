@@ -125,7 +125,7 @@ func TestPlanGroups(t *testing.T) {
 // instead of journaling nothing.
 func TestLazyHostGroupWithoutEngine(t *testing.T) {
 	groups := hostTransactionGroups((&proxyServer{}).resolveHostEngine)
-	if len(groups) != 2 || groups[0].Name() != host.ManagementTableGroup || groups[0].Deadline() != host.ManagementDeadline || groups[1].Name() != host.SystemTableGroup {
+	if len(groups) != 2 || groups[0].Name() != host.ManagementTableGroup || groups[0].Deadline() != host.ManagementDeadline || groups[1].Name() != host.SystemTableGroup || groups[1].Deadline() != host.SystemDeadline {
 		t.Fatal("unexpected host groups")
 	}
 	for _, g := range groups {

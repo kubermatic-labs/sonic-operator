@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 )
@@ -100,7 +101,7 @@ func TestSystemTableGroupRollsBackAndPersists(t *testing.T) {
 		t.Fatalf("the generation did not claim the setting: %+v %v", out, err)
 	}
 
-	s.clock.seconds += txn.DefaultDeadline.Seconds()
+	s.clock.seconds += SystemDeadline.Seconds()
 	if done, err := s.engine.Expire(ctx); !done || err != nil {
 		t.Fatalf("expire: %v %v", done, err)
 	}
@@ -197,11 +198,37 @@ func TestHostGroupDeadlines(t *testing.T) {
 	for _, g := range groups {
 		want[g.Name()] = g
 	}
-	if want[ManagementTableGroup].Deadline() != ManagementDeadline || want[SystemTableGroup].Deadline() != 0 {
+	if want[ManagementTableGroup].Deadline() != ManagementDeadline || want[SystemTableGroup].Deadline() != SystemDeadline {
 		t.Fatal("unexpected group deadlines")
 	}
 	if ManagementDeadline <= txn.DefaultDeadline {
 		t.Fatal("a management change must get a longer deadline than the default")
+	}
+	// Apply and verify get three quarters: a Dell Z9100 needs more than the
+	// default's 45 s for them (#253).
+	if SystemDeadline*3/4 < 90*time.Second {
+		t.Fatal("a system change must get at least 90 s for apply and verify")
+	}
+}
+
+// ApplySystem renders the daemon configuration once, with the check before
+// the first write: a render takes seconds on a slow switch CPU, and they are
+// part of the transaction's apply time (#253).
+func TestApplySystemRendersOnce(t *testing.T) {
+	f := newSystemFixture(t)
+	renders := 0
+	run := f.n.Run
+	f.n.Run = func(ctx context.Context, args []string, input []byte) ([]byte, error) {
+		if slices.Contains(args, "sonic-cfggen") && args[len(args)-1] == snmpTemplate {
+			renders++
+		}
+		return run(ctx, args, input)
+	}
+	if err := f.n.ApplySystem(t.Context(), f.request(SNMP{Location: "rack-7"})); err != nil {
+		t.Fatal(err)
+	}
+	if renders != 1 || f.loaded["SNMP"]["LOCATION"]["Location"] != "rack-7" {
+		t.Fatalf("%d renders, loaded %v", renders, f.loaded)
 	}
 }
 
@@ -230,7 +257,7 @@ func TestSystemRollbackDoesNotRepersistRemovedSNMPUser(t *testing.T) {
 		}
 		return run(ctx, args, input)
 	}
-	s.clock.seconds += txn.DefaultDeadline.Seconds()
+	s.clock.seconds += SystemDeadline.Seconds()
 	for attempt := 0; ; attempt++ {
 		done, err := s.engine.Expire(ctx)
 		if done && err == nil {
