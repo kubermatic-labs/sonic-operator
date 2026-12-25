@@ -71,6 +71,19 @@ expect "run.sh: the killed scenario's cleanup report is printed" grep -q '^    s
 expect "run.sh: no scenario starts after a kill" row "${d}" after 'fail (not started: killed was killed, lab state unknown)'
 expect "run.sh: the summary is printed" grep -q '^passed 1, failed 2, skipped 0' "${d}/out"
 
+d="${T}/afterkill"
+lab "${d}"
+scenario "${d}" 010-killed '# vlab-scenario-kill-after: 1
+# vlab-scenario-after-kill: 20' 'REPORT="${VLAB_ARTIFACTS_DIR}/scenarios/killed-cleanup.log"
+if [[ -n "${VLAB_SCENARIO_KILLED:-}" ]]; then echo "LEFT ON spine: read after the kill" >>"$REPORT"; exit 78; fi
+trap '"'"'echo "restore: started" >>"$REPORT"; while :; do sleep 1; done'"'"' EXIT
+sleep 1000 & wait $!'
+runsh "${d}" VLAB_SCENARIO_TIMEOUT=1 || true
+expect "run.sh: a killed scenario with an after-kill header completes its report" grep -q '^    LEFT ON spine: read after the kill' "${d}/out"
+expect "run.sh: ... after what it wrote before the kill" grep -q '^    restore: started' "${d}/out"
+runsh "${d}" VLAB_SCENARIO_TIMEOUT=5 VLAB_RUN_DEADLINE=$(($(date +%s) + 15)) || true
+expect "run.sh: ... and the deadline leaves time for it" row "${d}" killed 'fail (not started: deadline)'
+
 for how in exit78 left-on-exit1 left-on-exit0; do
   d="${T}/${how}"
   lab "${d}"
@@ -364,6 +377,10 @@ EOF
 cat >"${T}/bin/config" <<'EOF'
 #!/bin/bash
 echo "config $*" >>"$SIM/calls"
+# The end of the ssh session: SIGHUP for the restore, which runs timeout,
+# which runs this.
+[ -z "${RELOAD_HUP:-}" ] || kill -HUP "$(ps -o ppid= -p "$PPID" | tr -d ' ')"
+sleep "${RELOAD_SLEEP:-0}"
 exit "${RELOAD_RC:-0}"
 EOF
 printf '#!/bin/bash\ntrue\n' >"${T}/bin/sync"
@@ -413,13 +430,15 @@ restore() {
   sed "s#/etc/sonic/config_db.json#${SIM}/etc/config_db.json#" "${T}/restore.sh" >"${SIM}/restore.sh"
   local rc=0
   env SIM="${SIM}" PATH="${T}/bin:${PATH}" "$@" bash "${SIM}/restore.sh" agent "${SIM}/backup.json" "${SIM}/jbackup" "${SIM}/journal" \
-    "$(cat "${T}/state.py")" "${before}" "${SIM}/txn" "${SIM}/txn/ownership.json" "${SIM}/host" 6 \
+    "$(cat "${T}/state.py")" "${before}" "${SIM}/txn" "${SIM}/txn/ownership.json" "${SIM}/host" 6 2 "${SIM}/progress" \
     2>"${SIM}/err" </dev/null || rc=$?
   wait
   echo "${rc}"
 }
 restored() { [[ "$(cat "${T}/r-$1/etc/config_db.json")" == before && ! -e "${T}/r-$1/journal/frr-migration" ]]; }
 untouched() { [[ "$(cat "${T}/r-$1/etc/config_db.json")" == during && -e "${T}/r-$1/backup.json" ]]; }
+# steps NAME prints the steps the restore recorded, on one line.
+steps() { sed 's/^\[[^]]*\] //' "${T}/r-$1/progress" | paste -sd, ; }
 stopped_agent() { grep -q '^docker stop' "${T}/r-$1/calls"; }
 
 expect "085 restore: the scenario's own changes restore" test "$(restore ok)" = 0
@@ -447,6 +466,110 @@ expect "085 restore: the timer not starting after a restore is exit 3" test "$(r
 expect "085 restore: a failed reload is exit 1 with the backups kept" test "$(restore reload RELOAD_RC=1)" = 1
 expect "085 restore: ... backups kept" test -e "${T}/r-reload/backup.json"
 expect "085 restore: stopped the agent when it restored" stopped_agent ok
+expect "085 restore: a reload that hangs is stopped, exit 1" test "$(restore hang RELOAD_SLEEP=30)" = 1
+expect "085 restore: ... and is named" grep -q 'config reload did not finish within 2s' "${T}/r-hang/err"
+expect "085 restore: ... with the backups kept" test -e "${T}/r-hang/backup.json"
+expect "085 restore: ... and the timer started again" grep -q 'systemctl start sonic-operator-host-recovery.timer' "${T}/r-hang/calls"
+expect "085 restore: it survives the end of its session" test "$(restore hup RELOAD_HUP=1)" = 0
+expect "085 restore: its record of a restore" test "$(steps ok)" = "step settling,step agent-stopped,step restoring,step reloading,step restored,exit 0"
+expect "085 restore: ... of one whose session ended" test "$(steps hup)" = "$(steps ok)"
+expect "085 restore: ... of one that refused with the agent running" test "$(steps stuck)" = "step settling,exit 4"
+expect "085 restore: ... of one that refused with the agent stopped" test "$(steps stopstuck)" = "step settling,step agent-stopped,exit 5"
+expect "085 restore: ... of a reload that hangs" test "$(steps hang)" = "step settling,step agent-stopped,step restoring,step reloading,exit 1"
+expect "085 restore: ... of one whose timer does not start" test "$(steps timer)" = "step settling,step agent-stopped,step restoring,step reloading,step restored,exit 3"
+
+expect "085: diagnose bounds its commands on the switch" bash -c "sed -n '/^diagnose() {/,/^}/p' '${S085}' | grep -q 'vlab::ssh .*timeout -k 10 60 '"
+
+# ---- 085: the report after a kill --------------------------------------------
+
+mkdir -p "${T}/killbin"
+cp "${T}/syncbin/sudo" "${T}/killbin/"
+printf '#!/bin/bash\n[ -n "${RUNNING:-}" ]\n' >"${T}/killbin/pgrep"
+printf '#!/bin/bash\necho "${VMNAME:-spine}"\n' >"${T}/killbin/hostname"
+printf '#!/bin/bash\n[ -n "${NO_DOCKER0:-}" ] || echo "multicast ff00::/8 proto kernel metric 256"\n' >"${T}/killbin/ip"
+printf '#!/bin/bash\necho "${OBJECT:-}"\n' >"${T}/killbin/kubectl"
+cat >"${T}/killbin/systemctl" <<'EOF'
+#!/bin/bash
+case "$*" in
+*timer) echo "${TIMER:-active}" ;;
+*) echo active ;;
+esac
+EOF
+cat >"${T}/killbin/docker" <<'EOF'
+#!/bin/bash
+[ "${AGENT:-true}" != absent ] || exit 1
+case "$*" in
+*Running*) echo "${AGENT:-true}" ;;
+*Args*) echo "[-port 57400 ${AGENT_FLAGS:--write-ceiling=base,network} -x]" ;;
+esac
+EOF
+chmod +x "${T}/killbin/"*
+# killed NAME PROGRESS STATE [VAR=VALUE...]: 085 as run.sh calls it after a
+# kill. PROGRESS: the steps the restore recorded (separated by commas;
+# empty: no record). STATE: assignments for its state file ("none": no
+# file). A backup exists unless the restore reached "restored".
+killed() {
+  local name="$1" progress="$2" state="$3" step out=0
+  shift 3
+  local SIM="${T}/k-${name}"
+  mkdir -p "${SIM}/vlab/scenarios" "${SIM}/work" "${SIM}/conf/eth0" "${SIM}/conf/eth1"
+  cp "${S085}" "${SIM}/vlab/scenarios/"
+  cp "${VLAB_DIR}/lib.sh" "${SIM}/vlab/"
+  cat >>"${SIM}/vlab/lib.sh" <<'EOF'
+vlab::ssh() {
+  shift
+  [ -z "${NO_SSH:-}" ] || return 255
+  sed "s#/root/vlab-085#${SIM}/vlab-085#g; s#/proc/sys/net/ipv6/conf#${SIM}/conf#g" | bash -c "$*" | sed "s#${SIM}/vlab-085#/root/vlab-085#g"
+}
+EOF
+  echo 1 >"${SIM}/conf/eth0/accept_ra_pinfo"
+  echo "${ETH1_OFF:-0}" >"${SIM}/conf/eth1/disable_ipv6"
+  if [[ -n "${progress}" ]]; then
+    while read -r step; do echo "[10:00:00] ${step}"; done < <(tr ',' '\n' <<<"${progress}") >"${SIM}/vlab-085-progress"
+  fi
+  if [[ "${state}" != none ]]; then
+    [[ "${progress}" == *restored* || "${state}" != *stripped* ]] || touch "${SIM}/vlab-085-config_db.json" "${SIM}/vlab-085-network-journal"
+    echo "sw=spine ip=192.0.2.1 txn_dir=/txn journal_dir=/net vm_hostname=spine ${state}" >"${SIM}/work/frr-migration.state"
+  fi
+  env SIM="${SIM}" PATH="${T}/killbin:${PATH}" VLAB_WORK_DIR="${SIM}/work" VLAB_SCENARIO_KILLED=1 "$@" \
+    bash "${SIM}/vlab/scenarios/085-frr-migration.sh" >"${SIM}/out" 2>&1 </dev/null || out=$?
+  echo "${out}"
+}
+killed_report() { cat "${T}/k-$1/work/artifacts/scenarios/frr-migration-cleanup.log"; }
+says() { grep -qE "LEFT ON spine: .*$2" <<<"$(killed_report "$1")"; }
+silent() { ! says "$1" "$2"; }
+
+done_steps="step settling,step agent-stopped,step restoring,step reloading,step restored,exit 0"
+expect "085 killed: before it changed anything exits 78" test "$(killed early "" none)" = 78
+expect "085 killed: ... and says so" grep -q 'LEFT ON .*killed before it changed anything' <<<"$(killed_report early)"
+expect "085 killed: during the migration exits 78" test "$(killed body "" "stripped=yes restarted=yes" AGENT_FLAGS=-write-ceiling=base,frr-migration)" = 78
+expect "085 killed: ... the restore did not start, the backups are named" says body 'the restore did not start.*/root/vlab-085-config_db.json'
+expect "085 killed: ... and the agent runs with the scenario's flags" says body "runs with the scenario's flags"
+killed stopped "step settling,step agent-stopped,exit 5" "stripped=yes" AGENT=false >/dev/null
+expect "085 killed: a restore that refused left the configuration unchanged" says stopped 'ended \(exit 5\) before it changed them'
+expect "085 killed: ... and the agent stopped" says stopped 'does not run \(false\)'
+killed reload "step settling,step agent-stopped,step restoring,step reloading,exit 1" "stripped=yes" AGENT=false >/dev/null
+expect "085 killed: a failed reload is named" says reload 'not reloaded completely'
+killed half "step settling,step agent-stopped,step restoring" "stripped=yes" AGENT=false >/dev/null
+expect "085 killed: a restore that ended in the middle is named" says half 'may be half restored'
+killed running "step settling" "stripped=yes" RUNNING=1 VLAB_KILLED_WAIT=0 >/dev/null
+expect "085 killed: a restore that still runs is named" says running 'still runs'
+killed finished "${done_steps}" "stripped=yes restarted=yes" AGENT=false >/dev/null
+expect "085 killed: a restore that finished on its own: only the agent is stopped" says finished 'does not run \(false\)'
+expect "085 killed: ... and no restore by hand is asked for" silent finished 'config reload'
+killed timer "${done_steps}" "stripped=yes" TIMER=inactive VMNAME=sonic >/dev/null
+expect "085 killed: a stopped timer is named" says timer 'host-recovery.timer is inactive'
+expect "085 killed: a changed hostname is named" says timer 'hostname is sonic, it was spine'
+killed late "" "stripped=restored" >/dev/null
+expect "085 killed: after a complete cleanup nothing is asked for" says late 'nothing found by this check'
+expect "085 killed: ... also no restore" silent late 'config reload'
+ETH1_OFF=1 killed ipv6 "${done_steps}" "stripped=yes eth0_changed=yes eth0_ra_pinfo=1 extra_ifs=eth1 docker0_multicast=yes" NO_DOCKER0=1 >/dev/null
+expect "085 killed: IPv6 left off is named" says ipv6 'IPv6 is off on eth1'
+expect "085 killed: a missing docker0 route is named" says ipv6 'docker0 lacks'
+killed object "" "stripped=yes" OBJECT=switchfrrmigration/x >/dev/null
+expect "085 killed: a resource that stays is named" says object 'may still be present: switchfrrmigration/x'
+expect "085 killed: a switch that does not answer exits 78" test "$(killed nossh "" "stripped=yes" NO_SSH=1)" = 78
+expect "085 killed: ... and is named" says nossh 'cannot be read: 192.0.2.1 does not answer'
 
 # ---- 085: the IPv6 replay --------------------------------------------------
 
