@@ -18,6 +18,7 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
 	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -67,16 +68,29 @@ const artifactTLSSharedRetry = time.Minute
 // manager, and guards artifactMarked.
 var artifactStagingGate sync.Mutex
 
-// artifactMarked holds the SwitchArtifacts, by UID, whose WaitingForGroup
-// marker this process wrote, and that have not passed the gate since. The
-// tie-break yields only to these: a stored marker this process did not
+// artifactMarked holds the SwitchArtifacts whose WaitingForGroup marker this
+// process wrote, and that have not passed the gate since. It is keyed by
+// namespace and name, which is all a pass knows of a SwitchArtifact that is
+// gone; the value is the UID, so that an entry never counts for another
+// object of the same name.
+//
+// The tie-break yields only to these: a stored marker this process did not
 // write may be stale (another worker, or a process that stopped between a
 // stage call and its status write, may have staged since), so it counts as
 // changing. After a restart nothing is yielded to until markers are written
 // again; by then a SwitchArtifact whose candidate is in flight observed it
 // and wrote a status that is not waiting. Two that wait for each other both
 // write markers, and the one first in namespace/name order goes first.
-var artifactMarked = map[types.UID]bool{}
+var artifactMarked = map[types.NamespacedName]types.UID{}
+
+// dropArtifactMarker forgets the marker of a SwitchArtifact that is deleted.
+// Without an entry nothing yields to it, so this never lets a second member
+// of a group stage.
+func dropArtifactMarker(key types.NamespacedName) {
+	artifactStagingGate.Lock()
+	defer artifactStagingGate.Unlock()
+	delete(artifactMarked, key)
+}
 
 // artifactGroupWait is the error of a SwitchArtifact whose staging waits for
 // another member of its group.
@@ -105,11 +119,15 @@ func (r *ArtifactReconciler) Reconcile(ctx context.Context, req ctrl.Request) (r
 	}
 	obj := &api.SwitchArtifact{}
 	if err := r.APIReader.Get(ctx, req.NamespacedName, obj); err != nil {
+		if apierrors.IsNotFound(err) {
+			dropArtifactMarker(req.NamespacedName)
+		}
 		return result, client.IgnoreNotFound(err)
 	}
 	// Orphan deletion: an unconfirmed update is still reverted by the supervisor;
 	// confirmed files and durable owner binding remain after resource deletion.
 	if !obj.DeletionTimestamp.IsZero() {
+		dropArtifactMarker(req.NamespacedName)
 		return result, nil
 	}
 	original := obj.DeepCopy()
@@ -176,12 +194,17 @@ func (r *ArtifactReconciler) Reconcile(ctx context.Context, req ctrl.Request) (r
 		patchErr := r.Status().Patch(ctx, obj, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{}))
 		if patchErr == nil {
 			// The stored status is this pass's: a marker this process
-			// wrote, or none.
+			// wrote, or none. The status write and this update are not one
+			// step under the lock. That is safe only because
+			// controller-runtime never reconciles one key in two workers at
+			// once: no other pass of this SwitchArtifact can pass the gate
+			// (enterStaging) in between, and have its entry set again here
+			// while it stages.
 			artifactStagingGate.Lock()
 			if waiting {
-				artifactMarked[obj.UID] = true
+				artifactMarked[req.NamespacedName] = obj.UID
 			} else {
-				delete(artifactMarked, obj.UID)
+				delete(artifactMarked, req.NamespacedName)
 			}
 			artifactStagingGate.Unlock()
 		}
@@ -500,7 +523,7 @@ func (r *ArtifactReconciler) checkArtifactGroup(ctx context.Context, obj *api.Sw
 	key := obj.Namespace + "/" + obj.Name
 	// Called with artifactStagingGate held.
 	yield := func(a *api.SwitchArtifact) bool {
-		return artifactWaitingForGroup(a) && key < a.Namespace+"/"+a.Name && artifactMarked[a.UID]
+		return artifactWaitingForGroup(a) && key < a.Namespace+"/"+a.Name && a.UID != "" && artifactMarked[client.ObjectKeyFromObject(a)] == a.UID
 	}
 	if why := groups.waitFor(obj.Spec.SwitchName, nil, yield); why != "" {
 		return &artifactGroupWait{why: "staging " + why}
@@ -515,7 +538,7 @@ func (r *ArtifactReconciler) checkArtifactGroup(ctx context.Context, obj *api.Sw
 func (r *ArtifactReconciler) enterStaging(ctx context.Context, obj *api.SwitchArtifact) error {
 	artifactStagingGate.Lock()
 	defer artifactStagingGate.Unlock()
-	delete(artifactMarked, obj.UID)
+	delete(artifactMarked, client.ObjectKeyFromObject(obj))
 	return r.checkArtifactGroup(ctx, obj)
 }
 

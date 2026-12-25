@@ -34,14 +34,16 @@ type gateSwitches struct {
 	block    map[string]chan struct{}
 	entered  map[string]chan struct{}
 	// onStage runs during a stage call of the switch, without the lock; an
-	// error fails the call after the candidate was staged or not (stagedOK).
-	onStage  map[string]func() error
-	stagedOK map[string]bool
+	// error fails the call, and nothing is staged.
+	onStage map[string]func() error
+	// beforeStage runs when a stage call of the switch starts, before its
+	// admission callback.
+	beforeStage map[string]func()
 }
 
 func newGateSwitches() *gateSwitches {
 	return &gateSwitches{staged: map[string]string{}, awaiting: map[string]bool{}, block: map[string]chan struct{}{}, entered: map[string]chan struct{}{},
-		onStage: map[string]func() error{}, stagedOK: map[string]bool{}}
+		onStage: map[string]func() error{}, beforeStage: map[string]func(){}}
 }
 
 // gateAgentFake is a switch whose candidates stay staged until confirmed.
@@ -85,9 +87,6 @@ func (f *gateAgentFake) Artifact(_ context.Context, q artifact.Request) (*artifa
 		err := hook()
 		f.sws.mu.Lock()
 		if err != nil {
-			if f.sws.stagedOK[f.sw] {
-				f.sws.staged[f.sw] = q.Bundle.Identity()
-			}
 			return nil, err
 		}
 	}
@@ -96,6 +95,15 @@ func (f *gateAgentFake) Artifact(_ context.Context, q artifact.Request) (*artifa
 }
 
 func (f *gateAgentFake) ArtifactFresh(ctx context.Context, q artifact.Request, fresh func(context.Context) error) (*artifact.Result, error) {
+	if q.Operation == "stage" {
+		f.sws.mu.Lock()
+		hook := f.sws.beforeStage[f.sw]
+		delete(f.sws.beforeStage, f.sw)
+		f.sws.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+	}
 	if err := fresh(ctx); err != nil {
 		return nil, err
 	}
@@ -335,6 +343,30 @@ var _ = Describe("SwitchArtifact staging gates", func() {
 		Expect(calls).To(ContainElement("stage"))
 	})
 
+	// #229 item 3: the first check passes, and another switch claims the
+	// Secret before the stage call reaches this one.
+	It("does not stage when another switch declares its agent TLS Secret just before the stage call", func() {
+		newSwitch("ag-j-leaf-1", nil)
+		newSwitch("ag-j-leaf-2", nil)
+		two := newArtifact("ag-j-two", "ag-j-leaf-2", true)
+		bind(two)
+		claimed := false
+		switches.mu.Lock()
+		switches.beforeStage["ag-j-leaf-2"] = func() {
+			newArtifact("ag-j-one", "ag-j-leaf-1", true)
+			claimed = true
+		}
+		switches.mu.Unlock()
+		calls, ready, err := reconcile(two)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(claimed).To(BeTrue(), "the first check must pass and the stage call start")
+		Expect(calls).NotTo(ContainElement("stage"))
+		Expect(lastResult.RequeueAfter).To(Equal(artifactTLSSharedRetry))
+		Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+		Expect(ready.Reason).To(Equal(artifactReasonTLSSecretShared))
+		Expect(ready.Message).To(ContainSubstring(ns + "/ag-j-one"))
+	})
+
 	// Review of #220, item 1: a SwitchArtifact that passed the gate and is
 	// staging must not still read as waiting to another worker.
 	It("does not let a spine yield to one that is staging with a stale waiting marker", func() {
@@ -424,9 +456,99 @@ var _ = Describe("SwitchArtifact staging gates", func() {
 	// or a new leader starts without it.
 	restart := func() {
 		artifactStagingGate.Lock()
-		artifactMarked = map[types.UID]bool{}
+		artifactMarked = map[types.NamespacedName]types.UID{}
 		artifactStagingGate.Unlock()
 	}
+
+	// #229 item 1.
+	It("forgets the waiting marker of a deleted SwitchArtifact", func() {
+		spines("artifact-gate-k", "spine-k")
+		newSwitch("ag-k-spine-1", map[string]string{"artifact-gate-role": "spine-k"})
+		newSwitch("ag-k-spine-2", map[string]string{"artifact-gate-role": "spine-k"})
+		first := newArtifact("ag-k-1", "ag-k-spine-1", false)
+		setPhase(first, "AwaitingConfirmation")
+		marked := func() bool {
+			artifactStagingGate.Lock()
+			defer artifactStagingGate.Unlock()
+			_, ok := artifactMarked[types.NamespacedName{Namespace: ns, Name: "ag-k-2"}]
+			return ok
+		}
+		reconcileDeleted := func() {
+			GinkgoHelper()
+			r := &ArtifactReconciler{Client: k8sClient, APIReader: k8sClient}
+			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: ns, Name: "ag-k-2"}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res).To(Equal(ctrl.Result{}))
+		}
+		waits := func() *api.SwitchArtifact {
+			GinkgoHelper()
+			a := newArtifact("ag-k-2", "ag-k-spine-2", false)
+			bind(a)
+			_, ready, err := reconcile(a)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ready.Reason).To(Equal(artifactReasonWaitingForGroup))
+			Expect(marked()).To(BeTrue())
+			return a
+		}
+
+		// Gone: only its name is known.
+		Expect(k8sClient.Delete(ctx, waits())).To(Succeed())
+		reconcileDeleted()
+		Expect(marked()).To(BeFalse(), "a deleted SwitchArtifact leaves its entry behind")
+
+		// Being deleted, and held by somebody's finalizer.
+		a := waits()
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(a), a)).To(Succeed())
+		a.Finalizers = []string{"example.com/hold"}
+		Expect(k8sClient.Update(ctx, a)).To(Succeed())
+		DeferCleanup(func() {
+			if k8sClient.Get(ctx, client.ObjectKeyFromObject(a), a) == nil {
+				a.Finalizers = nil
+				Expect(k8sClient.Update(ctx, a)).To(Succeed())
+			}
+		})
+		Expect(k8sClient.Delete(ctx, a)).To(Succeed())
+		reconcileDeleted()
+		Expect(marked()).To(BeFalse(), "a SwitchArtifact being deleted keeps its entry")
+		// Nothing yielded to it before either: the deletion raised its
+		// generation, so its stored marker is no longer current.
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(a), a)).To(Succeed())
+		Expect(artifactWaitingForGroup(a)).To(BeFalse())
+	})
+
+	// A marker counts only for the object it was written for, not for a new
+	// one of the same name.
+	It("does not yield to a recreated SwitchArtifact for the marker of its predecessor", func() {
+		spines("artifact-gate-l", "spine-l")
+		newSwitch("ag-l-spine-1", map[string]string{"artifact-gate-role": "spine-l"})
+		newSwitch("ag-l-spine-2", map[string]string{"artifact-gate-role": "spine-l"})
+		low := newArtifact("ag-l-1", "ag-l-spine-1", false)
+		high := newArtifact("ag-l-2", "ag-l-spine-2", false)
+		bind(low)
+		bind(high)
+		_, ready, err := reconcile(high)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ready.Reason).To(Equal(artifactReasonWaitingForGroup))
+
+		// Recreated before the controller saw the deletion, with a stored
+		// marker that this process did not write for it.
+		conditions := func(a *api.SwitchArtifact) []metav1.Condition {
+			GinkgoHelper()
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(a), a)).To(Succeed())
+			return a.Status.Conditions
+		}(high)
+		Expect(k8sClient.Delete(ctx, high)).To(Succeed())
+		again := newArtifact("ag-l-2", "ag-l-spine-2", false)
+		again.Status.Conditions = conditions
+		again.Status.ObservedGeneration = again.Generation
+		Expect(k8sClient.Status().Update(ctx, again)).To(Succeed())
+		Expect(artifactWaitingForGroup(again)).To(BeTrue())
+
+		calls, ready, err := reconcile(low)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(calls).NotTo(ContainElement("stage"))
+		Expect(ready.Reason).To(Equal(artifactReasonWaitingForGroup))
+	})
 
 	// Re-review of #220, N1: a process stops after a stage call reached the
 	// switch and before its status write; the next process must not yield
