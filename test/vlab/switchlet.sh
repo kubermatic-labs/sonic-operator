@@ -51,8 +51,13 @@ SL_GROUP="sonic-operator:switches"
 # switchlet flags these helpers add.
 SL_FIXED_FLAGS=" -port -bind-address -tls-cert-file -tls-key-file -tls-client-ca-file -switchlet-serial-number "
 
-# sl::require skips the scenario unless the lab runs enrollment.
+# sl::require [install] skips the scenario unless the lab runs enrollment.
+# With VLAB_ZTP_INSTALL=1 the generated ZTP script installs the switchlet
+# itself, next to the agent container of the other scenarios: only the
+# scenario that passes "install" runs then.
 sl::require() {
+  [[ "${VLAB_ZTP_INSTALL}" != 1 || "${1:-}" == install ]] ||
+    vlab::skip "VLAB_ZTP_INSTALL=1: the generated ZTP script installs the switchlet, which 095 covers"
   [[ "${VLAB_ENROLLMENT}" == 1 && -s "${VLAB_ENROLLMENT_ENV}" ]] ||
     vlab::skip "needs VLAB_ENROLLMENT=1 for up.sh (the CSR approver, and the manager under its ServiceAccount with --enable-enrollment and the provisioning server)"
   [[ " ${VLAB_MANAGER_ARGS} " == *" --enable-switchconfig-compiler "* ]] ||

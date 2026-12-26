@@ -86,6 +86,7 @@ done
 
 vlab::stop_manager
 vlab::stop_approver
+vlab::stop_artifact_server
 vlab::log "building the manager"
 (cd "${REPO_ROOT}" && go build -o "${VLAB_MANAGER_BIN}" ./cmd)
 kind get kubeconfig --name "${VLAB_KIND_CLUSTER}" >"${VLAB_KUBECONFIG}"
@@ -166,6 +167,23 @@ if [[ "${VLAB_ENROLLMENT}" == 1 ]]; then
     --enrollment-certificate-lifetime="${VLAB_CERT_LIFETIME}"
     --enable-switchlet-delivery
   )
+  if [[ "${VLAB_ZTP_INSTALL}" == 1 ]]; then
+    vlab::log "building the switchlet and the rollback watchdog for the generated ZTP script"
+    artifacts="${VLAB_WORK_DIR}/ztp-artifacts"
+    mkdir -p "${artifacts}"
+    (cd "${REPO_ROOT}" &&
+      CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/switchlet" ./cmd/agent &&
+      CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/watchdog" ./cmd/host-recovery)
+    nohup python3 -m http.server --bind "${gateway}" --directory "${artifacts}" "${VLAB_ARTIFACT_PORT}" \
+      >"${VLAB_WORK_DIR}/ztp-artifacts.log" 2>&1 </dev/null &
+    echo $! >"${VLAB_ARTIFACT_PID}"
+    for a in switchlet watchdog; do
+      manager_args+=(
+        "--${a}-artifact-url=http://${gateway}:${VLAB_ARTIFACT_PORT}/${a}"
+        "--${a}-artifact-digest=sha256:$(sha256sum "${artifacts}/${a}" | cut -d ' ' -f 1)"
+      )
+    done
+  fi
   {
     echo "VLAB_PROVISIONING_URL=http://${gateway}:${VLAB_PROVISIONING_PORT}"
     echo "VLAB_APISERVER_URL=https://${apiserver}:6443"
