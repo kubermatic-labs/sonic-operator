@@ -6,7 +6,7 @@ Status: Draft for discussion · Tracks issue #59 · Part of #64
 
 `injectControlKubeconfig` copies one cluster-wide kubeconfig into every opted-in container on every switch, over plain-HTTP ZTP. The target architecture removes it in step 3 and replaces it with "per-container identities". This document makes that replacement concrete.
 
-The proposal: a container that needs the Kubernetes API declares `apiAccess` on the `Switch`. Once the switchlet is enrolled, it generates a key for each such container, requests a client certificate named `switch:<name>:<tag>:<generation>:<container>` with its own identity, and hands the container a kubeconfig through a per-container directory. The manager's approver signs only for declared containers. The manager binds only ClusterRoles, in namespaces, that an administrator allowlisted at install time. Containers never create CSRs and never see the switchlet's key.
+The proposal: a container that needs the Kubernetes API declares `apiAccess` on the `Switch`. Once the switchlet is enrolled, it generates a key for each such container, requests a client certificate named `switch:<name>:<tag>:<generation>:<container>` with its own identity, and hands the container a kubeconfig through a per-container directory. The CSR approver approves only for declared containers. The per-switch RBAC controller, which runs in the approver's Deployment, binds only ClusterRoles, in namespaces, that an administrator allowlisted at install time. Containers never create CSRs and never see the switchlet's key.
 
 Decisions in `docs/design/target-architecture-revised.md` are taken as given. In particular: certificate-based switch identity through the `kube-apiserver-client` signer, one shared `sonic-switches` namespace, 30-day certificates, revocation through RBAC, and no gateway on the config path.
 
@@ -75,7 +75,7 @@ spec:
 // The identity is issued only after the switchlet has enrolled.
 type ContainerAPIAccess struct {
 	// Roles are bound to the container's identity. Each ClusterRole and
-	// namespace pair must be on the manager's allowlist.
+	// namespace pair must be on the approver's allowlist.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=8
 	// +listType=map
@@ -103,7 +103,7 @@ Rules:
 - Only namespaced bindings are allowed (ClusterRole bound by a RoleBinding). Cluster-wide bindings are not offered in the first version. See Open questions.
 - Free-form RBAC rules are deliberately not accepted. See Alternatives.
 
-**The allowlist.** The manager takes a file (`--container-access-config`), rendered by Helm/kustomize from one value:
+**The allowlist.** The CSR approver's Deployment (`sonic-operator-csr-approver`), which also runs the per-switch RBAC controller, takes a file (`--container-access-config`), rendered by Helm/kustomize from one value:
 
 ```yaml
 containerAccess:
@@ -111,13 +111,13 @@ containerAccess:
   namespaces: [wirelet-system]
 ```
 
-The same value renders the manager's own RBAC: `bind` on `clusterroles` restricted by `resourceNames` to the listed roles, and create/update/delete of `rolebindings` in the listed namespaces only. The allowlist and the manager's permissions therefore cannot drift apart. Kubernetes refuses a binding the manager may not bind, even if the file were wrong. A `Switch` that names a pair outside the allowlist gets no binding and no certificate for that container. The `Switch` reports it (see Status).
+The same value renders the approver's own RBAC: `bind` on `clusterroles` restricted by `resourceNames` to the listed roles, and create/update/delete of `rolebindings` in the listed namespaces only. The allowlist and the approver's permissions therefore cannot drift apart. The manager gets none of these permissions: the target architecture keeps RBAC writes and `approve` out of the process that can create CSRs. Kubernetes refuses a binding the approver may not bind, even if the file were wrong. A `Switch` that names a pair outside the allowlist gets no binding and no certificate for that container. The `Switch` reports it (see Status).
 
 ### Identity and certificate
 
 | Field | Value |
 | --- | --- |
-| Subject CN (Kubernetes user name) | `switch:<switch>:<provisioningGeneration>:<container>` |
+| Subject CN (Kubernetes user name) | `switch:<switch>:<tag>:<provisioningGeneration>:<container>`, with the same `<tag>` as the switch identity (derived from the `Switch` object's UID) |
 | Subject O (groups) | exactly `sonic-operator:switch-containers` |
 | SANs | none |
 | Signer | `kubernetes.io/kube-apiserver-client` |
@@ -126,20 +126,20 @@ The same value renders the manager's own RBAC: `bind` on `clusterroles` restrict
 
 The group is deliberately not `sonic-operator:switches`. That group may create CSRs and falls under the switch flow schema, and a container must have neither by default. The approver rejects any request that asks for another or an additional group.
 
-Because the switch's generation is part of the user name, reprovisioning invalidates every container identity of the old generation. The same holds for the switch identity.
+Because the switch's generation is part of the user name, reprovisioning invalidates every container identity of the old generation. The tag does the same when a `Switch` is deleted and created again under the same name: the new object starts at generation 1 again, and without the tag a container certificate of the old object would match the new object's RoleBindings until it expires. The same holds for the switch identity.
 
 ### Issuance and approval
 
 The switchlet requests container certificates. The container never talks to the CSR API.
 
 1. The switchlet enrolls and receives its own certificate (target architecture, steps 1 to 5).
-2. The manager reconciles the `Switch`. For each container with `apiAccess` and each allowlisted role, it writes a RoleBinding (see RBAC). It then publishes the list of containers that may get an identity in `SwitchConfig.spec.containerIdentities` (container name plus `onRotation`). The switchlet already watches that object, so it needs no new watch and no read access to `Switch`.
-3. For each listed container, the switchlet generates a key on the switch and creates a CSR with its own credential, under a fixed name per container. It uses the CSR `create` it already holds for its own renewal. `create` alone does not let it read the CSR back to collect the certificate (measured in the [spike](spikes/k8s-mechanics.md), Q3), so the manager adds the container CSR names to the `resourceNames` of the switch's per-switch CSR-read ClusterRole (`get, list, watch, delete`) that the target architecture already writes for the switch's own renewal CSR.
-4. The approver (in the manager) approves only if all of these hold:
+2. For each container with `apiAccess` and each allowlisted role, the per-switch RBAC controller writes a RoleBinding (see RBAC). The manager publishes the list of containers that may get an identity in `SwitchConfig.spec.containerIdentities` (container name plus `onRotation`). The switchlet already watches that object, so it needs no new watch and no read access to `Switch`.
+3. For each listed container, the switchlet generates a key on the switch and creates a CSR with its own credential, under a fixed name per container. It uses the CSR `create` it already holds for its own renewal. `create` alone does not let it read the CSR back to collect the certificate (measured in the [spike](spikes/k8s-mechanics.md), Q3), so the per-switch RBAC controller adds the container CSR names to the `resourceNames` of the switch's per-switch CSR-read ClusterRole (`get, list, watch, delete`) that the target architecture already writes for the switch's own renewal CSR.
+4. The approver, in its own process and under its own ServiceAccount, approves only if all of these hold:
    - `spec.signerName` is `kubernetes.io/kube-apiserver-client`, and `spec.usages` is exactly the set above.
-   - `spec.username` (set by kube-apiserver, so it cannot be forged) is `switch:<S>:<G>` in group `sonic-operator:switches`.
-   - The decoded request's CN is `switch:<S>:<G>:<C>`, with the same `S` and `G` as the requester. O is exactly `[sonic-operator:switch-containers]`, and there are no SANs.
-   - `Switch` `S` exists, is not being deleted, has `provisioningGeneration == G`, and the switch's own RoleBinding exists. Container access is subordinate to switch access.
+   - `spec.username` (set by kube-apiserver, so it cannot be forged) is `switch:<S>:<T>:<G>` in group `sonic-operator:switches`.
+   - The decoded request's CN is `switch:<S>:<T>:<G>:<C>`, with the same `S`, `T` and `G` as the requester. O is exactly `[sonic-operator:switch-containers]`, and there are no SANs.
+   - `Switch` `S` exists, its UID gives the tag `T`, it is not being deleted, has `provisioningGeneration == G`, and the switch's own RoleBinding exists. Container access is subordinate to switch access.
    - `C` is in `spec.containers` with `apiAccess`, and at least one of its roles is allowlisted and bound.
    - `spec.expirationSeconds` is set and is no longer than the configured container lifetime.
    - No other CSR for the same CN is pending. This bounds the number of CSRs a misbehaving switchlet can create.
@@ -153,9 +153,9 @@ RoleBindings are written before approval. A binding for a user name that has no 
 
 `Switch.spec.enrollment.approval: Manual` covers the switch's first enrollment, not container certificates. Container certificates are authorised by the `Switch` spec, and the switch identity requesting them is already trusted. This is an assumption; see Open questions.
 
-### RBAC written by the manager
+### RBAC written by the per-switch RBAC controller
 
-Per container `C` on switch `S` at generation `G`, and per allowlisted role `(R, N)`:
+Per container `C` on switch `S` with tag `T` at generation `G`, and per allowlisted role `(R, N)`:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -169,10 +169,10 @@ metadata:
   ownerReferences: [{kind: Switch, name: <S>, controller: true}]
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: R}
 subjects:
-- {apiGroup: rbac.authorization.k8s.io, kind: User, name: "switch:<S>:<G>:<C>"}
+- {apiGroup: rbac.authorization.k8s.io, kind: User, name: "switch:<S>:<T>:<G>:<C>"}
 ```
 
-`Switch` is cluster-scoped, so the namespaced RoleBinding may name it as owner, and garbage collection removes the bindings with the `Switch`. The manager also deletes bindings when any of these happens:
+`Switch` is cluster-scoped, so the namespaced RoleBinding may name it as owner, and garbage collection removes the bindings with the `Switch`. The per-switch RBAC controller also deletes bindings when any of these happens:
 
 - the container or its `apiAccess` is removed;
 - a role pair leaves the allowlist;
@@ -220,7 +220,7 @@ The flow schema for switches matches group `sonic-operator:switches`. A second r
 
 For the switchlet, yes: the target architecture fixes each object it reads to one name per switch. For containers it depends on what they read, and the repository does not say (see Open questions). The options, from narrowest to widest:
 
-- **Fixed-name objects** (for example "my switch's `Interface` objects" if they had fixed names). The allowlisted ClusterRole cannot carry a per-switch `resourceNames`, because one ClusterRole is shared by all switches. Name scoping would need a per-switch Role written by the manager. The manager can only write a Role whose permissions it holds itself, which widens the manager's own grant. This is not in the first version.
+- **Fixed-name objects** (for example "my switch's `Interface` objects" if they had fixed names). The allowlisted ClusterRole cannot carry a per-switch `resourceNames`, because one ClusterRole is shared by all switches. Name scoping would need a per-switch Role written by the per-switch RBAC controller. It can only write a Role whose permissions it holds itself, which widens the approver's own grant. This is not in the first version.
 - **Writes scoped to the own switch**, enforced by a `ValidatingAdmissionPolicy`. The policy compares `request.userInfo.username` with a field or label on the object (for example `spec.switchRef`). This works for create, update and delete. It does not work for get, list or watch, because admission does not see reads. The container's project would ship the policy along with its ClusterRole.
 - **Namespace-wide reads.** A container that lists or watches by label can only be given namespace-wide read. RBAC cannot scope by label or field other than `metadata.name`. Every switch's container then reads every other switch's objects of that kind in that namespace. Whether that is acceptable depends on what those objects contain.
 
@@ -247,9 +247,9 @@ The sample `wirelet` runs `privileged: true` and `hostPID: true`. For such a con
 | Rotation | Manual, then re-ZTP every switch | Automatic, through the switchlet |
 | Who decides the permissions | Whoever writes the `control-kubeconfig` Secret | Cluster administrator (allowlist), then the `Switch` author picks from it |
 
-**Manager compromised.** Through RBAC writing, the manager can bind only the allowlisted ClusterRoles in the allowlisted namespaces, so the container feature adds no reach there. The approver is a different matter, and this design inherits it from the target architecture rather than changing it. The `kubernetes.io/kube-apiserver-client` signer signs any approved request whatever its subject, and Kubernetes cannot restrict `approve` by subject. Whoever controls the approver can approve any pending client CSR, including one that a compromised switch created with a privileged group in its subject. The approver's subject checks are therefore the security boundary. The spike measured this (Q2): a CSR created by one ServiceAccount and approved by another was signed for a kubelet identity (`system:node:<node>`, `O=system:nodes`), which the node authorizer then treated as that kubelet. Only `system:masters` was refused, by the `CertificateSubjectRestriction` admission plugin, which still has to be confirmed as enabled on the target K8s cluster. Two consequences:
+**Approver or manager compromised.** The manager can neither write RBAC nor approve CSRs, so the container feature adds no reach to it beyond the container list it publishes in `SwitchConfig`. The approver's process can bind only the allowlisted ClusterRoles in the allowlisted namespaces. Its `approve` permission is a different matter, and this design inherits it from the target architecture rather than changing it. The `kubernetes.io/kube-apiserver-client` signer signs any approved request whatever its subject, and Kubernetes cannot restrict `approve` by subject. Whoever controls the approver can approve any pending client CSR, including one that a compromised switch created with a privileged group in its subject. The approver's subject checks are therefore the security boundary. The spike measured this (Q2): a CSR created by one ServiceAccount and approved by another was signed for a kubelet identity (`system:node:<node>`, `O=system:nodes`), which the node authorizer then treated as that kubelet. Only `system:masters` was refused, by the `CertificateSubjectRestriction` admission plugin, which still has to be confirmed as enabled on the target K8s cluster. Two consequences:
 
-- The manager must not also hold CSR `create`. With both, it could mint certificates for itself without any switch.
+- The approver's ServiceAccount must not also hold CSR `create`. With both, it could mint certificates for itself without any switch. The manager, whose provisioning server creates enrollment CSRs, must therefore never hold `approve`.
 - The approver must allowlist the subject exactly (CN pattern, one fixed group, no SANs) rather than denylist known-dangerous groups.
 
 Container identities add more requests of the same shape, not a new capability.
@@ -261,7 +261,7 @@ Container identities add more requests of the same shape, not a new capability.
 | Switchlet not yet enrolled | Container runs without a kubeconfig and restarts until one appears | Automatic after enrollment |
 | Role pair not allowlisted | No binding, CSR denied, `ContainerIdentitiesReady=False, RoleNotAllowed` | Fix the allowlist or the `Switch` |
 | Container not declared, or generation mismatch | CSR denied with reason | None needed: this is the protection working |
-| Manager down | No new bindings or approvals. Existing certificates work until expiry | Automatic when the manager returns. Up to 30 days of headroom |
+| Approver down | No new bindings or approvals. Existing certificates work until expiry | Automatic when the approver returns. Up to 30 days of headroom |
 | Switch offline past container cert expiry | Container's API calls fail once the switch reconnects | Switchlet requests a new certificate as soon as its own works; if its own expired too, it re-enrolls first |
 | Container does not reload and `onRotation: Reload` was set wrongly | Keeps using the old certificate until it expires, then fails | Set `Restart`. `certificateNotAfter` in status makes the coming expiry visible |
 | Switchlet crashes mid-rotation | Old `..data` target still in place and valid | Next start finds the incomplete directory, deletes it, and retries |
@@ -276,7 +276,7 @@ Container identities add more requests of the same shape, not a new capability.
 - Against: a bearer token minted in the cluster and copied to the switch, where the proposal's key is generated on the switch and never travels. Tokens expire after about an hour, so the container fails within an hour of the switchlet losing the API; certificates last 30 days. 500 switches times N containers means as many ServiceAccounts, plus hourly token requests. It is also a second identity model next to the switchlet's certificates, with its own revocation path.
 - The target architecture rejected ServiceAccount tokens for the switch itself because they would travel over the provisioning network. That reason does not apply here: the switchlet would fetch them over its authenticated connection. The reasons above still favour certificates, but this is the closest alternative. If the maintainers rank managed-cluster support or authentication-level revocation higher, it should be chosen instead.
 
-**Free-form RBAC rules on the `Switch`.** `apiAccess.rules` with `apiGroups/resources/verbs`, turned into a Role by the manager. Rejected. Kubernetes lets the manager write only rules it holds itself, so the manager would need broad permissions or `escalate`. Anyone who may edit a `Switch` could then grant themselves those permissions through a container. That breaks requirement 4.
+**Free-form RBAC rules on the `Switch`.** `apiAccess.rules` with `apiGroups/resources/verbs`, turned into a Role by the per-switch RBAC controller. Rejected. Kubernetes lets it write only rules it holds itself, so it would need broad permissions or `escalate`. Anyone who may edit a `Switch` could then grant themselves those permissions through a container. That breaks requirement 4.
 
 **Share the switchlet's credential.** Mount the switchlet's kubeconfig into containers. Already ruled out by the target architecture: the switchlet's credential is never shared.
 
@@ -289,7 +289,7 @@ Container identities add more requests of the same shape, not a new capability.
 Proposed issues, to be filed once this design is agreed:
 
 1. API: add `Container.apiAccess`, remove `injectControlKubeconfig` and `--bootstrap-control-kubeconfig-file`, and remove the `control-kubeconfig` volume from the manager manifest. Update `docs/usage/provisioning.md` and the sample.
-2. Manager: allowlist file and flag, Helm/kustomize rendering of the allowlist into the manager's RBAC, RoleBinding reconciliation, and `SwitchConfig.spec.containerIdentities`.
+2. Per-switch RBAC controller: allowlist file and flag, Helm/kustomize rendering of the allowlist into the approver's RBAC, and RoleBinding reconciliation. Manager: `SwitchConfig.spec.containerIdentities`.
 3. Approver: container CSR rules above, with unit tests for every deny reason.
 4. Switchlet: key generation, CSR, identity directory with symlink swap, renewal, `onRotation`, status reporting.
 5. Generated ZTP: create and mount the empty identity directory instead of writing a kubeconfig.
