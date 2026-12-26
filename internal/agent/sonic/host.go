@@ -140,6 +140,12 @@ func (m *SonicAgent) NewHostNative() *host.Native {
 		WithMutation:         m.withHostMutation,
 		WithRecovery:         m.withHostRecordedRecovery,
 		BeforePublication:    func(context.Context) error { return artifactstate.CheckPending(m.artifactStateDir) },
+		ReservationIdentity: func(ctx context.Context) (string, error) {
+			if err := m.checkTransactionGuard(ctx); err != nil {
+				return "", err
+			}
+			return artifactstate.Identity(m.artifactStateDir)
+		},
 		// Host writes save the whole CONFIG_DB, which would persist an
 		// unconfirmed transaction.
 		BeforeChange:    m.checkTransactionGuard,

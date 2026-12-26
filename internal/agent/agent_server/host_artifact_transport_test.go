@@ -97,7 +97,10 @@ func TestCombinedArtifactFreshTransportUsesLoadedCertificate(t *testing.T) {
 func (b *transportHostBackend) ExclusiveRecovery(ctx context.Context, fn func(context.Context) error) error {
 	return fn(ctx)
 }
-func (*transportHostBackend) CheckPublication(context.Context) error    { return nil }
+func (*transportHostBackend) CheckPublication(context.Context) error { return nil }
+func (*transportHostBackend) ObservationFence(context.Context, host.Request) (string, error) {
+	return "", nil
+}
 func (*transportHostBackend) RecoverDependencies(context.Context) error { return nil }
 func (b *transportHostBackend) Observe(_ context.Context, q host.Request) (host.Result, error) {
 	match := reflect.DeepEqual(b.state, *q.Management)

@@ -20,6 +20,10 @@ import (
 // journalVersion is the only journal format this package reads or writes.
 const journalVersion = 1
 
+// JournalFile is the journal's name in the journal directory. Every step of a
+// transaction replaces the file.
+const JournalFile = journalFile
+
 const (
 	journalFile = "journal.json"
 	lockFile    = ".lock"

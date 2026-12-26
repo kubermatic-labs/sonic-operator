@@ -32,6 +32,11 @@ type Backend interface {
 	CheckPublication(context.Context) error
 	RecoverDependencies(context.Context) error
 	Observe(context.Context, Request) (Result, error)
+	// ObservationFence identifies everything besides the host record that a
+	// holder of the record lock changes when it changes host state without
+	// saving the record. An error means that such a change is possible now
+	// and could go unseen: observe under the record lock. Called with it held.
+	ObservationFence(context.Context, Request) (string, error)
 	// VerifySaved rechecks saved host inputs without native processes. Called
 	// only under final ordered admission after a complete read-only proof.
 	VerifySaved(context.Context, Request) error
@@ -46,11 +51,17 @@ type proof struct{ transaction, connection, challenge string }
 type Engine struct {
 	dir     string
 	backend Backend
-	mu      sync.Mutex
-	now     func() time.Time
-	bootNow func() (bootClock, error)
-	proof   proof
-	syncDir func(*os.File) error
+	// observing serializes the observations of Get and of the re-proof in
+	// Ensure, so that they do not double the load on a small switch CPU. It is
+	// taken before mu and the record lock, with neither of them nor a writer
+	// lock held, and released before Ensure takes the writer locks. Observations
+	// under the writer locks do not take it: they must not wait for a reader.
+	observing sync.Mutex
+	mu        sync.Mutex
+	now       func() time.Time
+	bootNow   func() (bootClock, error)
+	proof     proof
+	syncDir   func(*os.File) error
 }
 
 func NewEngine(dir string, b Backend) (*Engine, error) {
@@ -124,6 +135,13 @@ func (e *Engine) observe(ctx context.Context, q Request, r *record, conn string)
 	if err != nil {
 		return out, ErrNative
 	}
+	return e.describe(out, q, r, conn), nil
+}
+
+// describe adds what the record r says to a native observation. A challenge
+// is issued only for a pending transaction, whose observations always run
+// under the record lock (markRecord).
+func (e *Engine) describe(out Result, q Request, r *record, conn string) Result {
 	out.Recovery = "Idle"
 	c := r.System
 	if q.Kind == "Management" {
@@ -147,14 +165,45 @@ func (e *Engine) observe(ctx context.Context, q Request, r *record, conn string)
 	if q.Kind == "Management" && r.Pending == nil && r.RolledBack != nil && *r.RolledBack == *requestClaim(q) {
 		out.Recovery = "RolledBack"
 	}
-	return out, nil
+	return out
 }
+
+// Get observes without the record lock where it can (markRecord), so that a
+// slow observation does not hold up everyone else who needs the lock. It
+// returns such an observation only when nothing changed meanwhile; otherwise
+// it observes once more, under the lock.
 func (e *Engine) Get(ctx context.Context, q Request, conn string) (out Result, err error) {
 	if ValidateRequest(q) != nil {
 		return out, ErrInvalid
 	}
-	err = e.withRecord(ctx, func(r *record) error { var er error; out, er = e.observe(ctx, q, r, conn); return er })
-	return
+	if err = lockMutex(ctx, &e.observing); err != nil {
+		return out, err
+	}
+	defer e.observing.Unlock()
+	var before recordMark
+	defer func() { before.close() }()
+	underLock := func(r *record) error { var er error; out, er = e.observe(ctx, q, r, conn); return er }
+	err = e.withRecord(ctx, func(r *record) error {
+		if before = e.markRecord(ctx, q, r); before.free {
+			return nil
+		}
+		return underLock(r)
+	})
+	if err != nil || !before.free {
+		return out, err
+	}
+	native, observeErr := e.backend.Observe(ctx, q)
+	err = e.withRecord(ctx, func(r *record) error {
+		if !e.unchanged(ctx, q, r, before) {
+			return underLock(r)
+		}
+		if observeErr != nil {
+			return ErrNative
+		}
+		out = e.describe(native, q, r, conn)
+		return nil
+	})
+	return out, err
 }
 
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
@@ -163,19 +212,13 @@ func (e *Engine) Ensure(ctx context.Context, q Request, conn string) (out Result
 		return out, ErrInvalid
 	}
 	// Re-prove an exact existing claim without holding configuration writers
-	// during native observation. This is native-authoritative: Ready from Get (or
-	// an unowned native match) cannot adopt or advance a claim revision.
+	// during native observation, nor the record lock where the observation can
+	// run without it. This is native-authoritative: Ready from Get (or an
+	// unowned native match) cannot adopt or advance a claim revision.
 	verified := false
-	var observedRecord *record
-	err = e.withRecord(ctx, func(r *record) error {
-		c := r.System
-		if q.Kind == "Management" {
-			c = r.Management
-		}
-		if c == nil || *c != *requestClaim(q) || r.Pending != nil ||
-			(q.Kind == "Management" && r.RolledBack != nil && *r.RolledBack == *requestClaim(q)) {
-			return nil
-		}
+	var observed recordMark
+	defer func() { observed.close() }()
+	prove := func(r *record) error {
 		if err := e.backend.CheckPublication(ctx); err != nil {
 			return err
 		}
@@ -188,10 +231,33 @@ func (e *Engine) Ensure(ctx context.Context, q Request, conn string) (out Result
 		}
 		if current.Ready() && current.Recovery == "Idle" {
 			out, verified = current, true
-			observedRecord = r
 		}
 		return nil
-	})
+	}
+	err = func() error {
+		if err := lockMutex(ctx, &e.observing); err != nil {
+			return err
+		}
+		defer e.observing.Unlock()
+		err := e.withRecord(ctx, func(r *record) error {
+			c := r.System
+			if q.Kind == "Management" {
+				c = r.Management
+			}
+			if c == nil || *c != *requestClaim(q) || r.Pending != nil ||
+				(q.Kind == "Management" && r.RolledBack != nil && *r.RolledBack == *requestClaim(q)) {
+				return nil
+			}
+			if observed = e.markRecord(ctx, q, r); observed.free {
+				return nil
+			}
+			return prove(r)
+		})
+		if err != nil || !observed.free {
+			return err
+		}
+		return prove(observed.record)
+	}()
 	if err != nil {
 		return out, err
 	}
@@ -200,7 +266,7 @@ func (e *Engine) Ensure(ctx context.Context, q Request, conn string) (out Result
 		// revalidation and fresh saved-host read. No process probe or claim
 		// write runs here: ordinary whole-DB saves may invalidate earlier proof.
 		err = e.withExclusiveRecord(ctx, e.backend.Exclusive, func(locked context.Context, r *record) error {
-			verified = reflect.DeepEqual(r, observedRecord)
+			verified = e.unchanged(locked, q, r, observed)
 			if verified {
 				if err := e.backend.VerifySaved(locked, q); err != nil {
 					out.PersistenceVerified = false

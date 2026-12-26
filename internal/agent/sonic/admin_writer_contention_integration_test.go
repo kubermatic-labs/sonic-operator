@@ -88,6 +88,12 @@ type slowHostReader struct {
 	entered, release chan struct{}
 }
 
+// ObservationFence keeps the observation under the host record lock, so that
+// the supervisor below waits for it.
+func (*slowHostReader) ObservationFence(context.Context, host.Request) (string, error) {
+	return "", host.ErrConflict
+}
+
 func TestHealthyHostEnsureRetainsForeignPendingAdmission(t *testing.T) {
 	f, _, request := hostNetworkFixture(t)
 	he, err := host.NewEngine(f.agent.hostJournalDir, f.native)
@@ -185,5 +191,41 @@ func TestSlowHostGetSupervisorAllowsAdmin(t *testing.T) {
 				t.Fatal("read-only probe published host state")
 			}
 		})
+	}
+}
+
+// The reader's own fence: a Get of an idle switch leaves the host record lock
+// to the supervisor, whose tick neither waits nor fails the Get.
+func TestHostGetLeavesRecordLockToSupervisor(t *testing.T) {
+	f, rdb, _ := hostNetworkFixture(t)
+	f.agent.clientPool["APPL_DB"] = rdb
+	cfg := combinedFixture(t, f)
+	reader := &pausedHostProof{Backend: f.native, entered: make(chan struct{}), release: make(chan struct{})}
+	he, err := host.NewEngine(cfg.JournalDir, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		got, err := he.Get(t.Context(), hostRepairRequest(), "read")
+		if err == nil && !got.ConfigurationVerified {
+			err = host.ErrNative
+		}
+		done <- err
+	}()
+	<-reader.entered
+	e, _, err := artifact.NewNativeEngine(f.dir, "/host/sonic-operator-artifacts", artifact.Policy{Baseline: "test"}, &ArtifactWriterFence{agent: f.agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	tickErr := e.Tick(time.Now())
+	close(reader.release)
+	if tickErr != nil {
+		t.Errorf("supervisor tick during a host Get: %v", tickErr)
+	}
+	// pausedHostProof panics on a second observation: the first was accepted.
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

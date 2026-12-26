@@ -57,6 +57,7 @@ func NewRecoveryNative(cfg RecoveryConfig, backend RecoveryBackend) (*Native, er
 	}
 	n := backend.NewHostNative()
 	n.journalDir = cfg.JournalDir
+	n.transactionDir = cfg.TransactionJournalDir
 	return n, nil
 }
 

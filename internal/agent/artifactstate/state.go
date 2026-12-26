@@ -131,6 +131,38 @@ func CheckPending(dir string) error {
 	return nil
 }
 
+// Identity is CheckPending and returns the identity of the reservation. A
+// reservation that was made and released since has another identity.
+func Identity(dir string) (string, error) {
+	if dir == "" {
+		dir = DefaultDir
+	}
+	// Before the check: a later publication must not lend its identity to the
+	// state that was checked.
+	id, err := FileIdentity(filepath.Join(dir, "reservation.json"))
+	if err != nil {
+		return "", err
+	}
+	return id, CheckPending(dir)
+}
+
+// FileIdentity identifies the present file at path, or its absence. A file
+// replaced by a rename has another identity, also with the same content.
+func FileIdentity(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "absent", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	s, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return "", fmt.Errorf("no file identity")
+	}
+	return fmt.Sprintf("%d:%d:%d:%d.%d:%d.%d", s.Dev, s.Ino, s.Size, s.Mtim.Sec, s.Mtim.Nsec, s.Ctim.Sec, s.Ctim.Nsec), nil
+}
+
 // Only an already recorded foreign transaction may use this check, while holding
 // the complete publication locks and validating its before/candidate scope. It
 // must never authorize a new Pending record. Existing recovery has precedence;
