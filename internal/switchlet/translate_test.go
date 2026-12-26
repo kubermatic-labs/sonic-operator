@@ -141,8 +141,6 @@ func TestTranslateVLANRefusals(t *testing.T) {
 		part string
 	}{
 		{"mlag", func(s *api.SwitchConfigSpec) { s.MLAG = &api.SwitchConfigMLAG{} }, "mlag"},
-		{"port qos", func(s *api.SwitchConfigSpec) { s.Ports[0].QoS = &api.SwitchConfigPortQoS{} }, "ports[Ethernet0].qos"},
-		{"port buffers", func(s *api.SwitchConfigSpec) { s.Ports[1].Buffers = &api.SwitchConfigPortBuffers{} }, "ports[Ethernet8].buffers"},
 		{"hostname", func(s *api.SwitchConfigSpec) { s.System = &api.SwitchConfigSystem{Hostname: "leaf1"} }, "system.hostname"},
 	}
 	for _, tc := range unsupported {

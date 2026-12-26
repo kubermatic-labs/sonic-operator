@@ -95,7 +95,7 @@ func (b blockedDeletes) dropped() []DroppedClaim {
 // which only keep the agent from deleting kinds this switchlet cannot write,
 // are left out: no object of the generation has them.
 func (s *Switchlet) wantedClaims(ctx context.Context, sc *api.SwitchConfig) ([]string, error) {
-	var secrets map[string][]byte
+	var secrets *SecretValues
 	if keys := ReferencedSecretKeys(&sc.Spec); len(keys) > 0 {
 		var err error
 		if secrets, err = s.secretValues(ctx, keys); err != nil {

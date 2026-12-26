@@ -26,7 +26,9 @@ var SupportedSchemaVersions = []int32{1}
 // supportedKinds are the kinds the switchlet derives from a
 // SwitchConfig spec. Every other section of the spec is refused as a whole
 // (ErrUnsupported): nothing of such a generation is applied.
-var supportedKinds = []string{"System", "Management", "Port", "PortChannel", "VRF", "L3Interface", "StaticRoute", "BGP", "BGPPeer", "VLAN", "VXLANTunnel", "VLANVNI", "EVPN", "EVPNPeer", "DHCPRelay"}
+var supportedKinds = []string{"System", "Management", "Port", "PortChannel", "VRF", "L3Interface", "StaticRoute", "BGP", "BGPPeer", "VLAN",
+	"VXLANTunnel", "VLANVNI", "EVPN", "EVPNPeer", "DHCPRelay",
+	"ACLPolicy", "ACLBinding", "QoSMap", "Scheduler", "QoSBinding", "BufferPool", "BufferProfile", "BufferPG", "BufferQueue"}
 
 // OwnerPrefix starts every owner ID the switchlet derives. The manager's push
 // delivery uses source object UIDs instead; a switch whose journals hold
@@ -223,6 +225,9 @@ func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretVa
 		return nil, err
 	}
 	if err := addOverlay(spec, common, add); err != nil {
+		return nil, err
+	}
+	if err := addTraffic(spec, common, add); err != nil {
 		return nil, err
 	}
 	if err := agent.ValidateSwitchConfigDelivery(d); err != nil {
@@ -565,15 +570,9 @@ func unsupportedParts(spec *api.SwitchConfigSpec) []string {
 	// The compiler never sets the hostname: ZTP does.
 	check(spec.System != nil && spec.System.Hostname != "", "system.hostname")
 	check(len(spec.Breakouts) > 0, "breakouts")
-	for _, p := range spec.Ports {
-		check(p.QoS != nil, "ports["+p.Name+"].qos")
-		check(p.Buffers != nil, "ports["+p.Name+"].buffers")
-	}
 	parts = append(parts, evpnUnsupported(spec)...)
 	check(spec.MLAG != nil, "mlag")
-	check(len(spec.ACLTables) > 0, "aclTables")
-	check(spec.QoS != nil, "qos")
-	check(spec.Buffers != nil, "buffers")
+	parts = append(parts, unsupportedACLTables(spec)...)
 	for _, p := range spec.BGPPeers {
 		if p.PasswordSecretKey != "" {
 			parts = append(parts, "bgpPeers["+string(vrfOrDefault(p.VRF))+"/"+string(p.Address)+"].passwordSecretKey")
