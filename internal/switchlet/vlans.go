@@ -170,7 +170,10 @@ func (s *Switchlet) syncVLANs(ctx context.Context, sc *api.SwitchConfig, after t
 	if equality.Semantic.DeepEqual(sc.Status.VLANs, report) {
 		return after
 	}
-	if err := patchStatus(ctx, s.clients, s.cfg.RequestTimeout, sc.Namespace, sc.Name, sc.UID, map[string]any{"vlans": report}); err != nil {
+	// items is always named: a merge patch without it would keep the items of
+	// an earlier generation under this one.
+	patch := map[string]any{"generation": report.Generation, "items": report.Items}
+	if err := patchStatus(ctx, s.clients, s.cfg.RequestTimeout, sc.Namespace, sc.Name, sc.UID, map[string]any{"vlans": patch}); err != nil {
 		s.cfg.Logf("writing the VLAN members of generation %d: %v; trying again", gen, err)
 		return retryBackoff
 	}

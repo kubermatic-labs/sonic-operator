@@ -220,6 +220,18 @@ func TestStatusVLANsFollowsTheAppliedGeneration(t *testing.T) {
 	if got, _ = sync(); len(got.Status.VLANs.Items) != 1 {
 		t.Fatalf("a change on the switch is not reported: %+v", got.Status.VLANs)
 	}
+	// An empty report clears the members of the one before (a merge patch
+	// keeps what it does not name), and is written once as well.
+	full := vlans.members
+	vlans.members = nil
+	if got, _ = sync(); len(got.Status.VLANs.Items) != 0 {
+		t.Fatalf("an empty report kept old members: %+v", got.Status.VLANs)
+	}
+	if again, _ := sync(); again.ResourceVersion != got.ResourceVersion {
+		t.Fatal("an unchanged empty report was written again")
+	}
+	vlans.members = full
+	got, _ = sync()
 	// A generation that is not applied leaves the report of the last one.
 	reads := len(vlans.gens)
 	got.Spec.VLANs = got.Spec.VLANs[:1]
