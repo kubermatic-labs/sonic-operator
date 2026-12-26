@@ -53,6 +53,8 @@ The agent publishes a sanitized preflight result in `status.observed`:
 | `preflightEligible` | Whether the observed baseline is eligible for migration |
 | `adoptionDigest` | SHA256 approval fingerprint binding configuration, runtime baseline and target |
 | `classification` | Fixed classification of the observed migration state |
+| `preflightReason` | Reason code when the baseline is not eligible |
+| `preflightMessage` | What to do on the switch. Only set for `preflightReason: BGPServiceStartLimitHit`, see [The bgp.service start limit](#the-bgpservice-start-limit) |
 
 Notes:
 
@@ -151,9 +153,20 @@ To migrate forward again, edit the same resource to `mode: Unified`, remove the 
 
 ### The bgp.service start limit
 
-SONiC lets systemd start `bgp.service` at most 3 times in 20 minutes. Each transition restarts it once, and so does each recovery, so a forward and a reverse migration within 20 minutes, together with any other restart of `bgp` in that window, can exhaust the limit. systemd then refuses the start and `bgp.service` stays stopped.
+SONiC lets systemd start `bgp.service` at most 3 times in 20 minutes. Each transition restarts it once, so a forward and a reverse migration within 20 minutes, together with any other restart of `bgp` in that window, can exhaust the limit. systemd then refuses the start and `bgp.service` stays stopped.
 
-The agent reports this as `BGPServiceStartLimitHit` (in the activation or recovery error, and as `preflightReason` when a preflight finds `bgp.service` stopped by the limit), with the limit and the latest time systemd allows another start. Recovery stays blocked until then. The agent does not reset the host's limit itself; run `systemctl reset-failed bgp` on the switch to allow a start at once. systemd does not expose how many starts are left, so the agent cannot refuse a migration up front for the limit. Leave 20 minutes between transitions to be safe.
+The agent reports this as `BGPServiceStartLimitHit`, with the limit and the latest time systemd allows another start. The report is in the activation or recovery error and is repeated on every retry for as long as systemd reports the limit. When a preflight finds `bgp.service` stopped by the limit, the code is in `preflightReason` and the full text in `preflightMessage`. If systemd does not say when it refused the start, the report gives no time.
+
+**Waiting is not enough: somebody must start `bgp`.** systemd does not retry a refused start, and the agent never repeats a restart it has dispatched, starts `bgp` or resets the host's limit itself. On the switch, do one of these:
+
+- after the reported time, run `systemctl start bgp`;
+- to start it at once, run `systemctl reset-failed bgp` and then `systemctl start bgp`.
+
+A pending migration then completes on its own at the next retry: the agent verifies the new start and saves, without another restart. If only a preflight was blocked, review the new preview; the digest changes with the start of `bgp`.
+
+If `bgp.service` had already failed for another reason when systemd refused the start, systemd keeps that reason. The agent then reports `RestartFailedOrTimedOut` or `ServiceNotReady` instead; `journalctl -u bgp` on the switch shows the refusal.
+
+systemd does not expose how many starts are left, so the agent cannot refuse a migration up front for the limit. Leave 20 minutes between transitions to be safe.
 
 ### Deletion
 

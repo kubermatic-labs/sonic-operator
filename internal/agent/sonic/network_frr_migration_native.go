@@ -83,7 +83,7 @@ func frrMigrationArgv(command frrMigrationCommand) []string {
 	case frrMigrationRestart:
 		argv = []string{"systemctl", "restart", "bgp.service"}
 	case frrMigrationStartLimitProbe:
-		argv = []string{"systemctl", "show", "bgp.service", "-p", "Result", "-p", "StartLimitBurst", "-p", "StartLimitIntervalUSec"}
+		argv = []string{"systemctl", "show", "bgp.service", "-p", "Result", "-p", "StartLimitBurst", "-p", "StartLimitIntervalUSec", "-p", "StateChangeTimestampMonotonic"}
 	case frrMigrationContainer:
 		argv = []string{"docker", "inspect", "--format", `{"id":{{json .Id}},"running":{{json .State.Running}},"startedAt":{{json .State.StartedAt}}}`, "bgp"}
 	}
@@ -120,7 +120,7 @@ func runFRRMigrationArgv(ctx context.Context, command frrMigrationCommand, argv 
 	}
 	if err != nil || ctx.Err() != nil || len(output) > 4<<20 {
 		// A restart that systemd refused for bgp.service's start limit
-		// says so, with when another start is allowed.
+		// says so, with when another start is allowed and what to do.
 		if command == frrMigrationRestart && parent.Err() == nil {
 			if limit := frrMigrationStartLimit(parent); limit != nil {
 				return nil, limit
@@ -339,11 +339,7 @@ func frrMigrationEmptyJSON(data []byte) bool {
 }
 
 func frrMigrationModeReady(ctx context.Context, mode ...string) (bool, error) {
-	service, err := runFRRMigration(ctx, frrMigrationService)
-	if err != nil {
-		return false, err
-	}
-	if _, err = frrMigrationStart(service); err != nil {
+	if _, err := frrMigrationServiceStart(ctx); err != nil {
 		return false, err
 	}
 	daemons, err := runFRRMigration(ctx, frrMigrationDaemons)
@@ -372,17 +368,9 @@ func inspectFRRMigration(ctx context.Context, db vlanChangeDB, modes ...string) 
 		return evidence, fmt.Errorf("unsupported source mode")
 	}
 	stage = "ServiceNotReady"
-	service, err := runFRRMigration(ctx, frrMigrationService)
+	var err error
+	evidence.StartHash, err = frrMigrationServiceStart(ctx)
 	if err != nil {
-		return evidence, err
-	}
-	evidence.StartHash, err = frrMigrationStart(service)
-	if err != nil {
-		// bgp.service stopped by its start limit (an earlier restart was
-		// refused) is reported as such, not as a service that is not ready.
-		if limit := frrMigrationStartLimit(ctx); limit != nil {
-			return evidence, limit
-		}
 		return evidence, err
 	}
 	stage = "ContainerNotReady"
