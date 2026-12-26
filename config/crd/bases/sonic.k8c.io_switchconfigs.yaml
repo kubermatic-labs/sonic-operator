@@ -1231,6 +1231,15 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
+              secretRevision:
+                description: |-
+                  SecretRevision counts the changes of the values in the switch's own
+                  Secret, so that a changed value under an unchanged key is a new
+                  generation. It is set by the compiler for a switch in switchlet delivery
+                  and is not derived from a value.
+                format: int64
+                minimum: 1
+                type: integer
               staticRoutes:
                 description: StaticRoutes declares static routes per VRF.
                 items:

@@ -2830,6 +2830,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `schemaVersion` _integer_ | SchemaVersion is the version of this spec's schema, set by the compiler. |  | Minimum: 1 <br /> |
+| `secretRevision` _integer_ | SecretRevision counts the changes of the values in the switch's own<br />Secret, so that a changed value under an unchanged key is a new<br />generation. It is set by the compiler for a switch in switchlet delivery<br />and is not derived from a value. |  | Minimum: 1 <br /> |
 | `system` _[SwitchConfigSystem](#switchconfigsystem)_ | System holds host-level settings. |  |  |
 | `management` _[SwitchConfigManagement](#switchconfigmanagement)_ | Management configures the out-of-band management interface. |  |  |
 | `breakouts` _[SwitchConfigBreakout](#switchconfigbreakout) array_ | Breakouts set the layout of parent ports. They are applied before Ports. |  | MaxItems: 256 <br /> |
