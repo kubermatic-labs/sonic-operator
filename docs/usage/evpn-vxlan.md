@@ -127,6 +127,8 @@ Ownership between the BGP and EVPN resources is strict:
 
 Each step is journaled independently. There is no atomic transaction across switches. With `--deliver-switchconfig` the resources of one switch are written as one `SwitchConfig` generation, which is rolled back as a whole; keep the steps that change `adminState` apart all the same, because a later step needs the earlier one saved.
 
+A switch with `configDelivery: Switchlet` also gets one generation at a time, with the same steps. It refuses a generation with too many EVPN peers or mappings; see [the switchlet's limits](switchlet.md#vxlan-evpn-and-dhcp-relay).
+
 1. Configure the underlay and stage BGP peers `Down`.
 2. Create the `SwitchVXLANTunnel` (tunnel and NVO).
 3. Create the `SwitchVLANVNI` resources.
