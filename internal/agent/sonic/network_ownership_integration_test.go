@@ -126,6 +126,73 @@ func TestDeleteNetworkClaimBlocks(t *testing.T) {
 	}
 }
 
+// The L3 interface of a port channel or a loopback is deleted when nothing
+// but its parent rows names it, and those stay as they are; a foreign field
+// on the parent or a foreign reference blocks the delete, which then writes
+// nothing (#227).
+func TestDeleteNetworkClaimL3InterfaceParents(t *testing.T) {
+	lag := vlanChangeDB{
+		"PORTCHANNEL|PortChannel1":                  {"admin_status": "up", "mtu": "9100", "min_links": "1", "fast_rate": "false", "lacp_key": "auto"},
+		"PORTCHANNEL_MEMBER|PortChannel1|Ethernet0": {"NULL": "NULL"},
+	}
+	for name, tt := range map[string]struct {
+		key     string
+		parents vlanChangeDB
+		foreign vlanChangeDB
+		blocks  string
+	}{
+		"port channel":                   {key: "PORTCHANNEL_INTERFACE|PortChannel1", parents: lag},
+		"port channel, field on the LAG": {"PORTCHANNEL_INTERFACE|PortChannel1", lag, vlanChangeDB{"PORTCHANNEL|PortChannel1": {"vendor": "x"}}, "PORTCHANNEL|PortChannel1"},
+		"port channel, foreign route":    {"PORTCHANNEL_INTERFACE|PortChannel1", lag, vlanChangeDB{"STATIC_ROUTE|default|10.9.0.0/16": {"ifname": "PortChannel1"}}, "STATIC_ROUTE|default|10.9.0.0/16"},
+		"port channel, foreign address":  {"PORTCHANNEL_INTERFACE|PortChannel1", lag, vlanChangeDB{"PORTCHANNEL_INTERFACE|PortChannel1|10.9.0.1/31": {"NULL": "NULL"}}, "PORTCHANNEL_INTERFACE|PortChannel1|10.9.0.1/31"},
+		"loopback":                       {key: "LOOPBACK_INTERFACE|Loopback0"},
+		"loopback, foreign address":      {"LOOPBACK_INTERFACE|Loopback0", nil, vlanChangeDB{"LOOPBACK_INTERFACE|Loopback0|10.9.0.1/32": {"NULL": "NULL"}}, "LOOPBACK_INTERFACE|Loopback0|10.9.0.1/32"},
+		"loopback, foreign reference":    {"LOOPBACK_INTERFACE|Loopback0", nil, vlanChangeDB{"NTP|global": {"src_intf": "Loopback0"}}, "NTP|global"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, db, req, _ := networkEngineFixture(t)
+			write := func(rows vlanChangeDB) {
+				for key, fields := range rows {
+					if err := db.HSet(t.Context(), key, fields).Err(); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			snapshot := func() vlanChangeDB {
+				rows, _, err := m.vlanChangeSnapshot(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return rows
+			}
+			write(tt.parents)
+			want := snapshot()
+			_, iface, _ := strings.Cut(tt.key, "|")
+			req.Kind, req.Spec = "L3Interface", json.RawMessage(`{"name":"`+iface+`","addresses":["10.0.0.1/32"]}`)
+			m.planNetwork = func(vlanChangeDB, *agent.NetworkRequest) (*networkPlan, error) {
+				return &networkPlan{Identity: "L3Interface|" + iface, Desired: vlanChangeDB{tt.key: {"NULL": "NULL"}, tt.key + "|10.0.0.1/32": {"NULL": "NULL"}}}, nil
+			}
+			if _, st := m.EnsureNetworkResource(t.Context(), req); st != nil {
+				t.Fatal(st)
+			}
+			write(tt.foreign)
+			if tt.blocks != "" {
+				want = snapshot()
+			}
+			err := m.DeleteNetworkClaim(t.Context(), "L3Interface", "uid-1")
+			if tt.blocks == "" && err != nil || tt.blocks != "" && (!IsDeleteBlocked(err) || !strings.HasSuffix(err.Error(), "still referenced by "+tt.blocks)) {
+				t.Fatalf("err = %v, want blocked by %q", err, tt.blocks)
+			}
+			if got := snapshot(); !reflect.DeepEqual(got, want) {
+				t.Fatalf("CONFIG_DB is %v, want %v", got, want)
+			}
+			if claims, err := m.NetworkClaims(t.Context()); err != nil || claims["L3Interface/uid-1"] != (tt.blocks != "") {
+				t.Fatalf("claims %v %v", claims, err)
+			}
+		})
+	}
+}
+
 // A rollback of the transaction that deleted a claim restores its fields and
 // its record; foreign fields stay as they are.
 func TestDeleteNetworkClaimIsRestoredByTheNetworkGroup(t *testing.T) {

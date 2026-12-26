@@ -388,7 +388,12 @@ operator's confirmation.
   that existed before (adopted) and foreign fields stay. It is blocked,
   writes nothing and stays claimed when the kind is outside the write
   ceiling or behind a closed manager write gate, an owned field drifted, or
-  a key it would remove is still referenced by other configuration. BGP,
+  a key it would remove is still referenced by other configuration. The
+  `PORTCHANNEL` and `PORTCHANNEL_MEMBER` rows of a port channel do not keep its
+  L3 interface, as long as they hold only fields of the LAG itself:
+  `admin_status`, `mtu`, `description`, `tpid`, `learn_mode`, `members@`,
+  `min_links`, `lacp_key`, `fast_rate`, `fallback`, `system_mac` and
+  `lag_type`. Any other field, such as `mode`, blocks the delete. BGP,
   DHCPRelay and buffer configuration is never deleted by the agent: the
   dropped claim is reported as blocked and stays. MLAG, EVPN, EVPNPeer and
   FRRMigration configuration is not deleted either; the manager does not ask
