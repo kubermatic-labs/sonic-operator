@@ -25,9 +25,10 @@ Both profiles install:
   with which the manager writes `SwitchConfig`s and per-switch Secrets.
 
 They do not install `config/enrollment`, `config/switch-access` (the CSR
-approver), `config/switchcommand-reboot` or `config/audit`. Push delivery needs
-none of them: they belong to switch enrollment and the
-[switchlet](/usage/switchlet), and to [SwitchCommand](/usage/switchcommand).
+approver), `config/switchcommand-reboot`, `config/switchcommand-release` or
+`config/audit`. Push delivery needs none of them: they belong to switch
+enrollment and the [switchlet](/usage/switchlet), and to
+[SwitchCommand](/usage/switchcommand).
 
 Both profiles change the manager of `config/default` the same way, apart from
 its flags:

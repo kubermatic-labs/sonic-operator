@@ -412,16 +412,16 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 		s.cfg.Logf("SwitchCommand %s refused: %v", req.ID, err)
 		return s.finishCommand(ctx, cmd, st, false)
 	}
-	destructive := def.Writes != ""
+	destructive := def.Once
 	var release func()
 	defer func() {
 		if release != nil {
 			release()
 		}
 	}()
-	if def.Name == api.SwitchCommandReboot {
+	if def.Writes != "" {
 		var why string
-		if release, why = s.holdTransactions(ctx); why != "" {
+		if release, why = s.holdTransactions(ctx, heldCommand(def.Name)); why != "" {
 			finish(&st, now, api.SwitchCommandRefused, api.SwitchCommandReasonTransactionInFlight, why, nil)
 			s.cfg.Logf("SwitchCommand %s refused: %s", req.ID, why)
 			return s.finishCommand(ctx, cmd, st, false)
@@ -465,9 +465,12 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 	out := &switchcommand.LimitedBuffer{Limit: s.outputLimit()}
 	runCtx, cancel := context.WithTimeout(ctx, switchcommand.Timeout(req))
 	note := ""
-	if def.Name == api.SwitchCommandDiff {
+	switch def.Name {
+	case api.SwitchCommandDiff:
 		note, err = s.diff(runCtx, out, out.Limit)
-	} else {
+	case api.SwitchCommandReleaseClaims:
+		note, err = s.releaseClaims(runCtx, req, out)
+	default:
 		err = s.cfg.Commander.Run(runCtx, *req, out)
 	}
 	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
@@ -484,7 +487,8 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 		finish(&st, end, api.SwitchCommandSucceeded, api.SwitchCommandReasonCompleted, note, out)
 	case timedOut:
 		finish(&st, end, api.SwitchCommandFailed, api.SwitchCommandReasonTimeout, fmt.Sprintf("the command did not finish within %s", switchcommand.Timeout(req)), out)
-	case errors.Is(err, switchcommand.ErrInvalid), errors.Is(err, switchcommand.ErrOutsideWriteCeiling), errors.Is(err, switchcommand.ErrNotSupported):
+	case errors.Is(err, switchcommand.ErrInvalid), errors.Is(err, switchcommand.ErrOutsideWriteCeiling), errors.Is(err, switchcommand.ErrNotSupported),
+		errors.Is(err, switchcommand.ErrTransactionInFlight), errors.Is(err, switchcommand.ErrNotReleasable):
 		finish(&st, end, api.SwitchCommandRefused, refusalReason(err), err.Error(), out)
 	default:
 		finish(&st, end, api.SwitchCommandFailed, api.SwitchCommandReasonCommandFailed, err.Error(), out)
@@ -729,7 +733,7 @@ func (s *Switchlet) admitCommand(ctx context.Context, cmd *api.SwitchCommand, no
 	if err != nil {
 		return def, time.Time{}, refusalReason(err), err
 	}
-	if def.Writes == "" {
+	if !def.Once {
 		if recordErr != nil && !rebuild {
 			s.cfg.Logf("SwitchCommand %s: %v", req.ID, recordErr)
 		}
@@ -879,18 +883,18 @@ const transactionCheckTimeout = 3 * time.Second
 
 // holdTransactions checks that no SwitchConfig transaction is in flight and
 // keeps the switchlet from applying a generation until release is called.
-// refusal says why a Reboot cannot run now. A transaction that the agent's
+// refusal says why the command, called what in messages, cannot run now. A transaction that the agent's
 // gRPC API starts after the check still runs under the engine's power-loss
 // recovery.
-func (s *Switchlet) holdTransactions(ctx context.Context) (release func(), refusal string) {
+func (s *Switchlet) holdTransactions(ctx context.Context, what string) (release func(), refusal string) {
 	s.mu.Lock()
 	held := s.rebootHeldUntil
 	s.mu.Unlock()
 	if !held.IsZero() {
-		return nil, fmt.Sprintf("the switch accepted a reboot and is shutting down (held until %s); the reboot did not run again", held.UTC().Format(time.RFC3339))
+		return nil, fmt.Sprintf("the switch accepted a reboot and is shutting down (held until %s); the %s did not run", held.UTC().Format(time.RFC3339), what)
 	}
 	if !s.applying.TryLock() {
-		return nil, "a SwitchConfig generation is being applied or is in its commit-confirm window; the reboot did not run. Issue it again once the generation is confirmed or rolled back"
+		return nil, fmt.Sprintf("a SwitchConfig generation is being applied or is in its commit-confirm window; the %s did not run. Issue it again once the generation is confirmed or rolled back", what)
 	}
 	ctx, cancel := context.WithTimeout(ctx, transactionCheckTimeout)
 	defer cancel()
@@ -898,11 +902,11 @@ func (s *Switchlet) holdTransactions(ctx context.Context) (release func(), refus
 	switch {
 	case err != nil:
 		s.applying.Unlock()
-		return nil, fmt.Sprintf("the transaction journal could not be read (%v), so a SwitchConfig transaction may be in flight; the reboot did not run. Issue it again later", err)
+		return nil, fmt.Sprintf("the transaction journal could not be read (%v), so a SwitchConfig transaction may be in flight; the %s did not run. Issue it again later", err, what)
 	case st.Entry != nil:
 		s.applying.Unlock()
-		return nil, fmt.Sprintf("SwitchConfig transaction %s of generation %s is in flight (phase %s); the reboot did not run. Issue it again once the generation is confirmed or rolled back",
-			st.Entry.ID, st.Entry.Generation, st.Entry.Phase)
+		return nil, fmt.Sprintf("SwitchConfig transaction %s of generation %s is in flight (phase %s); the %s did not run. Issue it again once the generation is confirmed or rolled back",
+			st.Entry.ID, st.Entry.Generation, st.Entry.Phase, what)
 	}
 	return s.applying.Unlock, ""
 }
@@ -935,6 +939,9 @@ func describe(req *api.SwitchCommandRequest) string {
 	if req.VRF != "" {
 		parts = append(parts, "vrf="+req.VRF)
 	}
+	if len(req.Claims) > 0 {
+		parts = append(parts, "claims="+strings.Join(req.Claims, ","))
+	}
 	return strings.Join(parts, " ")
 }
 
@@ -948,6 +955,10 @@ func refusalReason(err error) string {
 		return api.SwitchCommandReasonExpired
 	case errors.Is(err, switchcommand.ErrNotYetValid):
 		return api.SwitchCommandReasonNotYetValid
+	case errors.Is(err, switchcommand.ErrTransactionInFlight):
+		return api.SwitchCommandReasonTransactionInFlight
+	case errors.Is(err, switchcommand.ErrNotReleasable):
+		return api.SwitchCommandReasonNotReleasable
 	case errors.Is(err, switchcommand.ErrClockMismatch):
 		return api.SwitchCommandReasonClockMismatch
 	}
@@ -1056,7 +1067,7 @@ func (s *Switchlet) flushPendingResult(ctx context.Context) (time.Duration, bool
 func (s *Switchlet) claimCommand(cmd *api.SwitchCommand) (release func(), claimed bool) {
 	req := cmd.Spec.Request
 	def, ok := switchcommand.Lookup(req.Command)
-	if !ok || def.Writes == "" || cmd.Status.RequestID == req.ID && api.SwitchCommandTerminal(cmd.Status.Phase) {
+	if !ok || !def.Once || cmd.Status.RequestID == req.ID && api.SwitchCommandTerminal(cmd.Status.Phase) {
 		return func() {}, true
 	}
 	release, err := s.commands.record.claim()

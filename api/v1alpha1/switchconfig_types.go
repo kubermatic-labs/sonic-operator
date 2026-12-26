@@ -45,6 +45,9 @@ const (
 	// SwitchConfigReasonOwnershipUnknown means the switch lost its record of the
 	// previously owned keys and deletes nothing until an operator confirms.
 	SwitchConfigReasonOwnershipUnknown = "OwnershipUnknown"
+	// SwitchConfigReasonDeleteBlocked means the generation is applied, but the
+	// switch kept the configuration of objects it dropped.
+	SwitchConfigReasonDeleteBlocked = "DeleteBlocked"
 	// SwitchConfigReasonForeignConflict means owned configuration conflicts with
 	// foreign configuration that the switch leaves untouched.
 	SwitchConfigReasonForeignConflict = "ForeignConflict"

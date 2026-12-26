@@ -15,6 +15,8 @@
 # is client-side only. To require a separate permission for Reboot, apply
 # the optional admission policy config/switchcommand-reboot (Kubernetes 1.30
 # or later) and bind switchcommand-reboot-role to those who may reboot.
+# For ReleaseClaims (kubectl sonic release) the same is
+# config/switchcommand-release and switchcommand-release-role.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

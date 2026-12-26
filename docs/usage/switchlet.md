@@ -615,6 +615,27 @@ stays reported as applied: `appliedGeneration` is unchanged,
 was rolled back. The engine latches the generation number, so the switchlet
 does not send it again; confirm the claims of the next generation instead.
 
+### Kept configuration of dropped objects
+
+With `--switchconfig-ownership-file`, a generation that drops an object
+deletes its configuration, except where the switch does not or cannot (see
+[Ownership and deletes](agent.md#ownership-and-deletes)). The generation is
+then applied, with `Running` and `Persisted` `True`, but `Configured` is
+`False`, reason `DeleteBlocked`. The message names the claims, their first
+CONFIG_DB keys and the reason, for example a removed BGP instance. A staged
+rollout counts the switch as unhealthy meanwhile.
+
+The switchlet reads this from the switch's records on every pass, so the
+report survives a restart and covers every claim that the generation does not
+want: also those of kinds the switchlet does not write (MLAG, EVPN, buffers)
+and those dropped while the ownership record was lost. A delete that was
+blocked for a reason that passes, such as a reference, is tried again with
+the next generation. For the rest, release the claims (see
+[Releasing kept configuration](switchcommand.md#releasing-kept-configuration)).
+
+Without the ownership record, the agent never deletes and does not report
+what it kept; `kubectl sonic diff` still lists it as `Extra`.
+
 ### Re-enrollment after expiry
 
 Once the certificate expired, the switchlet cannot reach kube-apiserver and
