@@ -14,7 +14,7 @@ Every answer below comes from an experiment on a local kind cluster. The scripts
 | 2 | SA-created `kube-apiserver-client` CSRs, `expirationSeconds` | Signed; 30 days honoured exactly. Capped silently at the signer's maximum (1 year by default); minimum 600 s. The approver can get any identity signed except `system:masters`, including kubelet identities | Confirms, with a stronger approver requirement |
 | 3 | Renewal with the current cert; requester/subject check | Works. `spec.username`/`spec.groups` are set by the API server and cannot be forged. But the switch cannot read its CSR back with `create` alone | Confirms the check; **gap**: CSR read permission |
 | 4 | Watch after RoleBinding deletion | **Not cut.** New requests fail at once; open watches keep delivering, for 30 to 60 min by default and indefinitely if the client asks for a long `timeoutSeconds` | **Contradicts** "takes effect immediately" |
-| 5 | What `system:authenticated` alone can do | Discovery, OpenAPI, version and health endpoints, self-reviews. Nothing else on kind | Confirms for kind; KKP unverified |
+| 5 | What `system:authenticated` alone can do | Discovery, OpenAPI, version and health endpoints, self-reviews. Nothing else on kind | Confirms for kind; target K8s cluster unverified |
 | 6 | APF flow schema for `sonic-operator:switches` | Matches certificate groups, rejects a flooding switch with 429, other switches and other clients unaffected, revoked switches still covered, watches hold no seats | Confirms |
 
 ## Q1: `resourceNames` with `list` and `watch` via a `metadata.name` field selector
@@ -263,7 +263,7 @@ certificatesigningrequests.certificates.k8s.io                            [creat
 
 **Against the design:** confirms "plus what any authenticated client may do (discovery, self-review)" for kind. It slightly understates what a revoked switch keeps: CSR creation and membership in the switch flow schema. Both are harmless if the approver checks the RoleBinding.
 
-**What kind cannot tell us:** the answer depends on the cluster's own bindings. KKP user clusters get extra RBAC from KKP addons and from whatever operators the user installs. Some managed distributions bind `system:service-account-issuer-discovery` or other roles to `system:authenticated`. Rerun `05-authenticated-baseline.sh` against a KKP user cluster before step 3; the `authn_bindings` query in it lists every such binding.
+**What kind cannot tell us:** the answer depends on the cluster's own bindings. K8s clusters can get extra RBAC from addons and from whatever operators the user installs. Some managed distributions bind `system:service-account-issuer-discovery` or other roles to `system:authenticated`. Rerun `05-authenticated-baseline.sh` against the target K8s cluster before step 3; the `authn_bindings` query in it lists every such binding.
 
 ## Q6: does an APF flow schema for `sonic-operator:switches` limit those clients?
 
@@ -304,17 +304,17 @@ Without the flow schema, a single switch can borrow up to 172 seats of `global-d
 - Use `distinguisherMethod: ByUser` and `limitResponse: Queue`, so that one switch cannot starve the other switches inside the switch priority level. Each switch has its own user name, so shuffle-sharding works per switch.
 - `matchingPrecedence` must be below `global-default` (9900) and below `service-accounts` (9000). The spike used 500.
 - Set `lendablePercent: 0` and `borrowingLimitPercent: 0`, otherwise the level borrows from others under load and the cap is not a cap.
-- Seats are per kube-apiserver replica and are a share of that replica's `--max-requests-inflight` + `--max-mutating-requests-inflight`. NCS 2 gave 5 seats on kind (600 total). On a KKP cluster with several replicas the absolute numbers differ. Size the level against 500 switches renewing Leases and re-listing after an outage, not against kind.
+- Seats are per kube-apiserver replica and are a share of that replica's `--max-requests-inflight` + `--max-mutating-requests-inflight`. NCS 2 gave 5 seats on kind (600 total). On a K8s cluster with several replicas the absolute numbers differ. Size the level against 500 switches renewing Leases and re-listing after an outage, not against kind.
 
-## What kind cannot tell us about KKP clusters
+## What kind cannot tell us about other K8s clusters
 
-None of the following was tested here; each needs a run against a KKP user cluster:
+None of the following was tested here; each needs a run against the target K8s cluster:
 
-- **Signer configuration.** Whether KKP's user-cluster kube-controller-manager signs `kubernetes.io/kube-apiserver-client` CSRs, and its `--cluster-signing-duration`. The design says KKP clusters do; this spike only shows kubeadm does.
-- **Admission.** That `CertificateSubjectRestriction` (which blocked `system:masters`) is enabled on KKP's kube-apiserver.
-- **Extra RBAC** for `system:authenticated` from KKP addons (Q5).
+- **Signer configuration.** Whether the target K8s cluster's kube-controller-manager signs `kubernetes.io/kube-apiserver-client` CSRs, and its `--cluster-signing-duration`. The design says the target K8s cluster does; this spike only shows kubeadm does.
+- **Admission.** That `CertificateSubjectRestriction` (which blocked `system:masters`) is enabled on the target K8s cluster's kube-apiserver.
+- **Extra RBAC** for `system:authenticated` from K8s addons (Q5).
 - **Multiple kube-apiserver replicas.** RBAC changes reach each replica through its own informer. On one replica they applied at once; on several there is a short propagation delay we did not measure. APF seats are per replica.
-- **The network path.** KKP exposes the user-cluster API through its own proxy layer (for example nodeport-proxy or a tunnel). Whether that layer can enforce a maximum connection lifetime, which Q4's mitigation needs, and how it treats long watches and HTTP/2 is unverified.
+- **The network path.** A K8s cluster may expose its API through a proxy layer (for example a load balancer or a tunnel). Whether that layer can enforce a maximum connection lifetime, which Q4's mitigation needs, and how it treats long watches and HTTP/2 is unverified.
 - **Server concurrency.** The `--max-requests-inflight` values that set APF seat counts.
 
 ## Proposed changes to target-architecture-revised.md
@@ -337,5 +337,5 @@ These were proposals when the spike was written. They have since been applied to
    - Denied CSRs are deleted at once.
    - The approver's `approve` permission on the signer, and the provisioning server's `create` on CSRs, are cluster-admin-adjacent and should be called out under Security.
 4. **"the certificate then authenticates but can do nothing beyond what every authenticated client can".** Add: plus `create` on CSRs through the group grant, and it stays subject to the switch flow schema.
-5. **Cluster requirements.** "Configurable lifetime" means `expirationSeconds` is honoured up to the signer's `--cluster-signing-duration` (1 year by default; shorter values are silently capped) and is at least 600 s. `notBefore` is backdated 5 minutes. List the KKP items above as open until verified.
+5. **Cluster requirements.** "Configurable lifetime" means `expirationSeconds` is honoured up to the signer's `--cluster-signing-duration` (1 year by default; shorter values are silently capped) and is at least 600 s. `notBefore` is backdated 5 minutes. List the target-cluster items above as open until verified.
 6. **Scale / Security (flow schema).** Record the flow schema shape: group subject, `ByUser`, `Queue`, precedence below 9000, no lending or borrowing. Note that seats are per kube-apiserver replica.
