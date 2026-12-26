@@ -131,7 +131,9 @@ func TestPortBreakoutTimeout(t *testing.T) {
 		{"shorter caller of read", pb.SwitchAgentService_GetPortBreakout_FullMethodName, time.Second, 4 * time.Second, time.Second},
 		{"authority read waits for the journal locks", pb.SwitchAgentService_GetVLANAuthority_FullMethodName, 0, 4 * time.Second, 15 * time.Second},
 		{"shorter caller of authority read", pb.SwitchAgentService_GetVLANAuthority_FullMethodName, time.Second, 4 * time.Second, time.Second},
-		{"authority write remains normal", pb.SwitchAgentService_ReconcileVLANAuthority_FullMethodName, 0, 4 * time.Second, 4 * time.Second},
+		{"authority write waits for APPL_DB", pb.SwitchAgentService_ReconcileVLANAuthority_FullMethodName, 0, 4 * time.Second, 60 * time.Second},
+		{"shorter caller of authority write", pb.SwitchAgentService_ReconcileVLANAuthority_FullMethodName, time.Second, 4 * time.Second, time.Second},
+		{"authority release waits for the journal locks", pb.SwitchAgentService_ReleaseVLANAuthority_FullMethodName, 0, 4 * time.Second, 15 * time.Second},
 		{"unknown service remains normal", "/other.Service/ReconcilePortBreakout", 0, 4 * time.Second, 4 * time.Second},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
