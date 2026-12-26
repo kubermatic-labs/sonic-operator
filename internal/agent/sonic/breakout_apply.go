@@ -877,6 +877,33 @@ func breakoutRollbackProgress(db vlanChangeDB, r *breakoutRecord, p *breakoutPla
 // ports during a rollback.
 const breakoutRemovalHint = "orchagent has not removed these ports, so the previous ports cannot be added back yet. Check that swss and orchagent run (docker ps; orchagent in the syslog) and remove what still holds the ports; the agent retries the rollback, and other writes stay frozen until it finishes"
 
+// breakoutRemainingDefaults names, for the report of a removal wait that timed
+// out, the default-table rows CONFIG_DB still holds for the ports the rollback
+// deleted (gone). breakoutStaleReferences leaves them out: which of them SONiC
+// removes with the port itself is not measured, so they do not stop the
+// rollback before the wait (#228). It only describes; an error to read them
+// is part of the text, next to the timeout.
+func (m *SonicAgent) breakoutRemainingDefaults(ctx context.Context, p *breakoutPlatform, gone []string) string {
+	// The wait may have used up the rollback's time.
+	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer stop()
+	db, _, err := m.readBreakoutDB(ctx)
+	if err != nil {
+		return fmt.Sprintf("; CONFIG_DB could not be read again to name the rows it still holds for them: %v", err)
+	}
+	// The delete removed the rows the transition created; without them, only
+	// buffermgrd's lossless rows are not foreign.
+	lossless, foreign := breakoutStaleDefaults(breakoutDefaultScope(db, p), gone, nil)
+	var out string
+	if len(foreign) > 0 {
+		out += fmt.Sprintf("; CONFIG_DB holds %s for them, which the rollback does not delete and which may be what holds the ports: remove or move them", strings.Join(foreign, ", "))
+	}
+	if len(lossless) > 0 {
+		out += fmt.Sprintf("; CONFIG_DB also holds %s for them, lossless rows as buffermgrd writes them itself", strings.Join(breakoutDefaultKeys(lossless), ", "))
+	}
+	return out
+}
+
 // rollbackBreakout restores r.Before and r.DefaultsBefore in the upstream
 // order and records the outcome. It returns nil when the previous layout is
 // restored and verified; then configDirty returns to its value before the
@@ -1089,7 +1116,7 @@ func (m *SonicAgent) rollbackBreakoutSteps(ctx context.Context, j *vlanAuthority
 			return fmt.Errorf("rollback incomplete: %s refer to the ports %s the rollback deleted, and the breakout did not create them; orchagent does not remove a port that is still referenced, so the previous ports cannot be added back; remove them, and the rollback is retried", strings.Join(refs, ", "), strings.Join(gone, ","))
 		}
 		if err := m.waitBreakoutRemoval(ctx, gone, r.RollbackOIDs); err != nil {
-			return fmt.Errorf("rollback: %w; %s", err, breakoutRemovalHint)
+			return fmt.Errorf("rollback: %w%s; %s", err, m.breakoutRemainingDefaults(ctx, p, gone), breakoutRemovalHint)
 		}
 	}
 	// ... and the ports of the previous layout that the apply deleted.

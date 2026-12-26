@@ -215,6 +215,11 @@ and the report says what:
 - Before it waits for orchagent, the rollback checks again for references
   to the deleted ports, including ports an earlier attempt deleted. A hit is
   reported by name instead of as a removal timeout.
+  Rows of the default tables (`QUEUE`, `PORT_QOS_MAP`, `BUFFER_PG`, ...) on a
+  deleted port are not part of this check. If orchagent does not remove the
+  ports in time, the timeout report names those rows, and lists apart the
+  lossless `BUFFER_PG` rows of the kind buffermgrd writes itself. Manual step:
+  remove or move the other rows.
 - In the restore step, the new ports are already deleted and `BREAKOUT_CFG`
   is set back to the previous mode: "the new ports are already deleted and
   BREAKOUT_CFG|… is set back to …; the rollback stopped before it added the
