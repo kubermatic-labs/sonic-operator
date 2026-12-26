@@ -31,7 +31,8 @@
 #   bootstrap and sets the hostname, which is set to the one the switch
 #   has), and the agent container is restarted with --switchlet. The lab's
 #   SONiC image has no ZTP service of ours, and the switch is not
-#   reinstalled.
+#   reinstalled: its configuration stays, and only the agent's journals are
+#   emptied (sl::forget_push).
 # - The switch's serial number is a lab value (SONiC-VS has none), given to
 #   the agent with --switchlet-serial-number; its MAC address is read from
 #   eth0 by the agent, as in production.
@@ -45,6 +46,9 @@
 SL_NAMESPACE="sonic-switches"
 SL_BOOTSTRAP="/etc/sonic-operator/enrollment/bootstrap.json"
 SL_CREDENTIALS_DIR="/var/lib/sonic-operator/switchlet"
+# The agent's journals and ownership record: the directories sl::run_agent
+# mounts for them.
+: "${SL_JOURNAL_DIRS:=/var/lib/sonic-operator-network /var/lib/sonic-operator-txn /var/lib/sonic-operator-host-journal}"
 # shellcheck disable=SC2034
 SL_GROUP="sonic-operator:switches"
 # Fixed flags of redeploy_agent.sh, which sl::agent_args leaves out, and the
@@ -341,14 +345,72 @@ sl::open_window() {
   printf '%s\n' "${next}"
 }
 
+# sl::forget_push stops the agent on SL_IP and empties its journals and its
+# ownership record, as a reinstall does: a switchlet refuses a switch that
+# holds records of push delivery (PushDeliveryState), and those of ports stay
+# for good, because a port is never deleted. CONFIG_DB is not touched. The
+# rollback watchdog writes to the same directories, so its timer pauses
+# meanwhile. With a transaction in flight nothing is removed, the agent is
+# started again, and it fails.
+sl::forget_push() {
+  # shellcheck disable=SC2086 # SL_JOURNAL_DIRS is a list
+  vlab::ssh "${SL_IP}" "sudo bash -s -- $(printf '%q ' "${VLAB_AGENT_CONTAINER}" ${SL_JOURNAL_DIRS})" <<'EOF'
+set -eu
+container="$1"
+shift
+timer=sonic-operator-host-recovery.timer
+service=sonic-operator-host-recovery.service
+paused=""
+cleared=""
+finish() {
+  if [ -z "${cleared}" ]; then docker start "${container}" >/dev/null || true; fi
+  if [ -n "${paused}" ]; then systemctl start "${timer}"; fi
+}
+trap finish EXIT
+docker stop "${container}" >/dev/null
+if systemctl is-active --quiet "${timer}"; then
+  paused=1
+  systemctl stop "${timer}"
+fi
+# A pass that already runs is never stopped, only waited for.
+i=0
+while :; do
+  case "$(systemctl show -p ActiveState --value "${service}")" in
+  active | activating | deactivating | reloading) ;;
+  *) break ;;
+  esac
+  i=$((i + 1))
+  if [ "${i}" -gt 60 ]; then
+    echo "${service} is still running after 60s; the journals were not cleared"
+    exit 1
+  fi
+  sleep 1
+done
+for dir in "$@"; do
+  if [ -e "${dir}/journal.json" ]; then
+    python3 - "${dir}/journal.json" <<'PY'
+import json, sys
+if json.load(open(sys.argv[1])).get("entry"):
+    sys.exit("a SwitchConfig transaction is in flight in %s; the journals were not cleared" % sys.argv[1])
+PY
+  fi
+done
+for dir in "$@"; do
+  if [ -d "${dir}" ]; then find "${dir}" -mindepth 1 -delete; fi
+done
+cleared=1
+EOF
+}
+
 # sl::first_boot enrolls SL_SW from scratch: a new provisioning generation,
-# no key and no bootstrap on the switch, the agent restarted as switchlet,
-# then the generated ZTP script.
+# no key, no bootstrap and no journals on the switch, the agent restarted as
+# switchlet, then the generated ZTP script.
 sl::first_boot() {
   local gen
   vlab::sync_saved_config "${SL_IP}"
   gen="$(sl::open_window)"
-  vlab::log "${SL_SW}: provisioning window open for generation ${gen}; wiping the switch's key and bootstrap"
+  vlab::log "${SL_SW}: provisioning window open for generation ${gen}; wiping the switch's key, bootstrap and journals"
+  sl::forget_push || vlab::die "${SL_SW}: the agent's journals were not cleared"
   vlab::ssh "${SL_IP}" "sudo rm -rf ${SL_CREDENTIALS_DIR} ${SL_BOOTSTRAP}"
   sl::start_switchlet
   sl::run_ztp "${gen}" || vlab::die "${SL_SW}: ZTP did not write the enrollment bootstrap"
