@@ -2213,6 +2213,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: schemaVersion
       type:
         scalar: numeric
+    - name: secretRevision
+      type:
+        scalar: numeric
     - name: staticRoutes
       type:
         list:
