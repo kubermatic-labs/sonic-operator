@@ -23,6 +23,16 @@ type SwitchConfigMLAGApplyConfiguration struct {
 	KeepaliveInterval *uint32 `json:"keepaliveInterval,omitempty"`
 	// SessionTimeout is in seconds.
 	SessionTimeout *uint32 `json:"sessionTimeout,omitempty"`
+	// PeerSwitch is the name of the peer Switch.
+	PeerSwitch *string `json:"peerSwitch,omitempty"`
+	// Mode says whether the switchlet only checks the section (CheckOnly) or
+	// applies it (Apply). Missing means CheckOnly, so nothing is written
+	// without an explicit release. Push delivery does not read it.
+	Mode *apiv1alpha1.SwitchConfigMLAGMode `json:"mode,omitempty"`
+	// CheckID identifies the section of both switches of the pair: a digest
+	// without mode and checkID. It changes when either side changes, and stays
+	// the same when only mode changes.
+	CheckID *string `json:"checkID,omitempty"`
 }
 
 // SwitchConfigMLAGApplyConfiguration constructs a declarative configuration of the SwitchConfigMLAG type for use with
@@ -86,5 +96,29 @@ func (b *SwitchConfigMLAGApplyConfiguration) WithKeepaliveInterval(value uint32)
 // If called multiple times, the SessionTimeout field is set to the value of the last call.
 func (b *SwitchConfigMLAGApplyConfiguration) WithSessionTimeout(value uint32) *SwitchConfigMLAGApplyConfiguration {
 	b.SessionTimeout = &value
+	return b
+}
+
+// WithPeerSwitch sets the PeerSwitch field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the PeerSwitch field is set to the value of the last call.
+func (b *SwitchConfigMLAGApplyConfiguration) WithPeerSwitch(value string) *SwitchConfigMLAGApplyConfiguration {
+	b.PeerSwitch = &value
+	return b
+}
+
+// WithMode sets the Mode field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Mode field is set to the value of the last call.
+func (b *SwitchConfigMLAGApplyConfiguration) WithMode(value apiv1alpha1.SwitchConfigMLAGMode) *SwitchConfigMLAGApplyConfiguration {
+	b.Mode = &value
+	return b
+}
+
+// WithCheckID sets the CheckID field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the CheckID field is set to the value of the last call.
+func (b *SwitchConfigMLAGApplyConfiguration) WithCheckID(value string) *SwitchConfigMLAGApplyConfiguration {
+	b.CheckID = &value
 	return b
 }

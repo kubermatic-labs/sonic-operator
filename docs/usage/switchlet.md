@@ -498,15 +498,14 @@ Schema version 1, these sections only:
 - `aclTables` with `stage: Ingress`
 - `qos`
 - `buffers`
+- `mlag`, once it is released (see [MLAG](#mlag))
 
-A generation with any other section (`breakouts`, `mlag`), with
+A generation with any other section (`breakouts`), with
 `system.hostname`, or an ACL table with another stage
 (`aclTables[<name>].stage Egress`) is refused as a whole with
 reason `NotSupportedBySwitchlet`, and nothing of it is applied. The message
 names each refused part. Records carry owner IDs derived from the kind and
-key (`switchlet-<hash>`). Every delivered kind the switchlet does not write
-is claimed as a kind, so a switchlet generation never deletes configuration
-of such a kind.
+key (`switchlet-<hash>`).
 
 #### Ports
 
@@ -587,6 +586,49 @@ and the agent checks, verifies and rolls it back in the same way:
 - A routed port, or a member of a port channel, cannot have ACL, QoS or buffer
   rows of its own. Rows of other ports do not matter. See
   [Coexistence with other configuration](/usage/lag-l3-mappings#coexistence-with-other-configuration).
+
+#### MLAG
+
+A switchlet cannot see its peer, so MLAG is applied in steps. The manager
+compares both sides, both switchlets check their own switch, and the manager
+then releases one switch after the other. You only create the two
+`SwitchMLAG` objects; see
+[MLAG with switchlet delivery](redundancy.md#mlag-with-switchlet-delivery) for
+what the manager requires and reports.
+
+What the switchlet does depends on `spec.mlag.mode`:
+
+- **`CheckOnly`, or no mode.** Nothing is written, deleted or claimed. MLAG
+  configuration that the switch already has stays as it is. With a `checkID`,
+  the switchlet runs the agent's checks and reports in `status.mlag`. The rest
+  of the generation is applied whatever the check says.
+- **`Apply`.** The section becomes one request, the one push delivery sends.
+  The agent repeats its checks before it writes. If they fail, the whole
+  generation is rolled back.
+
+An unknown mode is refused with `NotSupportedBySwitchlet`.
+
+`status.mlag` holds `checkID`, `eligible`, `reason`, `message` and
+`checkedAt` (the switch's clock). The reasons:
+
+| Reason | Meaning |
+|---|---|
+| `Eligible` | The switch can take the section |
+| `OutsideWriteCeiling` | `--write-ceiling` lacks `network` or `redundancy` |
+| `ConsumerNotReady` | No trusted, running `iccpd` and `mclagsyncd`, no [build manifest](mlag.md#trusted-build-manifest), or no container access |
+| `DependencyMissing` | A port channel, its members or the local address is missing, or the switch has another MLAG domain |
+| `PeerUnreachable` | The peer address is not reachable from the local address over a data port |
+| `ConfigurationConflict` | The section would change or remove MLAG configuration the switch has. The agent only adds to it |
+| `CheckFailed` | The check could not run, for example because the switch was busy |
+
+While `CheckOnly` is set, the check runs every 30 seconds. The report is
+written when its content changes, and an eligible one also every 2 minutes, so
+that the manager sees that it is recent. Both end with the release: the report
+then stays as it was.
+
+The switch never deletes MLAG configuration. When the `SwitchMLAG` is deleted,
+the section goes, the switch keeps its rows and reports them with
+`DeleteBlocked`.
 
 #### VLANs
 
@@ -853,7 +895,7 @@ rollout counts the switch as unhealthy meanwhile.
 
 The switchlet reads this from the switch's records on every pass, so the
 report survives a restart and covers every claim that the generation does not
-want: also those of kinds the switchlet does not write (MLAG, EVPN, buffers)
+want: also those of kinds the switch never deletes (MLAG, EVPN, buffers)
 and those dropped while the ownership record was lost. A delete that was
 blocked for a reason that passes, such as a reference, is tried again with
 the next generation. For the rest, release the claims (see

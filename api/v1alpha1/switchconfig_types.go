@@ -621,6 +621,21 @@ type SwitchConfigMLAG struct {
 	// +kubebuilder:validation:Minimum=2
 	// +kubebuilder:validation:Maximum=3600
 	SessionTimeout uint32 `json:"sessionTimeout"`
+	// PeerSwitch is the name of the peer Switch.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	PeerSwitch string `json:"peerSwitch,omitempty"`
+	// Mode says whether the switchlet only checks the section (CheckOnly) or
+	// applies it (Apply). Missing means CheckOnly, so nothing is written
+	// without an explicit release. Push delivery does not read it.
+	// +optional
+	Mode SwitchConfigMLAGMode `json:"mode,omitempty"`
+	// CheckID identifies the section of both switches of the pair: a digest
+	// without mode and checkID. It changes when either side changes, and stays
+	// the same when only mode changes.
+	// +optional
+	// +kubebuilder:validation:MaxLength=64
+	CheckID string `json:"checkID,omitempty"`
 }
 
 // SwitchConfigACLTable is an ACL table, its rules and its bindings. Rule
@@ -969,6 +984,9 @@ type SwitchConfigStatus struct {
 	// Driver describes the driver and its capabilities.
 	// +optional
 	Driver *SwitchConfigDriverStatus `json:"driver,omitempty"`
+	// MLAG is the switchlet's check of spec.mlag on its own switch.
+	// +optional
+	MLAG *SwitchConfigMLAGStatus `json:"mlag,omitempty"`
 	// Conditions are Configured, Running and Persisted, each for
 	// attemptedGeneration.
 	// +optional

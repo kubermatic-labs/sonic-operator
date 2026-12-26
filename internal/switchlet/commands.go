@@ -1265,6 +1265,7 @@ func (s *Switchlet) diff(ctx context.Context, out io.Writer, limit int) (note st
 			for _, c := range d.Ownership.Claims {
 				want[c] = true
 			}
+			want[checkedMLAGClaim(&sc.Spec)] = true
 			extra := map[string]bool{}
 			for _, c := range held {
 				if _, owner, ok := strings.Cut(c, "/"); ok && owner != "*" && !want[c] {

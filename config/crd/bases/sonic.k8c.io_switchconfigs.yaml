@@ -678,6 +678,13 @@ spec:
                 description: MLAG configures the multi-chassis LAG domain shared with
                   one peer switch.
                 properties:
+                  checkID:
+                    description: |-
+                      CheckID identifies the section of both switches of the pair: a digest
+                      without mode and checkID. It changes when either side changes, and stays
+                      the same when only mode changes.
+                    maxLength: 64
+                    type: string
                   domainID:
                     format: int32
                     maximum: 4095
@@ -704,6 +711,15 @@ spec:
                     minItems: 1
                     type: array
                     x-kubernetes-list-type: set
+                  mode:
+                    description: |-
+                      Mode says whether the switchlet only checks the section (CheckOnly) or
+                      applies it (Apply). Missing means CheckOnly, so nothing is written
+                      without an explicit release. Push delivery does not read it.
+                    enum:
+                    - CheckOnly
+                    - Apply
+                    type: string
                   peerAddress:
                     maxLength: 15
                     type: string
@@ -713,6 +729,10 @@ spec:
                   peerLink:
                     maxLength: 32
                     pattern: ^PortChannel(0|[1-9][0-9]{0,3})$
+                    type: string
+                  peerSwitch:
+                    description: PeerSwitch is the name of the peer Switch.
+                    maxLength: 253
                     type: string
                   sessionTimeout:
                     description: SessionTimeout is in seconds.
@@ -1749,6 +1769,41 @@ spec:
                   the switch twice. It is not retried until the generation changes.
                 format: int64
                 type: integer
+              mlag:
+                description: MLAG is the switchlet's check of spec.mlag on its own
+                  switch.
+                properties:
+                  checkID:
+                    description: CheckID is the spec.mlag.checkID that was checked.
+                    maxLength: 64
+                    minLength: 1
+                    type: string
+                  checkedAt:
+                    description: CheckedAt is when the check ran, by the switch's
+                      clock.
+                    format: date-time
+                    type: string
+                  eligible:
+                    description: |-
+                      Eligible is true when the switch could take the section when it was
+                      checked.
+                    type: boolean
+                  message:
+                    description: Message explains the reason.
+                    maxLength: 1024
+                    type: string
+                  reason:
+                    description: Reason is Eligible, or why the switch could not take
+                      the section.
+                    maxLength: 64
+                    minLength: 1
+                    type: string
+                required:
+                - checkID
+                - checkedAt
+                - eligible
+                - reason
+                type: object
               ownershipAcceptedGeneration:
                 description: |-
                   OwnershipAcceptedGeneration is the last generation whose ownership

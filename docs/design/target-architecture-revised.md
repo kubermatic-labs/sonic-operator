@@ -351,7 +351,7 @@ Each step ships on its own and leaves the fork working. No step delivers a crede
 
 The goal is to run every switch by its switchlet as soon as possible and then delete push delivery. Whatever does not serve that comes later. Until push is gone it gets bug fixes only, no new features. The issues for each milestone are listed in #64.
 
-The manager's push delivery already sends ports, management, system, VXLAN, EVPN, MLAG, DHCP relay, ACL, QoS and buffer entries to the handler and transaction engine that the switchlet uses. For these sections the switchlet mainly lacks the translation from `SwitchConfig` to those entries (`internal/switchlet/translate.go`), not a new way to write to the switch. Two exceptions: the manager splits EVPN entries into small deliveries to stay within the apply time, while the switchlet refuses a generation with more of them than fit, and MLAG needs a check of both peers.
+The manager's push delivery already sends ports, management, system, VXLAN, EVPN, MLAG, DHCP relay, ACL, QoS and buffer entries to the handler and transaction engine that the switchlet uses. For these sections the switchlet mainly lacks the translation from `SwitchConfig` to those entries (`internal/switchlet/translate.go`), not a new way to write to the switch. Two exceptions: the manager splits EVPN entries into small deliveries to stay within the apply time, while the switchlet refuses a generation with more of them than fit, and MLAG needs a check of both peers, which the compiler makes (see [MLAG between switchlets](#mlag-between-switchlets)).
 
 **M0. Prove it on one bench switch.** Nothing has to be built.
 - Check that the cluster meets the required points of [Cluster requirements](#enrollment-and-switch-identity). Done for the bench cluster on December 26, 2026.
@@ -367,7 +367,7 @@ The manager's push delivery already sends ports, management, system, VXLAN, EVPN
 - Exit: every bench switch was moved by reprovisioning and runs without push, and the VLAB does the same move.
 
 **M2. Remove push.** Push is the only way to configure what the switchlet refuses and to upgrade an agent through `SwitchArtifact`, so these come first:
-- The remaining sections: ACLs, QoS, buffers and BGP passwords; VXLAN, EVPN and DHCP relay are translated, but not yet proven in the lab. MLAG needs a decision first (see Open questions).
+- The remaining sections: ACLs, QoS, buffers and BGP passwords; VXLAN, EVPN and DHCP relay are translated, but not yet proven in the lab. MLAG is translated and checked as described in [MLAG between switchlets](#mlag-between-switchlets), but not proven on a pair of switches: the lab image has no `iccpd`.
 - Device facts, ports, interfaces and LLDP neighbours reported by the switchlet.
 - Install and upgrade of the switchlet as a signed artifact, with a confirmation that does not need the manager to reach the switch.
 - Then delete the push client, the agent's gRPC server, the authoritative VLAN and breakout RPCs, the FRR migration kind and the controller-side recovery with its finalizers.
@@ -409,14 +409,32 @@ As of v0.1.0-rc.2 (December 26, 2026). That release fixes problems found on hard
 | Moving push-managed switches to the switchlet | By reprovisioning. No in-place takeover of push-delivery journals is built; a switch that holds them keeps being refused with `PushDeliveryState` |
 | Intent layer (step 5) | In this project |
 | Scale target | 500 switches per cluster |
+| MLAG with switchlets | The compiler compares both sides, both switchlets check their own side read-only, and the compiler then releases one switch after the other (see below). No separate operator |
 | `SwitchConfig` size | One object per switch with a 512 KiB budget. No configuration is expected to exceed it for now, so the second object for ACLs is not built. Step 1 still measures real sizes |
 
 **Why one shared namespace.** At 500 switches, per-switch namespaces would mean 500 namespaces whose only content is four objects each, and every tool that lists namespaces would show them. The shared namespace keeps `kubectl get switchconfigs -n sonic-switches` as the one fleet view and matches how today's kinds are named by switch. Its cost is that each switch gets exactly one object of each kind. For `SwitchCommand` that means one pending command at a time, which is the behaviour we want anyway: commands on one switch should not run concurrently. If a later feature needs several objects per switch, moving to per-switch namespaces changes only the RBAC the manager writes and the namespace the switchlet watches.
 
+### MLAG between switchlets
+
+With push, the manager compares both peers and asks both agents before it writes. A switchlet reads only its own objects, so it can do neither. The check is split: what needs both sides is done by the compiler, what needs the switch is done by its switchlet.
+
+1. **Compare.** The compiler requires what push requires: two live, distinct Switches with distinct management endpoints, exactly one `SwitchMLAG` with `Manage` each, reciprocal peers, mirrored addresses, and the same domain and timers. Both switches must be delivered by a switchlet. Without a match neither `SwitchConfig` gets the section, and both `SwitchMLAG` objects say why.
+2. **Check.** Both sides get `spec.mlag` with mode `CheckOnly`, the name of the peer and a `checkID`, a digest of the sections of both sides. Each switchlet runs the agent's MLAG preflight without writing anything and reports in `status.mlag`. The section is not claimed, gives no request, and has no effect on the rest of the generation.
+3. **Release.** When both reports are eligible, at most 5 minutes old and of the current `checkID`, both switchlets are connected, and the switch has applied the rest of its configuration, the first switch by name gets mode `Apply`. The second follows after the first applied and confirmed it. The release changes only the mode, so it is a new generation with the same `checkID`.
+
+**A release is not taken back.** Reports that get old, a switchlet that disconnects, a manager restart and a pair that stops matching leave the released section as it is. The mismatch is reported on both objects. Otherwise an outage of the management network, or an edit of one side, would take down a working pair.
+
+**A changed pair is checked again.** As soon as both sides match again with new content, both go back to `CheckOnly`. The switch keeps the MLAG rows it has: a `CheckOnly` section writes and deletes nothing. If the pair stops matching during the check, the last applied section is put back. The agent only adds MLAG configuration, so a changed address, peer link or timer, or a removed member, is reported as `ConfigurationConflict` and stays unreleased until it is taken back or the switch is reprovisioned.
+
+**A rolled back release** goes back to `CheckOnly`, so that it does not fail every later change of the switch, and is not released again until the pair changes or its `SwitchMLAG` is replaced.
+
+**State.** Everything is read from the API objects. What they do not say otherwise is in the annotation `sonic.k8c.io/mlag-release` on the `SwitchConfig`, which a switch cannot write: the section that was applied last, a release that was rolled back, and the `spec.provisioningGeneration` it was released for. A switch with a new provisioning generation may have been reinstalled, so it is checked like a new one; its peer keeps the release.
+
+**What this does not cover.** The two switches are not changed atomically, as with push. A report is a snapshot of up to 5 minutes; the agent repeats its preflight when it applies the release.
+
 ## Open questions
 
 - [ ] Which hardware models do we test and commit to first, and on which community SONiC releases (202405+ is assumed)
-- [ ] How does a switchlet check its MLAG peer? With push, the manager compares both peers before it writes. A switchlet may read only its own objects, so the check has to move into the compiler or into what the compiler puts into each peer's `SwitchConfig`
 
 ## Sources
 

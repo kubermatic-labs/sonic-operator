@@ -1821,6 +1821,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigMLAG
   map:
     fields:
+    - name: checkID
+      type:
+        scalar: string
     - name: domainID
       type:
         scalar: numeric
@@ -1836,15 +1839,41 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.MLAGPortChannel
           elementRelationship: associative
+    - name: mode
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigMLAGMode
     - name: peerAddress
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyIPv4
     - name: peerLink
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.MLAGPortChannel
+    - name: peerSwitch
+      type:
+        scalar: string
     - name: sessionTimeout
       type:
         scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigMLAGMode
+  scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigMLAGStatus
+  map:
+    fields:
+    - name: checkID
+      type:
+        scalar: string
+    - name: checkedAt
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Time
+    - name: eligible
+      type:
+        scalar: boolean
+    - name: message
+      type:
+        scalar: string
+    - name: reason
+      type:
+        scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigManagement
   map:
     fields:
@@ -2293,6 +2322,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: failedGeneration
       type:
         scalar: numeric
+    - name: mlag
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigMLAGStatus
     - name: ownershipAcceptedGeneration
       type:
         scalar: numeric

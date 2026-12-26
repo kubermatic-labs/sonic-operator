@@ -83,9 +83,8 @@ func TestTranslateVLANsMatchPushDelivery(t *testing.T) {
 	if !slices.Equal(got, []string{"10", "20", "21", "30"}) {
 		t.Fatalf("VLAN entries %v", got)
 	}
-	// VLAN is now derived, so its kind is not claimed as a whole any more;
-	// kinds the switchlet still does not write stay claimed.
-	if slices.Contains(d.Ownership.Claims, agent.KindClaim("VLAN")) || !slices.Contains(d.Ownership.Claims, agent.KindClaim("MLAG")) {
+	// VLAN is derived, so its kind is not claimed as a whole.
+	if slices.Contains(d.Ownership.Claims, agent.KindClaim("VLAN")) {
 		t.Fatalf("claims %v", d.Ownership.Claims)
 	}
 	// The PortChannel entry comes first, as in the push delivery's order.
@@ -140,7 +139,7 @@ func TestTranslateVLANRefusals(t *testing.T) {
 		mod  func(*api.SwitchConfigSpec)
 		part string
 	}{
-		{"mlag", func(s *api.SwitchConfigSpec) { s.MLAG = &api.SwitchConfigMLAG{} }, "mlag"},
+		{"breakouts", func(s *api.SwitchConfigSpec) { s.Breakouts = []api.SwitchConfigBreakout{{}} }, "breakouts"},
 		{"hostname", func(s *api.SwitchConfigSpec) { s.System = &api.SwitchConfigSystem{Hostname: "leaf1"} }, "system.hostname"},
 	}
 	for _, tc := range unsupported {

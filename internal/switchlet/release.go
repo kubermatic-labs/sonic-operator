@@ -110,6 +110,9 @@ func (s *Switchlet) wantedClaims(ctx context.Context, sc *api.SwitchConfig) ([]s
 	for _, e := range d.Entries {
 		wanted = append(wanted, agent.ClaimID(e.Network.Kind, e.Network.OwnerID))
 	}
+	if c := checkedMLAGClaim(&sc.Spec); c != "" {
+		wanted = append(wanted, c)
+	}
 	return wanted, nil
 }
 

@@ -439,9 +439,8 @@ func TestTranslate(t *testing.T) {
 	if d.Entries[2].Network.OwnerID != OwnerID("BGPPeer", "default/2001:db8::1") {
 		t.Fatal("peer owner must use the canonical address")
 	}
-	// Every unsupported delivered kind is claimed as a kind, so nothing of
-	// it is deleted.
-	if !slices.Contains(d.Ownership.Claims, agent.KindClaim("MLAG")) || slices.Contains(d.Ownership.Claims, agent.KindClaim("VRF")) {
+	// Every delivered kind is derived now, so none is claimed as a whole.
+	if slices.Contains(d.Ownership.Claims, agent.KindClaim("MLAG")) || slices.Contains(d.Ownership.Claims, agent.KindClaim("VRF")) {
 		t.Fatalf("claims: %v", d.Ownership.Claims)
 	}
 	// The owner IDs are stable.
@@ -450,12 +449,12 @@ func TestTranslate(t *testing.T) {
 		t.Fatal("owner IDs must be stable and prefixed")
 	}
 
-	sc.Spec.MLAG = &api.SwitchConfigMLAG{}
+	sc.Spec.Breakouts = []api.SwitchConfigBreakout{{}}
 	var unsupported *UnsupportedError
-	if _, err := Translate(sc, 0, nil); !errors.As(err, &unsupported) || !slices.Contains(unsupported.Parts, "mlag") {
+	if _, err := Translate(sc, 0, nil); !errors.As(err, &unsupported) || !slices.Contains(unsupported.Parts, "breakouts") {
 		t.Fatalf("unsupported: %v", err)
 	}
-	sc.Spec.MLAG = nil
+	sc.Spec.Breakouts = nil
 	sc.Spec.SchemaVersion = 9
 	if _, err := Translate(sc, 0, nil); err == nil {
 		t.Fatal("unknown schema must be refused")
@@ -464,7 +463,7 @@ func TestTranslate(t *testing.T) {
 
 func TestPushDeliveryClaims(t *testing.T) {
 	got := PushDeliveryClaims([]string{"VRF/" + OwnerID("VRF", "a"), "VRF/7b1d-uid", "ACLPolicy/7b1d-uid", "MLAG/7b1d-uid", "VRF/*"})
-	if !slices.Equal(got, []string{"ACLPolicy/7b1d-uid", "VRF/7b1d-uid"}) {
+	if !slices.Equal(got, []string{"ACLPolicy/7b1d-uid", "MLAG/7b1d-uid", "VRF/7b1d-uid"}) {
 		t.Fatalf("%v", got)
 	}
 }

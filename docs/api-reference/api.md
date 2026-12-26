@@ -2520,6 +2520,49 @@ _Appears in:_
 | `members` _[MLAGPortChannel](#mlagportchannel) array_ |  |  | MaxItems: 256 <br />MaxLength: 32 <br />MinItems: 1 <br />Pattern: `^PortChannel(0\|[1-9][0-9]\{0,3\})$` <br /> |
 | `keepaliveInterval` _integer_ | KeepaliveInterval is in seconds. |  | Maximum: 60 <br />Minimum: 1 <br /> |
 | `sessionTimeout` _integer_ | SessionTimeout is in seconds. |  | Maximum: 3600 <br />Minimum: 2 <br /> |
+| `peerSwitch` _string_ | PeerSwitch is the name of the peer Switch. |  | MaxLength: 253 <br /> |
+| `mode` _[SwitchConfigMLAGMode](#switchconfigmlagmode)_ | Mode says whether the switchlet only checks the section (CheckOnly) or<br />applies it (Apply). Missing means CheckOnly, so nothing is written<br />without an explicit release. Push delivery does not read it. |  | Enum: [CheckOnly Apply] <br /> |
+| `checkID` _string_ | CheckID identifies the section of both switches of the pair: a digest<br />without mode and checkID. It changes when either side changes, and stays<br />the same when only mode changes. |  | MaxLength: 64 <br /> |
+
+
+#### SwitchConfigMLAGMode
+
+_Underlying type:_ _string_
+
+SwitchConfigMLAGMode says what a switchlet does with spec.mlag.
+
+_Validation:_
+- Enum: [CheckOnly Apply]
+
+_Appears in:_
+- [SwitchConfigMLAG](#switchconfigmlag)
+
+| Field | Description |
+| --- | --- |
+| `CheckOnly` | SwitchConfigMLAGCheckOnly asks the switchlet to check whether the switch<br />could take the section, and to report it in status.mlag. Nothing of the<br />section is written, and MLAG configuration that the switch already has<br />stays as it is. It is the meaning of a missing mode.<br /> |
+| `Apply` | SwitchConfigMLAGApply releases the section: the switchlet applies it with<br />the rest of the generation.<br /> |
+
+
+#### SwitchConfigMLAGStatus
+
+
+
+SwitchConfigMLAGStatus is a switchlet's check of spec.mlag on its own
+switch. It is written only while spec.mlag.mode is CheckOnly, and stays as
+it is once the section is released.
+
+
+
+_Appears in:_
+- [SwitchConfigStatus](#switchconfigstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `checkID` _string_ | CheckID is the spec.mlag.checkID that was checked. |  | MaxLength: 64 <br />MinLength: 1 <br /> |
+| `eligible` _boolean_ | Eligible is true when the switch could take the section when it was<br />checked. |  |  |
+| `reason` _string_ | Reason is Eligible, or why the switch could not take the section. |  | MaxLength: 64 <br />MinLength: 1 <br /> |
+| `message` _string_ | Message explains the reason. |  | MaxLength: 1024 <br /> |
+| `checkedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | CheckedAt is when the check ran, by the switch's clock. |  |  |
 
 
 #### SwitchConfigManagement
@@ -2892,6 +2935,7 @@ _Appears in:_
 | `failedGeneration` _integer_ | FailedGeneration is the last generation that was rolled back or crashed<br />the switch twice. It is not retried until the generation changes. |  |  |
 | `supportedSchemaVersions` _integer array_ | SupportedSchemaVersions lists the spec.schemaVersion values the switch<br />can apply. |  |  |
 | `driver` _[SwitchConfigDriverStatus](#switchconfigdriverstatus)_ | Driver describes the driver and its capabilities. |  |  |
+| `mlag` _[SwitchConfigMLAGStatus](#switchconfigmlagstatus)_ | MLAG is the switchlet's check of spec.mlag on its own switch. |  |  |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | Conditions are Configured, Running and Persisted, each for<br />attemptedGeneration. |  |  |
 
 
