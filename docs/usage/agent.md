@@ -517,6 +517,10 @@ Apply and verify must finish within the deadline minus the confirm window
   recovery has completed. A delivery request that ends while its generation
   is applied (client timeout, controller restart) is counted the same way:
   the generation is rolled back, and latched only on the second time.
+- **API outage (switchlet only).** An agent that runs as switchlet does not
+  latch a generation when kube-apiserver was unreachable also after the
+  rollback, up to 3 attempts; see
+  [API outage during confirmation](/usage/switchlet#api-outage-during-confirmation).
 - **Failed-generation latch.** A generation that is rolled back, or that the
   agent restarted on twice, is answered with `ROLLED_BACK` (302). The
   controller records it in `status.failedGeneration` and neither side tries

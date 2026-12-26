@@ -225,12 +225,12 @@ The target is one transaction engine in the switchlet, applied to every generati
 
 **Failed generations are latched.** If a generation is rolled back, or the switchlet crashes twice while applying it, the switchlet records it as `failedGeneration`, reports `RolledBack` with the reason, and does not attempt it again. It resumes only when it sees a different generation. This prevents apply/rollback flapping and crash loops.
 
-**An API outage is not a failed generation.** *Not implemented yet.* The switchlet checks that kube-apiserver is reachable before it applies a generation, but an outage that starts between that check and the confirmation still ends in a rollback at the deadline, and today that latches the generation. A good configuration then stays unapplied until somebody changes it, and one API outage can do this to every switch that is applying at the time. Rolling back is right, because the switch cannot tell the two cases apart while the new configuration is active. It can tell afterwards:
+**An API outage is not a failed generation.** The switchlet checks that kube-apiserver is reachable before it applies a generation, but an outage that starts between that check and the confirmation still ends in a rollback at the deadline. Latching the generation then would leave a good configuration unapplied until somebody changes it, and one API outage could do this to every switch that is applying at the time. Rolling back is right, because the switch cannot tell the two cases apart while the new configuration is active. It can tell afterwards:
 
 - If kube-apiserver is still unreachable over a new connection once the previous configuration is restored, the generation was not the cause. The attempt is inconclusive: it is reported as such, not latched, and repeated when the API is back.
-- If kube-apiserver answers again right after the rollback, the generation is taken as the cause and latched as today.
-- Inconclusive attempts are counted, and the generation is latched after a small fixed number of them (3 to start), so that an unstable path cannot cause endless apply/rollback cycles.
-- A rollback by the watchdog keeps today's rules: the watchdog has no credential to check the API with.
+- If kube-apiserver answers again right after the rollback, the generation is taken as the cause and latched.
+- Inconclusive attempts are counted, and the generation is latched after a small fixed number of them (3), so that an unstable path cannot cause endless apply/rollback cycles.
+- A generation the watchdog rolls back at its deadline is latched: the watchdog has no credential to check the API with.
 
 **Crash recovery.** On start, the switchlet reads the journal. An entry that never reached Persist is rolled back to its snapshot and counted as a failed attempt.
 

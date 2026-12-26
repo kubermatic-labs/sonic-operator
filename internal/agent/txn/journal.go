@@ -129,7 +129,8 @@ type Failure struct {
 	Reason     string     `json:"reason"`
 }
 
-// Crashes counts restarts that interrupted one generation.
+// Crashes counts the attempts of one generation that ended without a verdict
+// on it: restarts, interrupted requests, ErrNotReady and ErrInconclusive.
 type Crashes struct {
 	Generation Generation `json:"generation"`
 	Count      int        `json:"count"`
