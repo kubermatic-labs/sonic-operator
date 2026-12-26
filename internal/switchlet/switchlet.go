@@ -139,6 +139,12 @@ type Config struct {
 	// kept, and releases them (ReleaseClaims). nil reports only those of the
 	// last applied generation, and refuses ReleaseClaims.
 	Releaser ClaimReleaser
+	// VLANs keeps the owners of VLAN records and reads the members back for
+	// status.vlans. nil reports neither them nor the capability.
+	VLANs VLANBackend
+	// VLANDeletion: the agent keeps the ownership record that deletionPolicy
+	// Delete of a VLAN needs.
+	VLANDeletion bool
 	// MaxCommandOutput bounds the output kept of one command. Default 64 KiB,
 	// at most 256 KiB.
 	MaxCommandOutput int
@@ -402,7 +408,7 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 	case engine.Applied != nil && engine.Applied.UID == string(sc.UID) && engine.Applied.Number == gen:
 		retry, done := s.syncApplied(ctx, sc, st, engine)
 		if done {
-			return retry
+			return s.syncVLANs(ctx, sc, retry)
 		}
 		resend = true
 	case engine.Failed != nil && engine.Failed.Generation.UID == string(sc.UID) && engine.Failed.Generation.Number == gen && engine.Entry == nil:
@@ -534,10 +540,10 @@ func (s *Switchlet) report(ctx context.Context, sc *api.SwitchConfig, st *api.Sw
 		s.cfg.Logf("generation %d applied, confirmed and persisted", gen)
 		if res.Ownership == agent.OwnershipUnknown {
 			markApplied(st, gen, ownershipUnknownNote(gen))
-			return s.write(ctx, sc, st, 0)
+			return s.syncVLANs(ctx, sc, s.write(ctx, sc, st, 0))
 		}
 		s.blocked = newBlockedDeletes(sc, res.DeleteBlocked)
-		return s.reportApplied(ctx, sc, st)
+		return s.syncVLANs(ctx, sc, s.reportApplied(ctx, sc, st))
 	case agenterrors.ROLLED_BACK:
 		if resend {
 			// The rollback restored the generation, which stays applied.
@@ -610,6 +616,12 @@ func (s *Switchlet) base(st *api.SwitchConfigStatus) {
 	st.SupportedSchemaVersions = slices.Clone(SupportedSchemaVersions)
 	drv := Driver
 	drv.Capabilities = slices.Clone(Driver.Capabilities)
+	if s.cfg.VLANs != nil {
+		if s.cfg.VLANDeletion {
+			drv.Capabilities = append(drv.Capabilities, api.SwitchConfigCapabilityVLANDeletion)
+		}
+		drv.Capabilities = append(drv.Capabilities, api.SwitchConfigCapabilityVLANOwnership)
+	}
 	drv.Version = s.cfg.DriverVersion
 	st.Driver = &drv
 }

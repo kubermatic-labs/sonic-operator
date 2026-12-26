@@ -240,7 +240,9 @@ var _ = Describe("Intent compiler", func() {
 			for _, name := range []string{"a-web", "a-db", "b-web"} {
 				s := subnets[name]
 				rts = append(rts, s.Status.RouteTarget)
-				Expect(spec.VLANs).To(ContainElement(api.SwitchConfigVLAN{ID: s.Status.VLANID, L2VNI: &api.SwitchConfigL2VNI{
+				vlan := &api.SwitchVLAN{}
+				Expect(k8sClient.Get(ctx, client.ObjectKey{Name: intentObjectName("subnet", s.Name, sw)}, vlan)).To(Succeed())
+				Expect(spec.VLANs).To(ContainElement(api.SwitchConfigVLAN{ID: s.Status.VLANID, OwnerID: string(vlan.UID), L2VNI: &api.SwitchConfigL2VNI{
 					VNI: s.Status.VNI, RouteDistinguisher: api.RouteIdentifier(fmt.Sprintf("10.255.0.%d:%d", i+1, s.Status.VLANID)),
 					ImportRouteTargets: []api.RouteIdentifier{s.Status.RouteTarget}, ExportRouteTargets: []api.RouteIdentifier{s.Status.RouteTarget}, Advertise: true,
 				}}), "Subnet %s on %s", name, sw)

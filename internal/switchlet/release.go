@@ -110,6 +110,8 @@ func (s *Switchlet) wantedClaims(ctx context.Context, sc *api.SwitchConfig) ([]s
 	for _, e := range d.Entries {
 		wanted = append(wanted, agent.ClaimID(e.Network.Kind, e.Network.OwnerID))
 	}
+	wanted = append(wanted, heldVLANClaims(&sc.Spec)...)
+	wanted = append(wanted, vlanClaimAliases(&sc.Spec)...)
 	return wanted, nil
 }
 

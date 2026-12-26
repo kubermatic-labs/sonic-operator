@@ -1262,7 +1262,7 @@ func (s *Switchlet) diff(ctx context.Context, out io.Writer, limit int) (note st
 				return "", fmt.Errorf("reading the switch's claims: %w", err)
 			}
 			want := map[string]bool{}
-			for _, c := range d.Ownership.Claims {
+			for _, c := range append(vlanClaimAliases(&sc.Spec), d.Ownership.Claims...) {
 				want[c] = true
 			}
 			extra := map[string]bool{}

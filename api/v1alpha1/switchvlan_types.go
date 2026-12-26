@@ -65,9 +65,14 @@ type SwitchVLANMember struct {
 const SwitchVLANConditionDowngraded = "Downgraded"
 
 // SwitchVLANReasonSwitchletAdditive is the reason of the Downgraded condition
-// on a switch delivered by its switchlet, which applies every VLAN as
-// Additive.
+// on a switch whose switchlet predates VLAN ownership and applies every VLAN
+// as Additive.
 const SwitchVLANReasonSwitchletAdditive = "SwitchletAdditive"
+
+// SwitchVLANReasonSwitchletNoDeletion is the reason of the Downgraded
+// condition on a switch whose switchlet removes members (Owned) but keeps no
+// ownership record, so that deletionPolicy Delete is not in effect.
+const SwitchVLANReasonSwitchletNoDeletion = "SwitchletNoDeletion"
 
 // SwitchVLANSpec declares a VLAN and the members that must exist.
 type SwitchVLANSpec struct {
@@ -89,7 +94,8 @@ type SwitchVLANSpec struct {
 	// ReconcilePolicy defaults to Additive, which never removes a member.
 	// Owned also removes members that the operator added itself and that are
 	// no longer declared; it never removes members that were there before or
-	// that others added, and needs the manager flag --deliver-switchconfig.
+	// that others added. With push delivery it needs the manager flag
+	// --deliver-switchconfig.
 	// Authoritative owns the entire VLAN membership, pruning omitted members
 	// and replacing tagging modes.
 	// +optional
@@ -100,9 +106,9 @@ type SwitchVLANSpec struct {
 	// only to agent-confirmed ownership by this CR UID, with all authoritative
 	// write gates enabled. Delete under Owned removes the members and the VLAN
 	// that the operator added, once the SwitchVLAN is gone, and keeps a VLAN
-	// that still has other members or is still used; it needs the manager
-	// flags --deliver-switchconfig and --switchconfig-ownership. Under
-	// Additive it has no effect.
+	// that still has other members or is still used. With push delivery it
+	// needs the manager flags --deliver-switchconfig and
+	// --switchconfig-ownership. Under Additive it has no effect.
 	// +optional
 	// +kubebuilder:default=Orphan
 	DeletionPolicy VLANDeletionPolicy `json:"deletionPolicy,omitempty"`

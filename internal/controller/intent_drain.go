@@ -11,7 +11,6 @@ import (
 	"time"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,9 +28,9 @@ const (
 	intentDrainRetry = 15 * time.Second
 )
 
-// drainSubnetVLANs is the first step of a deleted Subnet's finalization with
-// --deliver-switchconfig (#138): the ports go off the switch through the
-// delivery before the Subnet gives them up.
+// drainSubnetVLANs is the first step of a deleted Subnet's finalization where
+// the SwitchConfig delivery removes members (#138, #140): the ports go off
+// the switch through the delivery before the Subnet gives them up.
 //
 // For each of the Subnet's SwitchVLANs (by its status) that the delivery
 // writes, it empties the member list. reconcilePolicy Owned then removes
@@ -46,13 +45,12 @@ const (
 // It reports whether to wait. A SwitchVLAN is released as before, without
 // waiting, when the Subnet does not carry its own finalizer (nothing would
 // keep its record) or has a status without member records (legacyRecord),
-// its switch is gone, delivered by a switchlet (which writes every VLAN as
-// Additive and so never removes a member), the SwitchVLAN is not one the
-// delivery can write (not Manage and Owned, another SwitchVLAN claims its
-// VLAN, its generation was not compiled), or the drain takes longer than
-// intentDrainTimeout.
+// its switch is gone or has no delivery that removes members (see
+// vlanDelivery), the SwitchVLAN is not one the delivery can write (not Manage
+// and Owned, another SwitchVLAN claims its VLAN, its generation was not
+// compiled), or the drain takes longer than intentDrainTimeout.
 func (r *SubnetReconciler) drainSubnetVLANs(ctx context.Context, owner intentOwner, subnet *api.Subnet) (bool, error) {
-	if !r.DeliverThroughSwitchConfig || !controllerutil.ContainsFinalizer(subnet, intentSubnetFinalizer) || subnetFinalized(subnet) || subnet.Status.VLANID == 0 ||
+	if !controllerutil.ContainsFinalizer(subnet, intentSubnetFinalizer) || subnetFinalized(subnet) || subnet.Status.VLANID == 0 ||
 		legacyRecord(subnet) || time.Since(subnet.DeletionTimestamp.Time) > intentDrainTimeout {
 		return false, nil
 	}
@@ -67,6 +65,13 @@ func (r *SubnetReconciler) drainSubnetVLANs(ctx context.Context, owner intentOwn
 		sw := v.Spec.SwitchRef.Name
 		if !provenBy(owner.status, v) || !v.DeletionTimestamp.IsZero() || v.Spec.VLANID != subnet.Status.VLANID ||
 			(len(v.Spec.Members) == 0 && len(owner.recorded[sw]) == 0) {
+			continue
+		}
+		delivery, err := r.vlanDelivery(ctx, sw)
+		if err != nil {
+			return false, err
+		}
+		if !delivery.removes {
 			continue
 		}
 		drainable, err := r.drainable(ctx, v, vlans.Items)
@@ -97,14 +102,14 @@ func (r *SubnetReconciler) drainSubnetVLANs(ctx context.Context, owner intentOwn
 			waiting = append(waiting, fmt.Sprintf("the removal of %s from SwitchVLAN %s on switch %s", memberNames(v.Spec.Members), v.Name, sw))
 			continue
 		}
-		switch vlanDrainState(v) {
+		switch delivery.drainState(v) {
 		case drainFailed:
 			continue
 		case drainPending:
 			waiting = append(waiting, fmt.Sprintf("the switch %s to confirm the removal of %s from SwitchVLAN %s", sw, memberNames(owner.recorded[sw]), v.Name))
 			continue
 		}
-		kept := slices.DeleteFunc(slices.Clone(owner.recorded[sw]), func(m api.SwitchVLANMember) bool { return memberGone(v, m.InterfaceName) })
+		kept := slices.DeleteFunc(slices.Clone(owner.recorded[sw]), func(m api.SwitchVLANMember) bool { return delivery.memberGone(v, m.InterfaceName) })
 		if len(kept) != len(owner.recorded[sw]) {
 			owner.recorded[sw] = kept
 			recorded = true
@@ -151,7 +156,7 @@ func (r *SubnetReconciler) drainable(ctx context.Context, v *api.SwitchVLAN, vla
 	if err := r.reader().Get(ctx, client.ObjectKey{Name: v.Spec.SwitchRef.Name}, sw); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	return sw.DeletionTimestamp.IsZero() && !switchutil.DeliveredBySwitchlet(sw), nil
+	return sw.DeletionTimestamp.IsZero(), nil
 }
 
 type vlanDrain int
