@@ -949,7 +949,9 @@ func (m *SonicAgent) finishRecordedNetwork(ctx context.Context, j *vlanAuthority
 // desired fields was saved with the current CONFIG_DB. Nothing counts as
 // saved while a transaction may hold unsaved writes.
 func (m *SonicAgent) networkRecordSaved(ctx context.Context, db vlanChangeDB, p *networkPlan, r *networkRecord) bool {
-	return r != nil && r.Pending == nil && reflect.DeepEqual(r.Fields, p.Desired) && r.Fingerprint == vlanAuthorityHash(db) && !m.transactionUnsaved(ctx)
+	// The hash of the whole CONFIG_DB comes last: it is by far the most
+	// expensive check, and a transaction asks for each of its entries.
+	return r != nil && r.Pending == nil && reflect.DeepEqual(r.Fields, p.Desired) && !m.transactionUnsaved(ctx) && r.Fingerprint == vlanAuthorityHash(db)
 }
 
 // networkPreflightWait is how long the checks before the writes of one
