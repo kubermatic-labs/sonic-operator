@@ -149,7 +149,10 @@ func NewCommand(o *Options) *cobra.Command {
 Commands are written into the switch's SwitchCommand object in kube-apiserver;
 the switch's switchlet runs them and writes the result to its status. RBAC on
 SwitchCommand decides who may run commands, and the API audit log records who
-did. The plugin never connects to a switch.`,
+did. The plugin never connects to a switch.
+
+kubectl sonic preflight checks the cluster itself, before the first switch
+enrolls.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
@@ -159,7 +162,7 @@ did. The plugin never connects to a switch.`,
 	root.PersistentFlags().BoolVar(&o.RawOutput, "raw-output", o.RawOutput,
 		"Print a command's output as the switch reported it, control characters included, when standard output is not a terminal (by default it is escaped like everything else)")
 	root.SetOut(o.out())
-	root.AddCommand(statusCommand(o), diffCommand(o), runCommand(o), showCommand(o), rebootCommand(o), resultCommand(o), cancelCommand(o))
+	root.AddCommand(statusCommand(o), diffCommand(o), runCommand(o), showCommand(o), rebootCommand(o), resultCommand(o), cancelCommand(o), preflightCommand(o))
 	// Every error a command returns embeds what it read from the cluster;
 	// it is escaped in one place (see escape.go).
 	for _, c := range root.Commands() {
