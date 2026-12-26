@@ -47,7 +47,10 @@ checks the pause (read without the cache) right before it writes, so that it
 can report the hold instead of an error. Held are:
 
 - **SwitchConfig.** The compiler writes no new `SwitchConfig` generation and
-  no first `SwitchConfig` for a paused switch. A generation written before
+  no first `SwitchConfig` for a paused switch. A switchlet reports the
+  device in its `SwitchConfig`, so a new switchlet switch that is created
+  paused has no device facts and no `SwitchInterface` objects until the
+  resume. A generation written before
   the pause and not yet sent is not sent.
 - **Per-kind writes**: network resources (including the FRR mode
   migration), `SwitchVLAN`, VLAN authority (reconcile and release),

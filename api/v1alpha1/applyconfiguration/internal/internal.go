@@ -1737,6 +1737,18 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             scalar: string
           elementRelationship: associative
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigDeviceStatus
+  map:
+    fields:
+    - name: firmwareVersion
+      type:
+        scalar: string
+    - name: macAddress
+      type:
+        scalar: string
+    - name: sku
+      type:
+        scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigDriverStatus
   map:
     fields:
@@ -1779,6 +1791,30 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: role
       type:
         scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigInterfaceStatus
+  map:
+    fields:
+    - name: adminState
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
+    - name: aliasName
+      type:
+        scalar: string
+    - name: macAddress
+      type:
+        scalar: string
+    - name: name
+      type:
+        scalar: string
+    - name: neighbor
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.Neighbor
+    - name: operationalState
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.OperationState
+    - name: physicalPort
+      type:
+        scalar: boolean
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigL2VNI
   map:
     fields:
@@ -2287,12 +2323,23 @@ var schemaYAML = typed.YAMLObject(`types:
           elementRelationship: associative
           keys:
           - type
+    - name: device
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigDeviceStatus
     - name: driver
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigDriverStatus
     - name: failedGeneration
       type:
         scalar: numeric
+    - name: interfaces
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigInterfaceStatus
+          elementRelationship: associative
+          keys:
+          - name
     - name: ownershipAcceptedGeneration
       type:
         scalar: numeric
