@@ -59,11 +59,47 @@ UID, Switch UID, management settings and network target in the
 - The reconciliation that writes this annotation does not touch the device.
 - The next attempt re-reads claims, the CR and the Switch directly from the API
   before calling Ensure.
-- If the bound Switch identity or endpoint changes, writes are blocked. Restore
-  the original target; do not remove the annotation.
+- If the bound Switch identity, endpoint or target changes, writes are blocked:
+  see [When the binding no longer matches](#when-the-binding-no-longer-matches).
 - Before Ensure, the controller records the exact request in
   `sonic.k8c.io/network-request` and adds the
   `sonic.k8c.io/network-recovery` finalizer.
+
+#### When the binding no longer matches
+
+One change binds the object again without your help: `spec.macAddress` of the
+Switch was empty when the object was bound and is set now, for example for
+enrollment, and nothing else changed. The manager then connects to the agent at
+`spec.management` and asks for the switch's MAC address.
+
+- **The agent reports `spec.macAddress`** (upper and lower case are the same).
+  The manager updates the annotation and reports reason `TargetBound`. It writes
+  nothing to the switch in that reconcile; the next one continues. A recorded
+  request and the recovery finalizer stay, and the recorded operation is
+  recovered next.
+- **The agent does not answer, or reports another MAC address.** The object
+  stays refused and the message names the cause. Make the agent reachable, or
+  correct `spec.macAddress`. The manager tries again by itself. The MAC address
+  in the Switch status is not used as evidence.
+- **The switch is delivered by its switchlet** (`spec.configDelivery:
+  Switchlet`). The manager never connects to it, so it cannot confirm the MAC
+  address and the object stays refused. The switchlet's own delivery does not
+  use this binding. To bind the object again, set `spec.configDelivery` to
+  `Push` until the object reports `TargetBound`.
+
+Every other difference is refused: a changed or emptied MAC address, another
+Switch UID, a changed `spec.management` or a changed target, also together with
+a MAC address that was filled in. It can mean a replaced switch. Restore the
+original values; for a replaced switch, create a new object. Do not remove or
+edit the annotation.
+
+The refusal has reason `TargetChanged`, or `RecoveryBlocked` while the object
+carries the recovery finalizer. The annotation is a hash, so the message can
+name the fields it covers but not which of them changed.
+
+An object that depends on another one (`SwitchEVPNPeer` on its
+`SwitchBGPPeer`, `SwitchMLAG` on the other side of the pair) waits until that
+object is bound again.
 
 ### Ownership and timeouts
 
@@ -93,7 +129,9 @@ new intent, remove device state or release ownership.
   left in place (orphaned).
 - Recovery errors, a missing capability, target changes or disabled write gates
   (manager, resource or agent) keep the finalizer and report readiness as
-  `Unknown`. Restore the gates and the original endpoint to finish recovery.
+  `Unknown`. Restore the gates and the original endpoint to finish recovery. A
+  MAC address that was filled in after the binding does not block recovery once
+  the agent reports it ([Target binding](#when-the-binding-no-longer-matches)).
 
 ## Fields and defaults
 

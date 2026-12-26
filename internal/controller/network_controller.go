@@ -213,6 +213,9 @@ func (r *NetworkReconciler) reconcileNetwork(ctx context.Context, req ctrl.Reque
 			return ctrl.Result{RequeueAfter: time.Minute}, r.networkRecoveryHeld(ctx, obj, reason, message)
 		}
 		if err := r.recoverNetwork(ctx, obj); err != nil {
+			if errors.Is(err, errTargetRebound) {
+				return ctrl.Result{RequeueAfter: time.Second}, nil
+			}
 			return ctrl.Result{}, r.networkRecoveryFailed(ctx, obj, err)
 		}
 		patch := client.MergeFromWithOptions(obj.DeepCopyObject().(client.Object), client.MergeFromWithOptimisticLock{})
@@ -277,6 +280,11 @@ func (r *NetworkReconciler) reconcileNetwork(ctx context.Context, req ctrl.Reque
 			return result, nil
 		}
 		if err := r.recoverNetwork(ctx, obj); err != nil {
+			if errors.Is(err, errTargetRebound) {
+				original.SetResourceVersion(obj.GetResourceVersion())
+				reason, message = reasonTargetBound, targetReboundMessage
+				return ctrl.Result{RequeueAfter: time.Second}, nil
+			}
 			if agenterrors.IsSwitchletRefusal(err) {
 				reason, message = networkReasonSwitchletRefusesPush, switchletRefusalMessage(common.SwitchRef.Name, err)
 				return ctrl.Result{RequeueAfter: switchletRefusalRetry}, nil
@@ -328,8 +336,13 @@ func (r *NetworkReconciler) reconcileNetwork(ctx context.Context, req ctrl.Reque
 	}
 	binding := networkBinding(obj, sw, r.Kind, target)
 	if saved := obj.GetAnnotations()[networkTargetAnnotation]; saved != "" && saved != binding {
-		reason = "TargetChanged"
-		return result, fmt.Errorf("switch identity, endpoint or target binding changed; restore the original target")
+		if err := r.rebindNetwork(ctx, obj, sw, target); err != nil {
+			reason = "TargetChanged"
+			return result, err
+		}
+		original.SetResourceVersion(obj.GetResourceVersion())
+		reason, message = reasonTargetBound, targetReboundMessage
+		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 	if err := r.checkNetworkClaims(ctx, obj, sw, target); err != nil {
 		reason = "ConflictingClaim"
@@ -471,9 +484,9 @@ func (r *NetworkReconciler) reconcileNetwork(ctx context.Context, req ctrl.Reque
 			annotations = map[string]string{}
 		}
 		annotations[networkTargetAnnotation] = binding
-		reason, message = "TargetBound", "Target, request and recovery finalizer persisted; retry before writing"
+		reason, message = reasonTargetBound, "Target, request and recovery finalizer persisted; retry before writing"
 		if onSwitch {
-			reason, message = "TargetBound", "Target persisted; retry before writing"
+			reason, message = reasonTargetBound, "Target persisted; retry before writing"
 		} else {
 			annotations[networkRequestAnnotation] = string(desired.Spec)
 			controllerutil.AddFinalizer(obj, networkRecoveryFinalizer)

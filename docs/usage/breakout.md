@@ -55,6 +55,18 @@ missing binding, stale spec or deletion during reconciliation blocks further wri
 Do not remove the `sonic.k8c.io/breakout-target` annotation
 to bypass a target mismatch; investigate and restore the original target.
 
+One change binds the claim again: `spec.macAddress` of the Switch was empty when
+the claim was bound, is set now, nothing else changed, and the agent reports that
+MAC address. The manager then updates the annotation and `status.targetIdentity`,
+reports reason `TargetBound` and writes nothing to the switch in that reconcile.
+If the agent does not answer or reports another MAC address, the claim stays
+refused with reason `BreakoutBlocked`, and the message names the cause. Make the agent
+reachable or correct `spec.macAddress`. The manager never connects to a
+switch delivered by its switchlet; set `spec.configDelivery` to `Push` until the
+claim is bound again. An unfinished operation (`status.pending`,
+`status.previousChildren`) stays recorded and continues after the claim is bound
+again.
+
 ## Safety checks
 
 The controller uses uncached API reads to reject competing claims on the same

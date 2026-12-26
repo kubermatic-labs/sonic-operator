@@ -72,8 +72,8 @@ func (r *NetworkReconciler) checkMLAGPeer(ctx context.Context, obj *api.SwitchML
 	if manage && (desired.ManagementPolicy != api.NetworkManagementPolicyManage || remote.ManagementPolicy != api.NetworkManagementPolicyManage) {
 		return nil, fmt.Errorf("both reciprocal MLAG configurations must be Manage")
 	}
-	if saved := peer.Annotations[networkTargetAnnotation]; saved != "" && saved != networkBinding(peer, peerSwitch, "MLAG", peerTarget) {
-		return nil, fmt.Errorf("MLAG peer binding changed")
+	if err := r.checkPeerBinding(peer, peerSwitch, "MLAG", peerTarget); err != nil {
+		return nil, err
 	}
 	if err := r.checkNetworkClaims(ctx, peer, peerSwitch, peerTarget); err != nil {
 		return nil, err

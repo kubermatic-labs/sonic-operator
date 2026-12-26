@@ -31,6 +31,11 @@ type vlanAuthorityTestAgent struct {
 	releases                         []string
 	onAuthorityRead                  func()
 	onRelease                        func()
+	device                           func() (*agent.SwitchDevice, error)
+}
+
+func (a *vlanAuthorityTestAgent) GetDeviceInfo(context.Context) (*agent.SwitchDevice, error) {
+	return a.device()
 }
 
 func (a *vlanAuthorityTestAgent) GetVLANAuthority(context.Context, uint32) (*agent.VLANAuthorityResult, error) {

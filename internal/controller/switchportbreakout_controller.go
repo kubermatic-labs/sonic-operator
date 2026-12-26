@@ -133,7 +133,23 @@ func (r *SwitchPortBreakoutReconciler) Reconcile(ctx context.Context, req ctrl.R
 	identity := breakoutTargetIdentity(b, s)
 	binding := b.Annotations[breakoutTargetAnnotation]
 	if (binding != "" && binding != identity) || (original.Status.TargetIdentity != "" && (original.Status.TargetIdentity != identity || binding == "")) {
-		return result, fmt.Errorf("switch identity, endpoint or target binding changed; restore the original target before writing")
+		rebind := &targetRebind{
+			reader: r.APIReader, factory: r.NewAgentClient, sw: s, saved: staleTarget(binding, original.Status.TargetIdentity, identity),
+			identity:   func(s *api.Switch) string { return breakoutTargetIdentity(b, s) },
+			annotation: breakoutTargetAnnotation, covers: "spec.port",
+		}
+		if err := rebind.confirm(ctx); err != nil {
+			return result, err
+		}
+		if err := persistBinding(ctx, r.Client, b, breakoutTargetAnnotation, identity); err != nil {
+			return result, err
+		}
+		// status.pending and status.previousChildren stay: the next
+		// reconcile continues a recorded operation.
+		original.ResourceVersion = b.ResourceVersion
+		b.Status.TargetIdentity = identity
+		reason, message = reasonTargetBound, targetReboundMessage
+		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 	factory := r.NewAgentClient
 	if factory == nil {
