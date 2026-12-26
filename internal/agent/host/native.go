@@ -585,7 +585,8 @@ func (n *Native) Validate(ctx context.Context, q Request) error {
 		return ErrNative
 	}
 	if q.Kind == "System" {
-		return n.validateSystem(ctx, *q.System, p, db)
+		_, _, e = n.validateSystem(ctx, *q.System, p, db)
+		return e
 	}
 	if db["MGMT_VRF_CONFIG"]["vrf_global"]["mgmtVrfEnabled"] == "true" {
 		return ErrNative

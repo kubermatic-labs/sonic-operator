@@ -213,7 +213,7 @@ func (g *lazyHostGroup) Restore(ctx context.Context, data []byte) error {
 func hostTransactionGroups(engine func(context.Context) (*host.Engine, error)) []txn.Group {
 	return []txn.Group{
 		&lazyHostGroup{name: host.ManagementTableGroup, deadline: host.ManagementDeadline, engine: engine},
-		&lazyHostGroup{name: host.SystemTableGroup, engine: engine},
+		&lazyHostGroup{name: host.SystemTableGroup, deadline: host.SystemDeadline, engine: engine},
 	}
 }
 

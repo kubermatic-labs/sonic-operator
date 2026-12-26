@@ -92,13 +92,25 @@ func (n *Native) daemonEvidence(ctx context.Context, mode string) (daemonEvidenc
 	}
 	return evidence, nil
 }
-func (n *Native) daemonLoaded(ctx context.Context, mode string, expected []byte, q Request, p NativeProfile) bool {
+
+// daemonLoaded reports whether the running daemon loaded expected: its
+// activation receipt names this very process and this very configuration
+// file, and the file holds expected.
+//
+// The receipt's owner and target must be those of q. Its revision may be an
+// earlier one when settled, which means that every file of the setting is as
+// q declares it: the revision changes with each change of the object, also
+// of one that changes no setting (its management policy), and what the
+// daemon runs is proven by the process, the file and the content, not by
+// the revision (#253). Files that differ still need the exact revision, so
+// that the setting is applied, which writes them.
+func (n *Native) daemonLoaded(ctx context.Context, mode string, expected []byte, q Request, p NativeProfile, settled bool) bool {
 	evidence, err := n.daemonEvidence(ctx, mode)
 	if err != nil {
 		return false
 	}
 	r, err := n.readDaemonReceipt(mode)
-	if err != nil || r.Claim != *requestClaim(q) || r.Profile != profileIdentity(p) {
+	if err != nil || !ownerMatches(&r.Claim, q) || (r.Claim.Revision != q.Revision && !settled) || r.Profile != profileIdentity(p) {
 		return false
 	}
 	return daemonConfigLoaded(mode, evidence, expected, r) && persistedUsersMatch(mode, q, evidence) && chronyStepLoaded(mode, q, evidence)

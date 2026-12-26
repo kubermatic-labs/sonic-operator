@@ -61,16 +61,17 @@ func SwitchConfigOwnershipFromProto(o *pb.SwitchConfigOwnership) *agent.SwitchCo
 }
 
 // switchConfigTimeout bounds one delivery: the per-entry Ensure budget for
-// every entry, capped. Shorter caller deadlines win.
+// every entry, capped. It is at least long enough for the longest transaction
+// of the agent: a management or system entry has 90 s to apply and verify,
+// and the restore of a failed one restarts daemons before the agent answers
+// with the reason. A call that ended earlier would lose that answer and
+// interrupt the restore. Shorter caller deadlines win.
 func switchConfigTimeout(entries int) time.Duration {
-	const perEntry, ceiling = 120 * time.Second, 15 * time.Minute
-	if entries < 1 {
-		entries = 1
-	}
+	const perEntry, floor, ceiling = 120 * time.Second, 180 * time.Second, 15 * time.Minute
 	if time.Duration(entries) > ceiling/perEntry {
 		return ceiling
 	}
-	return time.Duration(entries) * perEntry
+	return max(floor, time.Duration(entries)*perEntry)
 }
 
 func (c *defaultSwitchAgentClient) ApplySwitchConfig(ctx context.Context, d *agent.SwitchConfigDelivery) ([]agent.SwitchConfigEntryResult, error) {

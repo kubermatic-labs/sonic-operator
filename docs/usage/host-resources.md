@@ -222,6 +222,9 @@ ID, PID, boot-relative start ticks and opaque file identity.
   `RuntimeVerified=false`. `Manage` performs a qualified activation to establish
   proof. A reboot, a different process or a modified config requires a fresh
   activation. `Observe` cannot create this proof from matching files or Redis.
+- A receipt of an earlier revision of the same object still counts when every
+  setting and file is as declared. A change that alters no setting, for example of
+  `managementPolicy`, therefore restarts nothing.
 
 ### Stopped SNMP container
 
@@ -259,13 +262,16 @@ transaction journal directory private (0700).
 
 Behavior:
 
-- **Deadline.** A generation with a management entry has a 120-second
+- **Deadline.** A generation with a management or system entry has a 120-second
   commit-confirm deadline instead of the default 60 seconds (the longest deadline of
-  the generation's table groups wins). A changed MAC cycles the link, the
-  agent pings every gateway, and the manager must reach the switch again over
-  a new connection; 30 seconds of the 120 are kept for that confirmation.
-  `spec.rollbackSeconds` is not used on this path. A system-only generation keeps the
-  default deadline.
+  the generation's table groups wins; deadlines are not added up). 30 seconds of the
+  120 are kept for the confirmation, so applying and verifying may take 90.
+  For management, a changed MAC cycles the link, the agent pings every gateway, and
+  the manager must reach the switch again over a new connection. For system, the
+  agent renders the NTP and SNMP configuration with `sonic-cfggen` several times and
+  restarts the NTP daemon and the SNMP container, which took more than 45 seconds on a
+  Dell Z9100. `spec.rollbackSeconds` is not used on this path. When the time runs out,
+  the rollback reason says `out of time` and names the deadline.
 - **Rollback.** An unconfirmed or failed generation restores the host tables the
   generation's host kinds write (`MGMT_INTERFACE` rows of eth0; `NTP`, `NTP_SERVER`,
   `SNMP`, `SNMP_COMMUNITY`, `SNMP_USER`), the native files
