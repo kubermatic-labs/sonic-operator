@@ -106,11 +106,20 @@ func rpcTimeoutInterceptor(timeout time.Duration) grpc.UnaryClientInterceptor {
 		if method == pb.SwitchAgentService_EnsureNetworkResource_FullMethodName || method == pb.SwitchAgentService_RecoverNetworkResource_FullMethodName {
 			callTimeout = 120 * time.Second
 		}
-		// These reads wait for the same agent mutex and journal locks, which one
+		// These calls wait for the same agent mutex and journal locks, which one
 		// observation can hold for several seconds on a slow switch.
 		switch method {
 		case pb.SwitchAgentService_GetNetworkResource_FullMethodName, pb.SwitchAgentService_GetVLANAuthority_FullMethodName, pb.SwitchAgentService_GetPortBreakout_FullMethodName:
 			callTimeout = 15 * time.Second
+		case pb.SwitchAgentService_ReleaseVLANAuthority_FullMethodName:
+			// Waits for the same locks, then only removes a journal record.
+			callTimeout = 15 * time.Second
+		case pb.SwitchAgentService_ReconcileVLANAuthority_FullMethodName:
+			// Besides the locks and the save, the agent waits up to three times
+			// 10 s for APPL_DB: after a staged member removal, after the write
+			// and after the save. A call that ends earlier leaves the write
+			// pending until the next reconcile recovers it.
+			callTimeout = 60 * time.Second
 		}
 		if method == pb.SwitchAgentService_ApplySwitchConfig_FullMethodName {
 			// ApplySwitchConfig sets its own deadline from the entry count.
