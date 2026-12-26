@@ -59,6 +59,16 @@ type SwitchVLANMember struct {
 	TaggingMode string `json:"taggingMode"`
 }
 
+// SwitchVLANConditionDowngraded is True while the switch applies the
+// SwitchVLAN with a weaker policy than spec.reconcilePolicy and
+// spec.deletionPolicy ask for. It is absent otherwise.
+const SwitchVLANConditionDowngraded = "Downgraded"
+
+// SwitchVLANReasonSwitchletAdditive is the reason of the Downgraded condition
+// on a switch delivered by its switchlet, which applies every VLAN as
+// Additive.
+const SwitchVLANReasonSwitchletAdditive = "SwitchletAdditive"
+
 // SwitchVLANSpec declares a VLAN and the members that must exist.
 type SwitchVLANSpec struct {
 	// SwitchRef is immutable. Only one CR may claim a switch/VLAN pair.

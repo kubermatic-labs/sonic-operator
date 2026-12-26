@@ -385,14 +385,14 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 	errs = append(errs, r.setSwitchCompiled(ctx, sw, metav1.ConditionTrue, compiledReasonCompiled,
 		fmt.Sprintf("SwitchConfig %s/%s is %d bytes (budget %d)", written.Namespace, written.Name, size, r.budget())))
-	errs = append(errs, r.reportSources(ctx, sources, compiledAs, result, written, report))
+	errs = append(errs, r.reportSources(ctx, sw, sources, compiledAs, result, written, report))
 	return ctrl.Result{RequeueAfter: requeue}, errors.Join(errs...)
 }
 
 // reportSources writes the Compiled and Applied conditions of every source
 // object. compiledAs are the revisions that were compiled, and report is the
 // result of their delivery, nil when the manager does not deliver.
-func (r *SwitchConfigReconciler) reportSources(ctx context.Context, sources []compileSource, compiledAs map[string]sourceRevision, result compileResult, written *api.SwitchConfig, report *deliveryReport) error {
+func (r *SwitchConfigReconciler) reportSources(ctx context.Context, sw *api.Switch, sources []compileSource, compiledAs map[string]sourceRevision, result compileResult, written *api.SwitchConfig, report *deliveryReport) error {
 	var errs []error
 	for _, s := range sources {
 		id := sourceID(s.Kind, s.Obj.GetName())
@@ -418,7 +418,7 @@ func (r *SwitchConfigReconciler) reportSources(ctx context.Context, sources []co
 				continue
 			}
 		}
-		errs = append(errs, r.setSourceConditions(ctx, s.Obj, compiledCondition(outcome), applied))
+		errs = append(errs, r.setSourceConditions(ctx, sw, s.Obj, compiledCondition(outcome), applied))
 	}
 	return errors.Join(errs...)
 }
@@ -452,7 +452,7 @@ func (r *SwitchConfigReconciler) reject(ctx context.Context, sw *api.Switch, sou
 		if outcome.Compiled {
 			outcome = compileOutcome{Reason: reason, Message: message}
 		}
-		errs = append(errs, r.setSourceConditions(ctx, s.Obj, compiledCondition(outcome), nil))
+		errs = append(errs, r.setSourceConditions(ctx, sw, s.Obj, compiledCondition(outcome), nil))
 	}
 	return ctrl.Result{RequeueAfter: resyncAfter(result)}, errors.Join(errs...)
 }
@@ -695,7 +695,9 @@ func appliedCondition(o compileOutcome, sc *api.SwitchConfig) *metav1.Condition 
 	return c
 }
 
-func (r *SwitchConfigReconciler) setSourceConditions(ctx context.Context, obj client.Object, compiled metav1.Condition, applied *metav1.Condition) error {
+// setSourceConditions writes the conditions of one source object of sw. The
+// status is patched only when one of them changed.
+func (r *SwitchConfigReconciler) setSourceConditions(ctx context.Context, sw *api.Switch, obj client.Object, compiled metav1.Condition, applied *metav1.Condition) error {
 	original := obj.DeepCopyObject().(client.Object)
 	conditions := compileSourceConditions(obj)
 	compiled.ObservedGeneration = obj.GetGeneration()
@@ -703,6 +705,9 @@ func (r *SwitchConfigReconciler) setSourceConditions(ctx context.Context, obj cl
 	if applied != nil {
 		applied.ObservedGeneration = obj.GetGeneration()
 		meta.SetStatusCondition(conditions, *applied)
+	}
+	if v, ok := obj.(*api.SwitchVLAN); ok {
+		setVLANDowngraded(v, sw)
 	}
 	if reflect.DeepEqual(*compileSourceConditions(original), *conditions) {
 		return nil
