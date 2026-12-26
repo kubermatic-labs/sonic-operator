@@ -143,8 +143,9 @@ func TestTranslateVLANRefusals(t *testing.T) {
 	}{
 		{"l2vni", func(s *api.SwitchConfigSpec) { s.VLANs[0].L2VNI = vni }, "vlans[30].l2vni"},
 		{"dhcpRelay", func(s *api.SwitchConfigSpec) { s.VLANs[1].DHCPRelay = &api.SwitchConfigDHCPRelay{} }, "vlans[10].dhcpRelay"},
-		{"port admin state", func(s *api.SwitchConfigSpec) { s.Ports[0].AdminState = api.AdminStateUp }, "ports[Ethernet0]"},
-		{"port mtu", func(s *api.SwitchConfigSpec) { mtu := uint32(9100); s.Ports[1].MTU = &mtu }, "ports[Ethernet8]"},
+		{"port qos", func(s *api.SwitchConfigSpec) { s.Ports[0].QoS = &api.SwitchConfigPortQoS{} }, "ports[Ethernet0].qos"},
+		{"port buffers", func(s *api.SwitchConfigSpec) { s.Ports[1].Buffers = &api.SwitchConfigPortBuffers{} }, "ports[Ethernet8].buffers"},
+		{"hostname", func(s *api.SwitchConfigSpec) { s.System = &api.SwitchConfigSystem{Hostname: "leaf1"} }, "system.hostname"},
 	}
 	for _, tc := range unsupported {
 		t.Run(tc.name, func(t *testing.T) {

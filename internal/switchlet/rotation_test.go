@@ -53,6 +53,8 @@ type fakeAPI struct {
 	nonH2   int
 	// statusWrites counts the status patches of the SwitchConfig.
 	statusWrites int
+	// lastPatch is the body of the last one.
+	lastPatch []byte
 }
 
 func newFakeAPI(t *testing.T, ca *testCA, sc *api.SwitchConfig) *fakeAPI {
@@ -126,8 +128,10 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			ListMeta: metav1.ListMeta{ResourceVersion: f.sc.ResourceVersion}, Items: []api.SwitchConfig{*f.sc}})
 	case p == switchConfigs+"/"+f.sc.Name || p == switchConfigs+"/"+f.sc.Name+"/status":
 		if r.Method == http.MethodPatch {
+			body, _ := io.ReadAll(r.Body)
 			f.mu.Lock()
 			f.statusWrites++
+			f.lastPatch = body
 			f.mu.Unlock()
 		}
 		f.writeJSON(w, http.StatusOK, f.sc)
@@ -240,6 +244,7 @@ func (a *countingApplier) EngineStatus(context.Context) (txn.Status, error) {
 }
 func (a *countingApplier) Claims(context.Context) ([]string, error)       { return nil, nil }
 func (a *countingApplier) OwnershipUnknown(context.Context) (bool, error) { return false, nil }
+func (a *countingApplier) RoutingMode(context.Context) (string, error)    { return "Unified", nil }
 
 func (a *countingApplier) generations() []int64 {
 	a.mu.Lock()

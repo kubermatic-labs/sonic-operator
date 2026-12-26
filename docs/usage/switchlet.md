@@ -477,8 +477,10 @@ generation's conditions `False` (reason `Failed`) instead of keeping them
 
 Schema version 1, these sections only:
 
+- `system` (without `hostname`)
+- `management`
+- `ports` (without `qos` and `buffers`)
 - `portChannels`, with their `vlans`
-- `ports`, with `name` and `vlans` only
 - `vlans` (without `l2vni` and `dhcpRelay`)
 - `vrfs`
 - `l3Interfaces`
@@ -486,16 +488,70 @@ Schema version 1, these sections only:
 - `bgp`
 - `bgpPeers` (without `passwordSecretKey`)
 
-A generation with any other section (`system`, `management`, `breakouts`,
-`vxlan`, `evpnPeers`, `mlag`, `aclTables`, `qos`, `buffers`), a port with
-any other field (`ports[<name>]`: `adminState`, `speed`, `mtu`, `fec`,
-`qos`, `buffers`), or a VLAN with `l2vni` or `dhcpRelay`
-(`vlans[<id>].l2vni`, `vlans[<id>].dhcpRelay`) is refused as a whole with
+A generation with any other section (`breakouts`, `vxlan`, `evpnPeers`,
+`mlag`, `aclTables`, `qos`, `buffers`), with `system.hostname`, a port with
+`qos` or `buffers` (`ports[<name>].qos`, `ports[<name>].buffers`), or a VLAN
+with `l2vni` or `dhcpRelay` (`vlans[<id>].l2vni`, `vlans[<id>].dhcpRelay`)
+is refused as a whole with
 reason `NotSupportedBySwitchlet`, and nothing of it is applied. The message
 names each refused part. Records carry owner IDs derived from the kind and
 key (`switchlet-<hash>`). Every delivered kind the switchlet does not write
 is claimed as a kind, so a switchlet generation never deletes configuration
 of such a kind.
+
+#### Ports
+
+A port with `adminState`, `speed`, `mtu` or `fec` becomes one request, with
+the rules of push delivery:
+
+- `speed`, `mtu` and `fec` are **adopted, not changed**. They must equal what
+  the switch is configured with. Another value rolls the generation back.
+- `adminState` is **set** on the switch. A SwitchConfig holds it only for a
+  `SwitchInterface` with the annotation `sonic.k8c.io/manage-admin-state`.
+  Shutting down the port that carries the switch's path to kube-apiserver
+  makes the generation unconfirmable, so it is rolled back.
+
+A port that is listed only for its `vlans` is not owned. A port that a later
+generation no longer lists keeps its configuration; only the record goes.
+
+#### System and management
+
+`system.ntp` and `system.snmp` become one request, `management` another. The
+agent applies them as described in
+[Delivery through SwitchConfig](/usage/host-resources#delivery-through-switchconfig):
+a 120-second deadline for the generation, and a rollback of the tables, the
+native files, the addresses, the routes and the MAC address. The agent needs
+`host` in `--write-ceiling` and `--host-journal-dir`, and for the published
+image `--host-unit-dir`. Without them the generation is not applied.
+
+What differs from push delivery:
+
+- **The management address can move.** Push delivery refuses a change that
+  removes the switch's agent address, because it confirms by reaching the
+  switch there. The switchlet confirms by writing its status to kube-apiserver
+  over a new connection, so any change after which the switch still reaches
+  kube-apiserver is kept, and any other is rolled back. An address change that
+  is kept can still make the switch unreachable for you.
+- **A Secret value alone is no new generation.** The SwitchConfig names the
+  keys of the switch's Secret, not their values. After an SNMP community or
+  passphrase changes under the same key, the switchlet applies it with the
+  next generation of the SwitchConfig, not before.
+- **Settings of push delivery are not taken over.** The switch's host record
+  (`--host-journal-dir`) keeps the object that set `system` or `management`,
+  also after that object is deleted. A generation that sets them on a switch
+  with such a record is rolled back (`claimed by another object`). Reprovision
+  the switch.
+
+`system.frrMode` is **checked, not changed**. Before the generation is
+applied, the switchlet compares it with `docker_routing_config_mode` and
+`frr_mgmt_framework_config` of `DEVICE_METADATA|localhost` in CONFIG_DB.
+If the switch is configured for another mode, or the two fields contradict
+each other, nothing is applied and `Configured` is `False` with reason
+`RoutingModeMismatch`. The switchlet looks again every 5 minutes. Provision
+the switch with the mode the SwitchConfig names.
+
+SNMP credentials are sent only to the agent's own transaction engine. They
+are never in the status, in a log, or in the output of `kubectl sonic diff`.
 
 #### VLANs
 
