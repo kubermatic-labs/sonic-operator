@@ -653,9 +653,9 @@ func (r *CSRApproverReconciler) otherRequestMayBeIssued(ctx context.Context, sw 
 // up, or leaves it if someone recorded it again meanwhile
 // (restoreWithdrawnGrant, kubermatic-labs/sonic-operator#208). The re-check
 // is retried inline with a short backoff, since a retry of the reconcile
-// finds no marker and would not check again; if it still fails, the
-// withdrawal stands and an EnrollmentGrantRecheckFailed warning names the
-// manual step. One issued
+// finds no marker and would not check again; if it still fails, or ctx ends
+// before the first attempt, the withdrawal stands and an
+// EnrollmentGrantRecheckFailed warning names the manual step. One issued
 // after this second list is still granted by its own reconcile, which
 // records the generation and writes the access again.
 func (r *CSRApproverReconciler) withdrawGrant(ctx context.Context, sw *api.Switch, csr *certificatesv1.CertificateSigningRequest) error {
@@ -700,10 +700,16 @@ func (r *CSRApproverReconciler) withdrawGrant(ctx context.Context, sw *api.Switc
 	// reconcile would not check again, so the re-check is retried here.
 	var kept bool
 	var recheckErr error
-	_ = wait.ExponentialBackoffWithContext(ctx, restoreRecheckBackoff, func(ctx context.Context) (bool, error) {
+	waitErr := wait.ExponentialBackoffWithContext(ctx, restoreRecheckBackoff, func(ctx context.Context) (bool, error) {
 		kept, recheckErr = r.restoreWithdrawnGrant(ctx, sw, csr, withdrawn)
 		return recheckErr == nil, nil
 	})
+	if waitErr != nil && recheckErr == nil {
+		// The context ended before the first attempt, as when the manager
+		// stops: nothing was checked, which is reported like a failed check
+		// (kubermatic-labs/sonic-operator#226).
+		recheckErr = fmt.Errorf("the approver was stopped before it could check: %w", waitErr)
+	}
 	if recheckErr != nil {
 		logf.FromContext(ctx).Error(recheckErr, "Checking again whether a withdrawn enrolled generation is in use failed; the withdrawal stands",
 			"csr", csr.Name, "switch", sw.Name, "provisioningGeneration", withdrawn.ProvisioningGeneration)

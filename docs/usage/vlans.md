@@ -175,6 +175,27 @@ reports `Ready=False`, reason `RequiresSwitchConfigDelivery`.
   `--switchconfig-ownership` on the manager and `--switchconfig-ownership-file`
   on the agent, the old claim is released with the next generation.
 
+### `Owned` on a switchlet switch: the `Downgraded` condition
+
+A switch in [switchlet mode](/usage/switchlet#vlans) applies every VLAN as
+`Additive`, because the SwitchConfig does not carry the policy of a
+`SwitchVLAN`. A `SwitchVLAN` in `Manage` with `reconcilePolicy: Owned` on such a
+switch gets the condition `Downgraded=True`, reason `SwitchletAdditive`. Its
+message names the switch and what is not in effect: a member removed from the
+spec stays on the switch and, with `deletionPolicy: Delete`, so do the VLAN and
+its members after the `SwitchVLAN` is deleted. Remove them on the switch by hand.
+
+```sh
+kubectl get switchvlans -o custom-columns='NAME:.metadata.name,DOWNGRADED:.status.conditions[?(@.type=="Downgraded")].message'
+```
+
+The condition does not change `Compiled`, `Applied` or `Ready`. It is removed once
+the policy is `Additive`, the `SwitchVLAN` is in `Observe`, or the switch is
+delivered by push. An `Authoritative` `SwitchVLAN` never gets it: it is not
+delivered to a switchlet switch at all (`Compiled=False`, reason
+`NotRepresentable`). `SwitchVLAN`s that a `Subnet` produces are `Owned` with
+`--deliver-switchconfig`, so they carry the condition on switchlet switches too.
+
 ### Deleting the VLAN: `deletionPolicy: Delete`
 
 `Owned` with `deletionPolicy: Delete` also needs ownership: the manager flag
@@ -201,7 +222,8 @@ alone, in a list or in a range (`100`, `10,100`, `[1-200]`, `1..200`, `1:200`,
 or `vid`, and in the key and every value of a table whose name contains `VLAN`.
 IP and MAC addresses are not read as numbers, nor are fields such as `mtu` or
 `admin_status` of those tables. A name followed by a smaller number
-(`Vlan100-2`, `Vlan100 - 3rd floor`) still counts. It errs on the side of finding
+(`Vlan100-2`, `Vlan100 - 3rd floor`) still counts, and so does a range directly
+after a letter (`x50-100`). It errs on the side of finding
 too much. If any such row is not one of the members the delete removes, or
 someone changed the VLAN's row or a member's tagging mode, the delete is
 blocked. It fails closed: nothing is written, the claim stays, and the

@@ -614,7 +614,9 @@ again after the write and, before it removes any access, records the
 generation again if such a request shows up, raising an
 `EnrollmentGrantRestored` event. If this second check fails (kube-apiserver
 unavailable, for example), it is retried for a few seconds; if it still
-fails, the withdrawal stands and an `EnrollmentGrantRecheckFailed` warning
+fails, or the manager stops before it could check, the withdrawal stands
+and an `EnrollmentGrantRecheckFailed` warning (also logged as an error with
+the switch name, since an event raised while the manager stops may be lost)
 says so: if the switch uses a certificate of that generation, reopen its
 enrollment window (`spec.enrollment.reopenWindow`) so that it enrolls
 again. One approved after the second

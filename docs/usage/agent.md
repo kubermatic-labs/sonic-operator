@@ -51,7 +51,7 @@ access](#sonic-container-access).
 | `--network-journal-dir` | | Private, persistent, absolute network journal directory. Required for network writes and for all cooperating writers after first use. |
 | `--switchconfig-transactions` | `false` | Apply SwitchConfig generations through the transaction engine (see below). Requires `--transaction-journal-dir` and `--network-journal-dir`. |
 | `--transaction-journal-dir` | | Private (0700), persistent, absolute transaction journal directory, separate from the other journals. Required with `--switchconfig-transactions`. Must be the directory the installed rollback watchdog watches: `/host/sonic-operator-transaction-journal` with the fleet layout `FleetHostV2` (see [The fleet layouts](#the-fleet-layouts)). |
-| `--transaction-deadline` | `60s` | Commit-confirm deadline of a SwitchConfig generation, on the boot-relative clock. |
+| `--transaction-deadline` | `60s` | Commit-confirm deadline of a SwitchConfig generation, on the boot-relative clock. A quarter of it is kept for the confirmation. A generation with a management or system entry has at least 120 seconds. |
 | `--allow-transactions-without-watchdog` | `false` | Apply SwitchConfig generations although the independent rollback watchdog is not running. Lab use only: a crashed or hung agent then cannot roll back. |
 | `--transaction-confirm-settle` | `5s` | How long after verification a confirmation is refused as too early. Capped at half the confirm window (a quarter of the deadline). |
 | `--sonic-container-socket` | unset | Docker Engine API socket of the switch, for example `/var/run/docker.sock`, mounted into the agent container. Turns on [SONiC container access](#sonic-container-access). Unset: writes of the kinds that need it are refused. |
@@ -388,7 +388,12 @@ operator's confirmation.
   that existed before (adopted) and foreign fields stay. It is blocked,
   writes nothing and stays claimed when the kind is outside the write
   ceiling or behind a closed manager write gate, an owned field drifted, or
-  a key it would remove is still referenced by other configuration. BGP,
+  a key it would remove is still referenced by other configuration. The
+  `PORTCHANNEL` and `PORTCHANNEL_MEMBER` rows of a port channel do not keep its
+  L3 interface, as long as they hold only fields of the LAG itself:
+  `admin_status`, `mtu`, `description`, `tpid`, `learn_mode`, `members@`,
+  `min_links`, `lacp_key`, `fast_rate`, `fallback`, `system_mac` and
+  `lag_type`. Any other field, such as `mode`, blocks the delete. BGP,
   DHCPRelay and buffer configuration is never deleted by the agent: the
   dropped claim is reported as blocked and stays. MLAG, EVPN, EVPNPeer and
   FRRMigration configuration is not deleted either; the manager does not ask
@@ -714,7 +719,7 @@ applied only inside the transaction engine; an agent without
 ceiling and `--host-journal-dir`. Each host kind has its own table group
 (`management`, `system`), listed after `network` in the plan, so its restore
 runs before the network group's, which decides whether the saved
-configuration has to be written again. The `management` group's deadline is
+configuration has to be written again. The deadline of both groups is
 120 seconds and raises the generation's deadline; see
 [Delivery through SwitchConfig](host-resources.md#delivery-through-switchconfig).
 The watchdog must restore every group of the generation: the agent arms a

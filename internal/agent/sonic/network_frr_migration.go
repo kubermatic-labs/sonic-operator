@@ -5,6 +5,7 @@ package sonic
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -257,6 +258,11 @@ func observeFRRMigration(ctx context.Context, m *SonicAgent, owner string, modes
 			observed["preflightEligible"], observed["adoptionDigest"], observed["classification"] = true, frrMigrationDigest(db, evidence, mode), classification
 		} else {
 			observed["preflightReason"] = frrMigrationReason(err)
+			// Its text is built from validated values only.
+			var limit *frrMigrationStartLimitError
+			if errors.As(err, &limit) {
+				observed["preflightMessage"] = limit.Error()
+			}
 		}
 		// Ineligibility is an observation. Neither raw config nor command output
 		// (including errors that may quote secrets) crosses the RPC boundary.

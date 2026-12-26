@@ -135,29 +135,52 @@ var physicalPortName = regexp.MustCompile(`^Ethernet[0-9]+$`)
 // one with, say, dhcp_servers, dhcpv6_servers or proxy_arp does.
 var vlanL2Fields = map[string]bool{"vlanid": true, "mtu": true, "admin_status": true, "description": true, "members@": true}
 
-// interfaceParent reports whether the row key, with fields, is the object
-// that the interface removed is on and does not depend on it: a VLAN member,
-// or a VLAN row with layer-2 fields only, for the VLAN interface. Such rows
-// carry the interface's name, and stay when the VLAN interface goes.
-//
-// Only the VLAN interface is handled: a VLAN with deletionPolicy Delete is
-// deleted after its VLAN interface in the same generation, which its own
-// rows would otherwise block for good.
-func interfaceParent(removed, key string, fields map[string]string) bool {
-	table, _, _ := strings.Cut(removed, "|")
-	if table != "VLAN_INTERFACE" {
-		return false
-	}
-	switch other, _, _ := strings.Cut(key, "|"); other {
-	case "VLAN_MEMBER":
-		return true
-	case "VLAN":
-		for field := range fields {
-			if !vlanL2Fields[field] {
-				return false
-			}
+// portChannelLinkFields are the fields of a PORTCHANNEL row that set up the
+// LAG itself: LACP, the member list, and link and layer-2 attributes (the
+// fields of SONiC's sonic-portchannel YANG model and of teammgrd). None of
+// them uses the port channel's L3 interface. Left out on purpose is mode
+// (routed, access or trunk), which says how the port channel is used; it and
+// every unknown field keep the L3 interface.
+var portChannelLinkFields = map[string]bool{
+	"admin_status": true, "mtu": true, "description": true, "tpid": true, "learn_mode": true, "members@": true,
+	"min_links": true, "lacp_key": true, "fast_rate": true, "fallback": true, "system_mac": true, "lag_type": true,
+}
+
+// onlyFields reports whether every field of fields is in allowed.
+func onlyFields(fields map[string]string, allowed map[string]bool) bool {
+	for field := range fields {
+		if !allowed[field] {
+			return false
 		}
-		return true
+	}
+	return true
+}
+
+// interfaceParent reports whether the row key, with fields, is the object
+// that the interface removed is on and does not depend on it. Such rows
+// carry the interface's name, and stay when the interface goes:
+//   - for a VLAN interface, a VLAN member, or the VLAN row with layer-2
+//     fields only;
+//   - for the L3 interface of a port channel, its member rows without
+//     fields, or its PORTCHANNEL row with portChannelLinkFields only.
+//
+// Without this the VLAN or port channel would block the delete of its L3
+// interface for good. The other interface tables need no such rule: a
+// LOOPBACK_INTERFACE row is the loopback itself, SONiC has no table for its
+// parent, so any other row that names a loopback refers to it; and
+// keyReferences counts only children for the physical ports of INTERFACE.
+func interfaceParent(removed, key string, fields map[string]string) bool {
+	table, name, _ := strings.Cut(removed, "|")
+	other, rest, _ := strings.Cut(key, "|")
+	switch table {
+	case "VLAN_INTERFACE":
+		return other == "VLAN_MEMBER" || other == "VLAN" && onlyFields(fields, vlanL2Fields)
+	case "PORTCHANNEL_INTERFACE":
+		if other == "PORTCHANNEL_MEMBER" {
+			port, ok := strings.CutPrefix(rest, name+"|")
+			return ok && physicalPortName.MatchString(port) && onlyFields(fields, map[string]bool{"NULL": true})
+		}
+		return other == "PORTCHANNEL" && rest == name && onlyFields(fields, portChannelLinkFields)
 	}
 	return false
 }
@@ -185,13 +208,18 @@ func keyReferences(db vlanChangeDB, removed string) string {
 		}
 		otherTable, rest, _ := strings.Cut(key, "|")
 		segments := strings.Split(rest, "|")
-		if otherTable != table && slices.Contains(segments, name) && !interfaceParent(removed, key, db[key]) {
+		named := otherTable != table && slices.Contains(segments, name)
+		parent := named && interfaceParent(removed, key, db[key])
+		if named && !parent {
 			return key
 		}
 		if name == "default" {
 			continue
 		}
-		for _, value := range db[key] {
+		for field, value := range db[key] {
+			if parent && field == "description" {
+				continue // free text: a VLAN or port channel described by its own name
+			}
 			if value == name || strings.Contains(value, "|"+name+"]") || slices.Contains(strings.Split(value, ","), name) {
 				return key
 			}
@@ -214,7 +242,9 @@ var vlanMentionAddresses = regexp.MustCompile(`[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?:/
 // textMentionsVLAN reports whether s names VLAN id by name, or, with bare,
 // also by a bare number or range. Names are looked for in s as it is; bare
 // numbers only once addresses are taken out, and only as a token of their
-// own: not preceded by a letter or digit (Ethernet10 is not VLAN 10).
+// own: not preceded by a letter or digit (Ethernet10 is not VLAN 10). A range
+// counts also directly after a letter (x5-10, Ethernet4:10): its upper end
+// is a token of its own, and which numbers it means is not known.
 func textMentionsVLAN(s string, id uint32, bare bool) bool {
 	return scanVLANMentions(s, id, false) || bare && scanVLANMentions(vlanMentionAddresses.ReplaceAllString(s, " "), id, true)
 }
@@ -222,28 +252,31 @@ func textMentionsVLAN(s string, id uint32, bare bool) bool {
 // scanVLANMentions is one pass of textMentionsVLAN: names only, or names and
 // bare numbers. A range names id when it holds id, and either end of it
 // names id on its own, also when the range is not one (Vlan10-2 or
-// Vlan10 - 3rd floor still name VLAN 10).
+// Vlan10 - 3rd floor still name VLAN 10). In a names-only pass a number
+// before a name is not part of a range, but the name counts (map_1010-Vlan10).
 func scanVLANMentions(s string, id uint32, bare bool) bool {
 	for _, m := range vlanMentionItem.FindAllStringSubmatchIndex(s, -1) {
-		named := m[2] >= 0
-		if !named {
-			if !bare {
-				continue
-			}
-			if start := m[0]; start > 0 {
-				if r := s[start-1]; r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
-					continue
-				}
-			}
-		}
-		low, err := strconv.ParseUint(s[m[4]:m[5]], 10, 64)
-		if err != nil {
-			continue
-		}
+		ranged := m[8] >= 0
+		// The number is all digits: the only error is one too large, which
+		// ParseUint returns as the maximum, and that is no VLAN.
+		low, _ := strconv.ParseUint(s[m[4]:m[5]], 10, 64)
 		high := low
-		if m[8] >= 0 {
+		if ranged {
+			var err error
 			if high, err = strconv.ParseUint(s[m[8]:m[9]], 10, 64); err != nil {
 				high = low
+			}
+		}
+		if named := m[2] >= 0; !named {
+			switch {
+			case !bare && m[6] < 0:
+				continue
+			case !bare:
+				low = high
+			case !ranged && m[0] > 0:
+				if r := s[m[0]-1]; r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+					continue
+				}
 			}
 		}
 		want := uint64(id)

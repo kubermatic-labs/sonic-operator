@@ -11,7 +11,7 @@ import (
 func TestNTPsecHostnameRejectedBeforeAnyNativeOperation(t *testing.T) {
 	calls := 0
 	n := &Native{Run: func(context.Context, []string, []byte) ([]byte, error) { calls++; return nil, ErrNative }, CAS: func(context.Context, Database, Database) error { calls++; return nil }}
-	if err := n.validateSystem(t.Context(), System{NTP: &NTP{Servers: []string{"ntp.example.org"}}}, NativeProfile{NTPBackend: "ntpsec"}, Database{}); err != ErrInvalid {
+	if _, _, err := n.validateSystem(t.Context(), System{NTP: &NTP{Servers: []string{"ntp.example.org"}}}, NativeProfile{NTPBackend: "ntpsec"}, Database{}); err != ErrInvalid {
 		t.Fatal("unsupported hostname did not fail image preflight")
 	}
 	if calls != 0 {

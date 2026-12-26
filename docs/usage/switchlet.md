@@ -530,6 +530,8 @@ What differs from push delivery:
   `SwitchVLAN` leaves the VLAN and its members on the switch, although the
   `SwitchVLAN` reported it configured and push delivery would have removed
   them. Remove them on the switch by hand if they must go.
+  An `Owned` `SwitchVLAN` on such a switch reports this with the condition
+  `Downgraded=True` (see [VLANs](/usage/vlans)).
 - **Authoritative VLANs are refused.** An authoritative `SwitchVLAN` uses
   its own RPC (`ReconcileVLANAuthority`), outside the generation (#177).
   The compiler leaves it out of the SwitchConfig (`NotRepresentable`), the

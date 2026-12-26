@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 )
 
 type WriterFence interface {
@@ -35,14 +36,14 @@ func NewNativeEngine(root, state string, policy Policy, fence WriterFence) (*Eng
 	e.MutationGuard = func(ctx context.Context, action func() error) error {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		return retryHostBusy(ctx, func(guarded func() error) error {
+		return retryHostBusy(ctx, n.hostRecordHeld, func(guarded func() error) error {
 			return fence.WithMutation(ctx, func() error { return n.WithHostFence(ctx, guarded) })
 		}, action)
 	}
 	e.AgentRecoveryGuard = func(ctx context.Context, owner, token, manifest string, action func() error) error {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		return retryHostBusy(ctx, func(guarded func() error) error {
+		return retryHostBusy(ctx, n.hostRecordHeld, func(guarded func() error) error {
 			return fence.WithAgentRecovery(ctx, owner, token, manifest, func() error { return n.WithAgentRecoveryFence(ctx, owner, token, manifest, guarded) })
 		}, action)
 	}
@@ -51,11 +52,29 @@ func NewNativeEngine(root, state string, policy Policy, fence WriterFence) (*Eng
 	return e, n, nil
 }
 
+// The wait after a busy attempt doubles from hostBusyMinWait to
+// hostBusyMaxWait, which limits a guard to about 25 full attempts in its two
+// seconds. While the lock is seen as held, only the cheap hint is repeated, at
+// hostBusyPoll: short enough to use a gap of a few dozen milliseconds between
+// two long agent observations.
+const (
+	hostBusyMinWait = 5 * time.Millisecond
+	hostBusyMaxWait = 100 * time.Millisecond
+	hostBusyPoll    = 20 * time.Millisecond
+)
+
 // attempt must unwind every writer lock before returning ErrBusy. The deadline
 // belongs to the whole guard, not each attempt, including reserved recovery.
 // Only acquisition can retry: an entered action may already have mutated state,
 // even if it returns a wrapped ErrBusy. Mark entry inside the innermost fence.
-func retryHostBusy(ctx context.Context, attempt func(func() error) error, action func() error) error {
+//
+// An attempt syncs and validates every journal before it reaches the host lock,
+// so it is not repeated while held reports that lock as taken. held is a hint:
+// only attempt decides. A "free" that is wrong, or a lock held cannot see, costs
+// one more attempt after a longer wait. A "taken" that is wrong ends with this
+// guard, because the next one starts with an attempt.
+func retryHostBusy(ctx context.Context, held func() bool, attempt func(func() error) error, action func() error) error {
+	wait := hostBusyMinWait
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -68,10 +87,14 @@ func retryHostBusy(ctx context.Context, attempt func(func() error) error, action
 		if entered || !errors.Is(err, host.ErrBusy) {
 			return err
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(5 * time.Millisecond):
+		if err := txn.Backoff(ctx, wait); err != nil {
+			return err
+		}
+		wait = min(2*wait, hostBusyMaxWait)
+		for held() {
+			if err := txn.Backoff(ctx, hostBusyPoll); err != nil {
+				return err
+			}
 		}
 	}
 }

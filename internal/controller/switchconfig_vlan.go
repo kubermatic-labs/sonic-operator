@@ -43,6 +43,29 @@ func vlanHoldsAuthority(v *api.SwitchVLAN) bool {
 	return v.Spec.ReconcilePolicy == api.VLANReconcilePolicyAuthoritative || controllerutil.ContainsFinalizer(v, vlanAuthorityFinalizer) || v.Status.OwnerID != "" || v.Annotations[vlanAuthorityTargetAnnotation] != ""
 }
 
+// setVLANDowngraded sets the Downgraded condition of a SwitchVLAN of sw, or
+// removes it when the switch honours the requested policy (#222). The
+// SwitchConfig does not carry the policy of a SwitchVLAN, so a switchlet
+// applies every VLAN as Additive with deletionPolicy Orphan. Additive asks
+// for nothing more, also with deletionPolicy Delete, and an Authoritative
+// VLAN is not delivered at all (Compiled is False), so only Owned is
+// downgraded.
+func setVLANDowngraded(v *api.SwitchVLAN, sw *api.Switch) {
+	if !switchutil.DeliveredBySwitchlet(sw) || v.Spec.ManagementPolicy != api.VLANManagementPolicyManage || v.Spec.ReconcilePolicy != api.VLANReconcilePolicyOwned {
+		meta.RemoveStatusCondition(&v.Status.Conditions, api.SwitchVLANConditionDowngraded)
+		return
+	}
+	message := fmt.Sprintf("Switch %s is delivered by its switchlet (spec.configDelivery: Switchlet), which applies every VLAN as Additive: "+
+		"reconcilePolicy Owned is not in effect, and a member removed from the spec stays on the switch", sw.Name)
+	if vlanDeletesThroughOwnership(v) {
+		message += "; deletionPolicy Delete is not in effect either, and deleting this SwitchVLAN leaves VLAN " + strconv.FormatUint(uint64(v.Spec.VLANID), 10) + " and its members on the switch"
+	}
+	meta.SetStatusCondition(&v.Status.Conditions, metav1.Condition{
+		Type: api.SwitchVLANConditionDowngraded, Status: metav1.ConditionTrue, Reason: api.SwitchVLANReasonSwitchletAdditive,
+		Message: message + ". Remove them on the switch by hand, or use push delivery", ObservedGeneration: v.Generation,
+	})
+}
+
 // vlanNetworkRequest is the agent request for a SwitchVLAN that the
 // SwitchConfig delivery writes.
 func vlanNetworkRequest(v *api.SwitchVLAN) (*agent.NetworkRequest, error) {

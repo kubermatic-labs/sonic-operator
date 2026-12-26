@@ -38,6 +38,16 @@ const (
 // a quarter of it (30 s) for the confirmation; apply and verify get 90 s.
 const ManagementDeadline = 120 * time.Second
 
+// SystemDeadline is the commit-confirm deadline of a generation that changes
+// system configuration. The default's 45 s for apply and verify are too
+// short on a slow switch CPU (#253): the agent renders the NTP and SNMP
+// templates with sonic-cfggen several times before the first restart (21 to
+// 37 s passed on a Dell Z9100), restarts the NTP daemon and the SNMP
+// container (17 s there) and then renders them again to read the result
+// back and to verify it. 120 s leave 90 s for that and 30 s for the
+// confirmation, which verifies once more.
+const SystemDeadline = 120 * time.Second
+
 // ErrTransactionRequired refuses a host entry outside the transaction
 // engine: without it nothing would roll the change back.
 var ErrTransactionRequired = errors.New("management and system configuration in a SwitchConfig generation requires the transaction engine (--switchconfig-transactions)")
@@ -149,13 +159,13 @@ func (g *hostGroup) Name() string {
 	return SystemTableGroup
 }
 
-// Deadline: see ManagementDeadline. System changes are CONFIG_DB writes and
-// a daemon restart; the default deadline applies.
+// Deadline: see ManagementDeadline and SystemDeadline. The agent registers
+// its host groups with the same values (hostTransactionGroups).
 func (g *hostGroup) Deadline() time.Duration {
 	if g.management {
 		return ManagementDeadline
 	}
-	return 0
+	return SystemDeadline
 }
 
 func (g *hostGroup) tables() []string {

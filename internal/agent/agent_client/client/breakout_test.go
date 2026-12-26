@@ -127,8 +127,11 @@ func TestPortBreakoutTimeout(t *testing.T) {
 		{"shorter caller", pb.SwitchAgentService_ReconcilePortBreakout_FullMethodName, time.Second, 4 * time.Second, time.Second},
 		{"longer caller", pb.SwitchAgentService_ReconcilePortBreakout_FullMethodName, 300 * time.Second, 4 * time.Second, 180 * time.Second},
 		{"larger normal timeout still bounded", pb.SwitchAgentService_ReconcilePortBreakout_FullMethodName, 0, 300 * time.Second, 180 * time.Second},
-		{"read remains normal", pb.SwitchAgentService_GetPortBreakout_FullMethodName, 0, 4 * time.Second, 4 * time.Second},
-		{"authority remains normal", pb.SwitchAgentService_ReconcileVLANAuthority_FullMethodName, 0, 4 * time.Second, 4 * time.Second},
+		{"read waits for the journal locks", pb.SwitchAgentService_GetPortBreakout_FullMethodName, 0, 4 * time.Second, 15 * time.Second},
+		{"shorter caller of read", pb.SwitchAgentService_GetPortBreakout_FullMethodName, time.Second, 4 * time.Second, time.Second},
+		{"authority read waits for the journal locks", pb.SwitchAgentService_GetVLANAuthority_FullMethodName, 0, 4 * time.Second, 15 * time.Second},
+		{"shorter caller of authority read", pb.SwitchAgentService_GetVLANAuthority_FullMethodName, time.Second, 4 * time.Second, time.Second},
+		{"authority write remains normal", pb.SwitchAgentService_ReconcileVLANAuthority_FullMethodName, 0, 4 * time.Second, 4 * time.Second},
 		{"unknown service remains normal", "/other.Service/ReconcilePortBreakout", 0, 4 * time.Second, 4 * time.Second},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
