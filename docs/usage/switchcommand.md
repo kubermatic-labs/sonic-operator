@@ -607,6 +607,8 @@ cp bin/kubectl-sonic /usr/local/bin/
 | `kubectl sonic result SWITCH` | Prints the last result again. |
 | `kubectl sonic cancel SWITCH` | Removes the pending request if the switch has not reported starting it (the switch does not start it after that), or if the switch finished it, and says which. A request the switch is running cannot be cancelled: `cancel` leaves it in place and exits with 2. |
 | `kubectl sonic cancel SWITCH --abandon` | Also removes a started request that the switch has not reported by its timeout plus 15 minutes after kube-apiserver recorded its start, without stopping it, and records that in an annotation (see [A request that is never reported](#a-request-that-is-never-reported)). |
+| `kubectl sonic reprovision check SWITCH` | Lists what has to change before a push-managed switch is reinstalled for its switchlet, checked with the switchlet's own translation. Only reads. Exits with 2 when there is a blocker (see [Moving a switch to the switchlet](switchlet-migration.md)). |
+| `kubectl sonic reprovision finalizers SWITCH --yes` | Removes the finalizers push delivery left on the objects of a reinstalled switch. Without `--yes` it prints them. It refuses while the cluster does not show that the switch enrolled again and holds no push records; `--journals-checked` confirms the journals the switchlet does not check. |
 
 Common flags: `--kubeconfig`, `--context`, `-n` (default `sonic-switches`),
 `--raw-output`, `--timeout` (run time on the switch), `--wait` (how long to
@@ -649,7 +651,9 @@ valid JSON in which the encoder escapes every control character in strings
 as `\uXXXX`, C1 and bidi controls included.
 
 The plugin reads `Switch`, `SwitchConfig` and `SwitchCommand` objects and
-writes only `SwitchCommand`. It never connects to a switch.
+writes only `SwitchCommand`, except for `reprovision`: both of its commands
+list every kind that has a `spec.switchRef`, and `reprovision finalizers`
+patches their metadata. The plugin never connects to a switch.
 `kubectl sonic status` works for every switch; `diff`, `show`, `run` and
 `reboot` need a switchlet with `--switchlet-commands`. A push-delivered
 switch does not serve `SwitchCommand`, and the plugin then reports that the

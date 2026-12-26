@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build linux
+
 package nativeprog
 
 import (
@@ -17,14 +19,6 @@ import (
 
 	"golang.org/x/sys/unix"
 )
-
-// PingRequest is `ping -4|-6 -n -c 1 -W SECONDS -I DEVICE ADDRESS`: one echo
-// request out of Device, answered by Address within Timeout.
-type PingRequest struct {
-	Device  string
-	Address netip.Addr
-	Timeout time.Duration
-}
 
 func parsePing(args []string) (runFunc, bool) {
 	opts, rest, ok := splitOptions(args, "-c", "-W", "-I")

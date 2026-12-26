@@ -239,8 +239,8 @@ func (r *NetworkReconciler) switchletHoldsRecovery(ctx context.Context, obj clie
 	return fmt.Sprintf("The recovery finalizer %s holds the operation the manager recorded (annotation %s) while it delivered Switch %s by push. "+
 		"The switch is now delivered by its switchlet (spec.configDelivery: Switchlet), which the manager never dials, and only the switch knows whether that operation is still pending in its network journal, so the finalizer stays. "+
 		"To release it, set spec.configDelivery of Switch %s back to Push: the manager then recovers the operation and removes the finalizer. "+
-		"Or reprovision the switch, which clears its journals (the switchlet refuses a switch holding push-delivery state with reason PushDeliveryState), and then remove the finalizer by hand",
-		networkRecoveryFinalizer, networkRequestAnnotation, sw.Name, sw.Name), true, nil
+		"Or reprovision the switch, which clears its journals (the switchlet refuses a switch holding push-delivery state with reason PushDeliveryState), and then remove the finalizer with kubectl sonic reprovision finalizers %s",
+		networkRecoveryFinalizer, networkRequestAnnotation, sw.Name, sw.Name, sw.Name), true, nil
 }
 
 // recoverySwitch names the Switch that recovery of obj dials: the switch of

@@ -103,7 +103,7 @@ var _ = Describe("Recovery finalizer on a switchlet switch", Serial, func() {
 			Expect(c).NotTo(BeNil())
 			Expect(c.Status).To(Equal(metav1.ConditionUnknown))
 			Expect(c.Reason).To(Equal(networkReasonSwitchletRecoveryPending))
-			Expect(c.Message).To(And(ContainSubstring(networkRecoveryFinalizer), ContainSubstring("configDelivery"), ContainSubstring("Push"), ContainSubstring("reprovision")))
+			Expect(c.Message).To(And(ContainSubstring(networkRecoveryFinalizer), ContainSubstring("configDelivery"), ContainSubstring("Push"), ContainSubstring("kubectl sonic reprovision finalizers ")))
 		}
 
 		By("recovering through the agent and releasing the finalizer once the switch is delivered by push again")
@@ -189,7 +189,7 @@ func TestSwitchVLANAuthorityOnSwitchletSwitch(t *testing.T) {
 	if dials != 0 || len(a.releases) != 0 || !slices.Contains(got.Finalizers, vlanAuthorityFinalizer) {
 		t.Fatalf("dials %d releases %v finalizers %v", dials, a.releases, got.Finalizers)
 	}
-	if ready == nil || ready.Reason != vlanReasonSwitchletAuthorityPending || !strings.Contains(ready.Message, vlanAuthorityFinalizer) || !strings.Contains(ready.Message, "Push") || !strings.Contains(ready.Message, "reprovision") {
+	if ready == nil || ready.Reason != vlanReasonSwitchletAuthorityPending || !strings.Contains(ready.Message, vlanAuthorityFinalizer) || !strings.Contains(ready.Message, "Push") || !strings.Contains(ready.Message, "kubectl sonic reprovision finalizers ") {
 		t.Fatalf("Ready: %+v", ready)
 	}
 

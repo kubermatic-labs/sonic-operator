@@ -160,10 +160,11 @@ either:
 1. set `spec.configDelivery` of the Switch back to `Push`. The manager then
    recovers the recorded operation (or releases the VLAN authority) through
    the agent as before, and removes the finalizer; or
-2. reprovision the switch, which clears its journals, and then remove the
-   finalizer by hand. This is the same step the switchlet asks for: it
-   refuses a switch whose journals hold push-delivery records with reason
-   `PushDeliveryState`.
+2. reprovision the switch, and then remove the finalizers with
+   `kubectl sonic reprovision finalizers SWITCH`, which refuses while the
+   cluster does not show that the switch enrolled again and holds no push
+   records; see [Moving a switch to the
+   switchlet](switchlet-migration.md#7-remove-the-finalizers-of-push-delivery).
 
 Without `--enable-switchlet-delivery` recovery is unchanged.
 
@@ -698,7 +699,8 @@ order of [EVPN/VXLAN](/usage/evpn-vxlan#deployment-order) apply.
 EVPN peer only after it was saved `Down`. A generation that creates peers as
 `Up` is rolled back and not tried again until the SwitchConfig changes. That
 also holds for a reprovisioned switch: set the peers to `Down` first, then to
-`Up` as the deployment order says.
+`Up` as the deployment order says. `kubectl sonic reprovision check` lists the
+peers that are `Up`.
 
 The SwitchConfig does not carry everything the device objects hold. The
 switchlet recovers it, or refuses the generation with reason `InvalidSpec` and
@@ -739,8 +741,16 @@ already applied are refused by the agent and the generation is rolled back.
 #### Push-delivery state
 
 A switch whose journals hold records written by the manager's push delivery
-is refused with reason `PushDeliveryState`. Moving a pushed switch to
-switchlet mode is not supported yet: reprovision it.
+is refused with reason `PushDeliveryState`. The switchlet does not take over
+a pushed switch: reinstall it, see [Moving a switch to the
+switchlet](switchlet-migration.md).
+
+The switchlet looks at the network journal and at the ownership record, for
+the kinds it applies. It does not look at the VLAN authority and breakout
+journals, nor report records of kinds it does not apply. It also does not look
+when the engine's journal says that the current generation of the same
+SwitchConfig object is applied already. A SwitchConfig that was deleted and
+created again is always checked.
 
 Referenced Secret keys are read from the switch's own Secret
 `sonic-switches/<switch>`. A Secret or key that does not exist is reported

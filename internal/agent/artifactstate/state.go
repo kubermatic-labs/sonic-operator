@@ -160,7 +160,7 @@ func FileIdentity(path string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("no file identity")
 	}
-	return fmt.Sprintf("%d:%d:%d:%d.%d:%d.%d", s.Dev, s.Ino, s.Size, s.Mtim.Sec, s.Mtim.Nsec, s.Ctim.Sec, s.Ctim.Nsec), nil
+	return fmt.Sprintf("%d:%d:%d:%s", s.Dev, s.Ino, s.Size, fileTimes(s)), nil
 }
 
 // Only an already recorded foreign transaction may use this check, while holding
