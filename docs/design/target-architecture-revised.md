@@ -143,10 +143,10 @@ The switchlet runs an informer on its own `SwitchConfig` and applies each new ge
   - `matchingPrecedence` below `service-accounts` (9000) and `global-default` (9900);
   - its own PriorityLevelConfiguration with `lendablePercent: 0` and `borrowingLimitPercent: 0`, otherwise the level borrows from others under load and the cap is not a cap.
 
-  Seats are per kube-apiserver replica and are a share of that replica's `--max-requests-inflight` plus `--max-mutating-requests-inflight` (`nominalConcurrencyShares: 2` gave 5 seats on kind). The level is sized against 500 switches renewing Leases and re-listing after an outage on the target cluster, not against kind. *Assumption to verify on the target K8s cluster:* its replica count and inflight limits, which set the absolute seat numbers.
+  Seats are per kube-apiserver replica and are a share of that replica's `--max-requests-inflight` plus `--max-mutating-requests-inflight` (`nominalConcurrencyShares: 2` gave 5 seats on kind). The level is sized against 500 switches renewing Leases and re-listing after an outage on the cluster it runs on, whose replica count and inflight limits set the absolute seat numbers (see Cluster requirements).
 - **Operator commands:** `show`, reboot and similar are written into the switch's `SwitchCommand` object, one pending request at a time. The switchlet executes it and writes the result to status. Kubernetes RBAC decides who may issue commands and the audit log records them.
 - **Staged rollout:** the compiler releases a new generation to switches in batches. `Fabric.spec.rollout` sets batch size, ordering (one member of an MLAG pair at a time, one spine at a time) and pause-on-failure. A switch whose batch is not yet released keeps its current `SwitchConfig`; `Switch.status` shows that a newer revision is pending. This bounds the damage from a compiler bug or a wrong intent change, which otherwise reaches every switch at once.
-- **Network exposure:** switches reach the kube-apiserver endpoint and nothing else in the cluster. Where the management network is less trusted than the cluster network, the API is published to it through a dedicated load balancer address so it can be filtered and rate-limited separately. That switch-facing endpoint also enforces a maximum connection or stream age (for example 10 to 15 minutes, well above the switchlet's normal re-watch interval), so that every watch ends and is re-authorized within that time whatever `timeoutSeconds` the client asks for (see Revocation). *Assumption to verify on the target K8s cluster:* that the K8s cluster's API exposure layer (for example a proxy or a tunnel), or a load balancer in front of it, can enforce such a limit, and how it treats long watches and HTTP/2. The spike did not test this.
+- **Network exposure:** switches reach the kube-apiserver endpoint and nothing else in the cluster. Where the management network is less trusted than the cluster network, the API is published to it through a dedicated load balancer address so it can be filtered and rate-limited separately. That switch-facing endpoint should also enforce a maximum connection or stream age (for example 10 to 15 minutes, well above the switchlet's normal re-watch interval), so that every watch ends and is re-authorized within that time whatever `timeoutSeconds` the client asks for (see Revocation). This is recommended, not required: kube-apiserver cannot enforce such a limit itself, so it depends on what is in front of it. How a proxy or load balancer with such a limit treats long watches and HTTP/2 was not tested.
 - **Deleted `SwitchConfig`:** a `DELETED` event for its own `SwitchConfig` is not an instruction to remove configuration. It is what a switchlet sees when it is revoked or reprovisioned (see Revocation). The switchlet keeps the last applied generation, as when it is offline.
 
 ## Enrollment and switch identity
@@ -177,9 +177,9 @@ Details:
   1. Delete the switch's RoleBinding and its CSR-read ClusterRoleBinding.
   2. Delete the switch's per-generation `SwitchConfig`, Secret, Lease and `SwitchCommand`. An open watch then sees one `DELETED` event and never sees content written under the next generation's names. The spike showed that a Secret deleted and recreated under the **same** name reached the revoked watch, while a Secret created under a new name did not. This is why the objects carry the provisioning generation in their name. *Not implemented yet:* the objects keep the switch name across generations and are not deleted when the generation is bumped, so a watch the old identity opened before the bump keeps receiving the next generation's `SwitchConfig` and Secret until it ends.
   3. Rotate every secret value that was in the switch's Secret. It was readable until revocation and may still be cached on the device.
-  4. The switch-facing API endpoint's maximum connection age (see Config delivery) ends any remaining watch within that bound, even for a malicious client. This is an assumption to verify on the target cluster.
+  4. Where the switch-facing API endpoint enforces a maximum connection age (see Config delivery), it ends any remaining watch within that bound, even for a malicious client. Without it, step 2 is what protects the switch's own objects: the watch may stay open, but there is nothing left for it to deliver. It does not protect what containers on the switch read with their own identities, because those objects are not named per generation (see the container identities design).
 
-  After that the certificate authenticates but can do nothing beyond what every authenticated client can (discovery, OpenAPI, version, health and self-reviews), plus `create` on CSRs through the group grant; it stays subject to the switch flow schema. Because the generation and the Switch object's UID tag are part of the user name, a certificate from an earlier generation, or from an earlier `Switch` object of the same name, never regains access after reprovisioning or after the `Switch` is deleted and created again. *Assumption to verify on the target K8s cluster:* with several kube-apiserver replicas, each replica applies the RBAC change through its own informer; the spike measured one replica, where it applied at once, and did not measure the propagation delay across replicas.
+  After that the certificate authenticates but can do nothing beyond what every authenticated client can (discovery, OpenAPI, version, health and self-reviews), plus `create` on CSRs through the group grant; it stays subject to the switch flow schema. Because the generation and the Switch object's UID tag are part of the user name, a certificate from an earlier generation, or from an earlier `Switch` object of the same name, never regains access after reprovisioning or after the `Switch` is deleted and created again. *Not measured yet:* with several kube-apiserver replicas, each replica applies the RBAC change through its own informer; the spike measured one replica, where it applied at once, and did not measure the propagation delay across replicas.
 - **Expired certificates:** a switch that was offline past expiry can no longer reach the API. An operator reopens the provisioning window and the switchlet re-enrolls with its existing key. No ONIE reinstall is needed.
 - **Reprovisioning:** bumping `Switch.spec.provisioningGeneration` revokes the current generation as above, creates the next generation's objects, mints a new token and reopens the window. A new `SwitchConfig` object starts again at `metadata.generation` 1, so the switchlet keys its local records by object name or UID together with the generation.
 - **Containers on the switch** (upstream's Wirelet/Fabriclet use case) get their own identity the same way. The `Switch` declares each container and the API access it needs; the switchlet requests a certificate named `switch:<name>:<tag>:<generation>:<container>`, the approver signs only for declared containers, and the manager writes the matching RBAC. The switchlet's own credential is never shared with them. This needs its own design before step 3.
@@ -194,13 +194,19 @@ Details:
 
 **Cluster requirements.** The cluster must sign `kubernetes.io/kube-apiserver-client` CSRs created by a ServiceAccount, with a configurable lifetime. "Configurable" means `expirationSeconds` is honoured up to the signer's `--cluster-signing-duration` (1 year by default; longer requests are capped silently) and is at least 600 s. The spike measured this on a kubeadm cluster (kind, Kubernetes v1.34). Some managed control planes do not sign these CSRs; those are out of scope.
 
-The following were not measured and are still assumptions. They were due before step 3, which is now largely built, so verify the first one on the target K8s cluster before anything else, and the others before the first production switch enrolls (the spike's scripts in `hack/spikes/k8s-mechanics/` were written for kind and may need adapting). The first one decides whether the design works on that cluster at all:
+The operator is meant to run on any cluster that meets these requirements. `docs/usage/provisioning.md`, "Cluster requirements", says how to check them:
 
-- The target K8s cluster's kube-controller-manager signs `kubernetes.io/kube-apiserver-client` CSRs, and its `--cluster-signing-duration` is at least the 30-day lifetime.
-- The `CertificateSubjectRestriction` admission plugin, which blocked `system:masters` in the spike, is enabled on the target K8s cluster's kube-apiserver.
-- `system:authenticated` has no bindings beyond the Kubernetes defaults (`system:basic-user`, `system:discovery`, `system:public-info-viewer`). K8s addons, installed operators or the distribution may add some; `05-authenticated-baseline.sh` lists them.
-- RBAC propagation delay and APF seat counts with several kube-apiserver replicas, and the `--max-requests-inflight` values.
-- The API exposure path can enforce a maximum connection age on the switch-facing endpoint.
+| Property | Kind | Status |
+| --- | --- | --- |
+| Signs `kubernetes.io/kube-apiserver-client` CSRs, with `--cluster-signing-duration` of at least the 30-day lifetime | Required: without it no switch can enroll | Measured on kind and on a kubeadm v1.36 cluster |
+| The `CertificateSubjectRestriction` admission plugin is enabled (the Kubernetes default). It blocks `system:masters` | Required | Blocked `system:masters` on kind; confirmed as enabled on the kubeadm cluster |
+| `system:authenticated` has no bindings beyond the Kubernetes defaults (`system:basic-user`, `system:discovery`, `system:public-info-viewer`). Addons, installed operators or the distribution may add some, and a revoked switch keeps them | Required | Confirmed on kind and on the kubeadm cluster |
+| `nominalConcurrencyShares` of the switch priority level fits the number of switches | To be sized per cluster | 10 shares give 24 of 600 seats with the default inflight limits (measured on kind). A load test for 500 switches is missing |
+| The switch-facing endpoint enforces a maximum connection age | Recommended (see Revocation) | Not tested. kube-apiserver has no setting for it, so it needs a proxy or load balancer in front |
+
+One property is not a requirement but has to be measured once: how long an RBAC change takes to reach all kube-apiserver replicas. So far only clusters with one replica were tested.
+
+The API address is written into each switch at first boot. It should be a DNS name that is in the serving certificate, so that a proxy or more replicas can be added later without running ZTP on every switch again. With a single kube-apiserver, each of its restarts is an API outage for every switch (see Switch-side safety).
 
 ## Switch-side safety
 
@@ -274,10 +280,10 @@ The switch's only secret is its own private key, generated on the device. That k
 | Someone captures the ZTP/ONIE response after first boot | Gets control kubeconfig (if `injectControlKubeconfig` is set) | Gets shared kubeconfig | Gets one switch's scoped token | Gets a used or expired join token: nothing |
 | Attacker on the provisioning network during an open window | Same as above | Same as above | Same as above | Can enroll as that one switch if it wins the race. Detected: the real switch fails with `EnrollmentConflict`. Prevented with manual approval or TPM identity |
 | Attacker alters the bootstrap response in transit | Controls what the switch installs | Same | Same | Same, for that one switch during the window. HTTPS where ONIE supports it removes this |
-| Switch compromised | Agent's server cert and key; no cluster access | Shared kubeconfig: cluster access | Token: own `Agent` object only | Cert: own `SwitchConfig`, Secret, Lease, `SwitchCommand` and renewal CSR, plus `create` on CSRs (group grant) and what any authenticated client may do (discovery, OpenAPI including every CRD schema, version, health, self-review; measured on kind, to verify on the target K8s cluster). Load is capped by the flow schema |
+| Switch compromised | Agent's server cert and key; no cluster access | Shared kubeconfig: cluster access | Token: own `Agent` object only | Cert: own `SwitchConfig`, Secret, Lease, `SwitchCommand` and renewal CSR, plus `create` on CSRs (group grant) and what any authenticated client may do (discovery, OpenAPI including every CRD schema, version, health, self-review; measured on kind, other clusters may bind more, see Cluster requirements). Load is capped by the flow schema |
 | Controller compromised | Can call every agent, within each agent's `--allow-*` flags | n/a (no device access) | Can write every `Agent` | Can write every `SwitchConfig` and per-switch RBAC in one namespace, within each switch's local write ceiling; switches still verify artifact signatures (not implemented yet) |
 | Credential rotation | Manual cert rotation | Manual | Token Secret | Automatic renewal through the CSR API |
-| Credential revocation | Replace the CA or the cert | Rotate the shared kubeconfig | Delete the token | Delete the RoleBinding: new requests and writes denied at once. Open watches end only at their timeout (up to 60 min by default, unbounded if the client chooses), so the per-generation objects are deleted, secret values rotated and the switch-facing endpoint caps connection age |
+| Credential revocation | Replace the CA or the cert | Rotate the shared kubeconfig | Delete the token | Delete the RoleBinding: new requests and writes denied at once. Open watches end only at their timeout (up to 60 min by default, unbounded if the client chooses), so the per-generation objects are deleted, secret values rotated and, where the cluster has such a limit, the switch-facing endpoint caps connection age |
 
 Controls:
 
@@ -286,7 +292,7 @@ Controls:
 - Per-switch RBAC is restricted by `resourceNames`; nothing is granted to the `sonic-operator:switches` group as a whole except CSR creation for renewal.
 - The approver's `approve` permission on the `kubernetes.io/kube-apiserver-client` signer, and the provisioning server's `create` on CSRs, are cluster-admin-adjacent: together they can get any identity except `system:masters` signed, including kubelet identities and any user or group with RBAC bindings in the cluster. The approver allowlists subjects exactly (see Enrollment, Approver checks), and the two permissions are held by different ServiceAccounts in different processes: the manager's ServiceAccount (provisioning server, enrollment) can create CSRs and cannot approve them or write RBAC; `sonic-operator-csr-approver` (approver and per-switch RBAC controller) can approve and cannot create. The binary refuses to run the approver next to enrollment or the provisioning HTTP server, refuses to run the approver under an identity that can create CSRs, and refuses to run enrollment under an identity that can approve. A guard test reads every shipped manifest and fails if any identity can both create and approve.
 - A flow schema and priority level for the switch group limit API load from switches (shape under Config delivery).
-- Revocation deletes and rotates what an open watch could still read, and the switch-facing endpoint bounds connection age (see Enrollment, Revocation).
+- Revocation deletes and rotates what an open watch could still read, and a maximum connection age on the switch-facing endpoint is recommended on top (see Enrollment, Revocation).
 - Artifacts are signed (cosign) and the switch verifies signatures before install. *Not implemented yet;* see Lifecycle, upgrades and operations.
 - Operator commands go through the Kubernetes API and are subject to RBAC and audit.
 
@@ -348,7 +354,7 @@ The goal is to run every switch by its switchlet as soon as possible and then de
 The manager's push delivery already sends ports, management, system, VXLAN, EVPN, MLAG, DHCP relay, ACL, QoS and buffer entries to the handler and transaction engine that the switchlet uses. For these sections the switchlet mainly lacks the translation from `SwitchConfig` to those entries (`internal/switchlet/translate.go`), not a new way to write to the switch. Two exceptions: the manager splits EVPN entries into small deliveries to stay within the apply time, which the switchlet does not do, and MLAG needs a check of both peers.
 
 **M0. Prove it on one bench switch.** Nothing has to be built.
-- Check that the target K8s cluster signs `kubernetes.io/kube-apiserver-client` CSRs. Without that no switch can enroll, and the enrollment design has to change first.
+- Check that the cluster meets the required points of [Cluster requirements](#enrollment-and-switch-identity). Done for the bench cluster on December 26, 2026.
 - Run one bench switch as switchlet with what works today: port channels, VLANs, VRFs, L3 interfaces, static routes, BGP. Install the watchdog and the base configuration by hand.
 - Exit: a generation is applied and confirmed on hardware, and a generation that cuts the management path is rolled back.
 
@@ -368,8 +374,8 @@ The manager's push delivery already sends ports, management, system, VXLAN, EVPN
 - Exit: the VLAB runs every scenario with switchlet delivery, and the manager has no code path that dials a switch.
 
 **Before the first production switch.** Needed for production, but it does not hold up M1 or M2:
-- The provisioning generation in the object names, so that revocation takes effect at once.
-- The remaining cluster assumptions, measured.
+- The provisioning generation in the object names, so that a revoked switch sees no new configuration, with or without a maximum connection age.
+- The load test for 500 switches and the RBAC delay across several kube-apiserver replicas.
 - A pause that the switch itself enforces, and watchdog upgrades without running ZTP again.
 - Container identities, and with them the removal of `injectControlKubeconfig`. Until then a captured ZTP script can contain a cluster credential if a container asks for one.
 
@@ -410,7 +416,6 @@ As of v0.1.0-rc.2 (December 26, 2026). That release fixes problems found on hard
 ## Open questions
 
 - [ ] Which hardware models do we test and commit to first, and on which community SONiC releases (202405+ is assumed)
-- [ ] Which K8s cluster do we verify the cluster assumptions on (see Enrollment, Cluster requirements), and who does it
 - [ ] How does a switchlet check its MLAG peer? With push, the manager compares both peers before it writes. A switchlet may read only its own objects, so the check has to move into the compiler or into what the compiler puts into each peer's `SwitchConfig`
 
 ## Sources
@@ -432,7 +437,7 @@ Compared with the code on `main` on December 26, 2026:
 | An API outage during confirmation no longer latches a generation (new rule) | Switch-side safety |
 | Step 3 replaced by milestones M0 to M2 that move every switch to the switchlet first; everything else comes later | Migration plan → Moving to the switchlet |
 | Existing switches move by reprovisioning | Decisions |
-| Cluster assumptions: CSR signing is checked first, the others before the first production enrollment | Enrollment → Cluster requirements |
+| Assumptions about one target cluster replaced by requirements for any cluster; a maximum connection age is recommended, not required | Enrollment → Cluster requirements; Config delivery; Revocation |
 
 ## Changed after the spike
 
@@ -451,7 +456,7 @@ The Kubernetes mechanics spike ([spikes/k8s-mechanics.md](spikes/k8s-mechanics.m
 | Lifetime: capped silently at `--cluster-signing-duration`, minimum 600 s, `notBefore` backdated 5 min; renewal computed from the issued certificate | Enrollment → Lifetime and renewal; Cluster requirements | Q2: 2-year request got 365 days; 300 s rejected; 30-day certificate valid 30 days minus 5 min from issuance |
 | Approver checks spelled out as an exact allowlist; the renewal RoleBinding check is required; denied CSRs are deleted at once | Enrollment → Approver checks | Q2: approver plus CSR creator got a kubelet identity signed. Q3: `spec.username`/`groups`/`extra` cannot be forged; a revoked switch can still create CSRs; a switch can squat another switch's fixed CSR name |
 | `approve` on the signer and CSR `create` called out as cluster-admin-adjacent | Security model → Controls | Q2 |
-| What a revoked or compromised switch keeps: discovery, OpenAPI (every CRD schema), version, health, self-reviews, plus CSR `create` and the switch flow schema | Enrollment → Revocation; Security model (compromised row) | Q5 on kind. The target K8s cluster's bindings are marked as an assumption to verify |
+| What a revoked or compromised switch keeps: discovery, OpenAPI (every CRD schema), version, health, self-reviews, plus CSR `create` and the switch flow schema | Enrollment → Revocation; Security model (compromised row) | Q5 on kind. No extra bindings is now a cluster requirement |
 | Flow schema shape: group subject, `ByUser`, `Queue`, precedence below 9000, no lending or borrowing; seats per replica | Config delivery → Scale | Q6: a flooding switch got 429s, others unaffected; revoked switches still matched; watches hold no seats |
 | Cluster requirements list the target-cluster items the spike could not test as assumptions to verify | Enrollment → Cluster requirements | "What kind cannot tell us about other K8s clusters" |
 | Step 3 exit criterion on `provisioningGeneration` now says what "cuts access" means for open watches | Migration plan | Q4 |

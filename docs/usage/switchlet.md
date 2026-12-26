@@ -10,6 +10,8 @@ flag `--enable-switchlet-delivery` and the Switch field
 
 ## Requirements
 
+- A cluster that meets the
+  [cluster requirements](/usage/provisioning#cluster-requirements).
 - Enrollment (`docs/usage/provisioning.md`, "Enrollment"): the ZTP script
   writes `/etc/sonic-operator/enrollment/bootstrap.json` and the switch
   redeems its join token for a client certificate.
