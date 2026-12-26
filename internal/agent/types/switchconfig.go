@@ -124,6 +124,10 @@ type SwitchConfigReport struct {
 	// ConfirmOnlySupported is set by an agent that honours
 	// SwitchConfigDelivery.ConfirmOnly.
 	ConfirmOnlySupported bool
+	// VLANVNIBatchSupported is set by an agent that checks and writes each
+	// run of consecutive VLANVNI entries of a transaction together, so that
+	// hundreds of them fit into its deadline.
+	VLANVNIBatchSupported bool
 }
 
 // GetDeleted returns Deleted; nil-safe.
