@@ -31,11 +31,11 @@ const (
 	switchletUnit   = "sonic-operator-agent.service"
 	// switchletHostUnitDir holds the save lock the script's hostname save
 	// shares with the switchlet.
-	switchletHostUnitDir = "/var/lib/sonic-operator-host-units"
+	switchletHostUnitDir = artifact.SwitchletHostUnitDir
 
 	// switchletCredentialsDir holds the switchlet's key and certificate. The
 	// switchlet does not create it.
-	switchletCredentialsDir = "/var/lib/sonic-operator/switchlet"
+	switchletCredentialsDir = artifact.SwitchletCredentialsDir
 
 	// DefaultSwitchletWriteCeiling is the local write ceiling of a switchlet
 	// the generated script installs.

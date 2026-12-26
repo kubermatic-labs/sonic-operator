@@ -272,8 +272,9 @@ nothing is restarted. With new digests it replaces the files it installed,
 the watchdog first, after it waited up to 5 minutes for a SwitchConfig
 generation in flight. The digests it installed are recorded in
 `/var/lib/sonic-operator/ztp-installed`. A new version that does not work is
-not rolled back: if the new watchdog fails its pass, the old switchlet stays,
-and applies nothing until the script succeeds.
+not rolled back ([Switchlet upgrade](../site-artifacts.md#switchlet-upgrade)
+says what is still missing for that): if the new watchdog fails its pass, the
+old switchlet stays, and applies nothing until the script succeeds.
 
 A `Switch` whose `spec.containers` already runs the agent with `--switchlet`
 gets neither the switchlet nor the watchdog, and the script says so. Remove the

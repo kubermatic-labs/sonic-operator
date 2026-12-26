@@ -79,7 +79,7 @@ func main() {
 	if err := os.Chmod(artifact.SocketPath, 0600); err != nil {
 		log.Fatal("cannot protect supervisor socket")
 	}
-	server := &http.Server{Handler: engine, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 90 * time.Second, WriteTimeout: 90 * time.Second, MaxHeaderBytes: 4096}
+	server := &http.Server{Handler: engine, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 90 * time.Second, WriteTimeout: 90 * time.Second, MaxHeaderBytes: 4096, ConnContext: artifact.PeerContext}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 	go func() {

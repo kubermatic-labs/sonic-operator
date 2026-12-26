@@ -85,6 +85,15 @@ type journal struct {
 	Deadline             time.Time         `json:"deadline"`
 	Changed              bool              `json:"changed"`
 	Files                []savedFile       `json:"files"`
+	// Switchlet marks an upgrade that only the candidate itself confirms;
+	// see switchlet_upgrade.go for this and the three fields below.
+	Switchlet bool `json:"switchlet,omitempty"`
+	// Attempt counts the installations of the same candidate.
+	Attempt int `json:"attempt,omitempty"`
+	// Unproven marks a rollback that does not condemn the candidate.
+	Unproven bool `json:"unproven,omitempty"`
+	// RestoredReached says that kube-apiserver was reached again after it.
+	RestoredReached bool `json:"restoredReached,omitempty"`
 }
 type bootManifest struct {
 	Packages         []packageRecovery `json:"packages,omitempty"`
@@ -477,7 +486,9 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 			return e.observe(b, old)
 		}
 		if old.Phase == "RolledBack" && old.Identity == b.Identity() {
-			return nil, fmt.Errorf("candidate rolled back; declare a new generation")
+			if err := old.restageable(); err != nil {
+				return nil, err
+			}
 		}
 		// Removing a slot cannot silently relinquish durable ownership.
 		slots := map[string]bool{}
@@ -614,6 +625,9 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 		j.Files = append(j.Files, sf)
 	}
 	if err := validateAgentPlans(e.Policy, plans); err != nil {
+		return nil, err
+	}
+	if err := e.stageSwitchlet(j, old, b); err != nil {
 		return nil, err
 	}
 	if err := e.stagingSpace(plans); err != nil {
@@ -806,10 +820,11 @@ func (e *Engine) tick(ctx context.Context, now time.Time) error {
 		j.BootID = e.BootID()
 	}
 	if j.Phase == "Staged" && e.expired(j, now) {
-		j.Phase = "RolledBack"
+		j.abandonStaged()
 		return e.save(j)
 	}
 	if j.Phase == "Installing" || j.Phase == "Retiring" || j.Phase == "RollingBack" || j.Phase == "RestoringAgent" || j.Phase == "WaitingForeign" || ((j.Phase == "AwaitingConfirmation" || j.Phase == "Activating") && e.expired(j, now)) {
+		e.judgeSwitchlet(j)
 		return e.rollback(j)
 	}
 	if j.Phase == "Activating" {
@@ -868,6 +883,16 @@ func (e *Engine) tick(ctx context.Context, now time.Time) error {
 				return err
 			}
 			return fmt.Errorf("artifact staging compare-and-swap conflict")
+		}
+	}
+	if j.Switchlet {
+		// The time for the proof does not include the wait for other writers.
+		if err := e.armDeadline(j, now); err != nil {
+			return err
+		}
+		// Nor may a process that was started during the wait give it.
+		if e.ProcessID != nil {
+			j.PreviousPID = e.ProcessID()
 		}
 	}
 	if err := e.reserve(j); err != nil {
@@ -1036,6 +1061,12 @@ func (e *Engine) observe(b Bundle, j *journal) (*Result, error) {
 	if j.Identity != b.Identity() {
 		return r, nil
 	}
+	return e.observeOwned(j)
+}
+
+// observeOwned reads back the files and the runtime of j.
+func (e *Engine) observeOwned(j *journal) (*Result, error) {
+	r := &Result{Phase: j.Phase, Reason: j.Reason, Token: j.Token, Identity: j.Identity}
 	r.Configuration = true
 	r.Persistence = true
 	for i, f := range j.Files {
@@ -1083,32 +1114,41 @@ func (e *Engine) confirm(ctx context.Context, b Bundle, token string, now time.T
 	if j == nil || j.Owner != b.Owner || j.Target != b.Target || j.Identity != b.Identity() || j.Token != token || j.Phase != "AwaitingConfirmation" || e.expired(j, now) {
 		return nil, fmt.Errorf("stale or expired artifact confirmation")
 	}
+	if j.Switchlet {
+		return nil, fmt.Errorf("a switchlet upgrade is confirmed by the new switchlet itself only")
+	}
 	r, err := e.observe(b, j)
 	if err != nil || !r.Configuration || !r.Runtime {
 		return nil, fmt.Errorf("candidate health not verified")
 	}
-	for i, f := range j.Files {
-		data, _, err := e.read(e.storage(j, "new", i))
-		if err != nil || Digest(data) != f.Hash {
-			return nil, fmt.Errorf("candidate persistence not verified")
-		}
-	}
-	if err := e.retireLegacy(j); err != nil {
-		return nil, err
-	}
-	j.Phase = "Confirmed"
-	if e.expired(j, now.Add(time.Since(started))) {
-		return nil, fmt.Errorf("artifact confirmation expired during health verification")
-	}
-	j.Active = &bootManifest{Token: j.Token, Files: append([]savedFile(nil), j.Files...), BootID: j.BootID, Packages: append([]packageRecovery(nil), j.Packages...), LauncherManifest: j.LauncherManifest}
-	if err := e.save(j); err != nil {
-		return nil, err
-	}
-	if err := e.release(j); err != nil {
-		return nil, err
-	}
-	if err := e.pruneContent(j); err != nil {
+	if err := e.commit(j, now, started); err != nil {
 		return nil, err
 	}
 	return e.observe(b, j)
+}
+
+// commit makes the healthy candidate of j the confirmed one. now is the time
+// of the confirmation, whose verification began at started.
+func (e *Engine) commit(j *journal, now, started time.Time) error {
+	for i, f := range j.Files {
+		data, _, err := e.read(e.storage(j, "new", i))
+		if err != nil || Digest(data) != f.Hash {
+			return fmt.Errorf("candidate persistence not verified")
+		}
+	}
+	if err := e.retireLegacy(j); err != nil {
+		return err
+	}
+	j.Phase = "Confirmed"
+	if e.expired(j, now.Add(time.Since(started))) {
+		return fmt.Errorf("artifact confirmation expired during health verification")
+	}
+	j.Active = &bootManifest{Token: j.Token, Files: append([]savedFile(nil), j.Files...), BootID: j.BootID, Packages: append([]packageRecovery(nil), j.Packages...), LauncherManifest: j.LauncherManifest}
+	if err := e.save(j); err != nil {
+		return err
+	}
+	if err := e.release(j); err != nil {
+		return err
+	}
+	return e.pruneContent(j)
 }

@@ -152,13 +152,21 @@ func (n *Native) Preflight(b Bundle) error {
 // installed agent unit: the managed agent keeps artifact confirmation, and
 // no journal the installed unit names is dropped (host guard) or moved.
 func agentUnitTransition(agent *AgentOptions, unit []byte) error {
-	if agent != nil && (agent.ReadOnly || !agent.Artifacts) {
+	switchlet := agent != nil && agent.Switchlet != nil
+	if switchlet && runsSwitchlet(unit) {
+		if _, err := releaseSwitchletOptions(unit); err != nil {
+			return err
+		}
+	}
+	if agent != nil && !switchlet && (agent.ReadOnly || !agent.Artifacts) {
 		return fmt.Errorf("managed agent must retain artifact confirmation capability")
 	}
-	if agent != nil {
+	if agent != nil && !switchlet {
 		if c, err := agent.EffectiveCeiling(); err != nil || !c.Allows(ceiling.Artifacts) {
 			return fmt.Errorf("managed agent must retain artifact confirmation capability: writeCeiling must include artifacts")
 		}
+	}
+	if agent != nil {
 		for _, arg := range strings.Fields(string(unit)) {
 			if strings.HasPrefix(arg, "--host-journal-dir=") && (arg != "--host-journal-dir=/host/sonic-operator-host-journal" || (!agent.HostConfig && !agent.HostGuard)) {
 				return fmt.Errorf("existing host recovery guard cannot be removed or rebound")

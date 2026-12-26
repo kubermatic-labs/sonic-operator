@@ -31,6 +31,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
@@ -858,9 +859,13 @@ func (e *leaseReadError) Unwrap() error { return e.err }
 // RenewLease renews the Lease once, with a GET and an update. A failed GET
 // is a *leaseReadError.
 func (s *Switchlet) RenewLease(ctx context.Context) error {
+	return s.renewLease(ctx, s.clients.core)
+}
+
+func (s *Switchlet) renewLease(ctx context.Context, core kubernetes.Interface) error {
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.RequestTimeout)
 	defer cancel()
-	leases := s.clients.core.CoordinationV1().Leases(s.cfg.Namespace)
+	leases := core.CoordinationV1().Leases(s.cfg.Namespace)
 	lease, err := leases.Get(ctx, s.cfg.Name, metav1.GetOptions{})
 	if err != nil {
 		return &leaseReadError{err: err}
