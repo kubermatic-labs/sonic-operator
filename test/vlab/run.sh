@@ -18,13 +18,16 @@
 # "# vlab-scenario-kill-after: SECONDS". After a kill the lab's state is
 # unknown: the remaining scenarios are not started and count as failed, and
 # the killed scenario's cleanup report (scenarios/NAME-cleanup.log in the
-# artifacts), if it writes one, is printed. The same holds for a scenario
+# artifacts), if it writes one, is printed. A scenario with a line
+# "# vlab-scenario-after-kill: SECONDS" is first run once more, for at most
+# that long, with VLAB_SCENARIO_KILLED=1: it then only adds what it left to
+# its report. The same holds for a scenario
 # that left the lab unclean: it exits VLAB_UNCLEAN_CODE (78), or its cleanup
 # report has a line containing "LEFT ON ". On Ctrl-C the running scenario
 # runs its cleanup and no further scenario starts.
 #
 # With VLAB_RUN_DEADLINE (seconds since the epoch) a scenario starts only if
-# its timeout and kill grace both fit before the deadline; otherwise it is not
+# its timeout, its kill grace and that report all fit before the deadline; otherwise it is not
 # started and counts as failed. A timeout is never shortened. Whatever
 # happens, a summary is printed and, inside GitHub Actions, appended to the
 # job summary.
@@ -137,12 +140,13 @@ for f in "${selected[@]}"; do
   ((10#${limit:-0} > 10#${VLAB_SCENARIO_TIMEOUT})) || limit="${VLAB_SCENARIO_TIMEOUT}"
   grace="$(header "${f}" vlab-scenario-kill-after)"
   grace="${grace:-${VLAB_SCENARIO_KILL_AFTER}}"
-  limit=$((10#${limit})) grace=$((10#${grace}))
+  after_kill="$(header "${f}" vlab-scenario-after-kill)"
+  limit=$((10#${limit})) grace=$((10#${grace})) after_kill=$((10#${after_kill:-0}))
   if [[ -n "${VLAB_RUN_DEADLINE}" ]]; then
     left=$((10#${VLAB_RUN_DEADLINE} - $(date +%s)))
-    if ((limit + grace > left)); then
+    if ((limit + grace + after_kill > left)); then
       result="fail (not started: deadline)"
-      vlab::log "=== scenario ${name}: ${result}; it may take ${limit}s plus ${grace}s to be killed, ${left}s are left before VLAB_RUN_DEADLINE"
+      vlab::log "=== scenario ${name}: ${result}; it may take ${limit}s plus $((grace + after_kill))s to be killed, ${left}s are left before VLAB_RUN_DEADLINE"
       echo "${result}" >"${log}"
       failed=$((failed + 1))
       summary+="| ${name} | ${result} | 0s |"$'\n'
@@ -187,6 +191,11 @@ for f in "${selected[@]}"; do
         result="fail (killed)"
       fi
       failed=$((failed + 1))
+      if ((after_kill > 0)); then
+        vlab::log "=== scenario ${name} was killed; reading what it left (up to ${after_kill}s)"
+        VLAB_SCENARIO_KILLED=1 VLAB_SCENARIO_RUN_ID="${run_id}" timeout -k 10 "${after_kill}" bash "${f}" >>"${log}" 2>&1 </dev/null || true
+        kill_leftovers "${run_id}"
+      fi
       if [[ -s "${report}" ]]; then
         vlab::log "=== scenario ${name} was killed during its cleanup; its cleanup report (${report}):"
         sed 's/^/    /' "${report}" >&2

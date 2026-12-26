@@ -3,10 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Tests of the VLAB harness itself, without a lab: run.sh against stub
-# scenarios, and the switch-side scripts of 085 (the restore and the IPv6
-# replay) against stub docker, systemctl, config and ip commands in a
-# temporary directory. Needs bash, python3 and timeout(1); runs in about a
-# minute.
+# scenarios, vlab::sync_saved_config, the cleanup of 042, and the switch-side
+# scripts of 085 (the restore and the IPv6 replay), against stubs of the
+# switch's commands and kubectl in a temporary directory. Needs bash, python3,
+# jq and timeout(1); runs in about two minutes.
 #
 #   test/vlab/selftest.sh
 
@@ -71,6 +71,19 @@ expect "run.sh: the killed scenario's cleanup report is printed" grep -q '^    s
 expect "run.sh: no scenario starts after a kill" row "${d}" after 'fail (not started: killed was killed, lab state unknown)'
 expect "run.sh: the summary is printed" grep -q '^passed 1, failed 2, skipped 0' "${d}/out"
 
+d="${T}/afterkill"
+lab "${d}"
+scenario "${d}" 010-killed '# vlab-scenario-kill-after: 1
+# vlab-scenario-after-kill: 20' 'REPORT="${VLAB_ARTIFACTS_DIR}/scenarios/killed-cleanup.log"
+if [[ -n "${VLAB_SCENARIO_KILLED:-}" ]]; then echo "LEFT ON spine: read after the kill" >>"$REPORT"; exit 78; fi
+trap '"'"'echo "restore: started" >>"$REPORT"; while :; do sleep 1; done'"'"' EXIT
+sleep 1000 & wait $!'
+runsh "${d}" VLAB_SCENARIO_TIMEOUT=1 || true
+expect "run.sh: a killed scenario with an after-kill header completes its report" grep -q '^    LEFT ON spine: read after the kill' "${d}/out"
+expect "run.sh: ... after what it wrote before the kill" grep -q '^    restore: started' "${d}/out"
+runsh "${d}" VLAB_SCENARIO_TIMEOUT=5 VLAB_RUN_DEADLINE=$(($(date +%s) + 15)) || true
+expect "run.sh: ... and the deadline leaves time for it" row "${d}" killed 'fail (not started: deadline)'
+
 for how in exit78 left-on-exit1 left-on-exit0; do
   d="${T}/${how}"
   lab "${d}"
@@ -104,6 +117,224 @@ expect "run.sh: header values 0 and 0900 are ignored" grep -q 'scenario zero (ti
 for v in VLAB_SCENARIO_KILL_AFTER=0 VLAB_SCENARIO_TIMEOUT=0900 VLAB_RUN_DEADLINE=0123; do
   if runsh "${d}" "${v}"; then fail "run.sh: ${v} is refused"; else expect "run.sh: ${v} is refused" grep -q ERROR "${d}/out"; fi
 done
+
+# ---- lib.sh: vlab::sync_saved_config ----------------------------------------
+
+mkdir -p "${T}/syncbin"
+printf '#!/bin/bash\nexec "$@"\n' >"${T}/syncbin/sudo"
+printf '#!/bin/bash\ncat "$SIM/running.json"\n' >"${T}/syncbin/sonic-cfggen"
+cat >"${T}/syncbin/config" <<'EOF'
+#!/bin/bash
+# The save, and whether the journal had an entry or a free lock meanwhile.
+echo "config $*" >>"$SIM/calls"
+if [ -d "$SIM/txn" ]; then
+  if flock -n "$SIM/txn/.lock" true; then echo "lock free" >>"$SIM/calls"; fi
+  if grep -q '"entry"' "$SIM/txn/journal.json" 2>/dev/null; then echo "in flight" >>"$SIM/calls"; fi
+fi
+cp "$SIM/running.json" "$SIM/saved.json"
+exit "${SAVE_RC:-0}"
+EOF
+chmod +x "${T}/syncbin/"*
+idle='{"version":1,"checksum":"x","applied":{"uid":"u","number":5}}'
+flying='{"version":1,"checksum":"x","entry":{"id":"e","phase":"Verified"}}'
+# syncsim NAME [JOURNAL]: a switch whose running configuration differs from
+# the saved one, with JOURNAL as its transaction journal ("none": the
+# directory without a journal; without it: no directory at all).
+syncsim() {
+  SIM="${T}/s-$1"
+  mkdir -p "${SIM}"
+  : >"${SIM}/calls"
+  echo '{"VLAN":{"Vlan1":{"vlanid":"1"}},"SECRETS":{"k":{"password":"hunter2"}}}' >"${SIM}/running.json"
+  echo '{"VLAN":{}}' >"${SIM}/saved.json"
+  (($# > 1)) || return 0
+  mkdir -p "${SIM}/txn"
+  [[ "$2" == none ]] || echo "$2" >"${SIM}/txn/journal.json"
+}
+# sync_saved [VAR=VALUE...]: lib.sh's vlab::sync_saved_config against SIM,
+# with an ssh that runs the command here.
+sync_saved() {
+  env SIM="${SIM}" PATH="${T}/syncbin:${PATH}" VLAB_TXN_DIRS="${SIM}/txn ${SIM}/txn2" VLAB_TXN_SETTLE_WAIT=2 "$@" bash -c '
+    set -euo pipefail
+    source "$1"
+    vlab::ssh() { shift; sed "s#/etc/sonic/config_db.json#${SIM}/saved.json#g" | bash -c "$*"; }
+    vlab::sync_saved_config 192.0.2.1' sync "${VLAB_DIR}/lib.sh" >"${SIM}/out" 2>&1 </dev/null
+}
+saves() { grep -c '^config save -y$' "${SIM}/calls" || true; }
+unsaved() { [[ "$(saves)" == 0 && "$(cat "${SIM}/saved.json")" == '{"VLAN":{}}' ]]; }
+
+syncsim nojournal
+expect "sync_saved_config: a switch without a transaction journal is saved" sync_saved
+expect "sync_saved_config: ... once" test "$(saves)" = 1
+expect "sync_saved_config: ... naming the keys that differ" grep -q 'only running: VLAN|Vlan1' "${SIM}/out"
+expect "sync_saved_config: ... without their values" bash -c "! grep -q hunter2 '${SIM}/out'"
+expect "sync_saved_config: ... and no journal directory is created" test ! -e "${SIM}/txn"
+expect "sync_saved_config: an equal configuration passes" sync_saved
+expect "sync_saved_config: ... and is not saved again" test "$(saves)" = 1
+syncsim empty none
+expect "sync_saved_config: a journal directory without a journal is saved" sync_saved
+expect "sync_saved_config: ... under the journal's lock" test "$(cat "${SIM}/calls")" = 'config save -y'
+expect "sync_saved_config: ... whose file is private, as the engine wants it" test "$(stat -c %a "${SIM}/txn/.lock")" = 600
+syncsim idle "${idle}"
+expect "sync_saved_config: a journal without an entry is saved" sync_saved
+expect "sync_saved_config: ... under the journal's lock" test "$(cat "${SIM}/calls")" = 'config save -y'
+syncsim flying "${flying}"
+if sync_saved; then fail "sync_saved_config: a transaction that stays in flight refuses"; else ok "sync_saved_config: a transaction that stays in flight refuses"; fi
+expect "sync_saved_config: ... and nothing is saved" unsaved
+expect "sync_saved_config: ... and the reason names the journal and the phase" grep -q "ERROR: .*in flight in ${SIM}/txn/journal.json (Verified).*was not saved" "${SIM}/out"
+syncsim second "${idle}"
+mkdir -p "${SIM}/txn2"
+echo "${flying}" >"${SIM}/txn2/journal.json"
+if sync_saved; then fail "sync_saved_config: a transaction in the second journal refuses"; else ok "sync_saved_config: a transaction in the second journal refuses"; fi
+expect "sync_saved_config: ... and nothing is saved" unsaved
+syncsim settles "${flying}"
+(sleep 2 && echo "${idle}" >"${SIM}/txn/journal.new" && mv "${SIM}/txn/journal.new" "${SIM}/txn/journal.json") &
+expect "sync_saved_config: a transaction that settles is waited for" sync_saved VLAB_TXN_SETTLE_WAIT=20
+wait
+expect "sync_saved_config: ... and saved after it" test "$(cat "${SIM}/calls")" = 'config save -y'
+syncsim locked "${idle}"
+flock "${SIM}/txn/.lock" sleep 6 &
+sleep 0.5
+if sync_saved; then fail "sync_saved_config: a journal lock that stays held refuses"; else ok "sync_saved_config: a journal lock that stays held refuses"; fi
+expect "sync_saved_config: ... and nothing is saved" unsaved
+wait
+for bad in '{"version":1,' '[]' '{"version":2}' '{}'; do
+  syncsim unreadable "${bad}"
+  if sync_saved; then fail "sync_saved_config: the journal ${bad} refuses"; else expect "sync_saved_config: the journal ${bad} refuses" unsaved; fi
+done
+syncsim savefails "${idle}"
+if sync_saved SAVE_RC=1; then fail "sync_saved_config: a failed config save fails"; else ok "sync_saved_config: a failed config save fails"; fi
+expect "only vlab::sync_saved_config runs config save" bash -c "! grep -nE 'vlab::ssh .*config save' '${VLAB_DIR}/switchlet.sh' '${VLAB_DIR}'/scenarios/*.sh"
+
+# ---- 042: the cleanup --------------------------------------------------------
+
+S042="${VLAB_DIR}/scenarios/042-vlan-delivery.sh"
+awk '/^# ---- cleanup/{p=1} p; /^trap cleanup EXIT$/{exit}' "${S042}" >"${T}/cleanup042.sh"
+expect "042: found its cleanup" grep -q '^cleanup() {' "${T}/cleanup042.sh"
+mkdir -p "${T}/vlanbin"
+cp "${T}/syncbin/sudo" "${T}/vlanbin/"
+# CONFIG_DB is a JSON file of rows; APPL_DB has the members of CONFIG_DB, and
+# keeps them with APPL_STUCK (an orchagent that does not follow).
+cat >"${T}/vlanbin/sonic-db-cli" <<'EOF'
+#!/usr/bin/env python3
+import json, os, sys
+path = os.environ["SIM"] + "/db.json"
+db = json.load(open(path))
+name, op, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+if name == "APPL_DB":
+    key = args[0].replace("VLAN_MEMBER_TABLE:", "VLAN_MEMBER|").replace(":", "|")
+    print(1 if key in db or os.environ.get("APPL_STUCK") else 0)
+elif op == "EXISTS":
+    print(1 if args[0] in db else 0)
+elif op == "DEL":
+    print(len([db.pop(k) for k in args if k in db]))
+elif op == "HSET":
+    db.setdefault(args[0], {})[args[1]] = args[2]
+json.dump(db, open(path, "w"))
+EOF
+cat >"${T}/vlanbin/sonic-cfggen" <<'EOF'
+#!/usr/bin/env python3
+import json, os
+out = {}
+for key, row in json.load(open(os.environ["SIM"] + "/db.json")).items():
+    table, _, name = key.partition("|")
+    out.setdefault(table, {})[name] = {k: v for k, v in row.items() if k != "NULL"}
+print(json.dumps(out))
+EOF
+printf '#!/bin/bash\n[ -z "${SAVE_RC:-}" ] || exit "$SAVE_RC"\nsonic-cfggen >"$SIM/saved.json"\n' >"${T}/vlanbin/config"
+printf '#!/bin/bash\nexit 0\n' >"${T}/vlanbin/pkill"
+printf '#!/bin/bash\necho "${VLANMGRD:-Sl}"\n' >"${T}/vlanbin/ps"
+printf '#!/bin/bash\nexit 0\n' >"${T}/vlanbin/sleep"
+# The SwitchVLANs of the scenario and the SwitchConfig. Deleting them gives
+# generation 8, which is applied unless STUCK_GENERATION is set; the agent
+# then drops its records, unless KEEP_RECORD is set.
+cat >"${T}/vlanbin/kubectl" <<'EOF'
+#!/bin/bash
+case "$*" in
+*"delete switchvlan"*)
+  [ -z "${STUCK_OBJECT:-}" ] || exit 1
+  rm -f "$SIM/objects"
+  if [ -n "${STUCK_GENERATION:-}" ]; then
+    echo '{"metadata":{"generation":8},"spec":{"vlans":[{"id":10}]},"status":{"appliedGeneration":7,"failedGeneration":8}}' >"$SIM/sc.json"
+  else
+    echo '{"metadata":{"generation":8},"spec":{"vlans":[{"id":10}]},"status":{"appliedGeneration":8}}' >"$SIM/sc.json"
+    [ -n "${KEEP_RECORD:-}" ] || cp "$SIM/records-before.json" "$SIM/journal/network.json"
+    echo '{"claims":["VLAN/a"]}' >"$SIM/ownership.json"
+  fi
+  ;;
+*"get switchvlan"*) if [ -e "$SIM/objects" ]; then cat "$SIM/objects"; fi ;;
+*"get switchconfig"*) cat "$SIM/sc.json" ;;
+esac
+EOF
+chmod +x "${T}/vlanbin/"*
+# cleanup042 NAME RC [VAR=VALUE...]: a switch as a scenario that ended with RC
+# in the middle leaves it, and the scenario's cleanup; prints its exit code.
+cleanup042() {
+  local name="$1" rc="$2"
+  shift 2
+  local SIM="${T}/v-${name}" out=0
+  mkdir -p "${SIM}/journal" "${SIM}/txn" "${SIM}/art"
+  # Vlan10 is not the scenario's.
+  local foreign='"VLAN|Vlan10":{"vlanid":"10"},"VLAN_MEMBER|Vlan10|Ethernet0":{"tagging_mode":"tagged"}'
+  echo "{${foreign},\"INTERFACE|Ethernet120\":{\"NULL\":\"NULL\"},\"INTERFACE|Ethernet120|10.0.0.60/31\":{\"NULL\":\"NULL\"}}" >"${SIM}/db.json"
+  echo '{"records":{"VLAN|10":{"kind":"VLAN","owner_id":"a"}}}' >"${SIM}/records-before.json"
+  cp "${SIM}/records-before.json" "${SIM}/journal/network.json"
+  echo '{"claims":["VLAN/a"]}' >"${SIM}/ownership.json"
+  env SIM="${SIM}" PATH="${T}/vlanbin:${PATH}" VLAB_TXN_DIRS="${SIM}/txn" VLAB_TXN_SETTLE_WAIT=1 "$@" bash -c '
+    set -euo pipefail
+    source "$1"
+    kubectl() { command kubectl "$@"; }
+    # The waits of the cleanup, one try each.
+    vlab::wait_for() { shift 3; "$@"; }
+    vlab::ssh() { shift; [[ -z "${NO_SSH:-}" || ! -e "${SIM}/seeded" ]] || return 255; sed "s#/etc/sonic/config_db.json#${SIM}/saved.json#g" | bash -c "$*"; }
+    sw=leaf ip=192.0.2.1 P=vlab-042 V1=742 V2=743 V3=744 SC_NAMESPACE=x VLAB_ARTIFACTS_DIR="${SIM}/art"
+    ports=(Ethernet116 Ethernet120 Ethernet124)
+    journal_dir="${SIM}/journal" ownership_file="${SIM}/ownership.json"
+    cdb() { vlab::ssh "${ip}" "sonic-db-cli CONFIG_DB $*" </dev/null; }
+    sc_field() { echo "?"; }
+    source "$2"
+    printf "INTERFACE|Ethernet120\nINTERFACE|Ethernet120|10.0.0.60/31\n" >"${work}/interfaces"
+    switch_state running >"${work}/running" </dev/null
+    switch_state records >"${work}/records" </dev/null
+    if [[ -z "${NOT_SEEDED:-}" ]]; then
+      seeded=1
+      touch "${SIM}/seeded"
+      cp "${SIM}/db.json" "${SIM}/db-before.json"
+      # In the middle of the scenario, saved by a confirmed transaction.
+      echo "{'"${foreign//\"/\\\"}"',\"VLAN|Vlan742\":{\"vlanid\":\"742\"},\"VLAN_MEMBER|Vlan742|Ethernet116\":{\"tagging_mode\":\"tagged\"},\"VLAN|Vlan743\":{\"vlanid\":\"743\"},\"VLAN_MEMBER|Vlan743|Ethernet120\":{\"tagging_mode\":\"untagged\"}}" >"${SIM}/db.json"
+      sonic-cfggen >"${SIM}/saved.json"
+      echo "{\"records\":{\"VLAN|10\":{\"owner_id\":\"a\"},\"VLAN|742\":{\"owner_id\":\"v1\"},\"VLAN|743\":{\"owner_id\":\"v2\"}}}" >"${SIM}/journal/network.json"
+      echo "{\"claims\":[\"VLAN/a\",\"VLAN/v1\",\"VLAN/v2\"]}" >"${SIM}/ownership.json"
+      echo "{\"metadata\":{\"generation\":7},\"spec\":{\"vlans\":[{\"id\":10},{\"id\":742}]},\"status\":{\"appliedGeneration\":7}}" >"${SIM}/sc.json"
+      echo switchvlan/vlab-042-1 >"${SIM}/objects"
+    fi
+    exit '"${rc}" clean042 "${VLAB_DIR}/lib.sh" "${T}/cleanup042.sh" >"${SIM}/out" 2>&1 </dev/null || out=$?
+  echo "${out}"
+}
+report042() { cat "${T}/v-$1/art/scenarios/vlan-delivery-cleanup.log"; }
+left042() { grep -qE "LEFT ON leaf: .*$2" <<<"$(report042 "$1")"; }
+clean042() { grep -q 'finished' <<<"$(report042 "$1")" && ! grep -q 'LEFT ON' <<<"$(report042 "$1")" && cmp -s <(jq -S . "${T}/v-$1/db.json") <(jq -S . "${T}/v-$1/db-before.json"); }
+
+expect "042 cleanup: a failed scenario keeps its exit code" test "$(cleanup042 fails 1)" = 1
+expect "042 cleanup: ... and leaves the switch as before" clean042 fails
+expect "042 cleanup: ... with that saved" bash -c "! grep -q 'Vlan74' '${T}/v-fails/saved.json' && grep -q 10.0.0.60/31 '${T}/v-fails/saved.json'"
+expect "042 cleanup: a passed scenario passes" test "$(cleanup042 passes 0)" = 0
+expect "042 cleanup: a scenario that changed nothing keeps its exit code" test "$(cleanup042 unseeded 77 NOT_SEEDED=1)" = 77
+expect "042 cleanup: a generation that is not applied exits 78" test "$(cleanup042 stuck 1 STUCK_GENERATION=1)" = 78
+expect "042 cleanup: ... says so" left042 stuck 'no generation without .* was applied'
+expect "042 cleanup: ... and removes nothing by hand" grep -q 'Vlan742|Ethernet116' "${T}/v-stuck/db.json"
+expect "042 cleanup: ... and names the records left" left042 stuck 'VLAN records .*VLAN.742 owner v1'
+expect "042 cleanup: a SwitchVLAN that stays exits 78" test "$(cleanup042 object 1 STUCK_OBJECT=1)" = 78
+expect "042 cleanup: ... and is named" left042 object 'SwitchVLANs left: switchvlan/vlab-042-1'
+expect "042 cleanup: a journal record that stays exits 78, also after a pass" test "$(cleanup042 record 0 KEEP_RECORD=1)" = 78
+expect "042 cleanup: ... and is named" left042 record 'network journal record VLAN.742'
+expect "042 cleanup: a port that stays in APPL_DB exits 78" test "$(cleanup042 appl 1 APPL_STUCK=1)" = 78
+expect "042 cleanup: ... and is reported" left042 appl 'stay in its VLANs in APPL_DB'
+expect "042 cleanup: a failed save exits 78" test "$(cleanup042 save 1 SAVE_RC=1)" = 78
+expect "042 cleanup: ... and is reported" left042 save 'config_db.json is not as before'
+expect "042 cleanup: a halted vlanmgrd exits 78" test "$(cleanup042 vlanmgrd 1 VLANMGRD=Tl)" = 78
+expect "042 cleanup: ... and is reported" left042 vlanmgrd 'vlanmgrd does not run'
+expect "042 cleanup: a switch that does not answer exits 78" test "$(cleanup042 nossh 1 NO_SSH=1)" = 78
+expect "042 cleanup: ... and is reported" left042 nossh 'cannot be read'
 
 # ---- 085: the restore ------------------------------------------------------
 
@@ -146,6 +377,10 @@ EOF
 cat >"${T}/bin/config" <<'EOF'
 #!/bin/bash
 echo "config $*" >>"$SIM/calls"
+# The end of the ssh session: SIGHUP for the restore, which runs timeout,
+# which runs this.
+[ -z "${RELOAD_HUP:-}" ] || kill -HUP "$(ps -o ppid= -p "$PPID" | tr -d ' ')"
+sleep "${RELOAD_SLEEP:-0}"
 exit "${RELOAD_RC:-0}"
 EOF
 printf '#!/bin/bash\ntrue\n' >"${T}/bin/sync"
@@ -195,13 +430,15 @@ restore() {
   sed "s#/etc/sonic/config_db.json#${SIM}/etc/config_db.json#" "${T}/restore.sh" >"${SIM}/restore.sh"
   local rc=0
   env SIM="${SIM}" PATH="${T}/bin:${PATH}" "$@" bash "${SIM}/restore.sh" agent "${SIM}/backup.json" "${SIM}/jbackup" "${SIM}/journal" \
-    "$(cat "${T}/state.py")" "${before}" "${SIM}/txn" "${SIM}/txn/ownership.json" "${SIM}/host" 6 \
+    "$(cat "${T}/state.py")" "${before}" "${SIM}/txn" "${SIM}/txn/ownership.json" "${SIM}/host" 6 2 "${SIM}/progress" \
     2>"${SIM}/err" </dev/null || rc=$?
   wait
   echo "${rc}"
 }
 restored() { [[ "$(cat "${T}/r-$1/etc/config_db.json")" == before && ! -e "${T}/r-$1/journal/frr-migration" ]]; }
 untouched() { [[ "$(cat "${T}/r-$1/etc/config_db.json")" == during && -e "${T}/r-$1/backup.json" ]]; }
+# steps NAME prints the steps the restore recorded, on one line.
+steps() { sed 's/^\[[^]]*\] //' "${T}/r-$1/progress" | paste -sd, ; }
 stopped_agent() { grep -q '^docker stop' "${T}/r-$1/calls"; }
 
 expect "085 restore: the scenario's own changes restore" test "$(restore ok)" = 0
@@ -229,6 +466,110 @@ expect "085 restore: the timer not starting after a restore is exit 3" test "$(r
 expect "085 restore: a failed reload is exit 1 with the backups kept" test "$(restore reload RELOAD_RC=1)" = 1
 expect "085 restore: ... backups kept" test -e "${T}/r-reload/backup.json"
 expect "085 restore: stopped the agent when it restored" stopped_agent ok
+expect "085 restore: a reload that hangs is stopped, exit 1" test "$(restore hang RELOAD_SLEEP=30)" = 1
+expect "085 restore: ... and is named" grep -q 'config reload did not finish within 2s' "${T}/r-hang/err"
+expect "085 restore: ... with the backups kept" test -e "${T}/r-hang/backup.json"
+expect "085 restore: ... and the timer started again" grep -q 'systemctl start sonic-operator-host-recovery.timer' "${T}/r-hang/calls"
+expect "085 restore: it survives the end of its session" test "$(restore hup RELOAD_HUP=1)" = 0
+expect "085 restore: its record of a restore" test "$(steps ok)" = "step settling,step agent-stopped,step restoring,step reloading,step restored,exit 0"
+expect "085 restore: ... of one whose session ended" test "$(steps hup)" = "$(steps ok)"
+expect "085 restore: ... of one that refused with the agent running" test "$(steps stuck)" = "step settling,exit 4"
+expect "085 restore: ... of one that refused with the agent stopped" test "$(steps stopstuck)" = "step settling,step agent-stopped,exit 5"
+expect "085 restore: ... of a reload that hangs" test "$(steps hang)" = "step settling,step agent-stopped,step restoring,step reloading,exit 1"
+expect "085 restore: ... of one whose timer does not start" test "$(steps timer)" = "step settling,step agent-stopped,step restoring,step reloading,step restored,exit 3"
+
+expect "085: diagnose bounds its commands on the switch" bash -c "sed -n '/^diagnose() {/,/^}/p' '${S085}' | grep -q 'vlab::ssh .*timeout -k 10 60 '"
+
+# ---- 085: the report after a kill --------------------------------------------
+
+mkdir -p "${T}/killbin"
+cp "${T}/syncbin/sudo" "${T}/killbin/"
+printf '#!/bin/bash\n[ -n "${RUNNING:-}" ]\n' >"${T}/killbin/pgrep"
+printf '#!/bin/bash\necho "${VMNAME:-spine}"\n' >"${T}/killbin/hostname"
+printf '#!/bin/bash\n[ -n "${NO_DOCKER0:-}" ] || echo "multicast ff00::/8 proto kernel metric 256"\n' >"${T}/killbin/ip"
+printf '#!/bin/bash\necho "${OBJECT:-}"\n' >"${T}/killbin/kubectl"
+cat >"${T}/killbin/systemctl" <<'EOF'
+#!/bin/bash
+case "$*" in
+*timer) echo "${TIMER:-active}" ;;
+*) echo active ;;
+esac
+EOF
+cat >"${T}/killbin/docker" <<'EOF'
+#!/bin/bash
+[ "${AGENT:-true}" != absent ] || exit 1
+case "$*" in
+*Running*) echo "${AGENT:-true}" ;;
+*Args*) echo "[-port 57400 ${AGENT_FLAGS:--write-ceiling=base,network} -x]" ;;
+esac
+EOF
+chmod +x "${T}/killbin/"*
+# killed NAME PROGRESS STATE [VAR=VALUE...]: 085 as run.sh calls it after a
+# kill. PROGRESS: the steps the restore recorded (separated by commas;
+# empty: no record). STATE: assignments for its state file ("none": no
+# file). A backup exists unless the restore reached "restored".
+killed() {
+  local name="$1" progress="$2" state="$3" step out=0
+  shift 3
+  local SIM="${T}/k-${name}"
+  mkdir -p "${SIM}/vlab/scenarios" "${SIM}/work" "${SIM}/conf/eth0" "${SIM}/conf/eth1"
+  cp "${S085}" "${SIM}/vlab/scenarios/"
+  cp "${VLAB_DIR}/lib.sh" "${SIM}/vlab/"
+  cat >>"${SIM}/vlab/lib.sh" <<'EOF'
+vlab::ssh() {
+  shift
+  [ -z "${NO_SSH:-}" ] || return 255
+  sed "s#/root/vlab-085#${SIM}/vlab-085#g; s#/proc/sys/net/ipv6/conf#${SIM}/conf#g" | bash -c "$*" | sed "s#${SIM}/vlab-085#/root/vlab-085#g"
+}
+EOF
+  echo 1 >"${SIM}/conf/eth0/accept_ra_pinfo"
+  echo "${ETH1_OFF:-0}" >"${SIM}/conf/eth1/disable_ipv6"
+  if [[ -n "${progress}" ]]; then
+    while read -r step; do echo "[10:00:00] ${step}"; done < <(tr ',' '\n' <<<"${progress}") >"${SIM}/vlab-085-progress"
+  fi
+  if [[ "${state}" != none ]]; then
+    [[ "${progress}" == *restored* || "${state}" != *stripped* ]] || touch "${SIM}/vlab-085-config_db.json" "${SIM}/vlab-085-network-journal"
+    echo "sw=spine ip=192.0.2.1 txn_dir=/txn journal_dir=/net vm_hostname=spine ${state}" >"${SIM}/work/frr-migration.state"
+  fi
+  env SIM="${SIM}" PATH="${T}/killbin:${PATH}" VLAB_WORK_DIR="${SIM}/work" VLAB_SCENARIO_KILLED=1 "$@" \
+    bash "${SIM}/vlab/scenarios/085-frr-migration.sh" >"${SIM}/out" 2>&1 </dev/null || out=$?
+  echo "${out}"
+}
+killed_report() { cat "${T}/k-$1/work/artifacts/scenarios/frr-migration-cleanup.log"; }
+says() { grep -qE "LEFT ON spine: .*$2" <<<"$(killed_report "$1")"; }
+silent() { ! says "$1" "$2"; }
+
+done_steps="step settling,step agent-stopped,step restoring,step reloading,step restored,exit 0"
+expect "085 killed: before it changed anything exits 78" test "$(killed early "" none)" = 78
+expect "085 killed: ... and says so" grep -q 'LEFT ON .*killed before it changed anything' <<<"$(killed_report early)"
+expect "085 killed: during the migration exits 78" test "$(killed body "" "stripped=yes restarted=yes" AGENT_FLAGS=-write-ceiling=base,frr-migration)" = 78
+expect "085 killed: ... the restore did not start, the backups are named" says body 'the restore did not start.*/root/vlab-085-config_db.json'
+expect "085 killed: ... and the agent runs with the scenario's flags" says body "runs with the scenario's flags"
+killed stopped "step settling,step agent-stopped,exit 5" "stripped=yes" AGENT=false >/dev/null
+expect "085 killed: a restore that refused left the configuration unchanged" says stopped 'ended \(exit 5\) before it changed them'
+expect "085 killed: ... and the agent stopped" says stopped 'does not run \(false\)'
+killed reload "step settling,step agent-stopped,step restoring,step reloading,exit 1" "stripped=yes" AGENT=false >/dev/null
+expect "085 killed: a failed reload is named" says reload 'not reloaded completely'
+killed half "step settling,step agent-stopped,step restoring" "stripped=yes" AGENT=false >/dev/null
+expect "085 killed: a restore that ended in the middle is named" says half 'may be half restored'
+killed running "step settling" "stripped=yes" RUNNING=1 VLAB_KILLED_WAIT=0 >/dev/null
+expect "085 killed: a restore that still runs is named" says running 'still runs'
+killed finished "${done_steps}" "stripped=yes restarted=yes" AGENT=false >/dev/null
+expect "085 killed: a restore that finished on its own: only the agent is stopped" says finished 'does not run \(false\)'
+expect "085 killed: ... and no restore by hand is asked for" silent finished 'config reload'
+killed timer "${done_steps}" "stripped=yes" TIMER=inactive VMNAME=sonic >/dev/null
+expect "085 killed: a stopped timer is named" says timer 'host-recovery.timer is inactive'
+expect "085 killed: a changed hostname is named" says timer 'hostname is sonic, it was spine'
+killed late "" "stripped=restored" >/dev/null
+expect "085 killed: after a complete cleanup nothing is asked for" says late 'nothing found by this check'
+expect "085 killed: ... also no restore" silent late 'config reload'
+ETH1_OFF=1 killed ipv6 "${done_steps}" "stripped=yes eth0_changed=yes eth0_ra_pinfo=1 extra_ifs=eth1 docker0_multicast=yes" NO_DOCKER0=1 >/dev/null
+expect "085 killed: IPv6 left off is named" says ipv6 'IPv6 is off on eth1'
+expect "085 killed: a missing docker0 route is named" says ipv6 'docker0 lacks'
+killed object "" "stripped=yes" OBJECT=switchfrrmigration/x >/dev/null
+expect "085 killed: a resource that stays is named" says object 'may still be present: switchfrrmigration/x'
+expect "085 killed: a switch that does not answer exits 78" test "$(killed nossh "" "stripped=yes" NO_SSH=1)" = 78
+expect "085 killed: ... and is named" says nossh 'cannot be read: 192.0.2.1 does not answer'
 
 # ---- 085: the IPv6 replay --------------------------------------------------
 

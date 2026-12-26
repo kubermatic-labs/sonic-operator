@@ -120,7 +120,7 @@ vlan_cleanup() {
     return 1
   fi
   if ! vlab::sync_saved_config "${SL_IP}"; then
-    vlab::log "ERROR: ${SL_SW}: Vlan${V} is gone from CONFIG_DB, but saving the configuration failed; config_db.json may still hold it. Run on the switch: sudo config save -y"
+    vlab::log "ERROR: ${SL_SW}: Vlan${V} is gone from CONFIG_DB, but saving the configuration failed; config_db.json may still hold it. Once no SwitchConfig transaction is in flight, run on the switch: sudo config save -y"
     return 1
   fi
 }

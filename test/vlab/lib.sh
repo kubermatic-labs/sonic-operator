@@ -46,6 +46,15 @@ VLAB_TLS_DIR="${VLAB_LAB_DIR}/.lab-tls"
 # is 30 days; 10m is the shortest the signer accepts.
 : "${VLAB_CERT_LIFETIME:=10m}"
 
+# The transaction journal directories vlab::sync_saved_config checks and locks
+# before it saves: the lab agents' (redeploy_agent.sh, install_watchdog.sh)
+# and the native install's of 082. One that does not exist on a switch is
+# skipped; add the directory of an agent that keeps its journal elsewhere.
+: "${VLAB_TXN_DIRS:=/var/lib/sonic-operator-txn /host/sonic-operator-transaction-journal}"
+# Seconds it waits for a transaction in flight to be confirmed or rolled back.
+# A transaction's deadline is 60 s by default.
+: "${VLAB_TXN_SETTLE_WAIT:=180}"
+
 # Fixed by the lab scripts.
 VLAB_KIND_CLUSTER="clos-lab-kind"
 VLAB_KUBE_CONTEXT="kind-${VLAB_KIND_CLUSTER}"
@@ -185,24 +194,118 @@ vlab::ssh() {
 # config_db.json through an earlier transaction of the generation under test,
 # and a check that the saved configuration did not change could not tell the
 # two apart.
+#
+# It never saves while a SwitchConfig transaction is in flight: the change is
+# not confirmed yet, and a rollback would not take it out of config_db.json
+# again. The check, the comparison and the save run on the switch under the
+# locks (.lock) of the transaction journals in VLAB_TXN_DIRS, which the
+# engine and the rollback watchdog hold around every journal write, so none
+# can begin in between. A journal with an entry gets VLAB_TXN_SETTLE_WAIT
+# seconds to be confirmed or rolled back. After that, or if a journal cannot
+# be read, it names the reason, saves nothing and fails. A switch without any
+# of the directories has no transactions and is only compared and saved. The
+# script ignores SIGHUP and SIGPIPE: the end of its ssh session does not cut
+# a save short or release the locks before it is finished.
 vlab::sync_saved_config() {
   local ip="$1"
-  if vlab::ssh "${ip}" 'sonic-cfggen -d --print-data | python3 -c "import json, sys; sys.exit(0 if json.load(sys.stdin) == json.load(open(\"/etc/sonic/config_db.json\")) else 1)"'; then
-    return 0
-  fi
-  vlab::log "${ip}: the running configuration differs from config_db.json; saving it before the scenario"
-  # Which keys differ, without their values, which can be secrets.
-  vlab::ssh "${ip}" 'sonic-cfggen -d --print-data | sudo python3 -c "
-import json, sys
-run, saved = json.load(sys.stdin), json.load(open(\"/etc/sonic/config_db.json\"))
-keys = lambda d: {(t, k): v for t, rows in d.items() for k, v in (rows.items() if isinstance(rows, dict) else [(\"\", rows)])}
-a, b = keys(saved), keys(run)
+  # shellcheck disable=SC2086 # VLAB_TXN_DIRS is a list
+  vlab::ssh "${ip}" "sudo python3 - $(printf '%q ' "${ip}" "${VLAB_TXN_SETTLE_WAIT}" ${VLAB_TXN_DIRS})" >&2 <<'EOF'
+import fcntl, json, os, signal, subprocess, sys, time
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+ip, wait, dirs = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
+saved_path = "/etc/sonic/config_db.json"
+
+def say(text):
+    # The session may be gone; the work goes on.
+    try:
+        print(text, flush=True)
+    except OSError:
+        pass
+
+def refuse(why):
+    say("ERROR: %s: %s; the running configuration was not saved" % (ip, why))
+    os._exit(1)
+
+def in_flight(d):
+    """The phase of the transaction in d's journal, or None."""
+    path = os.path.join(d, "journal.json")
+    try:
+        with open(path) as f:
+            journal = json.load(f)
+        # Only what the engine writes counts as "no transaction".
+        if journal["version"] != 1:
+            raise ValueError("unknown version %s" % journal["version"])
+        entry = journal.get("entry")
+        return str(entry.get("phase")) if entry else None
+    except FileNotFoundError:
+        return None
+    except Exception as e:
+        refuse("cannot read the transaction journal %s (%s: %s)" % (path, type(e).__name__, e))
+
+def take_locks():
+    """Every journal's lock, and why not all could be taken or are idle."""
+    held = []
+    for d in dirs:
+        if not os.path.lexists(d):
+            continue
+        path = os.path.join(d, ".lock")
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        except OSError as e:
+            refuse("cannot open the transaction journal lock %s (%s)" % (path, e.strerror))
+        held.append(fd)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return held, "the transaction journal lock %s is held" % path
+        phase = in_flight(d)
+        if phase:
+            return held, "a SwitchConfig transaction is in flight in %s/journal.json (%s)" % (d, phase)
+    return held, None
+
+end = time.monotonic() + wait
+told = False
+while True:
+    held, busy = take_locks()
+    if not busy:
+        break
+    for fd in held:
+        os.close(fd)
+    if time.monotonic() >= end:
+        refuse("%s, still after %ds. Let it be confirmed or rolled back (sonic-operator-host-recovery.timer rolls it back after its deadline) before saving" % (busy, wait))
+    if not told:
+        say("%s: %s; waiting up to %ds before saving" % (ip, busy, wait))
+        told = True
+    time.sleep(1)
+
+# The locks stay held until this process ends.
+r = subprocess.run(["sonic-cfggen", "-d", "--print-data"], stdout=subprocess.PIPE)
+if r.returncode != 0:
+    refuse("sonic-cfggen failed (exit %d)" % r.returncode)
+running = json.loads(r.stdout)
+try:
+    with open(saved_path) as f:
+        saved = json.load(f)
+except (OSError, ValueError) as e:
+    say("%s: cannot read %s (%s)" % (ip, saved_path, type(e).__name__))
+    saved = {}
+if running == saved:
+    sys.exit(0)
+say("%s: the running configuration differs from config_db.json; saving it" % ip)
+# Which keys differ, without their values, which can be secrets.
+def keys(d):
+    return {(t, k): v for t, rows in d.items() for k, v in (rows.items() if isinstance(rows, dict) else [("", rows)])}
+a, b = keys(saved), keys(running)
 diff = [k for k in sorted(set(a) | set(b), key=str) if a.get(k) != b.get(k)]
 for k in diff[:30]:
-    print(\"  only running:\" if k not in a else \"  only saved:\" if k not in b else \"  differs:\", \"|\".join(k))
-print(\" \", len(diff), \"keys differ\")
-"' >&2 || true
-  vlab::ssh "${ip}" "sudo config save -y" >/dev/null
+    say("%s %s" % ("  only running:" if k not in a else "  only saved:" if k not in b else "  differs:", "|".join(k)))
+say("  %d keys differ" % len(diff))
+r = subprocess.run(["config", "save", "-y"], stdout=subprocess.DEVNULL)
+if r.returncode != 0:
+    say("ERROR: %s: config save failed (exit %d); config_db.json may be incomplete" % (ip, r.returncode))
+    sys.exit(1)
+EOF
 }
 
 # vlab::saved_config_sum IP [COPY] prints the checksum of config_db.json once

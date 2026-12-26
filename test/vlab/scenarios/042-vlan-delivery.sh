@@ -15,6 +15,23 @@
 # members the operator added go, and the VLAN too when the operator created it
 # and nothing else is left in it.
 #
+# At the end, also when the scenario fails, the SwitchVLANs are deleted. Once
+# the manager delivered a generation without their VLANs and the agent applied
+# it, the scenario's VLANs are removed by hand, the lab's addresses are put
+# back and the configuration is saved. The VLANs and routed ports in CONFIG_DB
+# and config_db.json, and the agent's VLAN records (network journal and
+# ownership record), must then be those from before the scenario: a VLAN
+# record left behind makes 050 to 070 fail, because the switchlet refuses a
+# switch that holds push-delivered records. If the generation is not applied,
+# nothing is removed by hand. Whatever is left is named with the manual step
+# in LEFT ON lines of scenarios/vlan-delivery-cleanup.log in the artifacts, and
+# the scenario exits VLAB_UNCLEAN_CODE, so run.sh starts no further scenario.
+#
+# The cleanup can take about 15 minutes at most: deleting the SwitchVLANs
+# 120 s, the generation 300 s, APPL_DB 60 s, a transaction in flight before
+# the save 180 s, the comparison 60 s, and the commands themselves.
+# vlab-scenario-kill-after: 1200
+#
 # Needs what 040-brownfield-adoption needs.
 
 # A && B || vlab::die is meant: vlab::die exits.
@@ -89,27 +106,162 @@ EOF
 member() { printf '{"interfaceName": "%s", "taggingMode": "%s"}' "$1" "$2"; }
 ready() { [[ "$(kubectl get switchvlan "${P}-$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" == "True" ]]; }
 
+# agent_path FLAG prints the path the agent's flag -FLAG has, or nothing.
+agent_path() { sed -n "s#.*-$1[ =]\(/[A-Za-z0-9._/-]*\).*#\1#p" <<<"${agent_args}"; }
+journal_dir="$(agent_path network-journal-dir)"
+ownership_file="$(agent_path switchconfig-ownership-file)"
+[[ -n "${journal_dir}" && -n "${ownership_file}" ]] ||
+  vlab::skip "the agent on ${sw} runs without -network-journal-dir (set AGENT_ARGS for redeploy_agent.sh)"
+
+# ---- cleanup -------------------------------------------------------------
+
+REPORT="${VLAB_ARTIFACTS_DIR}/scenarios/vlan-delivery-cleanup.log"
+mkdir -p "${REPORT%/*}"
+rm -f "${REPORT}"
 work="$(mktemp -d)"
 seeded=0
-cleanup() {
-  set +e
-  vlab::ssh "${ip}" "sudo pkill -CONT -x vlanmgrd"
-  kubectl delete switchvlan "${P}-1" "${P}-2" "${P}-3" --ignore-not-found >/dev/null 2>&1
-  if ((seeded)); then
-    sleep 20
-    for v in "${V1}" "${V2}" "${V3}"; do
-      for p in "${ports[@]}"; do cdb DEL "'VLAN_MEMBER|Vlan${v}|${p}'" >/dev/null; done
+# switch_state PART prints, one per line, what the scenario may change:
+#   running  the VLANs, their members and the routed ports of CONFIG_DB
+#   saved    the same of config_db.json
+#   records  the VLANs the agent has on record: the network journal's VLAN
+#            records and the ownership record's VLAN claims
+# It fails if they cannot be read.
+switch_state() {
+  vlab::ssh "${ip}" "sudo python3 - $(printf '%q ' "$1" "${journal_dir}" "${ownership_file}")" <<'EOF' | tr -d '\r'
+import json, os, subprocess, sys
+part, journal_dir, ownership = sys.argv[1:4]
+def load(path):
+    if not os.path.exists(path):
+        return {}
+    with open(path) as f:
+        return json.load(f)
+if part == "records":
+    for key, r in sorted(load(os.path.join(journal_dir, "network.json")).get("records", {}).items()):
+        if key.startswith("VLAN|"):
+            print("network journal record", key, "owner", r.get("owner_id"), "pending" if r.get("pending") else "")
+    for claim in sorted(load(ownership).get("claims", [])):
+        if claim.startswith("VLAN/"):
+            print("ownership claim", claim)
+    sys.exit(0)
+if part == "saved":
+    with open("/etc/sonic/config_db.json") as f:
+        db = json.load(f)
+else:
+    db = json.loads(subprocess.run(["sonic-cfggen", "-d", "--print-data"], stdout=subprocess.PIPE, check=True).stdout)
+for table in ("INTERFACE", "VLAN", "VLAN_INTERFACE", "VLAN_MEMBER"):
+    for key, row in sorted(db.get(table, {}).items()):
+        print("%s|%s" % (table, key), json.dumps(row, sort_keys=True))
+EOF
+}
+creport() {
+  vlab::log "cleanup: $*" 2>/dev/null
+  printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*" >>"${REPORT}" 2>/dev/null
+}
+unclean=""
+left() { # MESSAGE: what is left on the switch, and the manual step
+  unclean=yes
+  creport "LEFT ON ${sw}: $*"
+}
+# released succeeds once the SwitchVLANs are gone and the SwitchConfig, which
+# no longer declares their VLANs, is applied: the agent then holds no record
+# of them. A kubectl that fails is not taken for "gone".
+released() {
+  local names sc
+  names="$(kubectl get switchvlan "${P}-1" "${P}-2" "${P}-3" --ignore-not-found -o name 2>/dev/null)" && [[ -z "${names}" ]] || return 1
+  sc="$(kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" --ignore-not-found -o json 2>/dev/null)" || return 1
+  [[ -n "${sc}" ]] || return 0
+  jq -e --argjson ids "[${V1}, ${V2}, ${V3}]" \
+    '([.spec.vlans[]?.id] - ([.spec.vlans[]?.id] - $ids) == []) and .status.appliedGeneration == .metadata.generation' <<<"${sc}" >/dev/null
+}
+members_left() { # succeeds once no port of the scenario is a member in APPL_DB
+  local v p
+  for v in "${V1}" "${V2}" "${V3}"; do
+    for p in "${ports[@]}"; do
+      [[ "$(vlab::ssh "${ip}" "sonic-db-cli APPL_DB EXISTS 'VLAN_MEMBER_TABLE:Vlan${v}:${p}'" | tr -d '\r')" == 0 ]] || return 1
     done
-    sleep 5
-    cdb DEL "'VLAN|Vlan${V1}'" "'VLAN|Vlan${V2}'" "'VLAN|Vlan${V3}'" >/dev/null
-    sleep 5
-    # The routed-port configuration of the lab that the scenario took away.
-    while read -r key; do
-      cdb HSET "'${key}'" NULL NULL </dev/null >/dev/null
-    done <"${work}/interfaces"
-    vlab::sync_saved_config "${ip}"
+  done
+}
+# unchanged PART BEFORE succeeds if PART of the switch's state is what the
+# file BEFORE holds. What differs is in ${changed}.
+unchanged() {
+  local now
+  changed="it cannot be read"
+  now="$(switch_state "$1" 2>/dev/null)" || return 1
+  changed="$(diff "${work}/$2" <(printf '%s' "${now:+${now}$'\n'}") | sed -n 's/^< /missing or changed: /p; s/^> /new or changed: /p' | head -n 20 | paste -sd';')"
+  [[ -z "${changed}" ]]
+}
+cleanup() {
+  local rc=$? v p key members=()
+  set +e
+  # A further signal does not cut the cleanup short; run.sh kills it after
+  # the grace of the header line.
+  trap '' TERM INT HUP PIPE
+  if ((seeded == 0)); then
+    rm -rf "${work}"
+    exit "${rc}"
+  fi
+  creport "started (scenario exit ${rc})"
+  # The scenario halts vlanmgrd in step 4.
+  if [[ "$(vlab::ssh "${ip}" "sudo pkill -CONT -x vlanmgrd; sleep 1; ps -C vlanmgrd -o stat= || echo none" | tr -d '\r')" =~ ^[^Tn] ]]; then
+    creport "vlanmgrd: runs"
+  else
+    left "vlanmgrd does not run or is still halted. Manual step: sudo pkill -CONT -x vlanmgrd, and check that it runs"
+  fi
+  creport "deleting the SwitchVLANs ${P}-1 to ${P}-3: started"
+  kubectl delete switchvlan "${P}-1" "${P}-2" "${P}-3" --ignore-not-found --timeout=120s >/dev/null
+  # The compiler may still write a last generation from what it saw before
+  # the delete.
+  sleep 20
+  local rows="VLAN and VLAN_MEMBER rows of Vlan${V1}, Vlan${V2} and Vlan${V3}"
+  local by_hand
+  by_hand="on the switch, remove the VLAN_MEMBER rows and then the VLAN rows of Vlan${V1}, Vlan${V2} and Vlan${V3} from CONFIG_DB (sonic-db-cli CONFIG_DB DEL), put back the routed ports with 'sonic-db-cli CONFIG_DB HSET KEY NULL NULL' for each of: $(paste -sd' ' "${work}/interfaces"); then, with no \"entry\" in the transaction journal, 'sudo config save -y'"
+  if vlab::wait_for 300 5 "a generation without the scenario's VLANs applied" released; then
+    creport "deleting the SwitchVLANs: done, the generation without their VLANs is applied"
+    creport "removing the scenario's VLANs by hand: started"
+    for v in "${V1}" "${V2}" "${V3}"; do
+      for p in "${ports[@]}"; do members+=("'VLAN_MEMBER|Vlan${v}|${p}'"); done
+    done
+    cdb DEL "${members[@]}" >/dev/null
+    if vlab::wait_for 60 2 "the ports to leave the scenario's VLANs in APPL_DB" members_left; then
+      cdb DEL "'VLAN|Vlan${V1}'" "'VLAN|Vlan${V2}'" "'VLAN|Vlan${V3}'" >/dev/null
+      sleep 5
+      # The routed-port configuration of the lab that the scenario took away.
+      while read -r key; do
+        cdb HSET "'${key}'" NULL NULL </dev/null >/dev/null
+      done <"${work}/interfaces"
+      creport "removing the scenario's VLANs by hand: done"
+      if vlab::sync_saved_config "${ip}"; then
+        creport "saving the configuration: done"
+      else
+        left "the running configuration is not saved (reason in the scenario's log); config_db.json may hold the scenario's VLANs. Manual step: once the transaction journal has no \"entry\", 'sudo config save -y'"
+      fi
+    else
+      left "ports of the scenario stay in its VLANs in APPL_DB, so the ${rows} are not all removed and the routed ports are not put back. Manual step: check vlanmgrd and orchagent, then ${by_hand}"
+    fi
+  else
+    kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o yaml >&2
+    left "no generation without the scenario's VLANs was applied (SwitchConfig generation $(sc_field '{.metadata.generation}'), applied $(sc_field '{.status.appliedGeneration}'), failed $(sc_field '{.status.failedGeneration}'); SwitchVLANs left: $(kubectl get switchvlan "${P}-1" "${P}-2" "${P}-3" --ignore-not-found -o name 2>&1 | paste -sd' ')), so the agent may still hold them and nothing was removed by hand. Manual step: find out why from the SwitchConfig's status and the agent's log, delete the SwitchVLANs and wait until the generation is applied; then ${by_hand}"
+  fi
+  # The switch is as before the scenario.
+  if vlab::wait_for 60 5 "the VLAN records from before the scenario" unchanged records records; then
+    creport "the agent's VLAN records: as before the scenario"
+  else
+    left "the agent's VLAN records in ${journal_dir}/network.json or ${ownership_file} are not those from before the scenario (${changed}); the switchlet scenarios refuse such a switch. Manual step: do not edit the files; make the manager deliver a generation without these VLANs, or bring the lab up again"
+  fi
+  if unchanged running running; then
+    creport "VLANs and routed ports in CONFIG_DB: as before the scenario"
+  else
+    left "CONFIG_DB is not as before the scenario (${changed}). Manual step: ${by_hand}"
+  fi
+  if unchanged saved running; then
+    creport "VLANs and routed ports in config_db.json: as before the scenario"
+  else
+    left "config_db.json is not as before the scenario (${changed}). Manual step: once CONFIG_DB is right and no transaction is in flight, 'sudo config save -y'"
   fi
   rm -rf "${work}"
+  [[ -z "${unclean}" ]] || rc="${VLAB_UNCLEAN_CODE}"
+  creport "finished (exit ${rc})"
+  exit "${rc}"
 }
 trap cleanup EXIT
 
@@ -131,6 +283,9 @@ while read -r key; do
   fields="$(cdb HGETALL "'${key}'" </dev/null)"
   [[ "${fields}" == *NULL* ]] || vlab::skip "${sw}: ${key} has fields the scenario cannot restore: ${fields}"
 done <"${work}/interfaces"
+# What the cleanup compares with.
+switch_state running >"${work}/running" && switch_state records >"${work}/records" ||
+  vlab::die "${sw}: cannot read its VLANs, routed ports and the agent's VLAN records"
 seeded=1
 # Addresses first, then the interfaces.
 while read -r key; do

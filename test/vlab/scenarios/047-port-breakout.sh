@@ -391,7 +391,7 @@ cleanup() {
     recovery_journal
     restart_agent "${agent_args[@]}"
   fi
-  [[ -z "${installed}" ]] || vlab::ssh "${ip}" "sudo config save -y" >/dev/null 2>&1
+  [[ -z "${installed}" ]] || vlab::sync_saved_config "${ip}"
 }
 trap cleanup EXIT
 

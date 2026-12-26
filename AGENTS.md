@@ -117,9 +117,9 @@ A run takes about 75–95 minutes.
   naming the manual step, and exits `78`. `run.sh` then stops.
 - A scenario that needs longer than the default 600 s to clean up declares
   `# vlab-scenario-kill-after: SECONDS` in its header.
-- `test/vlab/selftest.sh` tests `run.sh` and the switch-side cleanup of
-  scenario `085` against stubs, without a lab, in about a minute. Run it when
-  you change either of them.
+- `test/vlab/selftest.sh` tests `run.sh`, the save in `lib.sh` and the cleanup of
+  scenarios `042` and `085` against stubs, without a lab, in about two minutes. Run it when
+  you change any of them.
 - A failure in a scenario your change does not touch can be a flake or a
   known issue on the base branch. Read that scenario's log before you change
   your code.
