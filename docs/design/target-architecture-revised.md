@@ -1,6 +1,6 @@
 # SONiC fabric operator: target architecture
 
-Dec 10, 2026 · @Sebastian · Status: Draft for discussion (revision 3)
+Dec 10, 2026, revised Dec 26, 2026 · @Sebastian · Status: Draft, partly implemented (revision 4)
 
 ## Summary
 
@@ -12,7 +12,7 @@ The main new piece is enrollment. Today every option, ours included, delivers a 
 
 We build this in the fork, for community SONiC first, sized for 500 switches per cluster.
 
-**Decision asked for:** agree on this as the target architecture and start migration step 1 (`SwitchConfig` over the existing push channel).
+**Where it stands:** the switchlet, enrollment, per-switch RBAC and the staged rollout are on `main`, next to push delivery. Push is still the default and cannot be removed yet: see [Moving to the switchlet](#moving-to-the-switchlet) for the plan and [Implementation status](#implementation-status) for what is missing. Parts of this design that are not built are marked *Not implemented yet*.
 
 ## Context
 
@@ -81,9 +81,9 @@ Kubernetes has no node authorizer for custom resources, so the manager creates t
 | `SwitchCommand` | get, list, watch | One pending operator command |
 | `SwitchCommand/status` | get, update, patch | Command result |
 
-Every rule is restricted with `resourceNames`. The switchlet lists and watches with a `metadata.name` field selector, which RBAC authorizes by name. The spike measured this for a custom resource, a Secret and a Lease: `list` and `watch` with `metadata.name=<own name>` are allowed, including the streaming list (`sendInitialEvents=true`) that newer client-go informers use; no selector, a label selector, `metadata.name!=…` and another name are all denied. Because RBAC cannot scope by label, each of these is a single fixed-name object per switch and provisioning generation; `SwitchConfig` and `SwitchCommand` are therefore namespaced kinds. The objects carry the label `sonic.k8c.io/switch: <switch>`, so the fleet view lists them by switch name. The generation is in the name so that revocation and reprovisioning can delete the old objects (see Revocation). Step 1 names `SwitchConfig` by switch name only; the generation suffix arrives with per-switch RBAC in step 3.
+Every rule is restricted with `resourceNames`. The switchlet lists and watches with a `metadata.name` field selector, which RBAC authorizes by name. The spike measured this for a custom resource, a Secret and a Lease: `list` and `watch` with `metadata.name=<own name>` are allowed, including the streaming list (`sendInitialEvents=true`) that newer client-go informers use; no selector, a label selector, `metadata.name!=…` and another name are all denied. Because RBAC cannot scope by label, each of these is a single fixed-name object per switch and provisioning generation; `SwitchConfig` and `SwitchCommand` are therefore namespaced kinds. The objects carry the label `sonic.k8c.io/switch: <switch>`, so the fleet view lists them by switch name. The generation is in the name so that revocation and reprovisioning can delete the old objects (see Revocation). *Not implemented yet:* today all four objects, and the `resourceNames` in the switch's Role, use the switch name only. The suffix has to be added before revocation works as described below.
 
-- **The manager creates all four objects before it writes the RoleBinding.** `create` cannot be restricted by `resourceNames`: the object name is not part of the request attributes at authorization time. The spike showed `kubectl auth can-i create leases/sw1` answering yes while a real create was denied. The switchlet therefore never creates any of its objects, including the Lease.
+- **The cluster side creates all four objects; the switch never does.** The compiler creates the `SwitchConfig` and the Secret, the per-switch RBAC controller creates the Lease before the RoleBinding, and whoever issues a command creates the `SwitchCommand`. `create` cannot be restricted by `resourceNames`: the object name is not part of the request attributes at authorization time. The spike showed `kubectl auth can-i create leases/sw1` answering yes while a real create was denied. The switchlet therefore never creates any of its objects, including the Lease.
 - **The Lease grant is `get, update`, not `patch`.** client-go's lease renewal is a GET followed by a PUT, which the spike confirmed works with this grant; a patch is denied.
 
 The switchlet also holds `create` on `certificatesigningrequests` for renewal, through a grant to the group `sonic-operator:switches`. `create` alone does not let it read the CSR back, so it cannot collect its certificate. Because CSRs are cluster-scoped, the manager also writes, per switch, a ClusterRole and ClusterRoleBinding granting `get, list, watch, delete` on `certificatesigningrequests` with `resourceNames` set to that switch's fixed renewal CSR name. The spike showed that with this grant the switch can get and field-selector-watch its own CSR and nothing else. Kubelets instead get cluster-wide read on all CSRs; here that would show every switch every other switch's CSR, which is not needed.
@@ -175,7 +175,7 @@ Details:
   The approver deletes denied CSRs at once. Otherwise a switch could block another switch's renewal by creating a CSR under its fixed name; the approver denies that CSR (requester mismatch), and deleting it frees the name.
 - **Revocation:** Kubernetes cannot revoke a client certificate, so revocation is done in authorization. Deleting the switch's RoleBinding denies every new request and every write at once: status, Lease renewal, command results and any new watch. It does **not** cut watches that are already open. Authorization runs once, when a watch starts, and an open watch keeps delivering every change to the switch's `SwitchConfig`, Secret and `SwitchCommand` until it ends for another reason. With default flags that is a server timeout between `--min-request-timeout` and twice that, 30 to 60 minutes. A client that asks for a long `timeoutSeconds` gets it: in the spike a watch with `timeoutSeconds=86400` was still open and receiving events after 304 s against a server with `--min-request-timeout=60`. `--min-request-timeout` therefore bounds only well-behaved clients. Revocation consists of these steps:
   1. Delete the switch's RoleBinding and its CSR-read ClusterRoleBinding.
-  2. Delete the switch's per-generation `SwitchConfig`, Secret, Lease and `SwitchCommand`. An open watch then sees one `DELETED` event and never sees content written under the next generation's names. The spike showed that a Secret deleted and recreated under the **same** name reached the revoked watch, while a Secret created under a new name did not. This is why the objects carry the provisioning generation in their name.
+  2. Delete the switch's per-generation `SwitchConfig`, Secret, Lease and `SwitchCommand`. An open watch then sees one `DELETED` event and never sees content written under the next generation's names. The spike showed that a Secret deleted and recreated under the **same** name reached the revoked watch, while a Secret created under a new name did not. This is why the objects carry the provisioning generation in their name. *Not implemented yet:* the objects keep the switch name across generations and are not deleted when the generation is bumped, so a watch the old identity opened before the bump keeps receiving the next generation's `SwitchConfig` and Secret until it ends.
   3. Rotate every secret value that was in the switch's Secret. It was readable until revocation and may still be cached on the device.
   4. The switch-facing API endpoint's maximum connection age (see Config delivery) ends any remaining watch within that bound, even for a malicious client. This is an assumption to verify on the target cluster.
 
@@ -194,7 +194,7 @@ Details:
 
 **Cluster requirements.** The cluster must sign `kubernetes.io/kube-apiserver-client` CSRs created by a ServiceAccount, with a configurable lifetime. "Configurable" means `expirationSeconds` is honoured up to the signer's `--cluster-signing-duration` (1 year by default; longer requests are capped silently) and is at least 600 s. The spike measured this on a kubeadm cluster (kind, Kubernetes v1.34). Some managed control planes do not sign these CSRs; those are out of scope.
 
-The following were not measured and are assumptions to verify on the target K8s cluster before step 3 (the spike's scripts in `hack/spikes/k8s-mechanics/` can be rerun there):
+The following were not measured and are still assumptions. They were due before step 3, which is now largely built, so verify the first one on the target K8s cluster before anything else, and the others before the first production switch enrolls (the spike's scripts in `hack/spikes/k8s-mechanics/` were written for kind and may need adapting). The first one decides whether the design works on that cluster at all:
 
 - The target K8s cluster's kube-controller-manager signs `kubernetes.io/kube-apiserver-client` CSRs, and its `--cluster-signing-duration` is at least the 30-day lifetime.
 - The `CertificateSubjectRestriction` admission plugin, which blocked `system:masters` in the spike, is enabled on the target K8s cluster's kube-apiserver.
@@ -225,6 +225,13 @@ The target is one transaction engine in the switchlet, applied to every generati
 
 **Failed generations are latched.** If a generation is rolled back, or the switchlet crashes twice while applying it, the switchlet records it as `failedGeneration`, reports `RolledBack` with the reason, and does not attempt it again. It resumes only when it sees a different generation. This prevents apply/rollback flapping and crash loops.
 
+**An API outage is not a failed generation.** *Not implemented yet.* The switchlet checks that kube-apiserver is reachable before it applies a generation, but an outage that starts between that check and the confirmation still ends in a rollback at the deadline, and today that latches the generation. A good configuration then stays unapplied until somebody changes it, and one API outage can do this to every switch that is applying at the time. Rolling back is right, because the switch cannot tell the two cases apart while the new configuration is active. It can tell afterwards:
+
+- If kube-apiserver is still unreachable over a new connection once the previous configuration is restored, the generation was not the cause. The attempt is inconclusive: it is reported as such, not latched, and repeated when the API is back.
+- If kube-apiserver answers again right after the rollback, the generation is taken as the cause and latched as today.
+- Inconclusive attempts are counted, and the generation is latched after a small fixed number of them (3 to start), so that an unstable path cannot cause endless apply/rollback cycles.
+- A rollback by the watchdog keeps today's rules: the watchdog has no credential to check the API with.
+
 **Crash recovery.** On start, the switchlet reads the journal. An entry that never reached Persist is rolled back to its snapshot and counted as a failed attempt.
 
 **Ownership.** The switchlet only writes keys and fields marked `owned`. Keys marked `observed` are reported, never changed. Anything else is `foreign` and left untouched, even when it conflicts; the conflict is reported as a condition. This is what makes brownfield adoption safe: start everything as `observed`, then promote table by table.
@@ -249,7 +256,7 @@ The switchlet's transaction engine talks to the NOS only through a driver interf
 
 ## Lifecycle, upgrades and operations
 
-Everything on the switch ships as a signed, digest-pinned artifact and upgrades the same way.
+Everything on the switch ships as a signed, digest-pinned artifact and upgrades the same way. *Not implemented yet:* release images are signed in CI, but nothing on the switch verifies a signature. The enrollment bootstrap carries the switchlet's URL, digest and signing key, and neither the ZTP script nor the agent uses them. An agent running as switchlet also refuses every `SwitchArtifact` operation, so it cannot be upgraded this way.
 
 - **Artifacts:** the switchlet, the watchdog, drivers and helper containers. Each is installed A/B with confirm-or-rollback, the fork's artifact supervisor made generic and smaller. The watchdog is upgraded separately from the switchlet, never in the same transaction.
 - **Rollout:** a `SwitchArtifact` (or fleet-level rollout object) selects switches by label, with batch size and pause-on-failure. Config generations use the same batching (see Config delivery).
@@ -268,7 +275,7 @@ The switch's only secret is its own private key, generated on the device. That k
 | Attacker on the provisioning network during an open window | Same as above | Same as above | Same as above | Can enroll as that one switch if it wins the race. Detected: the real switch fails with `EnrollmentConflict`. Prevented with manual approval or TPM identity |
 | Attacker alters the bootstrap response in transit | Controls what the switch installs | Same | Same | Same, for that one switch during the window. HTTPS where ONIE supports it removes this |
 | Switch compromised | Agent's server cert and key; no cluster access | Shared kubeconfig: cluster access | Token: own `Agent` object only | Cert: own `SwitchConfig`, Secret, Lease, `SwitchCommand` and renewal CSR, plus `create` on CSRs (group grant) and what any authenticated client may do (discovery, OpenAPI including every CRD schema, version, health, self-review; measured on kind, to verify on the target K8s cluster). Load is capped by the flow schema |
-| Controller compromised | Can call every agent, within each agent's `--allow-*` flags | n/a (no device access) | Can write every `Agent` | Can write every `SwitchConfig` and per-switch RBAC in one namespace, within each switch's local write ceiling; switches still verify artifact signatures |
+| Controller compromised | Can call every agent, within each agent's `--allow-*` flags | n/a (no device access) | Can write every `Agent` | Can write every `SwitchConfig` and per-switch RBAC in one namespace, within each switch's local write ceiling; switches still verify artifact signatures (not implemented yet) |
 | Credential rotation | Manual cert rotation | Manual | Token Secret | Automatic renewal through the CSR API |
 | Credential revocation | Replace the CA or the cert | Rotate the shared kubeconfig | Delete the token | Delete the RoleBinding: new requests and writes denied at once. Open watches end only at their timeout (up to 60 min by default, unbounded if the client chooses), so the per-generation objects are deleted, secret values rotated and the switch-facing endpoint caps connection age |
 
@@ -280,7 +287,7 @@ Controls:
 - The approver's `approve` permission on the `kubernetes.io/kube-apiserver-client` signer, and the provisioning server's `create` on CSRs, are cluster-admin-adjacent: together they can get any identity except `system:masters` signed, including kubelet identities and any user or group with RBAC bindings in the cluster. The approver allowlists subjects exactly (see Enrollment, Approver checks), and the two permissions are held by different ServiceAccounts in different processes: the manager's ServiceAccount (provisioning server, enrollment) can create CSRs and cannot approve them or write RBAC; `sonic-operator-csr-approver` (approver and per-switch RBAC controller) can approve and cannot create. The binary refuses to run the approver next to enrollment or the provisioning HTTP server, refuses to run the approver under an identity that can create CSRs, and refuses to run enrollment under an identity that can approve. A guard test reads every shipped manifest and fails if any identity can both create and approve.
 - A flow schema and priority level for the switch group limit API load from switches (shape under Config delivery).
 - Revocation deletes and rotates what an open watch could still read, and the switch-facing endpoint bounds connection age (see Enrollment, Revocation).
-- Artifacts are signed (cosign) and the switchlet verifies signatures before install.
+- Artifacts are signed (cosign) and the switch verifies signatures before install. *Not implemented yet;* see Lifecycle, upgrades and operations.
 - Operator commands go through the Kubernetes API and are subject to RBAC and audit.
 
 ## What we drop from the fork
@@ -327,16 +334,58 @@ Each step ships on its own and leaves the fork working. No step delivers a crede
    - Exit: VLAB converges every existing e2e scenario through `SwitchConfig`; `appliedGeneration` shown in `kubectl get`; per-source `Compiled` and `Applied` conditions set.
 2. **Transaction engine.** One journal and commit-confirm for all kinds, independent watchdog, failed-generation latch, local write ceiling, ownership set on disk. Delete controller-side recovery paths.
    - Exit: VLAB test that cuts the management route rolls back within the watchdog deadline with the agent process killed; a generation that fails is not retried until it changes.
-3. **Enrollment and switchlet.** Join tokens in generated ZTP, the enrollment endpoint and CSR approver, per-switch RBAC, flow schema. The agent becomes the switchlet: it watches `SwitchConfig`, renews its Lease and certificate, and serves `SwitchCommand`. Remove the push client, the agent's gRPC server, `injectControlKubeconfig`, and the `templates` and `configmap` ZTP modes.
-   - Exit: the manager opens no connection to any switch; a captured ZTP script cannot authenticate after first boot; a second token redemption raises `EnrollmentConflict`; bumping `provisioningGeneration` denies the old identity's new requests and writes immediately, and a watch the old identity opened before the bump sees its objects deleted and none of the next generation's content; a switch identity is denied access to another switch's objects.
+3. **Enrollment and switchlet.** This step has priority over everything else until push delivery is gone: see [Moving to the switchlet](#moving-to-the-switchlet).
+   - Exit: the VLAB runs every scenario with switchlet delivery; the manager opens no connection to any switch; a captured ZTP script cannot authenticate after first boot; a second token redemption raises `EnrollmentConflict`; bumping `provisioningGeneration` denies the old identity's new requests and writes immediately, and a watch the old identity opened before the bump sees its objects deleted and none of the next generation's content; a switch identity is denied access to another switch's objects.
 4. **Driver interface.** Extract `sonic-community` on `pkg/sonic` so the engine reaches SONiC only through the driver.
    - Exit: the e2e suite passes on `sonic-community`, and the engine's own tests pass on `fake` with no SONiC present.
 5. **Intent layer.** `VPC`, `Subnet`, `VPCPeering`, `External` compiling to device objects.
    - Exit: a two-tenant EVPN scenario from intent objects alone.
 
-The cost of this order is that the credential fix arrives in step 3 rather than step 2. Until then `injectControlKubeconfig` stays opt-in and documented as unsafe on untrusted provisioning networks. If that is not acceptable, steps 2 and 3 can swap: the switchlet would then apply through today's per-kind backends, and recovery of a half-applied change would wait for the switchlet's next start instead of a controller call.
+### Moving to the switchlet
 
-In parallel, without making any step depend on it: offer `pkg/sonic` improvements and the switchlet and enrollment design to upstream ironcore-dev as input to [#171](https://github.com/ironcore-dev/sonic-operator/issues/171).
+The goal is to run every switch by its switchlet as soon as possible and then delete push delivery. Whatever does not serve that comes later. Until push is gone it gets bug fixes only, no new features. The issues for each milestone are listed in #64.
+
+The manager's push delivery already sends ports, management, system, VXLAN, EVPN, MLAG, DHCP relay, ACL, QoS and buffer entries to the handler and transaction engine that the switchlet uses. For these sections the switchlet mainly lacks the translation from `SwitchConfig` to those entries (`internal/switchlet/translate.go`), not a new way to write to the switch. Two exceptions: the manager splits EVPN entries into small deliveries to stay within the apply time, which the switchlet does not do, and MLAG needs a check of both peers.
+
+**M0. Prove it on one bench switch.** Nothing has to be built.
+- Check that the target K8s cluster signs `kubernetes.io/kube-apiserver-client` CSRs. Without that no switch can enroll, and the enrollment design has to change first.
+- Run one bench switch as switchlet with what works today: port channels, VLANs, VRFs, L3 interfaces, static routes, BGP. Install the watchdog and the base configuration by hand.
+- Exit: a generation is applied and confirmed on hardware, and a generation that cuts the management path is rolled back.
+
+**M1. Every bench switch runs as switchlet.** This is the critical path:
+- *First boot.* Generated ZTP installs the switchlet, the rollback watchdog and a base configuration. Today it installs neither the watchdog, without which the agent refuses to apply, nor any configuration beyond the hostname. The base configuration sets what `SwitchConfig` cannot change on a running switch yet: port breakouts and the FRR mode (`frrcfgd`, which the default BGP backend needs).
+- *Port, system and management settings* in the switchlet.
+- *VLANs.* Remove members the switchlet added (`Owned`) and report the members on the switch. Authoritative VLANs are not carried over: a reprovisioned switch starts without foreign members, so `Owned` replaces them.
+- *Outages.* An API outage does not latch a good generation.
+- *Removed configuration.* The switchlet reports what the switch keeps although it was removed from the `SwitchConfig`, such as a BGP instance.
+- Exit: every bench switch was moved by reprovisioning and runs without push, and the VLAB does the same move.
+
+**M2. Remove push.** Push is the only way to configure what the switchlet refuses and to upgrade an agent through `SwitchArtifact`, so these come first:
+- The remaining sections: VXLAN, EVPN, DHCP relay, ACLs, QoS, buffers and BGP passwords. MLAG needs a decision first (see Open questions).
+- Device facts, ports, interfaces and LLDP neighbours reported by the switchlet.
+- Install and upgrade of the switchlet as a signed artifact, with a confirmation that does not need the manager to reach the switch.
+- Then delete the push client, the agent's gRPC server, the authoritative VLAN and breakout RPCs, the FRR migration kind and the controller-side recovery with its finalizers.
+- Exit: the VLAB runs every scenario with switchlet delivery, and the manager has no code path that dials a switch.
+
+**Before the first production switch.** Needed for production, but it does not hold up M1 or M2:
+- The provisioning generation in the object names, so that revocation takes effect at once.
+- The remaining cluster assumptions, measured.
+- A pause that the switch itself enforces, and watchdog upgrades without running ZTP again.
+- Container identities, and with them the removal of `injectControlKubeconfig`. Until then a captured ZTP script can contain a cluster credential if a container asks for one.
+
+**Later.** Breakout changes on a running switch, the driver interface, the intent layer, OpenTelemetry, and further hardware models.
+
+### Implementation status
+
+As of v0.1.0-rc.2 (December 26, 2026). That release fixes problems found on hardware; it adds nothing to what the switchlet can apply. Its fixes for system settings, routed ports and slow switches still have to be confirmed on hardware, and the switchlet uses the same code for the first two.
+
+| Step | Built | Missing |
+| --- | --- | --- |
+| 1. `SwitchConfig` over push | API, compiler, delivery, `Compiled` and `Applied` conditions, generations in `kubectl get switches` | Nothing that is still needed: breakouts, authoritative VLANs and FRR migrations use their own write paths, which go away with push |
+| 2. Transaction engine | Engine, watchdog, latch, write ceiling and ownership, for the network, management and system settings | Removing the controller-side recovery and the journals only push uses (M2) |
+| 3. Switchlet | Enrollment, approver, RBAC, flow schema, `SwitchCommand`, staged rollout; applies port channels, VLANs (members are only added), VRFs, L3 interfaces, static routes, BGP, BGP peers without passwords | M0 to M2 above |
+| 4. Driver interface | The engine itself imports no SONiC package | Full driver interface, `fake` driver, `SwitchProfile` |
+| 5. Intent layer | `VPC`, `Subnet`, `External` compile to device objects | Subnet gateway, `VPCPeering` (validated only), a VLAB scenario |
 
 ## Decisions
 
@@ -350,6 +399,8 @@ In parallel, without making any step depend on it: offer `pkg/sonic` improvement
 | Namespace layout | One shared `sonic-switches` namespace with name-scoped RBAC (see below) |
 | Certificate lifetime | 30 days to start |
 | Watchdog deadline | 60 seconds as today, with driver-declared extensions for slow changes |
+| Order of work (Dec 26, 2026) | The switchlet first: M0 to M2 before steps 4 and 5 and before any new push feature |
+| Moving push-managed switches to the switchlet | By reprovisioning. No in-place takeover of push-delivery journals is built; a switch that holds them keeps being refused with `PushDeliveryState` |
 | Intent layer (step 5) | In this project |
 | Scale target | 500 switches per cluster |
 | `SwitchConfig` size | One object per switch with a 512 KiB budget. No configuration is expected to exceed it for now, so the second object for ACLs is not built. Step 1 still measures real sizes |
@@ -359,6 +410,8 @@ In parallel, without making any step depend on it: offer `pkg/sonic` improvement
 ## Open questions
 
 - [ ] Which hardware models do we test and commit to first, and on which community SONiC releases (202405+ is assumed)
+- [ ] Which K8s cluster do we verify the cluster assumptions on (see Enrollment, Cluster requirements), and who does it
+- [ ] How does a switchlet check its MLAG peer? With push, the manager compares both peers before it writes. A switchlet may read only its own objects, so the check has to move into the compiler or into what the compiler puts into each peer's `SwitchConfig`
 
 ## Sources
 
@@ -367,6 +420,19 @@ In parallel, without making any step depend on it: offer `pkg/sonic` improvement
 - [githedgehog/fabric](https://github.com/githedgehog/fabric) `main`: `pkg/ctrl/agent_ctrl.go`, `pkg/boot/server/onie.go`, `pkg/agent/agent.go`
 - [Kubernetes TLS bootstrapping](https://kubernetes.io/docs/reference/access-authn-authz/kubelet-tls-bootstrapping/) and [certificate signing requests](https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/)
 - kubermatic-labs/sonic-operator `main` and [PR #43](https://github.com/kubermatic-labs/sonic-operator/pull/43): `internal/agent/host/engine.go`, `cmd/host-recovery`, `internal/agent/agent_server`, `internal/ztp`
+
+## Changed in revision 4
+
+Compared with the code on `main` on December 26, 2026:
+
+| Edit | Section |
+| --- | --- |
+| Status and "decision asked for" replaced by where the implementation stands | Summary; Migration plan → Implementation status |
+| Generation-suffixed object names and signature checks marked as not implemented | The switchlet; Enrollment → Revocation; Lifecycle; Security model |
+| An API outage during confirmation no longer latches a generation (new rule) | Switch-side safety |
+| Step 3 replaced by milestones M0 to M2 that move every switch to the switchlet first; everything else comes later | Migration plan → Moving to the switchlet |
+| Existing switches move by reprovisioning | Decisions |
+| Cluster assumptions: CSR signing is checked first, the others before the first production enrollment | Enrollment → Cluster requirements |
 
 ## Changed after the spike
 
