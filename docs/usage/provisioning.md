@@ -471,7 +471,8 @@ Enrollment flags:
   manager's Role there.
 - `--provisioning-window`: window length (default `30m`).
 - `--enrollment-apiserver-url` (required): kube-apiserver `https` URL as
-  switches reach it.
+  switches reach it. Prefer a DNS name, see
+  [Cluster requirements](#cluster-requirements).
 - `--enrollment-apiserver-ca-file`: CA bundle for that URL; defaults to the CA
   of the manager's own connection.
 - `--enrollment-server-url`: provisioning server URL as switches reach it;
@@ -496,6 +497,80 @@ during an open window can race the switch. Keep windows short, use
 where ONIE supports it. Generated mode and `injectControlKubeconfig` keep
 working unchanged; a switch that also injects the control kubeconfig still
 receives that credential.
+
+### Cluster requirements
+
+Enrollment works on any cluster that has these properties. Check them before
+you enroll the first switch:
+
+| Property | |
+|----------|---|
+| The cluster signs `kubernetes.io/kube-apiserver-client` CertificateSigningRequests for at least 30 days | Required. Some managed control planes do not sign them; no switch can enroll there. |
+| The admission plugin `CertificateSubjectRestriction` is enabled | Required. It is on by default, so check that `--disable-admission-plugins` of kube-apiserver does not list it. |
+| `system:authenticated` is bound only to `system:basic-user`, `system:discovery` and `system:public-info-viewer` | Required. A revoked switch keeps whatever this group may do. |
+| `nominalConcurrencyShares` fits your number of switches | Size it, see **Seats** below. |
+| The API endpoint that switches use ends connections after a maximum age, for example 15 minutes | Recommended. It ends watches that a revoked switch still holds. kube-apiserver has no setting for it; it needs a proxy or load balancer in front. |
+
+**Signing.** This needs permission to create and approve
+CertificateSigningRequests. It has a certificate issued for a user without any
+permissions of its own and deletes the key and the request again. `notAfter`
+must be about 30 days after `notBefore`:
+
+```sh
+(
+set -eu
+d=$(mktemp -d); n=switchlet-csr-test
+trap 'rm -rf "$d"; kubectl delete csr "$n" --ignore-not-found' EXIT
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$d/key" -subj "/CN=$n" -out "$d/csr" 2>/dev/null
+kubectl create -f - <<YAML
+apiVersion: certificates.k8s.io/v1
+kind: CertificateSigningRequest
+metadata:
+  name: $n
+spec:
+  signerName: kubernetes.io/kube-apiserver-client
+  expirationSeconds: 2592000
+  usages: ["digital signature", "client auth"]
+  request: $(base64 < "$d/csr" | tr -d '\n')
+YAML
+kubectl certificate approve "$n"
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  c=$(kubectl get csr "$n" -o jsonpath='{.status.certificate}')
+  [ -n "$c" ] && break
+  sleep 1
+done
+[ -n "$c" ] || { echo "NOT SIGNED"; kubectl get csr "$n" -o yaml; exit 1; }
+printf %s "$c" | openssl base64 -d -A | openssl x509 -noout -subject -issuer -dates
+)
+```
+
+**Bindings.** This lists every binding of `system:authenticated` (needs `jq`):
+
+```sh
+kubectl get clusterrolebindings,rolebindings -A -o json | jq -r '.items[]
+  | select(any(.subjects[]?; .name == "system:authenticated"))
+  | "\(.kind) \(.metadata.name) -> \(.roleRef.name)"'
+```
+
+**Seats.** Once `config/switch-access` is applied, this shows how many
+requests of all switches together one kube-apiserver replica serves at the same
+time:
+
+```sh
+kubectl get --raw /metrics |
+  grep 'apiserver_flowcontrol_nominal_limit_seats{priority_level="sonic-operator-switches"}'
+```
+
+The default of 10 shares gives 24 seats with the default inflight limits. A
+switch sends two requests every 10 seconds to renew its Lease, so 500 switches
+send about 100 per second. That fits as long as a request takes less than 240 ms
+on average. Many switches reconnecting at once after an outage need more; this
+has not been load tested.
+
+**API address.** `--enrollment-apiserver-url` is written into each switch at
+first boot. Use a DNS name that is in the serving certificate of kube-apiserver,
+not an IP address. You can then put a proxy in front or add control-plane nodes
+later without running ZTP on every switch again.
 
 ### Approval and switch API access
 
@@ -956,7 +1031,8 @@ enrolled.
 **Flow schema.** All requests from `sonic-operator:switches`, including
 revoked switches, go to the `sonic-operator-switches` priority level
 (`ByUser`, queued, no lending or borrowing). Size
-`nominalConcurrencyShares` for your switch count on the target cluster.
+`nominalConcurrencyShares` for your switch count; see
+[Cluster requirements](#cluster-requirements).
 
 ## ONIE
 - Files are served from the installer directory at HTTP root (`/`).
