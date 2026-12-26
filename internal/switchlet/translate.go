@@ -26,9 +26,16 @@ var SupportedSchemaVersions = []int32{1}
 // supportedKinds are the kinds the switchlet derives from a
 // SwitchConfig spec. Every other section of the spec is refused as a whole
 // (ErrUnsupported): nothing of such a generation is applied.
-var supportedKinds = []string{"System", "Management", "Port", "PortChannel", "VRF", "L3Interface", "StaticRoute", "BGP", "BGPPeer", "VLAN",
+var supportedKinds = []string{"System", "Management", "Port", "PortChannel", "VRF", "L3Interface", "StaticRoute", "BGP", "BGPPeer", kindVLAN,
 	"VXLANTunnel", "VLANVNI", "EVPN", "EVPNPeer", "DHCPRelay",
 	"ACLPolicy", "ACLBinding", "QoSMap", "Scheduler", "QoSBinding", "BufferPool", "BufferProfile", "BufferPG", "BufferQueue"}
+
+// kindVLAN is the VLAN kind, and also its CONFIG_DB table. defaultVRF is the
+// name of the default VRF.
+const (
+	kindVLAN   = "VLAN"
+	defaultVRF = "default"
+)
 
 // OwnerPrefix starts every owner ID the switchlet derives. The manager's push
 // delivery uses source object UIDs instead; a switch whose journals hold
@@ -74,7 +81,7 @@ func SchemaSupported(version int32) bool {
 
 // ownershipFieldShared mirrors the manager's delivery: the observed keys of
 // these tables are not sent, because delivered kinds own fields of them.
-var ownershipFieldShared = map[string]bool{"VLAN": true, "ACL_TABLE": true}
+var ownershipFieldShared = map[string]bool{kindVLAN: true, "ACL_TABLE": true}
 
 // ReferencedSecretKeys returns the keys of the switch's Secret that spec
 // refers to.
@@ -259,7 +266,7 @@ func addVLANs(spec *api.SwitchConfigSpec, add func(kind, target string, spec any
 		// anything. Before Owned removal is enabled, the owner key must be
 		// decided: with this key, an Owned generation would remove members
 		// that an earlier, different SwitchVLAN of the same ID added.
-		if err := add("VLAN", strconv.FormatUint(uint64(v.VLANID), 10), v); err != nil {
+		if err := add(kindVLAN, strconv.FormatUint(uint64(v.VLANID), 10), v); err != nil {
 			return err
 		}
 	}
@@ -554,7 +561,7 @@ func interfaceLess(a, b string) bool {
 
 func vrfOrDefault(v api.NetworkVRFName) api.NetworkVRFName {
 	if v == "" {
-		return "default"
+		return defaultVRF
 	}
 	return v
 }
@@ -621,7 +628,7 @@ func ownership(spec *api.SwitchConfigSpec, entries []agent.SwitchConfigEntry, co
 func deliveredKinds() []string {
 	all := []string{"PortChannel", "VRF", "L3Interface", "StaticRoute", "BGP", "BGPPeer", "DHCPRelay",
 		"ACLPolicy", "ACLBinding", "QoSMap", "Scheduler", "QoSBinding",
-		"BufferPool", "BufferProfile", "BufferPG", "BufferQueue", "VXLANTunnel", "VLANVNI", "VLAN",
+		"BufferPool", "BufferProfile", "BufferPG", "BufferQueue", "VXLANTunnel", "VLANVNI", kindVLAN,
 		"Port", "EVPN", "EVPNPeer", "MLAG", "Management", "System"}
 	out := all[:0:0]
 	for _, k := range all {

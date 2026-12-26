@@ -137,7 +137,7 @@ func addDHCPRelays(spec *api.SwitchConfigSpec, common api.NetworkResourceSpec, a
 		id := strconv.FormatUint(uint64(v.ID), 10)
 		// The compiler accepts a relay outside the default VRF only next to
 		// the VLAN interface in that VRF.
-		vrf := api.NetworkVRFName("default")
+		vrf := api.NetworkVRFName(defaultVRF)
 		for _, l := range spec.L3Interfaces {
 			if l.Name == "Vlan"+id {
 				vrf = vrfOrDefault(l.VRF)
@@ -198,7 +198,7 @@ func newEVPNPeerRequest(spec *api.SwitchConfigSpec, common api.NetworkResourceSp
 	}
 	i := slices.IndexFunc(spec.BGPPeers, func(b api.SwitchConfigBGPPeer) bool {
 		other, err := netip.ParseAddr(string(b.Address))
-		return err == nil && other == addr && vrfOrDefault(b.VRF) == "default"
+		return err == nil && other == addr && vrfOrDefault(b.VRF) == defaultVRF
 	})
 	if i < 0 {
 		return "", nil, fmt.Errorf("bgpPeers has no such peer in the default VRF; add it")
@@ -211,7 +211,7 @@ func newEVPNPeerRequest(spec *api.SwitchConfigSpec, common api.NetworkResourceSp
 	if other, err := netip.ParseAddr(string(bgp.LocalAddress)); err != nil || other != local {
 		return "", nil, fmt.Errorf("localAddress %s differs from %q in bgpPeers; use the same", p.LocalAddress, bgp.LocalAddress)
 	}
-	out := &evpnPeerRequest{SwitchEVPNPeerSpec: api.SwitchEVPNPeerSpec{NetworkResourceSpec: common, Role: p.Role, VRF: "default", Address: p.Address,
+	out := &evpnPeerRequest{SwitchEVPNPeerSpec: api.SwitchEVPNPeerSpec{NetworkResourceSpec: common, Role: p.Role, VRF: defaultVRF, Address: p.Address,
 		RemoteASN: bgp.RemoteASN, LocalAddress: p.LocalAddress, AdminState: p.AdminState}}
 	if p.Role == "Transit" {
 		out.ImportRouteTargets, out.ExportRouteTargets = slices.Clone(p.ImportRouteTargets), slices.Clone(p.ExportRouteTargets)
@@ -329,6 +329,6 @@ func vlanObserved(spec *api.SwitchConfigSpec, id uint32) bool {
 	}
 	name := api.OwnershipKey("Vlan" + strconv.FormatUint(uint64(id), 10))
 	return slices.ContainsFunc(spec.Ownership.Observed, func(t api.SwitchConfigObservedTable) bool {
-		return t.Table == "VLAN" && (len(t.Keys) == 0 || slices.Contains(t.Keys, name))
+		return t.Table == kindVLAN && (len(t.Keys) == 0 || slices.Contains(t.Keys, name))
 	})
 }
