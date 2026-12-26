@@ -365,6 +365,16 @@ publication and dispatch:
 4. network journal
 5. host journal
 
+A read of the host settings can take seconds on a slow switch, so it does not hold
+the host journal lock meanwhile. The agent reads the host record, observes the
+switch without the lock, and then takes the lock again: it returns the observation
+only if the record file, the artifact reservation, the transaction journal and the
+host installation are the same as before. Otherwise it discards the observation and
+observes once more under the lock. It observes under the lock from the start while a
+management change, a SwitchConfig transaction or an artifact operation is pending,
+and for management settings of a switch with an imported boot MAC hook. An agent runs
+one such observation at a time.
+
 While management has a pending transaction, other network, VLAN, breakout and
 interface writers are blocked. Your deployment tooling must keep these shared guards
 in place. A writer that is already pending prevents host intent publication.

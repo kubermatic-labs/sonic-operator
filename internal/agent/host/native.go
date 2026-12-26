@@ -53,6 +53,10 @@ type Native struct {
 	WithMutation      func(context.Context, func() error) error
 	WithRecovery      func(context.Context, func(context.Context) error) error
 	BeforePublication func(context.Context) error
+	// ReservationIdentity identifies the state of the artifact reservation.
+	// It fails while one is active and while a transaction is in flight. Nil:
+	// every observation runs under the host record lock.
+	ReservationIdentity func(context.Context) (string, error)
 	// BeforeChange, if set, can refuse a host change; Validate calls it
 	// under the writer locks, before anything is recorded or changed.
 	BeforeChange func(context.Context) error
@@ -100,7 +104,10 @@ type Native struct {
 	dirWritable func(string) error
 	stateDir    string
 	journalDir  string
-	bootNow     func() (bootClock, error)
+	// transactionDir is the journal the rollback watchdog passes over; empty
+	// when there is none.
+	transactionDir string
+	bootNow        func() (bootClock, error)
 }
 
 type nativeExclusiveKey struct{}

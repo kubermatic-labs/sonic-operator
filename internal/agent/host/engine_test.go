@@ -30,6 +30,9 @@ func (f *fakeBackend) Exclusive(ctx context.Context, fn func(context.Context) er
 }
 func (f *fakeBackend) RecoverDependencies(context.Context) error { return nil }
 func (f *fakeBackend) CheckPublication(context.Context) error    { return nil }
+func (f *fakeBackend) ObservationFence(context.Context, Request) (string, error) {
+	return "", nil
+}
 func (f *fakeBackend) VerifySaved(context.Context, Request) error {
 	if !f.persist {
 		return ErrNative
