@@ -106,7 +106,10 @@ func rpcTimeoutInterceptor(timeout time.Duration) grpc.UnaryClientInterceptor {
 		if method == pb.SwitchAgentService_EnsureNetworkResource_FullMethodName || method == pb.SwitchAgentService_RecoverNetworkResource_FullMethodName {
 			callTimeout = 120 * time.Second
 		}
-		if method == pb.SwitchAgentService_GetNetworkResource_FullMethodName {
+		// These reads wait for the same agent mutex and journal locks, which one
+		// observation can hold for several seconds on a slow switch.
+		switch method {
+		case pb.SwitchAgentService_GetNetworkResource_FullMethodName, pb.SwitchAgentService_GetVLANAuthority_FullMethodName, pb.SwitchAgentService_GetPortBreakout_FullMethodName:
 			callTimeout = 15 * time.Second
 		}
 		if method == pb.SwitchAgentService_ApplySwitchConfig_FullMethodName {

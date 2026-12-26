@@ -4,13 +4,17 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
+	"golang.org/x/sys/unix"
 )
 
 // ErrBusy means no host lock was acquired. A caller holding writer locks must
@@ -142,4 +146,30 @@ func lockRecordMode(ctx context.Context, dir string, syncFn func(*os.File) error
 		return nil, nil, e
 	}
 	return r, unlock, nil
+}
+
+// RecordLockHeld reports whether the kernel lists a flock on the host record
+// lock of dir. It is a hint for a caller that waits after ErrBusy, never a
+// permit. It reads /proc/locks instead of trying the lock, because even a
+// momentary flock would make the agent's non-blocking attempt fail. False also
+// means unknown: an unreadable file, or a filesystem that lists another device.
+func RecordLockHeld(dir string) bool {
+	var parent, lock unix.Stat_t
+	if unix.Lstat(dir, &parent) != nil || unix.Lstat(filepath.Join(dir, "lock"), &lock) != nil {
+		return false
+	}
+	locks, err := os.ReadFile("/proc/locks")
+	if err != nil {
+		return false
+	}
+	// The kernel lists the mounted filesystem's device. On overlayfs only a
+	// directory reports that one; a file may report the layer it is stored in.
+	id := fmt.Sprintf("%02x:%02x:%d", unix.Major(parent.Dev), unix.Minor(parent.Dev), lock.Ino)
+	for line := range strings.Lines(string(locks)) {
+		// "1: FLOCK  ADVISORY  WRITE 1234 fc:00:657691 0 EOF"
+		if f := strings.Fields(line); len(f) > 5 && f[1] == "FLOCK" && f[5] == id {
+			return true
+		}
+	}
+	return false
 }
