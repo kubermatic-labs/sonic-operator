@@ -59,9 +59,9 @@ known option fields. Unknown fields and opaque selectors are rejected. A
 relay's `source_interface` that references a physical port or LAG counts as a
 dependency.
 
-### Buffer settings
+### ACL, QoS and buffer settings
 
-Buffer rows of other ports do not block a routed Ethernet or port channel
+ACL, QoS and buffer rows of other ports do not block a routed Ethernet or port channel
 interface or a `SwitchPortChannel`. The agent accepts these rows and never
 changes them on behalf of the interface:
 
@@ -69,22 +69,40 @@ changes them on behalf of the interface:
   [`SwitchBufferPool` and `SwitchBufferProfile`](./buffers.md) write;
 - `BUFFER_PG` rows (PG 0–7) and `BUFFER_QUEUE` rows (queue 0–15, not on VOQ
   switches) of existing Ethernet ports. The key may list several ports, for
-  example `Ethernet4,Ethernet8|3`.
+  example `Ethernet4,Ethernet8|3`;
+- `BUFFER_PORT_INGRESS_PROFILE_LIST` and `BUFFER_PORT_EGRESS_PROFILE_LIST`
+  rows of existing Ethernet ports, with existing profiles of that direction;
+- `DSCP_TO_TC_MAP`, `DOT1P_TO_TC_MAP`, `TC_TO_QUEUE_MAP`,
+  `TC_TO_PRIORITY_GROUP_MAP` and `SCHEDULER` rows;
+- `PORT_QOS_MAP` rows of existing Ethernet ports with only the fields
+  `dscp_to_tc_map`, `dot1p_to_tc_map`, `tc_to_queue_map` and `tc_to_pg_map`,
+  and `QUEUE` rows with only `scheduler`. What they refer to must exist;
+- `ACL_TABLE` rows that are bound to nothing, to control plane services or to
+  existing Ethernet and port channel interfaces, and their `ACL_RULE` rows with
+  the actions `FORWARD`, `DROP` and `ACCEPT`.
 
 The agent refuses to observe or manage the interface when:
 
-- a buffer row names the interface itself or a member of its port channel, also
-  inside a list or a range such as `Ethernet0-11|7`. The message names the row:
+- one of these rows names the interface itself or a member of its port channel,
+  also inside a list, or in a buffer row inside a range such as
+  `Ethernet0-11|7`. The message names the row:
   `interface Ethernet0 dependency in BUFFER_PG|Ethernet0|7`;
-- a buffer row is malformed, has unknown fields or refers to a missing profile,
-  pool or port. The message names the row;
+- one of these rows is malformed, has unknown fields or refers to something that
+  does not exist. The message names the row. This includes selectors the agent
+  cannot resolve to ports (aliases, `PORT_QOS_MAP|global`), rules that redirect
+  or mirror, `pfc_enable` and `wred_profile`;
 - CONFIG_DB has rows in a table that the checker does not support, such as
-  `BUFFER_PORT_INGRESS_PROFILE_LIST`, `BUFFER_PORT_EGRESS_PROFILE_LIST` or
-  `PORT_QOS_MAP`. The message starts with
+  `WRED_PROFILE`, `MIRROR_SESSION` or `ACL_TABLE_TYPE`. The message starts with
   `unsupported table <table> elsewhere in CONFIG_DB`: the problem is that table,
   not the interface.
 
 A refusal changes nothing on the switch.
+
+So a routed interface cannot have an ACL, QoS or buffer binding of its own. An
+ACL bound to a port channel does not affect its members or its VLANs, but the
+port channel then cannot have an address. Do not declare both: the binding can
+still be accepted when it is written after the address, and every later
+generation that checks the interface is then refused.
 
 ### Supported mode combinations
 

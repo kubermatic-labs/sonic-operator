@@ -163,8 +163,8 @@ func lagL3BufferKeyCovers(key, name string) bool {
 // queue bindings of existing physical ports, alone or in SONiC's comma-separated
 // list. The caller refuses rows that name the interface itself. It shares its
 // checks with vlanAuthorityBufferDependency, but also accepts the headroom fields
-// a SwitchBufferProfile writes. The BUFFER_PORT_*_PROFILE_LIST tables have no
-// validation and stay unsupported.
+// a SwitchBufferProfile writes. lagL3TrafficGrammar checks the
+// BUFFER_PORT_*_PROFILE_LIST tables.
 func lagL3BufferGrammar(db vlanChangeDB, key string, fields map[string]string) error {
 	table, name, _ := strings.Cut(key, "|")
 	switch table {

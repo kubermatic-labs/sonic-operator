@@ -479,7 +479,7 @@ Schema version 1, these sections only:
 
 - `system` (without `hostname`)
 - `management`
-- `ports` (without `qos` and `buffers`)
+- `ports`, with their `qos` and `buffers`
 - `portChannels`, with their `vlans`
 - `vlans` (without `l2vni` and `dhcpRelay`)
 - `vrfs`
@@ -487,10 +487,13 @@ Schema version 1, these sections only:
 - `staticRoutes`
 - `bgp`
 - `bgpPeers` (without `passwordSecretKey`)
+- `aclTables` with `stage: Ingress`
+- `qos`
+- `buffers`
 
 A generation with any other section (`breakouts`, `vxlan`, `evpnPeers`,
-`mlag`, `aclTables`, `qos`, `buffers`), with `system.hostname`, a port with
-`qos` or `buffers` (`ports[<name>].qos`, `ports[<name>].buffers`), or a VLAN
+`mlag`), with `system.hostname`, an ACL table with another stage
+(`aclTables[<name>].stage Egress`), or a VLAN
 with `l2vni` or `dhcpRelay` (`vlans[<id>].l2vni`, `vlans[<id>].dhcpRelay`)
 is refused as a whole with
 reason `NotSupportedBySwitchlet`, and nothing of it is applied. The message
@@ -552,6 +555,33 @@ the switch with the mode the SwitchConfig names.
 
 SNMP credentials are sent only to the agent's own transaction engine. They
 are never in the status, in a log, or in the output of `kubectl sonic diff`.
+
+#### ACLs, QoS and buffers
+
+Each part becomes the request push delivery sends for the matching object,
+and the agent checks, verifies and rolls it back in the same way:
+
+| SwitchConfig | Request |
+|---|---|
+| `aclTables[]` | `ACLPolicy`, and `ACLBinding` when `interfaces` is not empty |
+| `qos.maps[]`, `qos.schedulers[]` | `QoSMap`, `Scheduler` |
+| `ports[].qos` | `QoSBinding` |
+| `buffers.pools[]`, `buffers.profiles[]` | `BufferPool`, `BufferProfile` |
+| `ports[].buffers.priorityGroups[]`, `ports[].buffers.queues[]` | `BufferPG`, `BufferQueue` |
+
+- The agent needs `traffic-policy` in `--write-ceiling`, for example
+  `base,network,traffic-policy`. Without it the generation is not applied.
+- The limits of the kinds apply here too: see
+  [ACL and QoS traffic policy](/usage/traffic-policy) and
+  [Buffers](/usage/buffers). In particular, the rules of a bound ACL cannot
+  change, and the agent refuses QoS bindings and buffer writes when the
+  switch's SONiC build does not provide the evidence it needs. A refused
+  request rolls the whole generation back.
+- The agent writes ingress ACLs only, so an egress table is refused before
+  anything is applied.
+- A routed port, or a member of a port channel, cannot have ACL, QoS or buffer
+  rows of its own. Rows of other ports do not matter. See
+  [Coexistence with other configuration](/usage/lag-l3-mappings#coexistence-with-other-configuration).
 
 #### VLANs
 

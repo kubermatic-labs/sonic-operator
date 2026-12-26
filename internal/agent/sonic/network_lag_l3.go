@@ -392,6 +392,10 @@ func lagL3PortFree(db vlanChangeDB, name, ownLAG string) error {
 			if err := lagL3BufferGrammar(db, key, fields); err != nil {
 				return malformed(err)
 			}
+		case "ACL_TABLE", "ACL_RULE", "DSCP_TO_TC_MAP", "DOT1P_TO_TC_MAP", "TC_TO_QUEUE_MAP", "TC_TO_PRIORITY_GROUP_MAP", "SCHEDULER", "PORT_QOS_MAP", "QUEUE", "BUFFER_PORT_INGRESS_PROFILE_LIST", "BUFFER_PORT_EGRESS_PROFILE_LIST":
+			if err := lagL3TrafficGrammar(db, key, fields); err != nil {
+				return malformed(err)
+			}
 		case "PORT", "PORTCHANNEL", "PORTCHANNEL_MEMBER", "INTERFACE", "PORTCHANNEL_INTERFACE", "VLAN_INTERFACE", "LOOPBACK_INTERFACE", "VLAN", "VLAN_MEMBER", "VRF", "STATIC_ROUTE", "DHCPV4_RELAY", "DHCP_RELAY", "CONFIG_DB_INITIALIZED", "DEVICE_METADATA", "AUTO_TECHSUPPORT", "AUTO_TECHSUPPORT_FEATURE", "BANNER_MESSAGE", "BGP_DEVICE_GLOBAL", "BGP_NEIGHBOR", "BGP_GLOBALS", "BGP_GLOBALS_AF", "BGP_GLOBALS_AF_NETWORK", "BGP_NEIGHBOR_AF", "CRM", "FEATURE", "FLEX_COUNTER_TABLE", "KDUMP", "LOGGER", "MGMT_INTERFACE", "MGMT_PORT", "MGMT_VRF_CONFIG", "NTP", "NTP_SERVER", "PASSW_HARDENING", "SNMP", "SNMP_COMMUNITY", "SNMP_USER", "SNMP_LOCATION", "SNMP_CONTACT", "SYSLOG_CONFIG", "SYSLOG_CONFIG_FEATURE", "SYSLOG_SERVER", "SYSTEM_DEFAULTS", "VERSIONS", "TACPLUS", "TACPLUS_SERVER", "AAA", "DNS_NAMESERVER":
 		default:
 			return fmt.Errorf("unsupported table %s elsewhere in CONFIG_DB, not a problem with %s itself: the agent cannot tell whether the rows in %s concern %s; inspect them, %s cannot be observed or managed while the table has rows", table, name, table, name, name)
