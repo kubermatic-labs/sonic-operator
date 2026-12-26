@@ -256,7 +256,7 @@ The switchlet's transaction engine talks to the NOS only through a driver interf
 
 ## Lifecycle, upgrades and operations
 
-Everything on the switch ships as a signed, digest-pinned artifact and upgrades the same way. *Not implemented yet:* release images are signed in CI, but nothing on the switch verifies a signature. The enrollment bootstrap carries the switchlet's URL, digest and signing key, and neither the ZTP script nor the agent uses them. An agent running as switchlet also refuses every `SwitchArtifact` operation, so it cannot be upgraded this way.
+Everything on the switch ships as a signed, digest-pinned artifact and upgrades the same way. *Not implemented yet:* release images are signed in CI, but nothing on the switch verifies a signature. The generated ZTP script checks the digests of the switchlet and the watchdog it installs, but not a signature. An agent running as switchlet also refuses every `SwitchArtifact` operation, so it cannot be upgraded this way.
 
 - **Artifacts:** the switchlet, the watchdog, drivers and helper containers. Each is installed A/B with confirm-or-rollback, the fork's artifact supervisor made generic and smaller. The watchdog is upgraded separately from the switchlet, never in the same transaction.
 - **Rollout:** a `SwitchArtifact` (or fleet-level rollout object) selects switches by label, with batch size and pause-on-failure. Config generations use the same batching (see Config delivery).
@@ -353,7 +353,7 @@ The manager's push delivery already sends ports, management, system, VXLAN, EVPN
 - Exit: a generation is applied and confirmed on hardware, and a generation that cuts the management path is rolled back.
 
 **M1. Every bench switch runs as switchlet.** This is the critical path:
-- *First boot.* Generated ZTP installs the switchlet, the rollback watchdog and a base configuration. Today it installs neither the watchdog, without which the agent refuses to apply, nor any configuration beyond the hostname. The base configuration sets what `SwitchConfig` cannot change on a running switch yet: port breakouts and the FRR mode (`frrcfgd`, which the default BGP backend needs).
+- *First boot.* Generated ZTP installs the switchlet, the rollback watchdog and a base configuration. It installs the switchlet and the watchdog and sets the FRR mode; port breakouts and a run on hardware are missing. The base configuration sets what `SwitchConfig` cannot change on a running switch yet: port breakouts and the FRR mode (`frrcfgd`, which the default BGP backend needs).
 - *Port, system and management settings* in the switchlet.
 - *VLANs.* Remove members the switchlet added (`Owned`) and report the members on the switch. Authoritative VLANs are not carried over: a reprovisioned switch starts without foreign members, so `Owned` replaces them.
 - *Outages.* An API outage does not latch a good generation.

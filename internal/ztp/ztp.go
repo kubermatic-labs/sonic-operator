@@ -65,6 +65,9 @@ type EnrollmentOptions struct {
 	ServerURL string
 	// Switchlet optionally identifies the switchlet artifact.
 	Switchlet *enrollment.SwitchletArtifact
+	// Install, when set, makes the script install the switchlet and its
+	// rollback watchdog on every enrolling Switch delivered by its switchlet.
+	Install *SwitchletInstall
 }
 
 // RegisterGenerated renders a complete ZTP script from the matching Switch
@@ -92,6 +95,16 @@ func (h *generatedHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		handleErr(w, fmt.Errorf("rendering generated ZTP for switch %q: %w", matched.Name, err))
 		return
+	}
+	if h.enrollment != nil {
+		data.Install, data.InstallSkipped, err = switchletInstallData(matched, h.enrollment.Install)
+		if err != nil {
+			handleErr(w, fmt.Errorf("switchlet installation for switch %q: %w", matched.Name, err))
+			return
+		}
+		if data.Install != nil && data.SaveLock == "" {
+			data.SaveLock = switchletSaveLock
+		}
 	}
 	// The token is issued last, once everything else rendered, so that a
 	// broken Switch spec does not burn tokens.

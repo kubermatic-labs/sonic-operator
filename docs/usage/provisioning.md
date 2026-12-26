@@ -32,8 +32,11 @@ a manager that used them:
 ## Generated ZTP mode
 
 The entire ZTP script is rendered from the matching `Switch` object. It
-configures the hostname, writes any requested global credential, and starts
-declared Docker containers. It saves only the hostname to
+configures the hostname and the [base configuration](#base-configuration),
+installs the switchlet and its rollback watchdog [if
+configured](#installing-the-switchlet), writes any requested global
+credential, and starts declared Docker containers. It saves only the hostname
+and the FRR mode of the base configuration to
 `/etc/sonic/config_db.json`, and leaves the file alone when the hostname is
 already saved. It never runs `config save`: when the script runs again on an
 enrolled switch, a SwitchConfig generation may be applied but not confirmed,
@@ -124,6 +127,41 @@ mount the record lives in the container: every new container starts with
 an empty one and refuses every `Reboot` for about an hour (see
 [the switch's record of executed Reboots](switchcommand.md#the-switchs-record-of-executed-reboots)).
 
+### Base configuration
+
+`SwitchConfig` does not carry every setting a switch needs before its first
+generation. The script applies these at first boot:
+
+```yaml
+spec:
+  baseConfiguration:
+    frrMode: Unified
+```
+
+`frrMode: Unified` runs `frrcfgd`, which the default BGP backend needs. The
+script sets `frr_mgmt_framework_config` to `true` and
+`docker_routing_config_mode` to `unified` in `DEVICE_METADATA|localhost`, in
+`config_db.json` and in the running configuration, restarts `bgp.service` and
+waits until `frrcfgd` runs. Without `frrMode` the mode is left as it is. A
+switch that is in this mode already is left alone, whatever else it is
+configured with.
+
+The script changes the mode only on a switch without routing configuration.
+Otherwise it stops with "Nothing was changed", before it sets the hostname,
+and names what it found:
+
+- routing in the running or the saved configuration, such as `BGP_NEIGHBOR`,
+  `INTERFACE` or `LOOPBACK_INTERFACE` rows or a `bgp_asn`. Some factory
+  configurations (for example SONiC's `t1` preset) contain such rows;
+- another value of one of the two fields;
+- a transaction journal: the switch has run its switchlet already.
+
+Reinstall the switch, start it without a routing preset, or remove `frrMode`.
+
+Port breakouts are not part of the base configuration yet. Set them on the
+switch by hand before the first `SwitchConfig` generation that uses the new
+ports.
+
 ### ONIE boot discovery
 
 Generated ZTP can persistently configure the next SONiC reboot to enter ONIE
@@ -176,6 +214,74 @@ This is a shared bootstrap credential. Use a restricted identity only; do not
 mount an administrator kubeconfig. The current ZTP endpoint is HTTP, so this
 mechanism is appropriate for controlled lab networks only until credential
 delivery is protected by HTTPS and a short-lived bootstrap flow.
+
+## Installing the switchlet
+
+With the four artifact flags below, the script installs the switchlet
+(`cmd/agent`) and the independent rollback watchdog (`cmd/host-recovery`),
+without which the switchlet refuses to apply. It does so on every `Switch` with
+`spec.configDelivery: Switchlet` and `spec.provisioningGeneration` above 0.
+
+```sh
+--switchlet-artifact-url=https://files.example/v0.2.0/host-artifact-agent-linux-amd64
+--switchlet-artifact-digest=sha256:<hex>
+--watchdog-artifact-url=https://files.example/v0.2.0/host-artifact-watchdog-linux-amd64
+--watchdog-artifact-digest=sha256:<hex>
+```
+
+The names are those of the [release assets](../development/releasing.md), whose
+digests are in `SHA256SUMS`. Serve them where the switches reach them during
+ZTP. The four flags belong together: the manager does not start with only some
+of them, except `--switchlet-artifact-digest` alone, which installs nothing. A
+URL must be `http` or `https` without a user name or password; the script
+prints it without its query.
+
+`--switchlet-write-ceiling` (default `base,network`) is the local write ceiling
+of the installed switchlets. `traffic-policy`, `redundancy`, `host` and
+`reboot` can be added.
+
+The script, in this order:
+
+1. compares the serial number the switch reports (`decode-syseeprom -s`) with
+   `spec.serialNumber`, and stops if they differ or none can be read;
+2. downloads both binaries and checks their digests. A binary with another
+   digest is neither installed nor run;
+3. looks at every file it is about to install. A file with other content that
+   an earlier run did not write stops it, and is left unchanged. So does an
+   installation by a `SwitchArtifact`
+   (`/host/sonic-operator-host-bootstrap`);
+4. creates the journal directories of the
+   [`FleetHostV2` layout](agent.md#the-fleet-layouts) on `/host`, private to
+   root. An existing one must be so already;
+5. installs the watchdog, its configuration and its systemd units, and the
+   host profile of the switch's SONiC image if this release has one
+   (`config/agent/profiles`). It runs one watchdog pass, which must succeed,
+   and enables the timer;
+6. installs the switchlet as `sonic-operator-agent.service`;
+7. writes the enrollment bootstrap and starts the switchlet.
+
+If a step fails, the script exits non-zero with a message that names the cause.
+The switchlet is then not started, and up to step 6 no bootstrap is written, so
+the join token is not used. Run the script again once the cause is fixed.
+
+An image without a host profile gets no management and system settings; network
+configuration works. With `host` in the write ceiling the script stops instead.
+
+Running the script again is safe. Files that are right already are kept and
+nothing is restarted. With new digests it replaces the files it installed,
+the watchdog first, after it waited up to 5 minutes for a SwitchConfig
+generation in flight. The digests it installed are recorded in
+`/var/lib/sonic-operator/ztp-installed`. A new version that does not work is
+not rolled back: if the new watchdog fails its pass, the old switchlet stays,
+and applies nothing until the script succeeds.
+
+A `Switch` whose `spec.containers` already runs the agent with `--switchlet`
+gets neither the switchlet nor the watchdog, and the script says so. Remove the
+container to let the script install them.
+
+The artifact's signature is not verified, only its digest. The signing key
+would arrive with the same script as the digest, so it adds nothing on first
+boot.
 
 ## Enrollment
 
@@ -479,6 +585,10 @@ Enrollment flags:
 - `--switchlet-artifact-url`, `--switchlet-artifact-digest`,
   `--switchlet-artifact-signing-key-file`: the switchlet artifact written into
   the bootstrap. A digest (`sha256:<hex>`) is required when any of them is set.
+- `--watchdog-artifact-url`, `--watchdog-artifact-digest`,
+  `--switchlet-write-ceiling`: with the switchlet's URL and digest, the script
+  installs both programs; see [Installing the
+  switchlet](#installing-the-switchlet).
 - `--enable-csr-approver`: run the process as the CSR approver and nothing
   else; see below. It is a separate Deployment (`config/switch-access`), not
   a flag of the manager that runs enrollment.

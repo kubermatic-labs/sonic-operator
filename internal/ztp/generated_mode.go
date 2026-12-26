@@ -20,7 +20,7 @@ import (
 var generatedModeTemplate = template.Must(
 	template.New("generated-mode.sh.gotmpl").
 		Funcs(template.FuncMap{"shellQuote": shellQuote}).
-		ParseFS(templateFS, "templates/generated-mode.sh.gotmpl"),
+		ParseFS(templateFS, "templates/*.sh.gotmpl"),
 )
 
 type generatedModeTemplateData struct {
@@ -35,6 +35,16 @@ type generatedModeTemplateData struct {
 	// its host unit directory), which the hostname save holds; empty when
 	// no container has a host unit directory.
 	ConfigSaveLock string
+	// SaveLock is the save lock the hostname save holds: ConfigSaveLock, or
+	// that of the switchlet the script installs.
+	SaveLock string
+	// UnifiedFRR sets FRR mode Unified (spec.baseConfiguration.frrMode).
+	UnifiedFRR bool
+	// Install installs the switchlet and its rollback watchdog.
+	Install *generatedInstallData
+	// InstallSkipped says why a switch delivered by its switchlet gets no
+	// installation.
+	InstallSkipped string
 }
 
 type generatedModeEnrollmentData struct {
@@ -106,6 +116,16 @@ func buildGeneratedModeTemplateData(
 		return nil, fmt.Errorf("unsupported next boot mode %q", switchObject.Spec.NextBootMode)
 	}
 
+	if base := switchObject.Spec.BaseConfiguration; base != nil {
+		switch base.FRRMode {
+		case "":
+		case networkingv1alpha1.FRRModeUnified:
+			data.UnifiedFRR = true
+		default:
+			return nil, fmt.Errorf("unsupported base configuration FRR mode %q", base.FRRMode)
+		}
+	}
+
 	var volumes map[string]string
 	if len(switchObject.Spec.Containers) > 0 {
 		var err error
@@ -174,6 +194,7 @@ func buildGeneratedModeTemplateData(
 			data.ConfigSaveLock = path.Join(unitDir, nativeprog.ConfigSaveLock)
 		}
 	}
+	data.SaveLock = data.ConfigSaveLock
 
 	return data, nil
 }

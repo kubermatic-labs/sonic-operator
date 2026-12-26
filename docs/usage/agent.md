@@ -652,6 +652,10 @@ refuse an installation whose files differ from its receipt, and host
 management stops on that switch. Use `FleetHostV2` for switches that are
 bootstrapped from now on and that will apply SwitchConfig transactions.
 
+The generated ZTP script installs the watchdog of a switchlet with the paths of
+`FleetHostV2`, but without a `SwitchArtifact` and its installation receipt; see
+[Installing the switchlet](provisioning.md#installing-the-switchlet).
+
 The lab installs its own watchdog with
 `test/emulation/clos/install_watchdog.sh`, with journals under `/var/lib`.
 It is not a fleet layout.
