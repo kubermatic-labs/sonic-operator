@@ -993,6 +993,29 @@ func (e *Engine) Latched(ctx context.Context, g Generation) (*Failure, error) {
 	return &f, nil
 }
 
+// WhileIdle runs f with the journaled state while no transaction is in
+// flight; none can start, and the watchdog cannot act, until f returns. It
+// returns ErrPending without running f while a transaction is in flight. f
+// must be short and must not call the engine, except Guard.
+func (e *Engine) WhileIdle(ctx context.Context, f func(Status) error) error {
+	if !e.recovered.Load() {
+		return ErrNotRecovered
+	}
+	unlock, err := e.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	st, err := e.store.load()
+	if err != nil {
+		return err
+	}
+	if st.Entry != nil {
+		return fmt.Errorf("%w (transaction %s of generation %s, phase %s)", ErrPending, st.Entry.ID, st.Entry.Generation, st.Entry.Phase)
+	}
+	return f(Status{Applied: st.Applied, Failed: st.Failed})
+}
+
 // Status returns the journaled state.
 func (e *Engine) Status(ctx context.Context) (Status, error) {
 	unlock, err := e.lock(ctx)
