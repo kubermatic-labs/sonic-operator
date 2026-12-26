@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os/exec"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -79,8 +80,13 @@ type frrMigrationFixture struct {
 	separated          bool
 	separatedCandidate map[string]string
 	uncertain          bool
-	restartHook        func()
-	readHook           func(*exec.Cmd)
+	// refuse makes systemd refuse the restart for the start limit. refused
+	// is then the monotonic time of the refusal; bgp stays stopped until a
+	// test clears it, as an operator's start does.
+	refuse      bool
+	refused     string
+	restartHook func()
+	readHook    func(*exec.Cmd)
 }
 
 func newFRRMigrationFixture() *frrMigrationFixture {
@@ -93,6 +99,12 @@ func (f *frrMigrationFixture) run(cmd *exec.Cmd) ([]byte, error) {
 	}
 	args := strings.Join(cmd.Args, " ")
 	switch {
+	case args == frrMigrationStartLimitArgs && f.refused != "":
+		return []byte("Result=start-limit-hit\nStartLimitBurst=3\nStartLimitIntervalUSec=20min\nStateChangeTimestampMonotonic=" + f.refused + "\n"), nil
+	case strings.HasPrefix(args, "systemctl show ") && f.refused != "":
+		return []byte("ActiveState=failed\nSubState=failed\nResult=start-limit-hit\nInvocationID=" + strings.Repeat("1", 32) + "\n"), nil
+	case strings.HasPrefix(args, "docker ") && f.refused != "":
+		return nil, fmt.Errorf("container not running")
 	case strings.HasPrefix(args, "docker inspect "):
 		start := "2026-09-12T13:31:00Z"
 		if f.fresh {
@@ -101,6 +113,11 @@ func (f *frrMigrationFixture) run(cmd *exec.Cmd) ([]byte, error) {
 		return []byte(fmt.Sprintf(`{"id":%q,"running":true,"startedAt":%q}`, strings.Repeat("a", 64), start)), nil
 	case args == "systemctl restart bgp.service":
 		f.restarts++
+		if f.refuse {
+			now, _ := frrMigrationMonotonicUSec()
+			f.refused = strconv.FormatInt(now, 10)
+			return nil, fmt.Errorf("job result failed secret-sensitive-output")
+		}
 		f.fresh = true
 		if f.restartHook != nil {
 			f.restartHook()

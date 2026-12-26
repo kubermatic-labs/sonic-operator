@@ -4,6 +4,7 @@ package sonic
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,11 +14,7 @@ func frrMigrationActivated(ctx context.Context, db vlanChangeDB, receipt frrMigr
 	if receipt.Owner != owner || vlanAuthorityHash(db) != receipt.PostHash || !networkSubset(db, frrMigrationDesired(receipt.Mode)) {
 		return false, fmt.Errorf("migration launch binding mismatch")
 	}
-	service, err := runFRRMigration(ctx, frrMigrationService)
-	if err != nil {
-		return false, err
-	}
-	start, err := frrMigrationStart(service)
+	start, err := frrMigrationServiceStart(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -62,6 +59,10 @@ func activateFRRMigration(ctx context.Context, m *SonicAgent, owner string, mode
 		ready, err := frrMigrationActivated(ctx, current, receipt, owner)
 		if err == nil && ready {
 			return nil
+		}
+		// Nothing starts bgp.service again on its own: do not wait.
+		if errors.Is(err, frrMigrationStartLimitHit) {
+			return err
 		}
 		select {
 		case <-ctx.Done():

@@ -110,6 +110,7 @@ func TestNativePathsStartNoProgram(t *testing.T) {
 	s := &nativeprogtest.Systemd{Units: map[string]map[string]dbus.Variant{"bgp.service": {
 		"Id": dbus.MakeVariant("bgp.service"), "ActiveState": dbus.MakeVariant("active"), "SubState": dbus.MakeVariant("running"),
 		"Result": dbus.MakeVariant("success"), "InvocationID": dbus.MakeVariant([]byte{0x0a, 0xbc}),
+		"StartLimitBurst": dbus.MakeVariant(uint32(3)), "StartLimitIntervalUSec": dbus.MakeVariant(uint64(1200e6)), "StateChangeTimestampMonotonic": dbus.MakeVariant(uint64(1808392014073)),
 	}}}
 	ctx := withContainerAccess(nativeprog.WithEnv(t.Context(), s.Env(nativeprog.Env{Kernel: nativeprogtest.ManagementKernel()})), docker)
 	for command := frrMigrationConfig; command <= frrMigrationAddresses; command++ {
@@ -120,6 +121,9 @@ func TestNativePathsStartNoProgram(t *testing.T) {
 	}
 	if out, _ := runFRRMigration(ctx, frrMigrationService); string(out) != "ActiveState=active\nSubState=running\nResult=success\nInvocationID=0abc\n" {
 		t.Errorf("bgp.service %q", out)
+	}
+	if out, _ := runFRRMigration(ctx, frrMigrationStartLimitProbe); string(out) != "Result=success\nStartLimitBurst=3\nStartLimitIntervalUSec=20min\nStateChangeTimestampMonotonic=1808392014073\n" {
+		t.Errorf("bgp.service start limit %q", out)
 	}
 	if got := s.Recorded(); !slices.Contains(got, "RestartUnit bgp.service replace") {
 		t.Errorf("systemd calls %q", got)

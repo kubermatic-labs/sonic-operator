@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -245,11 +246,16 @@ func TestFRRMigrationObservedPreflightReason(t *testing.T) {
 		{"completed-helpers", "", true},
 		{"supervisor-failure", "SupervisorStatusReadFailed", false},
 		{"nonempty-config", "RunningConfigNotEmpty", true},
+		{"start-limit", "BGPServiceStartLimitHit", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, _, req, f, _ := frrMigrationEngine(t, false)
 			if tc.name == "nonempty-config" {
 				f.config += "password secret-sensitive-output\n"
+			}
+			if tc.name == "start-limit" {
+				now, _ := frrMigrationMonotonicUSec()
+				f.refused = strconv.FormatInt(now, 10)
 			}
 			exitErr := frrMigrationExitError(t, "3")
 			ctx := context.WithValue(t.Context(), routingCommandRunnerKey{}, routingCommandRunner(func(cmd *exec.Cmd) ([]byte, error) {
@@ -268,11 +274,16 @@ func TestFRRMigrationObservedPreflightReason(t *testing.T) {
 			}
 			var observed struct {
 				Reason   string `json:"preflightReason"`
+				Message  string `json:"preflightMessage"`
 				Eligible bool   `json:"preflightEligible"`
 				Digest   string `json:"adoptionDigest"`
 			}
 			if json.Unmarshal(out.Observed, &observed) != nil || observed.Reason != tc.reason || observed.Eligible != (tc.reason == "") || (observed.Digest != "") != (tc.reason == "") {
 				t.Fatalf("unexpected observation %s", out.Observed)
+			}
+			// Only the start limit has a text: what the operator has to do.
+			if (observed.Message != "") != (tc.name == "start-limit") || tc.name == "start-limit" && !frrMigrationStartLimitText.MatchString(observed.Message) {
+				t.Fatalf("unexpected message %s", out.Observed)
 			}
 			if strings.Contains(string(out.Observed), "secret-sensitive-output") {
 				t.Fatal("observation leaked command/config content")
@@ -310,6 +321,62 @@ func TestFRRMigrationUnverifiedRestartNeverReplayed(t *testing.T) {
 			req.Spec = json.RawMessage(`{"mode":"Unified"}`)
 			if out, st := m.RecoverNetworkResource(f.ctx(t), req); st == nil || out.PersistenceVerified || f.restarts != 1 {
 				t.Fatalf("replayed or accepted unverified restart %+v %v", out, st)
+			}
+		})
+	}
+}
+
+// A restart refused for the start limit, or a bgp that runs into the limit
+// right after its restart, keeps its reason and time on every
+// retry. The agent changes nothing meanwhile, and once the operator has
+// started bgp the recovery completes without another restart.
+func TestFRRMigrationStartLimitReportedUntilStarted(t *testing.T) {
+	for _, failure := range []string{"refused", "failed-after-restart"} {
+		t.Run(failure, func(t *testing.T) {
+			m, db, req, f, saves := frrMigrationEngine(t, true)
+			frrMigrationApprove(t, m, req, f)
+			if failure == "refused" {
+				f.refuse = true
+			} else {
+				f.restartHook = func() {
+					now, _ := frrMigrationMonotonicUSec()
+					f.refused = strconv.FormatInt(now, 10)
+				}
+			}
+			var changes []string
+			f.readHook = func(cmd *exec.Cmd) {
+				if cmd.Args[0] == "systemctl" && cmd.Args[1] != "show" {
+					changes = append(changes, strings.Join(cmd.Args, " "))
+				}
+			}
+			_, st := m.EnsureNetworkResource(f.ctx(t), req)
+			if st == nil {
+				t.Fatal("refused restart accepted")
+			}
+			first := frrMigrationStartLimitText.FindString(st.Message)
+			if first == "" {
+				t.Fatalf("refusal reported as %q", st.Message)
+			}
+			saved := *saves
+			m = &SonicAgent{networkJournalDir: m.networkJournalDir, clientPool: map[string]*redis.Client{"CONFIG_DB": db}, saveConfig: func(context.Context) *agent.Status { (*saves)++; return nil }}
+			req.Spec = json.RawMessage(`{"mode":"Unified"}`)
+			for retry := range 3 {
+				out, st := m.RecoverNetworkResource(f.ctx(t), req)
+				if st == nil || out.PersistenceVerified || frrMigrationStartLimitText.FindString(st.Message) != first {
+					t.Fatalf("retry %d: %+v %v, want %q", retry, out, st, first)
+				}
+			}
+			if *saves != saved {
+				t.Fatal("saved while bgp was stopped")
+			}
+			// The operator runs systemctl start bgp.
+			f.refused, f.fresh = "", true
+			out, st := m.RecoverNetworkResource(f.ctx(t), req)
+			if st != nil || !out.RuntimeVerified || !out.PersistenceVerified {
+				t.Fatalf("recovery after the operator's start: %+v %v", out, st)
+			}
+			if !reflect.DeepEqual(changes, []string{"systemctl restart bgp.service"}) {
+				t.Fatalf("commands that change the switch: %q", changes)
 			}
 		})
 	}

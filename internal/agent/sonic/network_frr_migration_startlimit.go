@@ -9,26 +9,30 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // frrMigrationStartLimitHit is the reason when systemd refuses to start
 // bgp.service because of its start limit (SONiC: 3 starts in 20 minutes). An
-// FRR migration restarts bgp.service once in each direction, and so does its
-// recovery; a start refused this way leaves bgp.service stopped until the
-// limit's interval has passed or `systemctl reset-failed bgp` is run. The
-// agent does not reset the host's limit itself.
+// FRR migration restarts bgp.service once in each direction. A start refused
+// this way leaves bgp.service stopped until somebody starts it: systemd does
+// not retry, and the agent neither repeats a dispatched restart nor resets
+// the host's limit.
 const frrMigrationStartLimitHit frrMigrationDiagnostic = "BGPServiceStartLimitHit"
 
 // frrMigrationStartLimitError reports the start limit with what systemd
-// says of it. Every value is a validated number or systemd time span, never
-// command output as such.
+// says of it. Every value is a validated number, time or systemd time span,
+// never command output as such.
 type frrMigrationStartLimitError struct {
 	burst    int
 	interval string
-	// allowedBy is the latest time another start is allowed (the check's
-	// time plus the interval: the interval began at or before the check).
-	// Zero when the interval is unknown.
+	// allowedBy is the latest time another start is allowed: the refusal
+	// plus the interval, which began before the refusal. Zero when unknown
+	// or passed.
 	allowedBy time.Time
+	// allowedNow: that time has passed.
+	allowedNow bool
 }
 
 func (e *frrMigrationStartLimitError) Error() string {
@@ -36,11 +40,15 @@ func (e *frrMigrationStartLimitError) Error() string {
 	if e.burst > 0 && e.interval != "" {
 		limit = fmt.Sprintf("its start limit (%d starts in %s)", e.burst, e.interval)
 	}
-	when := "once the limit's interval has passed"
-	if !e.allowedBy.IsZero() {
-		when = "by " + e.allowedBy.UTC().Format(time.RFC3339) + " at the latest"
+	const reset = ", or at once `systemctl reset-failed bgp` and then `systemctl start bgp`"
+	todo := "once the limit's interval has passed, run `systemctl start bgp` on the switch" + reset
+	switch {
+	case e.allowedNow:
+		todo = "systemd allows a start now, run `systemctl start bgp` on the switch"
+	case !e.allowedBy.IsZero():
+		todo = "after " + e.allowedBy.UTC().Format(time.RFC3339) + ", run `systemctl start bgp` on the switch" + reset
 	}
-	return fmt.Sprintf("%s: systemd refused to start bgp.service because of %s, so bgp.service is not running; systemd allows another start %s, or at once after `systemctl reset-failed bgp` (the agent does not reset the host's limit)", frrMigrationStartLimitHit, limit, when)
+	return fmt.Sprintf("%s: systemd refused to start bgp.service because of %s, so bgp.service is not running; the agent does not start it or reset the limit itself: %s", frrMigrationStartLimitHit, limit, todo)
 }
 
 func (e *frrMigrationStartLimitError) Unwrap() error { return frrMigrationStartLimitHit }
@@ -97,7 +105,52 @@ func frrMigrationStartLimit(ctx context.Context) error {
 	}
 	if d, ok := frrMigrationTimespan(fields["StartLimitIntervalUSec"]); ok {
 		e.interval = fields["StartLimitIntervalUSec"]
-		e.allowedBy = time.Now().Add(d)
+		e.setAllowed(d, fields["StateChangeTimestampMonotonic"])
 	}
 	return e
+}
+
+// setAllowed derives when a start is allowed from the refusal: a refused
+// start is the last state change of a unit whose Result is start-limit-hit.
+// systemd reports it, and measures the limit's interval, in microseconds of
+// CLOCK_MONOTONIC, which the agent shares; neither the time zone nor a
+// changed wall clock matters. An implausible value sets nothing.
+func (e *frrMigrationStartLimitError) setAllowed(interval time.Duration, refusedUSec string) {
+	refused, err := strconv.ParseInt(refusedUSec, 10, 64)
+	now, ok := frrMigrationMonotonicUSec()
+	if err != nil || !ok || refused <= 0 || refused > now {
+		return
+	}
+	left := interval - time.Duration(now-refused)*time.Microsecond
+	if left <= 0 {
+		e.allowedNow = true
+		return
+	}
+	// Rounded up to the minute, so that every retry reports the same time.
+	e.allowedBy = time.Now().Add(left).Truncate(time.Minute).Add(time.Minute)
+}
+
+func frrMigrationMonotonicUSec() (int64, bool) {
+	var now unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
+		return 0, false
+	}
+	return now.Nano() / 1000, true
+}
+
+// frrMigrationServiceStart is the identity of bgp.service's current start.
+// A service stopped by its start limit is reported as such, for as long as
+// systemd says so, not as a service that is not running.
+func frrMigrationServiceStart(ctx context.Context) (string, error) {
+	service, err := runFRRMigration(ctx, frrMigrationService)
+	if err != nil {
+		return "", err
+	}
+	start, err := frrMigrationStart(service)
+	if err != nil {
+		if limit := frrMigrationStartLimit(ctx); limit != nil {
+			return "", limit
+		}
+	}
+	return start, err
 }
