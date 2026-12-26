@@ -173,7 +173,16 @@ type Options struct {
 	// deadline. Without it, a confirmation is a repeated Apply of the same
 	// generation over a different connection.
 	Confirm func(ctx context.Context, g Generation) error
-	Logf    func(format string, args ...any)
+	// Reachable, if set, checks over a new connection that the endpoint
+	// Confirm uses answers. After a rollback because Confirm did not succeed
+	// before the deadline, it decides whether the generation is latched
+	// (see ErrInconclusive). Without it, such a generation is always latched.
+	Reachable func(ctx context.Context) error
+	// ReachableWait overrides DefaultReachableWait.
+	ReachableWait time.Duration
+	// MaxInconclusive overrides DefaultMaxInconclusive.
+	MaxInconclusive int
+	Logf            func(format string, args ...any)
 }
 
 // Status is the journaled state, for reporting.
@@ -192,6 +201,8 @@ type Engine struct {
 	mu        sync.Mutex
 	recovered atomic.Bool
 	pending   atomic.Bool
+	// undecided is guarded by mu.
+	undecided undecided
 
 	curMu sync.Mutex
 	cur   *Entry
@@ -219,6 +230,12 @@ func Open(dir string, groups []Group, opts Options) (*Engine, error) {
 	}
 	if e.opts.MaxNotReady <= 0 {
 		e.opts.MaxNotReady = DefaultMaxNotReady
+	}
+	if e.opts.MaxInconclusive <= 0 {
+		e.opts.MaxInconclusive = DefaultMaxInconclusive
+	}
+	if e.opts.ReachableWait <= 0 {
+		e.opts.ReachableWait = DefaultReachableWait
 	}
 	if e.opts.ConfirmSettle == 0 {
 		e.opts.ConfirmSettle = DefaultConfirmSettle
@@ -533,6 +550,7 @@ func (e *Engine) rollback(ctx context.Context, st *state, reason string, latch b
 			return fmt.Errorf("restore table group %s: %w", ref.Group, err)
 		}
 	}
+	e.judge(ctx, ent)
 	if ent.Latch {
 		st.Failed = &Failure{Generation: ent.Generation, Reason: ent.Reason}
 		st.Crashes = nil
@@ -746,8 +764,7 @@ func (e *Engine) Apply(ctx context.Context, plan Plan, conn string) (Report, err
 		}
 		left, sameBoot = e.remaining(ent)
 		if !sameBoot || left == 0 {
-			reason := "not confirmed before the deadline: " + err.Error()
-			return rolledBack(plan.Generation, id, reason, e.rollback(inner, st, reason, true))
+			return e.unconfirmed(inner, st, ent, err)
 		}
 		select {
 		case <-ctx.Done():

@@ -210,14 +210,23 @@ func newSwitchletConfirmer() *switchletConfirmer {
 
 func (c *switchletConfirmer) bind(s *switchlet.Switchlet) { c.bound <- s }
 
-func (c *switchletConfirmer) confirm(ctx context.Context, g txn.Generation) error {
+// switchlet returns the bound switchlet.
+func (c *switchletConfirmer) switchlet() (*switchlet.Switchlet, error) {
 	select {
 	case s := <-c.bound:
 		c.bound <- s
-		return s.Confirm(ctx, g)
+		return s, nil
 	default:
-		return errors.New("the switchlet is not connected to kube-apiserver yet")
+		return nil, errors.New("the switchlet is not connected to kube-apiserver yet")
 	}
+}
+
+func (c *switchletConfirmer) confirm(ctx context.Context, g txn.Generation) error {
+	s, err := c.switchlet()
+	if err != nil {
+		return err
+	}
+	return s.Confirm(ctx, g)
 }
 
 // newSwitchletConfirmerFor returns the engine's confirmation in switchlet

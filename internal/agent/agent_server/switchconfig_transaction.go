@@ -51,6 +51,9 @@ type transactionOptions struct {
 	// verification (the switchlet's status write over a new connection)
 	// instead of waiting for the same generation to be delivered again.
 	Confirm func(context.Context, txn.Generation) error
+	// Reachable checks, after a rollback because Confirm did not succeed in
+	// time, whether the endpoint that confirms answers again.
+	Reachable func(context.Context) error
 }
 
 // switchConfigDigest binds a generation to its exact entries.
@@ -303,7 +306,11 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 		report, err = s.transactions.Apply(withManagementCandidate(ctx, request), plan, conn)
 	}
 	if err != nil && report.Outcome == "" {
-		return switchConfigNotAttempted(request, "transaction: "+err.Error())
+		out := switchConfigNotAttempted(request, "transaction: "+err.Error())
+		if errors.Is(err, txn.ErrInconclusive) {
+			out.Status.Code = agenterrors.INCONCLUSIVE
+		}
+		return out
 	}
 	switch report.Outcome {
 	case txn.OutcomeAwaitingConfirmation:
@@ -479,7 +486,7 @@ func configureTransactions(ctx context.Context, backend any, server *proxyServer
 	if o.HostGroups {
 		groups = append(groups, hostTransactionGroups(server.resolveHostEngine)...)
 	}
-	opts := txn.Options{Deadline: o.Deadline, ConfirmSettle: o.ConfirmSettle, Confirm: o.Confirm}
+	opts := txn.Options{Deadline: o.Deadline, ConfirmSettle: o.ConfirmSettle, Confirm: o.Confirm, Reachable: o.Reachable}
 	if o.AllowWithoutWatchdog {
 		log.Printf("WARNING: --allow-transactions-without-watchdog: SwitchConfig generations are applied without the independent rollback watchdog")
 	} else {

@@ -54,6 +54,11 @@ const (
 	// the request carried more entries than the transaction it confirmed,
 	// the others were not applied either.
 	NOT_IN_FLIGHT = 307
+	// INCONCLUSIVE: the generation was rolled back because it could not be
+	// confirmed before the deadline, and could not be confirmed with the
+	// previous configuration restored either. It is not latched, up to a
+	// bound. Only an agent that runs as switchlet answers it.
+	INCONCLUSIVE = 308
 )
 
 func NewErrorStatus(code uint32, message string) *agent.Status {
