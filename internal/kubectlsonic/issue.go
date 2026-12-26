@@ -388,13 +388,22 @@ func phaseOf(cmd *api.SwitchCommand, id string) string {
 // ErrWaitTimeout is returned when the switch did not finish a request in time.
 var ErrWaitTimeout = errors.New("the switch did not report the request in time")
 
+// waitReadGrace is how long a read that started before the end of the wait may
+// still take.
+const waitReadGrace = 5 * time.Second
+
 // Wait polls the SwitchCommand until its status reports request id as
 // finished, and returns that status.
 func Wait(ctx context.Context, c client.Client, namespace, switchName, id string, timeout, interval time.Duration) (*api.SwitchCommandStatus, error) {
 	var last *api.SwitchCommand
-	err := wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+	// The reads do not get the deadline of the wait: client-go's rate limiter
+	// refuses a read that starts right at its deadline with an error of its
+	// own, which would hide that the wait timed out.
+	readCtx, cancel := context.WithTimeout(ctx, timeout+waitReadGrace)
+	defer cancel()
+	err := wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(context.Context) (bool, error) {
 		cmd := &api.SwitchCommand{}
-		if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: switchName}, cmd); err != nil {
+		if err := c.Get(readCtx, client.ObjectKey{Namespace: namespace, Name: switchName}, cmd); err != nil {
 			return false, err
 		}
 		last = cmd

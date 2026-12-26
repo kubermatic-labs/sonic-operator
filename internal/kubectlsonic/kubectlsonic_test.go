@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchcommand"
@@ -106,6 +107,26 @@ func TestWaitTimesOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Wait(t.Context(), c, ns, "leaf", "r1", 100*time.Millisecond, 10*time.Millisecond); !errors.Is(err, ErrWaitTimeout) {
+		t.Fatalf("%v", err)
+	}
+}
+
+// client-go's rate limiter refuses a read close to its deadline with an error
+// that is not a context error. The wait still reports that it timed out.
+func TestWaitTimesOutAtTheRateLimiter(t *testing.T) {
+	c := fakeClient(t, leaf())
+	if _, err := Issue(t.Context(), c, ns, "leaf", api.SwitchCommandRequest{ID: "r1", Command: api.SwitchCommandShowVersion}); err != nil {
+		t.Fatal(err)
+	}
+	limited := interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if d, ok := ctx.Deadline(); ok && time.Until(d) < time.Second {
+				return errors.New("client rate limiter Wait returned an error: rate: Wait(n=1) would exceed context deadline")
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
+	if _, err := Wait(t.Context(), limited, ns, "leaf", "r1", 100*time.Millisecond, 10*time.Millisecond); !errors.Is(err, ErrWaitTimeout) {
 		t.Fatalf("%v", err)
 	}
 }
