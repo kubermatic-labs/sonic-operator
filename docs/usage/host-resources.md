@@ -248,6 +248,11 @@ described in [Switch-local management recovery](#switch-local-management-recover
 (`EnsureHost`/`ConfirmHost` and its own pending record) is not used for it; the
 host reconciler only reads the switch and reports the object's status.
 
+This section describes push delivery. A switch with
+`spec.configDelivery: Switchlet` applies the same entries through the same
+transaction engine; [System and management](/usage/switchlet#system-and-management)
+lists what differs.
+
 Requirements:
 
 | Component | Required flags |
