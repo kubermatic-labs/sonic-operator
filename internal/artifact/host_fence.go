@@ -56,3 +56,14 @@ func (n *Native) withHostFence(ctx context.Context, dependency bool, action func
 	}
 	return host.WithArtifactExclusion(ctx, local, action)
 }
+
+// hostRecordHeld is the retry hint for a busy host fence. It takes no lock and
+// authorizes nothing; whatever it cannot read is "not known to be held".
+func (n *Native) hostRecordHeld() bool {
+	raw, _, err := n.Engine.read(strings.TrimPrefix(host.RecoveryConfigFile, "/"))
+	var cfg host.RecoveryConfig
+	if err != nil || host.StrictDecode(raw, &cfg) != nil {
+		return false
+	}
+	return host.RecordLockHeld(filepath.Join(n.Engine.root.Name(), cfg.JournalDir))
+}
