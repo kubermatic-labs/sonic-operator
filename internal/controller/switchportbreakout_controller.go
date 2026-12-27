@@ -59,6 +59,10 @@ func (r *SwitchPortBreakoutReconciler) Reconcile(ctx context.Context, req ctrl.R
 	if !b.DeletionTimestamp.IsZero() {
 		return result, nil
 	}
+	if switchlet, err := deliveredBySwitchlet(ctx, r.APIReader, b.Spec.SwitchRef.Name); err != nil || switchlet {
+		// The compiler reports it (see switchlet_objects.go).
+		return result, err
+	}
 	original := b.DeepCopy()
 	reason, message := "BreakoutBlocked", "Breakout configuration is not confirmed"
 	b.Status.ObservedGeneration = b.Generation
@@ -331,8 +335,12 @@ func (r *SwitchPortBreakoutReconciler) SetupWithManager(mgr ctrl.Manager) error 
 	if r.APIReader == nil {
 		r.APIReader = mgr.GetAPIReader()
 	}
-	return ctrl.NewControllerManagedBy(mgr).
+	bldr := ctrl.NewControllerManagedBy(mgr).
 		For(&api.SwitchPortBreakout{}).
 		WithEventFilter(predicate.GenerationChangedPredicate{}).
-		Named("switchportbreakout").Complete(r)
+		Named("switchportbreakout")
+	if switchutil.SwitchletDeliveryEnabled() {
+		bldr = bldr.Watches(&api.Switch{}, enqueueDeliveryChange(mgr.GetClient(), compileKindBreakout))
+	}
+	return bldr.Complete(r)
 }

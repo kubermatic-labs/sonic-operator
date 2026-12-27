@@ -59,6 +59,10 @@ func (r *HostReconciler) Reconcile(ctx context.Context, key ctrl.Request) (resul
 		return result, nil
 	}
 	common, st := hostFields(obj)
+	if switchlet, err := deliveredBySwitchlet(ctx, r.APIReader, common.SwitchRef.Name); err != nil || switchlet {
+		// The compiler reports it (see switchlet_objects.go).
+		return result, err
+	}
 	original := obj.DeepCopyObject().(client.Object)
 	*st = api.HostResourceStatus{ObservedGeneration: obj.GetGeneration(), Conditions: append([]metav1.Condition{}, st.Conditions...)}
 	observed := host.Result{}
@@ -320,5 +324,9 @@ func (r *HostReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if e != nil {
 		return e
 	}
-	return ctrl.NewControllerManagedBy(mgr).Named("host-" + strings.ToLower(r.Kind)).For(obj).WithEventFilter(predicate.GenerationChangedPredicate{}).Complete(r)
+	b := ctrl.NewControllerManagedBy(mgr).Named("host-" + strings.ToLower(r.Kind)).For(obj).WithEventFilter(predicate.GenerationChangedPredicate{})
+	if switchutil.SwitchletDeliveryEnabled() {
+		b = b.Watches(&api.Switch{}, enqueueDeliveryChange(mgr.GetClient(), r.Kind))
+	}
+	return b.Complete(r)
 }

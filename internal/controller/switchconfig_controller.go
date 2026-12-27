@@ -17,6 +17,7 @@ import (
 	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -247,16 +248,16 @@ func (r *SwitchConfigReconciler) reader() client.Reader {
 
 // secretNotWritten reports why the values Secret could not be written before
 // the SwitchConfig that refers to it.
-func (r *SwitchConfigReconciler) secretNotWritten(ctx context.Context, sw *api.Switch, sources []compileSource, result compileResult, err error) (ctrl.Result, error) {
+func (r *SwitchConfigReconciler) secretNotWritten(ctx context.Context, sw *api.Switch, sources []compileSource, result compileResult, current *api.SwitchConfig, err error) (ctrl.Result, error) {
 	if apierrors.IsNotFound(err) {
 		// The namespace is a deployment prerequisite; wait for it quietly.
-		res, rerr := r.reject(ctx, sw, sources, result, compiledReasonNamespaceMissing,
+		res, rerr := r.reject(ctx, sw, sources, result, current, compiledReasonNamespaceMissing,
 			fmt.Sprintf("namespace %s does not exist", r.namespace()))
 		res.RequeueAfter = time.Minute
 		return res, rerr
 	}
 	if errors.Is(err, errSwitchSecretForeign) {
-		return r.reject(ctx, sw, sources, result, compiledReasonSecretConflict,
+		return r.reject(ctx, sw, sources, result, current, compiledReasonSecretConflict,
 			fmt.Sprintf("Secret %s/%s exists and is not controlled by Switch %s; the compiler does not take it over", r.namespace(), sw.Name, sw.Name))
 	}
 	return ctrl.Result{}, err
@@ -332,7 +333,7 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	switchConfigSizeBytes.WithLabelValues(sw.Name).Set(float64(size))
 
 	if reason, message := r.unwritable(current, desired, supported, size); reason != "" {
-		return r.reject(ctx, sw, sources, result, reason, message)
+		return r.reject(ctx, sw, sources, result, current, reason, message)
 	}
 
 	fabric, held, err := r.rolloutDecision(ctx, sw, current, exists, desired)
@@ -355,7 +356,7 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	// Values are added before the SwitchConfig that refers to them and
 	// pruned only after it no longer does.
 	if err := r.writeSecret(ctx, sw, result.Secret, secretRevision.values, true); err != nil {
-		return r.secretNotWritten(ctx, sw, sources, result, err)
+		return r.secretNotWritten(ctx, sw, sources, result, current, err)
 	}
 	written, err := r.writeSwitchConfig(ctx, current, exists, desired)
 	if err != nil {
@@ -400,10 +401,14 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 // result of their delivery, nil when the manager does not deliver.
 func (r *SwitchConfigReconciler) reportSources(ctx context.Context, sw *api.Switch, sources []compileSource, compiledAs map[string]sourceRevision, result compileResult, written *api.SwitchConfig, report *deliveryReport) error {
 	var errs []error
+	objects := newSwitchletObjects(sw, written, &written.Spec, sources, result, "", "")
 	for _, s := range sources {
 		id := sourceID(s.Kind, s.Obj.GetName())
 		outcome, ok := result.Outcomes[id]
 		if !ok {
+			if objects != nil {
+				errs = append(errs, r.clearPortConfiguration(ctx, s.Obj))
+			}
 			continue
 		}
 		applied := appliedCondition(outcome, written)
@@ -424,7 +429,7 @@ func (r *SwitchConfigReconciler) reportSources(ctx context.Context, sw *api.Swit
 				continue
 			}
 		}
-		errs = append(errs, r.setSourceConditions(ctx, sw, s.Obj, compiledCondition(outcome), applied))
+		errs = append(errs, r.setSourceConditions(ctx, sw, s, outcome, compiledCondition(outcome), applied, objects))
 	}
 	return errors.Join(errs...)
 }
@@ -447,18 +452,21 @@ func (r *SwitchConfigReconciler) unwritable(current, desired *api.SwitchConfig, 
 }
 
 // reject keeps the previous SwitchConfig and reports why on the Switch and on
-// every object that would otherwise have been compiled.
-func (r *SwitchConfigReconciler) reject(ctx context.Context, sw *api.Switch, sources []compileSource, result compileResult, reason, message string) (ctrl.Result, error) {
+// every object that would otherwise have been compiled. current is that
+// previous SwitchConfig.
+func (r *SwitchConfigReconciler) reject(ctx context.Context, sw *api.Switch, sources []compileSource, result compileResult, current *api.SwitchConfig, reason, message string) (ctrl.Result, error) {
+	objects := newSwitchletObjects(sw, current, &result.Spec, sources, result, reason, message)
 	errs := []error{r.setSwitchCompiled(ctx, sw, metav1.ConditionFalse, reason, message)}
 	for _, s := range sources {
 		outcome, ok := result.Outcomes[sourceID(s.Kind, s.Obj.GetName())]
 		if !ok {
 			continue
 		}
+		reported := outcome
 		if outcome.Compiled {
-			outcome = compileOutcome{Reason: reason, Message: message}
+			reported = compileOutcome{Reason: reason, Message: message}
 		}
-		errs = append(errs, r.setSourceConditions(ctx, sw, s.Obj, compiledCondition(outcome), nil))
+		errs = append(errs, r.setSourceConditions(ctx, sw, s, outcome, compiledCondition(reported), nil, objects))
 	}
 	return ctrl.Result{RequeueAfter: resyncAfter(result)}, errors.Join(errs...)
 }
@@ -706,11 +714,20 @@ func appliedCondition(o compileOutcome, sc *api.SwitchConfig) *metav1.Condition 
 	return c
 }
 
-// setSourceConditions writes the conditions of one source object of sw. The
-// status is patched only when one of them changed.
-func (r *SwitchConfigReconciler) setSourceConditions(ctx context.Context, sw *api.Switch, obj client.Object, compiled metav1.Condition, applied *metav1.Condition) error {
+// setSourceConditions writes the conditions of one source object of sw. For
+// a switch delivered by its switchlet (objects is set), Applied and the
+// status that a per-kind reconciler writes otherwise follow from objects. The
+// status is patched only when something changed.
+func (r *SwitchConfigReconciler) setSourceConditions(ctx context.Context, sw *api.Switch, s compileSource, outcome compileOutcome, compiled metav1.Condition, applied *metav1.Condition, objects *switchletObjects) error {
+	obj := s.Obj
 	original := obj.DeepCopyObject().(client.Object)
 	conditions := compileSourceConditions(obj)
+	if objects != nil {
+		applied = objects.applied(s, outcome)
+		if !holdsPushFinalizer(obj) {
+			objects.setStatus(s, outcome, applied)
+		}
+	}
 	compiled.ObservedGeneration = obj.GetGeneration()
 	meta.SetStatusCondition(conditions, compiled)
 	if applied != nil {
@@ -727,7 +744,7 @@ func (r *SwitchConfigReconciler) setSourceConditions(ctx context.Context, sw *ap
 		}
 		setVLANDowngraded(v, sw, sc)
 	}
-	if reflect.DeepEqual(*compileSourceConditions(original), *conditions) {
+	if reflect.DeepEqual(*compileSourceConditions(original), *conditions) && (objects == nil || equality.Semantic.DeepEqual(original, obj)) {
 		return nil
 	}
 	if err := r.Status().Patch(ctx, obj, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
@@ -831,6 +848,9 @@ func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			return !e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp())
 		},
 	})
+	if switchutil.SwitchletDeliveryEnabled() {
+		sourceChangedPredicate = predicate.Or(sourceChangedPredicate, pushFinalizerChanged)
+	}
 	switchConfigPredicates := []predicate.Predicate{switchConfigNotOnlyFacts}
 	if r.Delivery != nil {
 		if r.Delivery.Network.Client == nil {
@@ -848,6 +868,9 @@ func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.StagedRollout {
 		// A switch joins or leaves a Fabric through its label.
 		switchPredicate = predicate.Or(switchPredicate, predicate.LabelChangedPredicate{})
+	}
+	if switchutil.SwitchletDeliveryEnabled() {
+		switchPredicate = predicate.Or(switchPredicate, switchletConnectionChanged)
 	}
 	b := ctrl.NewControllerManagedBy(mgr).Named("switchconfig").
 		For(&api.Switch{}, builder.WithPredicates(switchPredicate)).
