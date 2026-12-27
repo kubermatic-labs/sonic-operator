@@ -44,7 +44,7 @@
 #   - a ClusterRole has no aggregation rule and one rule: get, list, watch
 #     or delete on certificatesigningrequests with resourceNames exactly
 #     [sonic-switch-renewal-<switch>], the switch's renewal request;
-#   - a Role has exactly the six per-switch rules, each with resourceNames
+#   - a Role has exactly the eight per-switch rules, each with resourceNames
 #     exactly [<switch>];
 #   - a (Cluster)RoleBinding binds the (Cluster)Role of the same name to
 #     exactly one subject, the User of the identity in its name;

@@ -1165,8 +1165,11 @@ once the token was refused).
   journal (`RecoverExpired`). That is local recovery of a transaction the
   agent recorded earlier, not a write the caller requests, and it predates
   switchlet mode.
-- **An upgrade needs a ZTP run.** The supervisor can upgrade a switchlet and
-  roll it back, but nothing can request it yet; see [Switchlet
-  upgrade](../site-artifacts.md#switchlet-upgrade).
+- **The watchdog and the artifact supervisor need a ZTP run to be upgraded.**
+  So do the switchlet's flags, for example its write ceiling. The switchlet
+  itself is upgraded through a `SwitchArtifact`, if that was turned on; see
+  [Switchlet upgrade](../site-artifacts.md#switchlet-upgrade).
+- **Releases are not signed.** The switch checks the declared SHA-256 digest
+  of a switchlet release, and nothing else says who made it.
 - The key is a file. A TPM-backed key is not implemented.
 - OpenTelemetry tracing is not implemented.
