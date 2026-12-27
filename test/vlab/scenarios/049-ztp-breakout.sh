@@ -192,7 +192,7 @@ IFS=, read -r -a lane <<<"${lanes}"
 ((${#lane[@]} == 4)) && [[ "${speed}" =~ ^[0-9]+000$ && -n "${index}" ]] || vlab::skip "${sw}: ${port} has lanes '${lanes}', speed '${speed}', index '${index}': need 4 lanes"
 children=("${port}" "Ethernet$((n + 1))" "Ethernet$((n + 2))" "Ethernet$((n + 3))")
 for c in "${children[@]:1}"; do
-  [[ -z "$(cdb EXISTS "'PORT|${c}'" | grep -x 1)" ]] || vlab::skip "${sw}: ${c} exists; ${port} cannot be split"
+  [[ "$(cdb EXISTS "'PORT|${c}'")" != 1 ]] || vlab::skip "${sw}: ${c} exists; ${port} cannot be split"
 done
 platform="$(cdb HGET "'DEVICE_METADATA|localhost'" platform)"
 hwsku="$(cdb HGET "'DEVICE_METADATA|localhost'" hwsku)"
