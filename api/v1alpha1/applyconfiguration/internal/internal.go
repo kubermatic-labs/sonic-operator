@@ -1472,6 +1472,12 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchCommandRequest
   map:
     fields:
+    - name: claims
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
     - name: command
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchCommandName
@@ -2211,6 +2217,9 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigQoS
     - name: schemaVersion
+      type:
+        scalar: numeric
+    - name: secretRevision
       type:
         scalar: numeric
     - name: staticRoutes

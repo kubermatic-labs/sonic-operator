@@ -318,6 +318,11 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 	result := compileSwitchConfig(version, sources, r.resolveSecret(ctx))
 	compiledAs := sourceRevisions(sources)
+	secretRevision, err := r.secretRevisions(ctx, sw, current, result.Secret)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	result.Spec.SecretRevision = secretRevision.spec
 	desired := r.desiredSwitchConfig(sw, result.Spec)
 	size, err := encodedSize(desired)
 	if err != nil {
@@ -348,14 +353,14 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	// Values are added before the SwitchConfig that refers to them and
 	// pruned only after it no longer does.
-	if err := r.writeSecret(ctx, sw, result.Secret, true); err != nil {
+	if err := r.writeSecret(ctx, sw, result.Secret, secretRevision.values, true); err != nil {
 		return r.secretNotWritten(ctx, sw, sources, result, err)
 	}
 	written, err := r.writeSwitchConfig(ctx, current, exists, desired)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.writeSecret(ctx, sw, result.Secret, false); err != nil {
+	if err := r.writeSecret(ctx, sw, result.Secret, secretRevision.values, false); err != nil {
 		return ctrl.Result{}, err
 	}
 	// Recorded after the SwitchConfig is written: the rollout reads a
@@ -605,9 +610,10 @@ func switchSecretOwned(secret *corev1.Secret, sw *api.Switch) bool {
 }
 
 // writeSecret maintains the switch's own Secret. With merge, keys that the
-// current SwitchConfig may still reference are kept. It never takes over a
-// Secret that the compiler did not create.
-func (r *SwitchConfigReconciler) writeSecret(ctx context.Context, sw *api.Switch, values map[string][]byte, merge bool) error {
+// current SwitchConfig may still reference are kept. revision is recorded in
+// the same write (see secretRevisions). It never takes over a Secret that the
+// compiler did not create.
+func (r *SwitchConfigReconciler) writeSecret(ctx context.Context, sw *api.Switch, values map[string][]byte, revision int64, merge bool) error {
 	current := &corev1.Secret{}
 	key := client.ObjectKey{Namespace: r.namespace(), Name: sw.Name}
 	if err := r.reader().Get(ctx, key, current); err != nil {
@@ -615,7 +621,7 @@ func (r *SwitchConfigReconciler) writeSecret(ctx context.Context, sw *api.Switch
 			return fmt.Errorf("get switch Secret: %w", err)
 		}
 		secret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: sw.Name, Namespace: r.namespace(), OwnerReferences: []metav1.OwnerReference{switchOwnerReference(sw)}},
+			ObjectMeta: metav1.ObjectMeta{Name: sw.Name, Namespace: r.namespace(), OwnerReferences: []metav1.OwnerReference{switchOwnerReference(sw)}, Annotations: secretRevisionAnnotations(nil, revision)},
 			Type:       corev1.SecretTypeOpaque,
 			Data:       maps.Clone(values),
 		}
@@ -632,11 +638,13 @@ func (r *SwitchConfigReconciler) writeSecret(ctx context.Context, sw *api.Switch
 		maps.Copy(data, current.Data)
 	}
 	maps.Copy(data, values)
-	if maps.EqualFunc(data, current.Data, bytes.Equal) && reflect.DeepEqual(current.OwnerReferences, []metav1.OwnerReference{switchOwnerReference(sw)}) {
+	if maps.EqualFunc(data, current.Data, bytes.Equal) && reflect.DeepEqual(current.OwnerReferences, []metav1.OwnerReference{switchOwnerReference(sw)}) &&
+		(revision <= 0 || recordedSecretRevision(current) == revision) {
 		return nil
 	}
 	updated := current.DeepCopy()
 	updated.Data = data
+	updated.Annotations = secretRevisionAnnotations(updated.Annotations, revision)
 	updated.OwnerReferences = []metav1.OwnerReference{switchOwnerReference(sw)}
 	if err := r.Update(ctx, updated); err != nil {
 		return fmt.Errorf("update switch Secret: %w", err)

@@ -81,6 +81,7 @@ const (
 	ReasonRolledBack              = api.SwitchConfigReasonRolledBack
 	ReasonUnsupportedSchema       = api.SwitchConfigReasonUnsupportedSchema
 	ReasonOwnershipUnknown        = api.SwitchConfigReasonOwnershipUnknown
+	ReasonDeleteBlocked           = api.SwitchConfigReasonDeleteBlocked
 	ReasonNotSupportedBySwitchlet = "NotSupportedBySwitchlet"
 	ReasonInvalidSpec             = "InvalidSpec"
 	ReasonSecretMissing           = "SecretMissing"
@@ -134,6 +135,10 @@ type Config struct {
 	// Commander runs the requests of the switch's SwitchCommand; nil does
 	// not watch SwitchCommand at all.
 	Commander Commander
+	// Releaser reports the claims that a generation dropped and the switch
+	// kept, and releases them (ReleaseClaims). nil reports only those of the
+	// last applied generation, and refuses ReleaseClaims.
+	Releaser ClaimReleaser
 	// MaxCommandOutput bounds the output kept of one command. Default 64 KiB,
 	// at most 256 KiB.
 	MaxCommandOutput int
@@ -196,6 +201,10 @@ type Switchlet struct {
 	// identityRetryAt is when rotation tries again to re-enroll as the
 	// bootstrap's identity after an attempt failed; rotation only uses it.
 	identityRetryAt time.Time
+
+	// blocked are the deletes the switch refused with the generation it
+	// applied last in this process; only Sync uses it.
+	blocked blockedDeletes
 
 	mu sync.Mutex
 	// uid is the UID of the SwitchConfig a generation is applied for.
@@ -522,13 +531,13 @@ func (s *Switchlet) report(ctx context.Context, sc *api.SwitchConfig, st *api.Sw
 	switch res.Code {
 	case 0:
 		st.AppliedGeneration = gen
-		note := ""
-		if res.Ownership == agent.OwnershipUnknown {
-			note = ownershipUnknownNote(gen)
-		}
-		markApplied(st, gen, note)
 		s.cfg.Logf("generation %d applied, confirmed and persisted", gen)
-		return s.write(ctx, sc, st, 0)
+		if res.Ownership == agent.OwnershipUnknown {
+			markApplied(st, gen, ownershipUnknownNote(gen))
+			return s.write(ctx, sc, st, 0)
+		}
+		s.blocked = newBlockedDeletes(sc, res.DeleteBlocked)
+		return s.reportApplied(ctx, sc, st)
 	case agenterrors.ROLLED_BACK:
 		if resend {
 			// The rollback restored the generation, which stays applied.
@@ -574,8 +583,7 @@ func (s *Switchlet) syncApplied(ctx context.Context, sc *api.SwitchConfig, st *a
 		s.cfg.Logf("reading the ownership record: %v", err)
 		return retryBackoff, true
 	case !unknown:
-		markApplied(st, gen, "")
-		return s.write(ctx, sc, st, 0), true
+		return s.reportApplied(ctx, sc, st), true
 	case confirmedOwnership(sc) != gen:
 		markApplied(st, gen, ownershipUnknownNote(gen))
 		return s.write(ctx, sc, st, 0), true
@@ -612,9 +620,13 @@ func setConditions(st *api.SwitchConfigStatus, gen int64, status metav1.Conditio
 	}
 }
 
+func appliedMessage(gen int64) string {
+	return fmt.Sprintf("Generation %d was applied, verified, confirmed and persisted by the switchlet", gen)
+}
+
 func markApplied(st *api.SwitchConfigStatus, gen int64, note string) {
 	st.AttemptedGeneration, st.AppliedGeneration = gen, gen
-	reason, message := ReasonApplied, fmt.Sprintf("Generation %d was applied, verified, confirmed and persisted by the switchlet", gen)
+	reason, message := ReasonApplied, appliedMessage(gen)
 	setConditions(st, gen, metav1.ConditionTrue, reason, message, api.SwitchConfigConditionRunning, api.SwitchConfigConditionPersisted)
 	if note != "" {
 		reason, message = ReasonOwnershipUnknown, message+"; "+note

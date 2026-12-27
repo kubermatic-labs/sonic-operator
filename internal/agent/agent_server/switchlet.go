@@ -296,9 +296,10 @@ func startSwitchlet(ctx context.Context, server *proxyServer, writes ceiling.Cei
 		}
 		commander = newSwitchletCommander(server, writes)
 	}
+	applier := newSwitchletApplier(server, writes)
 	s, err := switchlet.New(switchlet.Config{
 		Endpoint: switchlet.EndpointOf(b), Credentials: creds, Name: b.Switch, Username: b.Username,
-		Applier: newSwitchletApplier(server, writes), DriverVersion: releaseinfo.Current().SourceCommit, Renewal: renewal,
+		Applier: applier, Releaser: applier, DriverVersion: releaseinfo.Current().SourceCommit, Renewal: renewal,
 		Commander: commander, MaxCommandOutput: o.CommandOutput, CommandRecordDir: o.CommandRecordDir, Logf: o.Logf,
 	})
 	if err != nil {

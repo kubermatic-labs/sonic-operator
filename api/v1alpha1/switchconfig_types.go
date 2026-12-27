@@ -45,6 +45,9 @@ const (
 	// SwitchConfigReasonOwnershipUnknown means the switch lost its record of the
 	// previously owned keys and deletes nothing until an operator confirms.
 	SwitchConfigReasonOwnershipUnknown = "OwnershipUnknown"
+	// SwitchConfigReasonDeleteBlocked means the generation is applied, but the
+	// switch kept the configuration of objects it dropped.
+	SwitchConfigReasonDeleteBlocked = "DeleteBlocked"
 	// SwitchConfigReasonForeignConflict means owned configuration conflicts with
 	// foreign configuration that the switch leaves untouched.
 	SwitchConfigReasonForeignConflict = "ForeignConflict"
@@ -80,6 +83,14 @@ type SwitchConfigSpec struct {
 	// +required
 	// +kubebuilder:validation:Minimum=1
 	SchemaVersion int32 `json:"schemaVersion"`
+
+	// SecretRevision counts the changes of the values in the switch's own
+	// Secret, so that a changed value under an unchanged key is a new
+	// generation. It is set by the compiler for a switch in switchlet delivery
+	// and is not derived from a value.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	SecretRevision int64 `json:"secretRevision,omitempty"`
 
 	// System holds host-level settings.
 	// +optional

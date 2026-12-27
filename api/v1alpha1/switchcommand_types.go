@@ -11,9 +11,9 @@ import (
 )
 
 // SwitchCommandName is one command of the fixed allowlist. Each command maps
-// to a fixed read on the switch, or to a reboot; there is no shell and no
-// free-form command line.
-// +kubebuilder:validation:Enum=ShowVersion;ShowInterfaces;ShowInterface;ShowPorts;ShowBGPSummary;ShowIPRoute;Diff;Reboot
+// to a fixed read on the switch, to a reboot, or to a release of ownership
+// records; there is no shell and no free-form command line.
+// +kubebuilder:validation:Enum=ShowVersion;ShowInterfaces;ShowInterface;ShowPorts;ShowBGPSummary;ShowIPRoute;Diff;Reboot;ReleaseClaims
 type SwitchCommandName string
 
 const (
@@ -37,6 +37,13 @@ const (
 	// SwitchCommandReboot cold-reboots the switch. It is a write and runs only
 	// if the switch's local write ceiling includes the group "reboot".
 	SwitchCommandReboot SwitchCommandName = "Reboot"
+	// SwitchCommandReleaseClaims makes the switch forget that it owns the
+	// configuration of spec.request.claims, which its applied SwitchConfig
+	// no longer wants and which it did not delete. The configuration itself
+	// stays on the switch and is not the operator's from then on. It writes
+	// only the switch's ownership records and runs only if the switch's local
+	// write ceiling permits writes of the claims' kinds.
+	SwitchCommandReleaseClaims SwitchCommandName = "ReleaseClaims"
 )
 
 // SwitchCommandPhase is the state of the request named in status.requestID.
@@ -70,9 +77,15 @@ const (
 	// SwitchCommandReasonRebooted: a Reboot found running after the
 	// switchlet restarted, and the switch booted after the request started.
 	SwitchCommandReasonRebooted = "Rebooted"
-	// SwitchCommandReasonTransactionInFlight: a Reboot was refused because a
-	// SwitchConfig transaction or its confirmation window was in flight.
+	// SwitchCommandReasonTransactionInFlight: a Reboot or ReleaseClaims was
+	// refused because a SwitchConfig transaction or its confirmation window
+	// was in flight.
 	SwitchCommandReasonTransactionInFlight = "TransactionInFlight"
+	// SwitchCommandReasonNotReleasable: ReleaseClaims changed nothing: a
+	// claim is not held or is still wanted, the current SwitchConfig
+	// generation is not applied, the switch lost its ownership record, or
+	// another record needs the claim's.
+	SwitchCommandReasonNotReleasable = "NotReleasable"
 	// SwitchCommandReasonExpired: the switch did not run the request because
 	// its clock was past spec.request.notAfter when it first saw the request,
 	// or because a Reboot carried no validity.
@@ -107,6 +120,8 @@ const SwitchCommandMaxValidity = time.Hour
 // +kubebuilder:validation:XValidation:rule="has(self.issuedAt) == has(self.notAfter)",message="issuedAt and notAfter are set together"
 // +kubebuilder:validation:XValidation:rule="!has(self.notAfter) || (self.notAfter > self.issuedAt && self.notAfter - self.issuedAt <= duration('1h'))",message="notAfter must lie after issuedAt, by at most 1h"
 // +kubebuilder:validation:XValidation:rule="self.command != 'Reboot' || has(self.notAfter)",message="a Reboot needs issuedAt and notAfter, so that it cannot run at an unplanned time"
+// +kubebuilder:validation:XValidation:rule="(self.command == 'ReleaseClaims') == has(self.claims)",message="claims is required for ReleaseClaims and not allowed for any other command"
+// +kubebuilder:validation:XValidation:rule="self.command != 'ReleaseClaims' || has(self.notAfter)",message="a ReleaseClaims needs issuedAt and notAfter, so that it cannot run at an unplanned time"
 type SwitchCommandRequest struct {
 	// ID identifies the request. The switch runs each id at most once and
 	// reports it in status.requestID. For a Reboot the switch keeps a
@@ -133,6 +148,16 @@ type SwitchCommandRequest struct {
 	// +kubebuilder:validation:Pattern=`^(default|mgmt|Vrf[A-Za-z0-9_-]{1,12})$`
 	// +optional
 	VRF string `json:"vrf,omitempty"`
+	// Claims are the exact claims ReleaseClaims releases, KIND/OWNER as the
+	// SwitchConfig's Configured condition (reason DeleteBlocked) names them.
+	// All of them are released, or none.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=289
+	// +kubebuilder:validation:items:Pattern=`^[A-Za-z0-9]{1,32}/[A-Za-z0-9._-]{1,256}$`
+	// +listType=set
+	// +optional
+	Claims []string `json:"claims,omitempty"`
 	// TimeoutSeconds bounds the run of the command on the switch.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=300
@@ -146,8 +171,8 @@ type SwitchCommandRequest struct {
 	IssuedAt *metav1.Time `json:"issuedAt,omitempty"`
 	// NotAfter is the last time the switch may start the request: a request
 	// the switch first sees later is refused (reason Expired) and never
-	// runs. At most 1h after issuedAt. Required for Reboot; a request of
-	// another command without it is valid until it is removed.
+	// runs. At most 1h after issuedAt. Required for Reboot and
+	// ReleaseClaims; a request of another command without it is valid until it is removed.
 	// +optional
 	NotAfter *metav1.Time `json:"notAfter,omitempty"`
 }

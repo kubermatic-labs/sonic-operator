@@ -75,6 +75,19 @@ spec:
                   Request is the pending request. Removing it does not stop a request the
                   switch already started.
                 properties:
+                  claims:
+                    description: |-
+                      Claims are the exact claims ReleaseClaims releases, KIND/OWNER as the
+                      SwitchConfig's Configured condition (reason DeleteBlocked) names them.
+                      All of them are released, or none.
+                    items:
+                      maxLength: 289
+                      pattern: ^[A-Za-z0-9]{1,32}/[A-Za-z0-9._-]{1,256}$
+                      type: string
+                    maxItems: 16
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
                   command:
                     description: Command is one command of the allowlist.
                     enum:
@@ -86,6 +99,7 @@ spec:
                     - ShowIPRoute
                     - Diff
                     - Reboot
+                    - ReleaseClaims
                     type: string
                   id:
                     description: |-
@@ -116,8 +130,8 @@ spec:
                     description: |-
                       NotAfter is the last time the switch may start the request: a request
                       the switch first sees later is refused (reason Expired) and never
-                      runs. At most 1h after issuedAt. Required for Reboot; a request of
-                      another command without it is valid until it is removed.
+                      runs. At most 1h after issuedAt. Required for Reboot and
+                      ReleaseClaims; a request of another command without it is valid until it is removed.
                     format: date-time
                     type: string
                   timeoutSeconds:
@@ -154,6 +168,12 @@ spec:
                 - message: a Reboot needs issuedAt and notAfter, so that it cannot
                     run at an unplanned time
                   rule: self.command != 'Reboot' || has(self.notAfter)
+                - message: claims is required for ReleaseClaims and not allowed for
+                    any other command
+                  rule: (self.command == 'ReleaseClaims') == has(self.claims)
+                - message: a ReleaseClaims needs issuedAt and notAfter, so that it
+                    cannot run at an unplanned time
+                  rule: self.command != 'ReleaseClaims' || has(self.notAfter)
             type: object
           status:
             description: status is reported by the switch.
@@ -177,6 +197,7 @@ spec:
                 - ShowIPRoute
                 - Diff
                 - Reboot
+                - ReleaseClaims
                 type: string
               completionTime:
                 description: CompletionTime is when the request finished, failed or

@@ -17,6 +17,11 @@ package v1alpha1
 type SwitchConfigSpecApplyConfiguration struct {
 	// SchemaVersion is the version of this spec's schema, set by the compiler.
 	SchemaVersion *int32 `json:"schemaVersion,omitempty"`
+	// SecretRevision counts the changes of the values in the switch's own
+	// Secret, so that a changed value under an unchanged key is a new
+	// generation. It is set by the compiler for a switch in switchlet delivery
+	// and is not derived from a value.
+	SecretRevision *int64 `json:"secretRevision,omitempty"`
 	// System holds host-level settings.
 	System *SwitchConfigSystemApplyConfiguration `json:"system,omitempty"`
 	// Management configures the out-of-band management interface.
@@ -72,6 +77,14 @@ func SwitchConfigSpec() *SwitchConfigSpecApplyConfiguration {
 // If called multiple times, the SchemaVersion field is set to the value of the last call.
 func (b *SwitchConfigSpecApplyConfiguration) WithSchemaVersion(value int32) *SwitchConfigSpecApplyConfiguration {
 	b.SchemaVersion = &value
+	return b
+}
+
+// WithSecretRevision sets the SecretRevision field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the SecretRevision field is set to the value of the last call.
+func (b *SwitchConfigSpecApplyConfiguration) WithSecretRevision(value int64) *SwitchConfigSpecApplyConfiguration {
+	b.SecretRevision = &value
 	return b
 }
 

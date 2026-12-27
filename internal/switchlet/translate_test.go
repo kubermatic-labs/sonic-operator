@@ -189,3 +189,18 @@ func TestPushDeliveryClaimsIncludeVLANs(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+// The agent's BGP backend cannot write a password. A peer with one is refused
+// with its name, and is never applied as a peer without a password.
+func TestTranslateRefusesABGPPassword(t *testing.T) {
+	sc := &api.SwitchConfig{Spec: api.SwitchConfigSpec{SchemaVersion: 1, BGPPeers: []api.SwitchConfigBGPPeer{
+		{Address: "192.0.2.2", RemoteASN: 65002, AdminState: api.AdminStateUp, PasswordSecretKey: "bgp-password"}}}}
+	d, err := Translate(sc, 0, &SecretValues{Values: map[string][]byte{"bgp-password": []byte("marker")}})
+	var unsupported *UnsupportedError
+	if d != nil || !errors.As(err, &unsupported) || !strings.Contains(err.Error(), "bgpPeers[default/192.0.2.2].passwordSecretKey") {
+		t.Fatalf("%v %v", d, err)
+	}
+	if strings.Contains(err.Error(), "marker") {
+		t.Fatal("the refusal carries the password")
+	}
+}

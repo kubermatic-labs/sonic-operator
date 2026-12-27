@@ -397,7 +397,7 @@ no longer serves this `SwitchCommand`.
 
 The allowlist is fixed (`internal/switchcommand`). There is no shell and no
 free-form command line. The only values a user supplies are an interface
-name and a VRF name; both are checked against strict patterns by
+name, a VRF name and claims; all are checked against strict patterns by
 kube-apiserver and again on the switch before they are used.
 
 | Command | What runs on the switch | Arguments |
@@ -410,13 +410,15 @@ kube-apiserver and again on the switch before they are used.
 | `ShowIPRoute` | `/usr/bin/docker exec bgp vtysh -c "show ip route [vrf <vrf>] json"` | `vrf`: `default`, `mgmt` or `Vrf…` |
 | `Diff` | the SwitchConfig, translated by the switchlet, read back entry by entry | |
 | `Reboot` | a cold reboot through SONiC's host service (D-Bus `org.SONiC.HostService.reboot`) | |
+| `ReleaseClaims` | the agent drops its ownership records of dropped configuration; see [Releasing kept configuration](#releasing-kept-configuration) | `claims`, 1 to 16, e.g. `BGP/switchlet-4f…` |
 
 The exec commands run their argv directly with an empty environment. They
 need the `docker` CLI and the `bgp` container on the switch; in the
 distroless agent image they fail with `CommandFailed`.
 
-Every command except `Reboot` only reads and runs under every write
-ceiling, `observe-only` included. `Reboot` runs only if the switch's
+Every command except `Reboot` and `ReleaseClaims` only reads and runs under
+every write ceiling, `observe-only` included. `ReleaseClaims` needs the group
+`network` and the group of each claim's kind. `Reboot` runs only if the switch's
 `--write-ceiling` includes the group `reboot`. No deprecated `--allow-*`
 flag and no other group implies it, and a ceiling of only `reboot` stays
 observe-only for every configuration write. Outside the ceiling the request
@@ -435,7 +437,10 @@ refused. A transaction started through the
 agent's gRPC API right after the check still relies on the transaction
 engine's power-loss recovery.
 
-`Diff` never writes either: it calls the agent's read of each entry
+A `ReleaseClaims` is refused in the same cases. While it runs, the switchlet
+applies no generation.
+
+`Diff` never writes: it calls the agent's read of each entry
 (`GetNetworkResource`). Values of keys that may hold secrets are replaced by
 `<redacted>`, because the output is readable by everyone who may read the
 `SwitchCommand`: keys with a word such as password, secret, token or psk
@@ -451,6 +456,54 @@ values. If those do not fit either, the report is cut at an entry boundary:
 what is not listed, and `status.message` says that the report was cut.
 `kubectl sonic diff` then shows a partial diff, says so, and exits with 1.
 Raise `--switchlet-command-output-bytes` to see everything.
+
+### Releasing kept configuration
+
+When a generation drops an object, the switch may keep its configuration: it
+never deletes some kinds (BGP, DHCP relay, buffers, MLAG, EVPN), and it blocks
+a delete that is not safe (see
+[Ownership and deletes](agent.md#ownership-and-deletes)). The `SwitchConfig`
+then reports `Configured=False`, reason `DeleteBlocked`, and names the claims
+(`<kind>/<owner>`) and the CONFIG_DB keys they cover. `kubectl sonic diff`
+lists all of them as `Extra`.
+
+`ReleaseClaims` ends the ownership:
+
+```sh
+kubectl sonic release leaf1 BGP/switchlet-4f1c... --yes
+```
+
+- **It deletes nothing.** The switch drops its ownership records of the
+  claims and never touches CONFIG_DB or the saved configuration. The
+  configuration stays as it is and is foreign from then on: the operator
+  neither changes nor deletes it. If you do not want it, remove it by hand,
+  before or after the release.
+- An object created again later is treated like any other object on a switch
+  with foreign configuration: equal values are adopted, and different ones
+  are refused as `ForeignConflict`.
+- Every claim is named exactly; there is no wildcard. All claims of a
+  request are released, or none.
+- The switch refuses the release (`Refused`), and changes nothing:
+  - `NotReleasable`: the current generation of the `SwitchConfig` is not the
+    one the switch applied last; that generation still wants a claim; the
+    switch does not hold a claim; the switch lost its ownership record
+    (`OwnershipUnknown`: confirm the claims first); the agent runs without
+    `--switchconfig-ownership-file`; another operation on the switch is
+    unfinished; or a record that stays needs the claim's (an ACL binding its
+    policy, an EVPN peer its BGP peer and the global EVPN object, the global
+    EVPN object its L2VNI mappings: name both claims);
+  - `TransactionInFlight`: a generation is being applied or waits for its
+    confirmation;
+  - `OutsideWriteCeiling`: the write ceiling does not include the kind.
+- If a generation cannot be applied because of kept configuration, go back to
+  a generation that applies, release the claims, and then make the change.
+- Like a `Reboot`, it needs `issuedAt` and `notAfter`. It is not in the record
+  of executed Reboots: a repeated release finds nothing to release. A release
+  that was cut off (`Interrupted`) can be issued again; the claims that
+  `Configured` still names are not released yet.
+- The API audit log records who issued it, with the claims, and the agent logs
+  the request id and the claims. `status.output` lists the released claims
+  and their CONFIG_DB keys.
 
 ## Who may run commands
 
@@ -487,6 +540,12 @@ switch's write ceiling still applies on top. The policy and the role are
 tested against kube-apiserver: the editor role alone is refused a reboot and
 still runs reads; editor plus reboot role is admitted.
 
+`config/switchcommand-release` and `config/rbac/switchcommand_release_role.yaml`
+(`switchcommand-release-role`, virtual subresource `switchcommands/release`)
+separate `ReleaseClaims` from the other commands in the same way. The two
+policies are independent; without the second one,
+`switchcommand-editor-role` alone may release claims.
+
 The switch itself holds `get`, `list` and `watch` on its own
 `SwitchCommand` and `get`, `update` and `patch` on its status, restricted by
 name (the per-switch Role, see [Switchlet mode](switchlet.md)). It cannot
@@ -494,6 +553,11 @@ issue a request, create a `SwitchCommand` or touch another switch's.
 
 ## Upgrading
 
+- **Kept configuration is reported.** A switchlet of an earlier release said
+  nothing about configuration of dropped objects that the switch kept. After
+  the upgrade, such a switch reports `Configured=False`, reason
+  `DeleteBlocked`, and a staged rollout counts it as unhealthy until the
+  claims are released.
 - **The record of executed Reboots moved.** Earlier releases kept it in
   `/var/lib/sonic-operator/switchlet-commands`; the default of
   `--switchlet-command-record-dir` is now
@@ -539,6 +603,7 @@ cp bin/kubectl-sonic /usr/local/bin/
 | `kubectl sonic show SWITCH version\|interfaces\|interface NAME\|ports\|bgp-summary\|ip-route [--vrf VRF]` | Runs a show command and prints its output. |
 | `kubectl sonic run SWITCH COMMAND [--interface] [--vrf]` | Runs any read command of the allowlist by its name. |
 | `kubectl sonic reboot SWITCH --yes` | Cold-reboots the switch (see the warning under [Who may run commands](#who-may-run-commands)). |
+| `kubectl sonic release SWITCH CLAIM... --yes` | Ends the ownership of dropped configuration that the switch kept; the configuration stays (see [Releasing kept configuration](#releasing-kept-configuration)). |
 | `kubectl sonic result SWITCH` | Prints the last result again. |
 | `kubectl sonic cancel SWITCH` | Removes the pending request if the switch has not reported starting it (the switch does not start it after that), or if the switch finished it, and says which. A request the switch is running cannot be cancelled: `cancel` leaves it in place and exits with 2. |
 | `kubectl sonic cancel SWITCH --abandon` | Also removes a started request that the switch has not reported by its timeout plus 15 minutes after kube-apiserver recorded its start, without stopping it, and records that in an annotation (see [A request that is never reported](#a-request-that-is-never-reported)). |

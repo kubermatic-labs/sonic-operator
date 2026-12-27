@@ -445,7 +445,7 @@ const switchConfigConfirmOwnershipAnnotation = "sonic.k8c.io/confirm-ownership"
 // Reasons of the Configured condition for the switch's ownership report.
 const (
 	switchConfigReasonOwnershipUnknown = api.SwitchConfigReasonOwnershipUnknown
-	switchConfigReasonDeleteBlocked    = "DeleteBlocked"
+	switchConfigReasonDeleteBlocked    = api.SwitchConfigReasonDeleteBlocked
 )
 
 // ownership builds the ownership section of a delivery. Claims are taken

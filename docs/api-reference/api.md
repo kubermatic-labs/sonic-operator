@@ -2131,11 +2131,11 @@ log records who did.
 _Underlying type:_ _string_
 
 SwitchCommandName is one command of the fixed allowlist. Each command maps
-to a fixed read on the switch, or to a reboot; there is no shell and no
-free-form command line.
+to a fixed read on the switch, to a reboot, or to a release of ownership
+records; there is no shell and no free-form command line.
 
 _Validation:_
-- Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot]
+- Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot ReleaseClaims]
 
 _Appears in:_
 - [SwitchCommandRequest](#switchcommandrequest)
@@ -2151,6 +2151,7 @@ _Appears in:_
 | `ShowIPRoute` | SwitchCommandShowIPRoute reports the IPv4 routing table of the default<br />VRF or of spec.request.vrf.<br /> |
 | `Diff` | SwitchCommandDiff compares the switch's SwitchConfig, as the switchlet<br />translates it, with the running configuration of each entry.<br /> |
 | `Reboot` | SwitchCommandReboot cold-reboots the switch. It is a write and runs only<br />if the switch's local write ceiling includes the group "reboot".<br /> |
+| `ReleaseClaims` | SwitchCommandReleaseClaims makes the switch forget that it owns the<br />configuration of spec.request.claims, which its applied SwitchConfig<br />no longer wants and which it did not delete. The configuration itself<br />stays on the switch and is not the operator's from then on. It writes<br />only the switch's ownership records and runs only if the switch's local<br />write ceiling permits writes of the claims' kinds.<br /> |
 
 
 #### SwitchCommandPhase
@@ -2188,12 +2189,13 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `id` _string_ | ID identifies the request. The switch runs each id at most once and<br />reports it in status.requestID. For a Reboot the switch keeps a<br />durable record of the ids it started, until an hour after their<br />notAfter, and refuses an id it holds (reason AlreadyRun), also from a<br />re-created SwitchCommand or after other requests ran in between. |  | MaxLength: 63 <br />MinLength: 1 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br /> |
-| `command` _[SwitchCommandName](#switchcommandname)_ | Command is one command of the allowlist. |  | Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot] <br /> |
+| `command` _[SwitchCommandName](#switchcommandname)_ | Command is one command of the allowlist. |  | Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot ReleaseClaims] <br /> |
 | `interface` _string_ | Interface is the interface of ShowInterface, for example Ethernet0,<br />PortChannel1, Vlan100, Loopback0 or Ethernet0.10. |  | MaxLength: 24 <br />Pattern: `^(Ethernet\|PortChannel\|Vlan\|Loopback\|Eth\|Po)[0-9]\{1,5\}(\.[0-9]\{1,4\})?$` <br /> |
 | `vrf` _string_ | VRF selects the routing table of ShowIPRoute: default, mgmt or a VRF<br />whose name starts with Vrf. |  | MaxLength: 15 <br />Pattern: `^(default\|mgmt\|Vrf[A-Za-z0-9_-]\{1,12\})$` <br /> |
+| `claims` _string array_ | Claims are the exact claims ReleaseClaims releases, KIND/OWNER as the<br />SwitchConfig's Configured condition (reason DeleteBlocked) names them.<br />All of them are released, or none. |  | MaxItems: 16 <br />MinItems: 1 <br />items:MaxLength: 289 <br />items:Pattern: ^[A-Za-z0-9]\{1,32\}/[A-Za-z0-9._-]\{1,256\}$ <br /> |
 | `timeoutSeconds` _integer_ | TimeoutSeconds bounds the run of the command on the switch. | 30 | Maximum: 300 <br />Minimum: 1 <br /> |
 | `issuedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | IssuedAt is when the request was issued, on the issuer's clock. The<br />switch refuses a request issued more than its clock skew tolerance<br />(2m) in the future (reason NotYetValid). Set together with notAfter. |  |  |
-| `notAfter` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | NotAfter is the last time the switch may start the request: a request<br />the switch first sees later is refused (reason Expired) and never<br />runs. At most 1h after issuedAt. Required for Reboot; a request of<br />another command without it is valid until it is removed. |  |  |
+| `notAfter` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | NotAfter is the last time the switch may start the request: a request<br />the switch first sees later is refused (reason Expired) and never<br />runs. At most 1h after issuedAt. Required for Reboot and<br />ReleaseClaims; a request of another command without it is valid until it is removed. |  |  |
 
 
 #### SwitchCommandSpec
@@ -2226,7 +2228,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `requestID` _string_ | RequestID is the id of the request this status describes. |  | MaxLength: 63 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br /> |
-| `command` _[SwitchCommandName](#switchcommandname)_ | Command is the command of that request. |  | Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot] <br /> |
+| `command` _[SwitchCommandName](#switchcommandname)_ | Command is the command of that request. |  | Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot ReleaseClaims] <br /> |
 | `phase` _[SwitchCommandPhase](#switchcommandphase)_ | Phase is the request's state. |  | Enum: [Running Succeeded Failed Refused] <br /> |
 | `reason` _string_ | Reason is a CamelCase reason for the phase. |  | MaxLength: 64 <br />Pattern: `^[A-Za-z][A-Za-z0-9]*$` <br /> |
 | `message` _string_ | Message explains the phase. |  | MaxLength: 4096 <br /> |
@@ -2830,6 +2832,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `schemaVersion` _integer_ | SchemaVersion is the version of this spec's schema, set by the compiler. |  | Minimum: 1 <br /> |
+| `secretRevision` _integer_ | SecretRevision counts the changes of the values in the switch's own<br />Secret, so that a changed value under an unchanged key is a new<br />generation. It is set by the compiler for a switch in switchlet delivery<br />and is not derived from a value. |  | Minimum: 1 <br /> |
 | `system` _[SwitchConfigSystem](#switchconfigsystem)_ | System holds host-level settings. |  |  |
 | `management` _[SwitchConfigManagement](#switchconfigmanagement)_ | Management configures the out-of-band management interface. |  |  |
 | `breakouts` _[SwitchConfigBreakout](#switchconfigbreakout) array_ | Breakouts set the layout of parent ports. They are applied before Ports. |  | MaxItems: 256 <br /> |

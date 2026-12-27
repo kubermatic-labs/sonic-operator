@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# Optional: a ReleaseClaims through SwitchCommand needs its own permission,
+# switchcommand-release-role (config/rbac), on top of
+# switchcommand-editor-role. Needs Kubernetes 1.30 or later. Apply it next to
+# config/default:
+#
+#   kubectl apply -k config/switchcommand-release
+#
+# Without it, whoever may write a switch's SwitchCommand may also release the
+# ownership of dropped configuration, for the kinds the switch's write ceiling
+# includes.
+resources:
+- policy.yaml
+- binding.yaml
