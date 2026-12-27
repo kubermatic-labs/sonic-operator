@@ -3,7 +3,7 @@
 // Package switchcommand is the allowlist of SwitchCommand requests. It is a
 // security boundary: every command maps to a fixed operation on the switch,
 // commands that run a program use a fixed argv without a shell, and the only
-// user-supplied values (an interface name and a VRF name) are checked
+// user-supplied values (an interface name, a VRF name and claims) are checked
 // against strict patterns before they are used, also when kube-apiserver's
 // CRD validation already checked them.
 package switchcommand
@@ -39,8 +39,14 @@ type Definition struct {
 	Interface, VRF bool
 	// InterfaceRequired is set when the command needs Interface.
 	InterfaceRequired bool
+	// Claims is set when the command needs claims.
+	Claims bool
 	// Writes is the write ceiling group the command needs; empty for reads.
 	Writes ceiling.Group
+	// Once is set for a command that must never run twice for one request:
+	// the switch keeps a durable record of its ids. A command that finds
+	// nothing left to do when it runs again does not need it.
+	Once bool
 	// Help is a one-line description.
 	Help string
 }
@@ -56,7 +62,8 @@ var definitions = []Definition{
 	{Name: api.SwitchCommandShowBGPSummary, Kind: Exec, Help: "BGP summary of every VRF"},
 	{Name: api.SwitchCommandShowIPRoute, Kind: Exec, VRF: true, Help: "IPv4 routes of the default VRF or of --vrf"},
 	{Name: api.SwitchCommandDiff, Kind: Builtin, Help: "desired SwitchConfig against the running configuration"},
-	{Name: api.SwitchCommandReboot, Kind: Builtin, Writes: ceiling.Reboot, Help: "cold reboot; needs the write ceiling group reboot on the switch"},
+	{Name: api.SwitchCommandReboot, Kind: Builtin, Writes: ceiling.Reboot, Once: true, Help: "cold reboot; needs the write ceiling group reboot on the switch"},
+	{Name: api.SwitchCommandReleaseClaims, Kind: Builtin, Claims: true, Writes: ceiling.Network, Help: "end the ownership of dropped configuration that the switch kept; the configuration stays"},
 }
 
 // Definitions returns the allowlist.
@@ -77,12 +84,14 @@ var (
 	idPattern        = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 	interfacePattern = regexp.MustCompile(`^(Ethernet|PortChannel|Vlan|Loopback|Eth|Po)[0-9]{1,5}(\.[0-9]{1,4})?$`)
 	vrfPattern       = regexp.MustCompile(`^(default|mgmt|Vrf[A-Za-z0-9_-]{1,12})$`)
+	claimPattern     = regexp.MustCompile(`^[A-Za-z0-9]{1,32}/[A-Za-z0-9._-]{1,256}$`)
 )
 
 // Limits on a request.
 const (
 	DefaultTimeout = 30 * time.Second
 	MaxTimeout     = 300 * time.Second
+	MaxClaims      = 16
 )
 
 // ErrInvalid marks a request that is not on the allowlist or has arguments
@@ -92,6 +101,14 @@ var ErrInvalid = errors.New("invalid SwitchCommand request")
 // ErrOutsideWriteCeiling marks a command that needs a write ceiling group
 // the switch does not permit.
 var ErrOutsideWriteCeiling = errors.New("outside the local write ceiling")
+
+// ErrTransactionInFlight marks a command refused because a SwitchConfig
+// transaction is in flight.
+var ErrTransactionInFlight = errors.New("not while a SwitchConfig transaction runs")
+
+// ErrNotReleasable marks a ReleaseClaims request the switch refused because
+// of what it holds or applies; nothing was changed.
+var ErrNotReleasable = errors.New("the claims cannot be released")
 
 // ErrNotSupported marks a command the switch cannot run.
 var ErrNotSupported = errors.New("command not supported by this switch")
@@ -132,7 +149,31 @@ func Validate(r *api.SwitchCommandRequest) (Definition, error) {
 	case r.NotAfter != nil && r.NotAfter.Sub(r.IssuedAt.Time) > api.SwitchCommandMaxValidity:
 		return Definition{}, invalid("notAfter lies more than %s after issuedAt", api.SwitchCommandMaxValidity)
 	}
+	if err := validateClaims(d, r.Claims); err != nil {
+		return Definition{}, err
+	}
 	return d, nil
+}
+
+// validateClaims checks the claims of a request for command d.
+func validateClaims(d Definition, claims []string) error {
+	switch {
+	case len(claims) > 0 && !d.Claims:
+		return invalid("%s takes no claims", d.Name)
+	case len(claims) == 0 && d.Claims:
+		return invalid("%s needs the claims to release", d.Name)
+	case len(claims) > MaxClaims:
+		return invalid("%d claims; at most %d in one request", len(claims), MaxClaims)
+	}
+	for i, c := range claims {
+		if !claimPattern.MatchString(c) {
+			return invalid("claim %q is not KIND/OWNER; a wildcard is not accepted", c)
+		}
+		if slices.Contains(claims[:i], c) {
+			return invalid("claim %s is named twice", c)
+		}
+	}
+	return nil
 }
 
 // Validity limits of a request (see CheckValidity).
@@ -153,15 +194,15 @@ var ErrNotYetValid = errors.New("the request was issued in the future")
 
 // CheckValidity reports whether the switch may start r at now, on its own
 // clock: not after notAfter, and not when issuedAt lies more than ClockSkew
-// in the future. A Reboot without a validity is taken as expired; another
-// command without one is valid. Together with the CRD's bound of notAfter
+// in the future. A command that writes (Reboot, ReleaseClaims) without a
+// validity is taken as expired; another command without one is valid. Together with the CRD's bound of notAfter
 // to at most api.SwitchCommandMaxValidity after issuedAt, a request starts
 // no later than SwitchCommandMaxValidity plus ClockSkew after the time the
 // switch's clock read when the request was issued.
 func CheckValidity(r *api.SwitchCommandRequest, now time.Time) error {
 	if r.NotAfter == nil || r.IssuedAt == nil {
-		if r.Command == api.SwitchCommandReboot {
-			return fmt.Errorf("%w: the Reboot carries no issuedAt and notAfter, so the switch cannot tell whether it is still wanted; it did not run. Issue it again with kubectl sonic reboot", ErrExpired)
+		if d, _ := Lookup(r.Command); d.Writes != "" {
+			return fmt.Errorf("%w: the %s carries no issuedAt and notAfter, so the switch cannot tell whether it is still wanted; it did not run. Issue it again with kubectl sonic", ErrExpired, r.Command)
 		}
 		return nil
 	}

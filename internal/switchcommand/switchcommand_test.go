@@ -22,21 +22,22 @@ func req(command api.SwitchCommandName) *api.SwitchCommandRequest {
 	return &api.SwitchCommandRequest{ID: "r1", Command: command}
 }
 
-// Every command in the CRD's enum is on the allowlist, and only Reboot
-// writes; it needs the reboot group.
+// Every command in the CRD's enum is on the allowlist. Only Reboot and
+// ReleaseClaims write; they need the reboot and the network group.
 func TestAllowlist(t *testing.T) {
 	for _, d := range Definitions() {
-		if d.Writes != "" && (d.Name != api.SwitchCommandReboot || d.Writes != ceiling.Reboot) {
-			t.Fatalf("%s writes %s", d.Name, d.Writes)
+		want := map[api.SwitchCommandName]ceiling.Group{api.SwitchCommandReboot: ceiling.Reboot, api.SwitchCommandReleaseClaims: ceiling.Network}[d.Name]
+		if d.Writes != want || d.Once != (d.Name == api.SwitchCommandReboot) {
+			t.Fatalf("%s writes %q, once %t", d.Name, d.Writes, d.Once)
 		}
 	}
 	for _, n := range []api.SwitchCommandName{api.SwitchCommandShowVersion, api.SwitchCommandShowInterfaces, api.SwitchCommandShowInterface,
-		api.SwitchCommandShowPorts, api.SwitchCommandShowBGPSummary, api.SwitchCommandShowIPRoute, api.SwitchCommandDiff, api.SwitchCommandReboot} {
+		api.SwitchCommandShowPorts, api.SwitchCommandShowBGPSummary, api.SwitchCommandShowIPRoute, api.SwitchCommandDiff, api.SwitchCommandReboot, api.SwitchCommandReleaseClaims} {
 		if _, ok := Lookup(n); !ok {
 			t.Fatalf("%s is not on the allowlist", n)
 		}
 	}
-	if len(Definitions()) != 8 {
+	if len(Definitions()) != 9 {
 		t.Fatalf("allowlist has %d commands", len(Definitions()))
 	}
 }
@@ -53,6 +54,7 @@ func TestValidateRefusesInjection(t *testing.T) {
 		{ID: "a-4", Command: api.SwitchCommandShowIPRoute, VRF: "Vrf-red"},
 		{ID: "a-5", Command: api.SwitchCommandShowIPRoute, VRF: "default"},
 		{ID: "a-6", Command: api.SwitchCommandDiff, TimeoutSeconds: 300},
+		{ID: "a-7", Command: api.SwitchCommandReleaseClaims, Claims: []string{"BGP/switchlet-0a1b", "MLAG/8f5c1d1e-0000-4000-8000-000000000001"}},
 	}
 	for _, r := range ok {
 		if _, err := Validate(r); err != nil {
@@ -90,6 +92,13 @@ func TestValidateRefusesInjection(t *testing.T) {
 		{ID: "r1", Command: api.SwitchCommandShowIPRoute, VRF: "-c"},
 		{ID: "r1", Command: api.SwitchCommandShowBGPSummary, VRF: "Vrf-red"},
 		{ID: "r1", Command: api.SwitchCommandReboot, Interface: "Ethernet0"},
+		{ID: "r1", Command: api.SwitchCommandReboot, Claims: []string{"BGP/a"}},
+		{ID: "r1", Command: api.SwitchCommandReleaseClaims},
+		{ID: "r1", Command: api.SwitchCommandReleaseClaims, Claims: []string{"BGP/*"}},
+		{ID: "r1", Command: api.SwitchCommandReleaseClaims, Claims: []string{"BGP"}},
+		{ID: "r1", Command: api.SwitchCommandReleaseClaims, Claims: []string{"BGP/a b"}},
+		{ID: "r1", Command: api.SwitchCommandReleaseClaims, Claims: []string{"BGP/a", "BGP/a"}},
+		{ID: "r1", Command: api.SwitchCommandReleaseClaims, Claims: strings.Split(strings.Repeat("BGP/a,", MaxClaims)+"BGP/a", ",")},
 		{ID: "r1", Command: api.SwitchCommandDiff, TimeoutSeconds: 301},
 		{ID: "r1", Command: api.SwitchCommandDiff, TimeoutSeconds: -1},
 	}
@@ -316,5 +325,15 @@ func TestReportDue(t *testing.T) {
 	}
 	if got := ReportDue(&api.SwitchCommandRequest{}, start); !got.Equal(start.Add(DefaultTimeout + RunningGrace)) {
 		t.Fatal(got)
+	}
+}
+
+// A command that writes needs a validity; a read does not.
+func TestWritesNeedAValidity(t *testing.T) {
+	for _, d := range Definitions() {
+		err := CheckValidity(req(d.Name), time.Now())
+		if (d.Writes != "") != errors.Is(err, ErrExpired) {
+			t.Fatalf("%s without a validity: %v", d.Name, err)
+		}
 	}
 }
