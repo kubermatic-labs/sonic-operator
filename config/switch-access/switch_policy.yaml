@@ -27,8 +27,17 @@
 # everything else (subject, usages, lifetime, that the identity is
 # enrolled).
 #
+# sonic-operator-switch-artifact: a switch reads the SwitchArtifact of its
+# name to learn which switchlet it should run, and reports in
+# status.switchlet what became of it (internal/switchlet/upgrade.go). RBAC
+# cannot restrict a status write to one field. A compromised switch could
+# otherwise write status.releasedGeneration, the manager's go-ahead, or the
+# conditions and generations with which the manager holds back its spine or
+# MLAG peer. It also refuses every write of a declaration by a switch, whatever
+# RBAC grants: a switch never decides which release it runs.
+#
 # A switch has no create or delete on Leases (RBAC), so only updates are
-# checked. Both need ValidatingAdmissionPolicy (admissionregistration.k8s.io/v1,
+# checked. All need ValidatingAdmissionPolicy (admissionregistration.k8s.io/v1,
 # Kubernetes 1.30 or later). failurePolicy Fail: if a policy cannot be
 # evaluated, the switch's write is refused.
 apiVersion: admissionregistration.k8s.io/v1
@@ -142,5 +151,67 @@ metadata:
   name: sonic-operator-switch-csr
 spec:
   policyName: sonic-operator-switch-csr
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  labels:
+    app.kubernetes.io/name: sonic-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: sonic-operator-switch-artifact
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - sonic.k8c.io
+      apiVersions:
+      - '*'
+      operations:
+      - CREATE
+      - UPDATE
+      - DELETE
+      resources:
+      - switchartifacts
+      - switchartifacts/status
+      - switchartifactrollouts
+      - switchartifactrollouts/status
+  matchConditions:
+  - name: switch
+    expression: "'sonic-operator:switches' in request.userInfo.groups"
+  validations:
+  - expression: >-
+      request.operation == 'UPDATE' && request.resource.resource == 'switchartifacts' &&
+      has(request.subResource) && request.subResource == 'status'
+    message: a switch may not declare, change or delete a release; it may only report on its own
+  # Every field of SwitchArtifactStatus but switchlet; a unit test compares
+  # this list with the type.
+  - expression: >-
+      request.operation != 'UPDATE' || request.resource.resource != 'switchartifacts' || (
+        object.?status.?releasedGeneration.orValue(0) == oldObject.?status.?releasedGeneration.orValue(0) &&
+        object.?status.?recoveryReason.orValue('') == oldObject.?status.?recoveryReason.orValue('') &&
+        object.?status.?observedGeneration.orValue(0) == oldObject.?status.?observedGeneration.orValue(0) &&
+        object.?status.?configurationVerified.orValue(false) == oldObject.?status.?configurationVerified.orValue(false) &&
+        object.?status.?runtimeVerified.orValue(false) == oldObject.?status.?runtimeVerified.orValue(false) &&
+        object.?status.?persistenceVerified.orValue(false) == oldObject.?status.?persistenceVerified.orValue(false) &&
+        object.?status.?recoveryPhase.orValue('') == oldObject.?status.?recoveryPhase.orValue('') &&
+        object.?status.?target.orValue('') == oldObject.?status.?target.orValue('') &&
+        object.?status.?identity.orValue('') == oldObject.?status.?identity.orValue('') &&
+        object.?status.?confirmedGeneration.orValue(0) == oldObject.?status.?confirmedGeneration.orValue(0) &&
+        object.?status.?rolledBackGeneration.orValue(0) == oldObject.?status.?rolledBackGeneration.orValue(0) &&
+        object.?status.?conditions.orValue([]) == oldObject.?status.?conditions.orValue([]))
+    message: a switch may change only status.switchlet of its SwitchArtifact
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  labels:
+    app.kubernetes.io/name: sonic-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: sonic-operator-switch-artifact
+spec:
+  policyName: sonic-operator-switch-artifact
   validationActions:
   - Deny
