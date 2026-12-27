@@ -72,7 +72,7 @@ spec:
   managementPolicy: Manage
   switchlet:
     url: ${VLAB_ARTIFACT_URL}/$1
-    sha256: $2
+    sha256: "$2"
 YAML
 }
 
