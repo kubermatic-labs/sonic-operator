@@ -19,6 +19,11 @@ const (
 	SwitchConfigMLAGApply SwitchConfigMLAGMode = "Apply"
 )
 
+// SwitchConfigCapabilitySwitchletUpgrade in status.driver.capabilities says
+// that the switch has the artifact supervisor with a policy that accepts
+// declared switchlet releases (SwitchArtifact spec.switchlet).
+const SwitchConfigCapabilitySwitchletUpgrade = "switchlet-upgrade"
+
 // SwitchConfigCapabilityMLAG in status.driver.capabilities says that the
 // switchlet understands spec.mlag. The compiler writes the section only for a
 // pair of switches that both report it.

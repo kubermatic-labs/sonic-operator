@@ -275,6 +275,47 @@ _Appears in:_
 | `helperRef` _[ArtifactContentRef](#artifactcontentref)_ |  |  |  |
 
 
+#### ArtifactSwitchletRelease
+
+
+
+ArtifactSwitchletRelease names one switchlet binary.
+
+
+
+_Appears in:_
+- [SwitchArtifactSpec](#switchartifactspec)
+- [SwitchArtifactTemplateSpec](#switchartifacttemplatespec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `url` _string_ | URL is where the switch downloads the binary (http or https). Every<br />reader of this object sees it: it must not hold a user name or a<br />password. |  | MaxLength: 2048 <br />Pattern: `^https?://[^/?#@\s]+(/[^\s]*)?$` <br /> |
+| `sha256` _string_ | SHA256 of the binary. The switch checks it before the binary is<br />staged and again before it is installed. |  | Pattern: `^[a-f0-9]\{64\}$` <br /> |
+
+
+#### ArtifactSwitchletStatus
+
+
+
+ArtifactSwitchletStatus is the switch's report about a switchlet release.
+
+
+
+_Appears in:_
+- [SwitchArtifactStatus](#switchartifactstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `generation` _integer_ | Generation of the SwitchArtifact this report is about. |  |  |
+| `sha256` _string_ | SHA256 of the declared binary. |  | MaxLength: 64 <br /> |
+| `phase` _string_ | Phase is Preparing, Withdrawn or a phase of the switch's supervisor:<br />Staged, Installing, Activating, AwaitingConfirmation, Confirmed,<br />RollingBack, RolledBack, Conflict and the boot recovery phases. |  | MaxLength: 64 <br /> |
+| `reason` _string_ | Reason is why the release is not running, for example DownloadFailed,<br />HealthUnverified or SwitchletUnproven. |  | MaxLength: 64 <br /> |
+| `message` _string_ |  |  | MaxLength: 1024 <br /> |
+| `attempt` _integer_ | Attempt counts the installations of this generation. |  |  |
+| `final` _boolean_ | Final says that the switch does nothing more for this generation. |  |  |
+| `runningSHA256` _string_ | RunningSHA256 is the binary the reporting switchlet runs. |  | MaxLength: 64 <br /> |
+
+
 #### ArtifactWriteCeilingGroup
 
 _Underlying type:_ _string_
@@ -1792,12 +1833,13 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
+| `switchlet` _[ArtifactSwitchletRelease](#artifactswitchletrelease)_ | Switchlet declares the switchlet release of a switch delivered by its<br />switchlet (spec.configDelivery Switchlet). The switch reads this<br />object itself, so it must be named after the switch and live in the<br />sonic-switches namespace. Every other field but switchName and<br />managementPolicy stays unset. |  |  |
 | `bootstrap` _[ArtifactBootstrapSpec](#artifactbootstrapspec)_ |  |  |  |
 | `bootstrapMigrationFrom` _string_ | BootstrapMigrationFrom explicitly approves replacing the bootstrap<br />supervisor and policy. It must equal the policySHA256 being replaced;<br />hostRecovery and unitSHA256 must stay unchanged. The switch still rejects<br />the new identity until its recorded bootstrap owner is migrated. |  | Pattern: `^[a-f0-9]\{64\}$` <br /> |
 | `retireLegacyHook` _boolean_ | Retire the existing legacy site hook only after full site content health and<br />protected persistence are proven by the confirming controller connection. |  |  |
 | `activation` _string_ |  | AgentRestart | Enum: [AgentRestart PlatformNextBoot] <br /> |
 | `switchName` _string_ |  |  | MinLength: 1 <br /> |
-| `baseline` _string_ | Baseline must match the independently installed supervisor policy. |  | MinLength: 1 <br /> |
+| `baseline` _string_ | Baseline must match the independently installed supervisor policy.<br />Required with files. |  | MinLength: 1 <br /> |
 | `managementPolicy` _string_ |  | Observe | Enum: [Observe Manage] <br /> |
 | `files` _[ArtifactFile](#artifactfile) array_ |  |  | MaxItems: 64 <br />MinItems: 1 <br /> |
 | `agent` _[ArtifactAgentOptions](#artifactagentoptions)_ |  |  |  |
@@ -1816,6 +1858,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
+| `releasedGeneration` _integer_ | ReleasedGeneration is the generation of a switchlet release that the<br />manager let go: its checks passed. The switch installs no other<br />generation. Written by the manager only. |  |  |
+| `switchlet` _[ArtifactSwitchletStatus](#artifactswitchletstatus)_ | Switchlet is what the switch reports about a switchlet release. It is<br />the only status field a switch may write. |  |  |
 | `recoveryReason` _string_ |  |  |  |
 | `observedGeneration` _integer_ |  |  |  |
 | `configurationVerified` _boolean_ |  |  |  |
@@ -1844,11 +1888,12 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
+| `switchlet` _[ArtifactSwitchletRelease](#artifactswitchletrelease)_ | Switchlet declares a switchlet release. The rollout must then live in<br />the sonic-switches namespace; it names each SwitchArtifact after its<br />switch. |  |  |
 | `bootstrap` _[ArtifactBootstrapSpec](#artifactbootstrapspec)_ |  |  |  |
 | `bootstrapMigrationFrom` _string_ | BootstrapMigrationFrom is written to each SwitchArtifact as<br />spec.bootstrapMigrationFrom. The SwitchArtifact's own rules apply: a<br />SwitchArtifact whose bootstrap would change without it is refused by the<br />API server, and the rollout records that switch as failed. |  | Pattern: `^[a-f0-9]\{64\}$` <br /> |
 | `retireLegacyHook` _boolean_ |  |  |  |
 | `activation` _string_ |  | AgentRestart | Enum: [AgentRestart PlatformNextBoot] <br /> |
-| `baseline` _string_ |  |  | MinLength: 1 <br /> |
+| `baseline` _string_ | Required with files. |  | MinLength: 1 <br /> |
 | `managementPolicy` _string_ |  | Observe | Enum: [Observe Manage] <br /> |
 | `files` _[ArtifactFile](#artifactfile) array_ |  |  | MaxItems: 64 <br />MinItems: 1 <br /> |
 | `agent` _[ArtifactAgentOptions](#artifactagentoptions)_ |  |  |  |
