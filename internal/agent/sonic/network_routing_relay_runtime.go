@@ -131,6 +131,16 @@ func routingShutdownPreflight(ctx context.Context, run routingRead, vrf string, 
 // There is no caller-supplied command, argument, container name or shell script.
 // Read all VRFs and select the validated target locally.
 func runRoutingRead(ctx context.Context, command routingReadCommand) ([]byte, error) {
+	switch command {
+	case routingBGPConfig, routingBGPDaemons, routingBGPSummary:
+		return sharedRead(ctx, fmt.Sprintf("routing %d", command), func() ([]byte, error) { return routingReadNow(ctx, command) })
+	}
+	// The relay checks read a container's identity twice to find a restart in
+	// between: never shared.
+	return routingReadNow(ctx, command)
+}
+
+func routingReadNow(ctx context.Context, command routingReadCommand) ([]byte, error) {
 	var args []string
 	switch command {
 	case routingBGPConfig:

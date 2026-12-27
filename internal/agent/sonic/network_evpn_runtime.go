@@ -72,12 +72,23 @@ func evpnSupervisorError(data []byte, err error) error {
 	return nil
 }
 
+// evpnSharedRead is evpnRead for what entries checked together may share
+// (WithSharedReads).
+func evpnSharedRead(ctx context.Context, args ...string) ([]byte, error) {
+	return sharedRead(ctx, "evpn "+strings.Join(args, " "), func() ([]byte, error) { return evpnRead(ctx, args...) })
+}
+
+// evpnIdentityRead is evpnRead for what the image of a container fixes.
+func evpnIdentityRead(ctx context.Context, args ...string) ([]byte, error) {
+	return sharedIdentity(ctx, "evpn "+strings.Join(args, " "), func() ([]byte, error) { return evpnRead(ctx, args...) })
+}
+
 func evpnNative(ctx context.Context) error {
 	for _, probe := range []struct{ container, path, hash string }{
 		{"bgp", "/usr/local/lib/python3.11/dist-packages/frrcfgd/frrcfgd.py", evpnFRRHash},
 		{"swss", "/usr/local/yang-models/sonic-vxlan.yang", evpnYANGHash},
 	} {
-		data, err := evpnRead(ctx, "exec", probe.container, "sha256sum", probe.path)
+		data, err := evpnIdentityRead(ctx, "exec", probe.container, "sha256sum", probe.path)
 		if err != nil {
 			return err
 		}
@@ -86,7 +97,7 @@ func evpnNative(ctx context.Context) error {
 			return fmt.Errorf("unreviewed native EVPN consumer/schema; unsupported release")
 		}
 	}
-	version, err := evpnRead(ctx, "exec", "bgp", "vtysh", "-c", "show version")
+	version, err := evpnIdentityRead(ctx, "exec", "bgp", "vtysh", "-c", "show version")
 	if err != nil {
 		return err
 	}
@@ -94,7 +105,7 @@ func evpnNative(ctx context.Context) error {
 		return fmt.Errorf("unreviewed FRR EVPN version")
 	}
 	for _, container := range []string{"bgp", "swss"} {
-		data, err := evpnRead(ctx, "exec", container, "supervisorctl", "status")
+		data, err := evpnSharedRead(ctx, "exec", container, "supervisorctl", "status")
 		if err != nil {
 			return err
 		}
