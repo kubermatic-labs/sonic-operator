@@ -177,16 +177,30 @@ if [[ "${VLAB_ENROLLMENT}" == 1 ]]; then
     nohup python3 -m http.server --bind "${gateway}" --directory "${artifacts}" "${VLAB_ARTIFACT_PORT}" \
       >"${VLAB_WORK_DIR}/ztp-artifacts.log" 2>&1 </dev/null &
     echo $! >"${VLAB_ARTIFACT_PID}"
-    for a in switchlet watchdog; do
+    binaries=(switchlet watchdog)
+    if [[ "${VLAB_SWITCHLET_UPGRADE}" == 1 ]]; then
+      vlab::log "building the artifact supervisor and two releases of the switchlet, one that does not work"
+      binaries+=(supervisor)
+      (cd "${REPO_ROOT}" &&
+        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/supervisor" ./cmd/artifact-supervisor &&
+        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-X github.com/kubermatic-labs/sonic-operator/internal/version.version=vlab-next" \
+          -o "${artifacts}/switchlet-next" ./cmd/agent &&
+        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/switchlet-bad" ./test/vlab/badswitchlet)
+    fi
+    for a in "${binaries[@]}"; do
       manager_args+=(
         "--${a}-artifact-url=http://${gateway}:${VLAB_ARTIFACT_PORT}/${a}"
         "--${a}-artifact-digest=sha256:$(sha256sum "${artifacts}/${a}" | cut -d ' ' -f 1)"
       )
     done
+    if [[ "${VLAB_SWITCHLET_UPGRADE}" == 1 ]]; then
+      manager_args+=(--allow-switchlet-upgrades)
+    fi
   fi
   {
     echo "VLAB_PROVISIONING_URL=http://${gateway}:${VLAB_PROVISIONING_PORT}"
     echo "VLAB_APISERVER_URL=https://${apiserver}:6443"
+    echo "VLAB_ARTIFACT_URL=http://${gateway}:${VLAB_ARTIFACT_PORT}"
   } >"${VLAB_ENROLLMENT_ENV}"
 
   vlab::log "starting the CSR approver, log in ${VLAB_APPROVER_LOG}"
