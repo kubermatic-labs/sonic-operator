@@ -85,7 +85,7 @@ func TestTranslateVLANsMatchPushDelivery(t *testing.T) {
 	}
 	// VLAN is now derived, so its kind is not claimed as a whole any more;
 	// kinds the switchlet still does not write stay claimed.
-	if slices.Contains(d.Ownership.Claims, agent.KindClaim("VLAN")) || !slices.Contains(d.Ownership.Claims, agent.KindClaim("VLANVNI")) {
+	if slices.Contains(d.Ownership.Claims, agent.KindClaim("VLAN")) || !slices.Contains(d.Ownership.Claims, agent.KindClaim("MLAG")) {
 		t.Fatalf("claims %v", d.Ownership.Claims)
 	}
 	// The PortChannel entry comes first, as in the push delivery's order.
@@ -135,14 +135,12 @@ func TestTranslateVLANsAreAdditive(t *testing.T) {
 }
 
 func TestTranslateVLANRefusals(t *testing.T) {
-	vni := &api.SwitchConfigL2VNI{}
 	unsupported := []struct {
 		name string
 		mod  func(*api.SwitchConfigSpec)
 		part string
 	}{
-		{"l2vni", func(s *api.SwitchConfigSpec) { s.VLANs[0].L2VNI = vni }, "vlans[30].l2vni"},
-		{"dhcpRelay", func(s *api.SwitchConfigSpec) { s.VLANs[1].DHCPRelay = &api.SwitchConfigDHCPRelay{} }, "vlans[10].dhcpRelay"},
+		{"mlag", func(s *api.SwitchConfigSpec) { s.MLAG = &api.SwitchConfigMLAG{} }, "mlag"},
 		{"port qos", func(s *api.SwitchConfigSpec) { s.Ports[0].QoS = &api.SwitchConfigPortQoS{} }, "ports[Ethernet0].qos"},
 		{"port buffers", func(s *api.SwitchConfigSpec) { s.Ports[1].Buffers = &api.SwitchConfigPortBuffers{} }, "ports[Ethernet8].buffers"},
 		{"hostname", func(s *api.SwitchConfigSpec) { s.System = &api.SwitchConfigSystem{Hostname: "leaf1"} }, "system.hostname"},

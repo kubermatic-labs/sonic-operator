@@ -86,6 +86,20 @@ The agent refuses to observe or manage the interface when:
 
 A refusal changes nothing on the switch.
 
+### VXLAN, EVPN and MLAG settings
+
+VXLAN tunnels, L2VNI mappings, EVPN policies and an MLAG domain do not block a
+routed interface or a `SwitchPortChannel` that they do not name. The agent
+accepts the rows that `SwitchVXLANTunnel`, `SwitchVLANVNI`, `SwitchEVPN`,
+`SwitchEVPNPeer` and `SwitchMLAG` write (`VXLAN_TUNNEL`, `VXLAN_EVPN_NVO`,
+`VXLAN_TUNNEL_MAP`, `BGP_GLOBALS_EVPN_VNI`, `BGP_GLOBALS_EVPN_VNI_RT`,
+`ROUTE_MAP`, `EXTENDED_COMMUNITY_SET`, `MCLAG_DOMAIN`, `MCLAG_INTERFACE`).
+
+It still refuses when a row names the interface, such as an MLAG peer link or
+member (`interface PortChannel1 dependency in MCLAG_DOMAIN|1`), and when a row
+has other fields or, for `ROUTE_MAP` and `EXTENDED_COMMUNITY_SET`, was not
+written for an EVPN peer. The message names the row.
+
 ### Supported mode combinations
 
 | Routing feature | `frr_mgmt_framework_config` | Routing config mode |
