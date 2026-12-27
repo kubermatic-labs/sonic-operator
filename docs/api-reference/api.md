@@ -290,6 +290,23 @@ _Appears in:_
 
 
 
+#### BaseConfiguration
+
+
+
+BaseConfiguration is configuration that has to be in place before the
+switch applies its first SwitchConfig, and that SwitchConfig does not carry.
+
+
+
+_Appears in:_
+- [SwitchSpec](#switchspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `frrMode` _[FRRMode](#frrmode)_ | FRRMode sets the FRR mode at first boot. Unified runs frrcfgd, which the<br />default BGP backend needs. A switch that is not in this mode and already<br />has routing configuration, or has run its switchlet, is refused and left<br />unchanged. If omitted, the mode is left as it is. |  | Enum: [Unified] <br /> |
+
+
 #### BreakoutManagementPolicy
 
 _Underlying type:_ _string_
@@ -468,6 +485,22 @@ _Appears in:_
 | `address` _[NetworkInterfaceAddress](#networkinterfaceaddress)_ | Address is the switch's interface address on the link, with its prefix<br />length. |  | MaxLength: 49 <br /> |
 | `peer` _[ExternalPeer](#externalpeer)_ | Peer is the external router's BGP session. |  |  |
 | `importPrefixes` _[NetworkPrefix](#networkprefix) array_ | ImportPrefixes are the prefixes accepted from the external router, for<br />example 0.0.0.0/0. Empty accepts nothing. |  | MaxItems: 256 <br />MaxLength: 49 <br /> |
+
+
+#### FRRMode
+
+_Underlying type:_ _string_
+
+FRRMode selects the daemon that writes the configuration of FRR.
+
+
+
+_Appears in:_
+- [BaseConfiguration](#baseconfiguration)
+
+| Field | Description |
+| --- | --- |
+| `Unified` | FRRModeUnified runs frrcfgd (frr_mgmt_framework_config true,<br />docker_routing_config_mode unified).<br /> |
 
 
 #### Fabric
@@ -3698,6 +3731,7 @@ _Appears in:_
 | `containers` _[Container](#container) array_ | Containers are started with host networking and Docker's unless-stopped<br />restart policy by --ztp-mode=generated. |  |  |
 | `volumes` _[Volume](#volume) array_ | Volumes are named storage sources available to containers. Generated ZTP<br />currently supports hostPath volumes only. |  |  |
 | `nextBootMode` _[NextBootMode](#nextbootmode)_ | NextBootMode declares the desired behavior of the next boot. The default<br />is None. It is configured by --ztp-mode=generated. |  | Enum: [None InstallOS] <br /> |
+| `baseConfiguration` _[BaseConfiguration](#baseconfiguration)_ | BaseConfiguration is applied once by --ztp-mode=generated, at first boot.<br />Changing it later does not change a configured switch. |  |  |
 | `macAddress` _string_ | MacAddress is the MAC address assigned to this interface. |  |  |
 | `serialNumber` _string_ | SerialNumber is the hardware serial number of the switch. Enrollment<br />binds the join token to it and to MacAddress, so both are required<br />once provisioningGeneration is set. |  | MaxLength: 128 <br /> |
 | `provisioningGeneration` _integer_ | ProvisioningGeneration identifies the switch's current enrolled<br />identity. Setting it to a positive value, or increasing it, opens a<br />provisioning window in which the switch can redeem a single-use join<br />token for a client certificate named switch:<name>:<tag>:<generation>,<br />where tag is derived from the Switch's UID (see SwitchIdentityTag), so<br />an identity never outlives the Switch object it was issued for. Zero,<br />the default, leaves the switch out of enrollment. It must not decrease.<br />Enrollment is active only when the manager runs with --enable-enrollment. |  | Minimum: 0 <br /> |

@@ -90,6 +90,21 @@ spec:
           spec:
             description: spec defines the desired state of Switch
             properties:
+              baseConfiguration:
+                description: |-
+                  BaseConfiguration is applied once by --ztp-mode=generated, at first boot.
+                  Changing it later does not change a configured switch.
+                properties:
+                  frrMode:
+                    description: |-
+                      FRRMode sets the FRR mode at first boot. Unified runs frrcfgd, which the
+                      default BGP backend needs. A switch that is not in this mode and already
+                      has routing configuration, or has run its switchlet, is refused and left
+                      unchanged. If omitted, the mode is left as it is.
+                    enum:
+                    - Unified
+                    type: string
+                type: object
               configDelivery:
                 description: |-
                   ConfigDelivery selects how the switch receives its configuration.

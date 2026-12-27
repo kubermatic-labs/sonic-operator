@@ -165,7 +165,15 @@ func (c *switchletCommander) Observe(ctx context.Context, e agent.SwitchConfigEn
 	if e.Network == nil {
 		return nil, errors.New("entry without a network request")
 	}
-	resp, err := c.server.GetNetworkResource(ctx, &pb.NetworkRequest{Kind: e.Network.Kind, OwnerId: e.Network.OwnerID, SpecJson: e.Network.Spec})
+	request := &pb.NetworkRequest{Kind: e.Network.Kind, OwnerId: e.Network.OwnerID, SpecJson: e.Network.Spec}
+	read := c.server.GetNetworkResource
+	if agent.HostKind(e.Network.Kind) {
+		// Management and System entries carry a host request.
+		read = func(ctx context.Context, r *pb.NetworkRequest) (*pb.NetworkResponse, error) {
+			return c.server.hostResource(ctx, r, "get")
+		}
+	}
+	resp, err := read(ctx, request)
 	if err != nil {
 		return nil, err
 	}

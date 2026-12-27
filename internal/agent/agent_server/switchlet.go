@@ -144,6 +144,19 @@ func (a *switchletApplier) OwnershipUnknown(context.Context) (bool, error) {
 	return record == nil, nil
 }
 
+// routingModeBackend reads the routing configuration framework.
+type routingModeBackend interface {
+	RoutingMode(ctx context.Context) (string, error)
+}
+
+func (a *switchletApplier) RoutingMode(ctx context.Context) (string, error) {
+	b, ok := a.server.SwitchAgent.(routingModeBackend)
+	if !ok {
+		return "", errors.New("the backend does not report the routing mode")
+	}
+	return b.RoutingMode(ctx)
+}
+
 // switchletOptions are the switchlet's command line settings.
 type switchletOptions struct {
 	BootstrapFile  string

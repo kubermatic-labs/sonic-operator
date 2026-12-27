@@ -517,6 +517,7 @@ func (nopApplier) ApplySwitchConfig(context.Context, *agent.SwitchConfigDelivery
 func (nopApplier) EngineStatus(context.Context) (txn.Status, error) { return txn.Status{}, nil }
 func (nopApplier) Claims(context.Context) ([]string, error)         { return nil, nil }
 func (nopApplier) OwnershipUnknown(context.Context) (bool, error)   { return false, nil }
+func (nopApplier) RoutingMode(context.Context) (string, error)      { return "Unified", nil }
 
 // Once the certificate expired, rotation re-enrolls. A re-enrollment under a
 // new identity (a bumped provisioning generation) makes the switchlet renew

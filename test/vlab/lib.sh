@@ -41,6 +41,12 @@ VLAB_TLS_DIR="${VLAB_LAB_DIR}/.lab-tls"
 : "${VLAB_ENROLLMENT:=}"
 # Port of the provisioning server (ZTP and enrollment) with VLAB_ENROLLMENT=1.
 : "${VLAB_PROVISIONING_PORT:=18090}"
+# 1 makes the generated ZTP script install the switchlet and the rollback
+# watchdog, built from this checkout (095-ztp-install, run alone). Needs
+# VLAB_ENROLLMENT=1. up.sh serves the binaries on the kind network's gateway
+# address at VLAB_ARTIFACT_PORT.
+: "${VLAB_ZTP_INSTALL:=}"
+: "${VLAB_ARTIFACT_PORT:=18091}"
 # Lifetime of enrolled switch certificates with VLAB_ENROLLMENT=1, so that
 # the rotation scenario sees a renewal within minutes. The product default
 # is 30 days; 10m is the shortest the signer accepts.
@@ -83,6 +89,7 @@ VLAB_SWITCH_LABEL="vlab.sonic.k8c.io/lab=clos"
   VLAB_APPROVER_LOG="${VLAB_WORK_DIR}/approver.log"
   VLAB_APPROVER_HEALTH_ADDR="127.0.0.1:18083"
   VLAB_ENROLLMENT_ENV="${VLAB_WORK_DIR}/enrollment.env"
+  VLAB_ARTIFACT_PID="${VLAB_WORK_DIR}/ztp-artifacts.pid"
 }
 
 # Exit code a scenario uses to report that it was skipped.
@@ -420,6 +427,10 @@ vlab::stop_manager() {
 
 vlab::stop_approver() {
   vlab::stop_pid "${VLAB_APPROVER_PID}" "CSR approver"
+}
+
+vlab::stop_artifact_server() {
+  vlab::stop_pid "${VLAB_ARTIFACT_PID}" "ZTP artifact server"
 }
 
 # vlab::kind_gateway prints the IPv4 gateway of the kind Docker network: the

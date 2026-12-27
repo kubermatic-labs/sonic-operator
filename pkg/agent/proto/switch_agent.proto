@@ -334,6 +334,12 @@ message ApplySwitchConfigResponse {
   // agent that does not set it ignores the field and would apply such a
   // request as a new transaction.
   bool confirm_only_supported = 8;
+  // VlanvniBatchSupported is set by an agent that applies this generation
+  // through its transaction engine and checks and writes each run of
+  // consecutive VLANVNI entries together. An agent that does not set it
+  // handles them one at a time, and hundreds of them do not fit into the
+  // transaction's deadline: the manager sends them only a few per request.
+  bool vlanvni_batch_supported = 9;
 }
 
 // The interface service definition.

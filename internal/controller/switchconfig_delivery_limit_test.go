@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
@@ -13,6 +14,10 @@ import (
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // A generation with more EVPN entries than the switch can check one at a
@@ -136,5 +141,160 @@ func TestSwitchConfigDeliveryRollbackOfAPartNamesWhatStays(t *testing.T) {
 	report.summarize(2, st)
 	if c := meta.FindStatusCondition(st.Conditions, api.SwitchConfigConditionConfigured); strings.Contains(c.Message, "stay in place") {
 		t.Fatalf("configured: %+v", c)
+	}
+}
+
+// vlanVNIBatchFixture returns the entries of a switch with n VLANVNI entries
+// in compile order: a tunnel, a VRF, the VLANVNI entries, EVPN and a peer.
+func vlanVNIBatchFixture(n int) (*api.Switch, *api.SwitchConfig, []*stagedEntry) {
+	sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf", UID: "leaf-uid"}, Spec: api.SwitchSpec{Management: api.Management{Host: "192.0.2.10", Port: "50051"}}}
+	sc := &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Name: "leaf", UID: "sc-uid", Generation: 2}}
+	staged := []*stagedEntry{{id: "VXLANTunnel/vtep", kind: "VXLANTunnel", sw: sw}, {id: "VRF/r", kind: "VRF", sw: sw}}
+	for i := range n {
+		staged = append(staged, &stagedEntry{id: fmt.Sprintf("VLANVNI/v%d", i), kind: "VLANVNI", sw: sw})
+	}
+	return sw, sc, append(staged, &stagedEntry{id: "EVPN/e", kind: "EVPN", sw: sw}, &stagedEntry{id: "EVPNPeer/p", kind: "EVPNPeer", sw: sw})
+}
+
+func countKinds(entries []*stagedEntry) map[string]int {
+	out := map[string]int{}
+	for _, e := range entries {
+		out[e.kind]++
+	}
+	return out
+}
+
+// An agent whose last answer said that it handles VLANVNI entries together
+// gets a few hundred of them in one delivery (#221); what does not fit is cut
+// in compile order, with everything after it.
+func TestSwitchConfigDeliveryLimitWithVLANVNIBatches(t *testing.T) {
+	batches := &agent.SwitchConfigReport{Transactional: true, ConfirmOnlySupported: true, VLANVNIBatchSupported: true}
+	limit := func(d *SwitchConfigDelivery, sc *api.SwitchConfig, staged []*stagedEntry) ([]*stagedEntry, *deliveryReport) {
+		report := &deliveryReport{sources: map[string]sourceApply{}}
+		return d.limitEVPNEntries(sc, staged, report), report
+	}
+	t.Run("a few hundred in one delivery", func(t *testing.T) {
+		sw, sc, staged := vlanVNIBatchFixture(switchConfigMaxVLANVNIEntries)
+		d := &SwitchConfigDelivery{}
+		d.rememberVLANVNIBatch(sw, batches)
+		if sent, report := limit(d, sc, staged); len(sent) != len(staged) || report.deferred {
+			t.Fatalf("sent %v of %d, deferred=%v", countKinds(sent), len(staged), report.deferred)
+		}
+	})
+	t.Run("the rest waits, in compile order", func(t *testing.T) {
+		sw, sc, staged := vlanVNIBatchFixture(switchConfigMaxVLANVNIEntries + 1)
+		d := &SwitchConfigDelivery{}
+		d.rememberVLANVNIBatch(sw, batches)
+		sent, report := limit(d, sc, staged)
+		if len(sent) != len(staged)-3 || !report.deferred || sent[len(sent)-1].id != fmt.Sprintf("VLANVNI/v%d", switchConfigMaxVLANVNIEntries-1) {
+			t.Fatalf("sent %v, deferred=%v", countKinds(sent), report.deferred)
+		}
+		for _, id := range []string{fmt.Sprintf("VLANVNI/v%d", switchConfigMaxVLANVNIEntries), "EVPN/e", "EVPNPeer/p"} {
+			if s := report.sources[id]; s.status != metav1.ConditionUnknown || !strings.Contains(s.message, "at most 256 VLANVNI entries") {
+				t.Fatalf("%s: %+v", id, s)
+			}
+		}
+	})
+	t.Run("the other kinds keep their limit", func(t *testing.T) {
+		sw, sc, staged := vlanVNIBatchFixture(100)
+		for i := range 10 {
+			staged = append(staged, &stagedEntry{id: fmt.Sprintf("EVPNPeer/p%d", i), kind: "EVPNPeer", sw: sw})
+		}
+		d := &SwitchConfigDelivery{}
+		d.rememberVLANVNIBatch(sw, batches)
+		sent, report := limit(d, sc, staged)
+		if got := countKinds(sent); got["VLANVNI"] != 100 || got["VXLANTunnel"]+got["EVPN"]+got["EVPNPeer"] != 4 || !report.deferred {
+			t.Fatalf("sent %v, deferred=%v", got, report.deferred)
+		}
+	})
+	t.Run("the generation in flight is kept without the report", func(t *testing.T) {
+		_, sc, staged := vlanVNIBatchFixture(100)
+		d := &SwitchConfigDelivery{}
+		answered := make([]agent.SwitchConfigEntryResult, 100)
+		for i := range answered {
+			answered[i].Attempted = true
+		}
+		d.rememberInFlight(sc, staged[2:102], &agent.SwitchConfigDelivery{}, answered, batches, &agentclient.SwitchConfigStatusError{Code: agenterrors.CONFIRMATION_REQUIRED, Message: "confirm"})
+		sent, report := limit(d, sc, staged)
+		if got := countKinds(sent); got["VLANVNI"] != 100 || len(sent) != 100 || !report.deferred {
+			t.Fatalf("sent %v, deferred=%v", got, report.deferred)
+		}
+	})
+
+	// Everything else gets today's limit.
+	for name, prepare := range map[string]func(*SwitchConfigDelivery, *api.Switch){
+		"first delivery": func(*SwitchConfigDelivery, *api.Switch) {},
+		"older agent": func(d *SwitchConfigDelivery, sw *api.Switch) {
+			d.rememberVLANVNIBatch(sw, batches)
+			d.rememberVLANVNIBatch(sw, &agent.SwitchConfigReport{Transactional: true, ConfirmOnlySupported: true})
+		},
+		"no answer": func(d *SwitchConfigDelivery, sw *api.Switch) {
+			d.rememberVLANVNIBatch(sw, batches)
+			d.rememberVLANVNIBatch(sw, nil)
+		},
+		"another endpoint": func(d *SwitchConfigDelivery, sw *api.Switch) {
+			other := sw.DeepCopy()
+			other.Spec.Management.Host = "192.0.2.11"
+			d.rememberVLANVNIBatch(other, batches)
+		},
+		"an old answer": func(d *SwitchConfigDelivery, sw *api.Switch) {
+			d.rememberVLANVNIBatch(sw, batches)
+			r := d.vlanVNIBatch[sw.Name]
+			r.until = time.Now().Add(-time.Second)
+			d.vlanVNIBatch[sw.Name] = r
+		},
+		"forgotten switch": func(d *SwitchConfigDelivery, sw *api.Switch) {
+			d.rememberVLANVNIBatch(sw, batches)
+			d.forget(sw.Name)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sw, sc, staged := vlanVNIBatchFixture(100)
+			d := &SwitchConfigDelivery{}
+			prepare(d, sw)
+			sent, report := limit(d, sc, staged)
+			if got := countKinds(sent); got["VXLANTunnel"]+got["VLANVNI"] != switchConfigMaxEVPNEntries || got["EVPN"] != 0 || !report.deferred {
+				t.Fatalf("sent %v, deferred=%v", got, report.deferred)
+			}
+		})
+	}
+}
+
+// The delivery learns from the last answer of the switch whether its agent
+// handles VLANVNI entries together, and forgets it when a later send is
+// answered without the report (an older agent) or not at all (a restart).
+func TestSwitchConfigDeliveryLearnsVLANVNIBatchFromTheLastAnswer(t *testing.T) {
+	t.Parallel()
+	for name, later := range map[string]func(*reportTestAgent){
+		"older agent":         func(a *reportTestAgent) { a.report = &agent.SwitchConfigReport{Transactional: true} },
+		"agent not answering": func(a *reportTestAgent) { a.err = grpcstatus.Error(codes.Unavailable, "connection refused") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d, a, c, sources, result, _ := deliveryRefusalFixture(t)
+			sw := &api.Switch{}
+			if err := c.Get(t.Context(), client.ObjectKey{Name: sources[0].Obj.(*api.SwitchVRF).Spec.SwitchRef.Name}, sw); err != nil {
+				t.Fatal(err)
+			}
+			if d.batchesVLANVNIs(sw) {
+				t.Fatal("known before the first answer")
+			}
+			// The entry fails, so that later rounds send it again.
+			a.err, a.failSource = nil, sourceID("VRF", sources[0].Obj.GetName())
+			a.report = &agent.SwitchConfigReport{Transactional: true, ConfirmOnlySupported: true, VLANVNIBatchSupported: true}
+			if _, err := deliverRound(t, d, a, c, sources, result); err != nil {
+				t.Fatal(err)
+			}
+			if !d.batchesVLANVNIs(sw) {
+				t.Fatal("the answer's report is not remembered")
+			}
+			later(a)
+			if _, err := deliverRound(t, d, a, c, sources, result); err != nil {
+				t.Fatal(err)
+			}
+			if d.batchesVLANVNIs(sw) {
+				t.Fatal("the report of an earlier answer is still trusted")
+			}
+		})
 	}
 }

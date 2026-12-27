@@ -667,6 +667,46 @@ expect "085 cleanup: ... and eth0 keeps its own" test "$(count "eth0|${mc}")" = 
 expect "085 cleanup: the docker0 step again changes nothing" docker0_step
 expect "085 cleanup: ... still one route each" test "$(count "docker0|${mc}")$(count "eth0|${mc}")" = 11
 
+# ---- switchlet.sh: sl::forget_push -------------------------------------------
+
+mkdir -p "${T}/forgetbin"
+printf '#!/bin/bash\nexec "$@"\n' >"${T}/forgetbin/sudo"
+printf '#!/bin/bash\necho "docker $*" >>"$SIM/calls"\n' >"${T}/forgetbin/docker"
+printf '#!/bin/bash\necho "systemctl $*" >>"$SIM/calls"\n[ "$1" != show ] || echo inactive\n' >"${T}/forgetbin/systemctl"
+chmod +x "${T}/forgetbin/"*
+# forgetsim NAME JOURNAL: a switch with records of push delivery and JOURNAL
+# as its transaction journal.
+forgetsim() {
+  SIM="${T}/f-$1"
+  mkdir -p "${SIM}/network" "${SIM}/txn" "${SIM}/host"
+  : >"${SIM}/calls"
+  echo '{"records":{"Port|Ethernet0":{}}}' >"${SIM}/network/network.json"
+  echo '{"claims":["Port/uid"]}' >"${SIM}/txn/ownership.json"
+  echo "$2" >"${SIM}/txn/journal.json"
+  : >"${SIM}/txn/.lock"
+}
+forget_push() {
+  env SIM="${SIM}" PATH="${T}/forgetbin:${PATH}" SL_JOURNAL_DIRS="${SIM}/network ${SIM}/txn ${SIM}/host ${SIM}/missing" bash -c '
+    set -euo pipefail
+    source "$1/lib.sh"
+    source "$1/switchlet.sh"
+    vlab::ssh() { shift; bash -c "$*"; }
+    SL_IP=192.0.2.1
+    sl::forget_push' forget "${VLAB_DIR}" >"${SIM}/out" 2>&1
+}
+forgetsim idle "${idle}"
+expect "forget_push: the journals of an idle switch are cleared" forget_push
+expect "forget_push: ... and nothing is left in them" test -z "$(find "${SIM}/network" "${SIM}/txn" "${SIM}/host" -mindepth 1)"
+expect "forget_push: ... the directories stay" test -d "${SIM}/network" -a -d "${SIM}/txn" -a -d "${SIM}/host"
+expect "forget_push: ... with the agent and the watchdog's timer stopped, and only the timer started again" \
+  test "$(grep -vE 'is-active|show' "${SIM}/calls" | cut -d ' ' -f 1,2 | paste -sd,)" = "docker stop,systemctl stop,systemctl start"
+forgetsim flying "${flying}"
+forget_push_refused() { ! forget_push; }
+expect "forget_push: a transaction in flight is refused" forget_push_refused
+expect "forget_push: ... nothing is removed" test -s "${SIM}/network/network.json" -a -s "${SIM}/txn/ownership.json" -a -s "${SIM}/txn/journal.json"
+expect "forget_push: ... it says why" grep -q 'transaction is in flight' "${SIM}/out"
+expect "forget_push: ... and the agent and the timer run again" test "$(tail -n 2 "${SIM}/calls" | cut -d ' ' -f 1,2 | paste -sd,)" = "docker start,systemctl start"
+
 echo
 if ((fails > 0)); then
   echo "${fails} failed"

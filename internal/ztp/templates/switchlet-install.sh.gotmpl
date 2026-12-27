@@ -1,0 +1,232 @@
+{{ define "switchlet-install" }}
+# The switchlet and its independent rollback watchdog. Every step below either
+# leaves what is already right alone or replaces a file this script wrote
+# before; a file it did not write stops it. Nothing downloaded runs, and
+# nothing is installed, before its digest was checked. The watchdog is
+# installed first and must complete a pass: the switchlet refuses to apply
+# without it.
+so_fail() {
+  echo "sonic-operator: $1; the switchlet is not started and enrollment does not start; run the script again once fixed" >&2
+  exit 1
+}
+so_sha() { sha256sum -- "$1" | cut -d ' ' -f 1; }
+so_state=/var/lib/sonic-operator
+so_record="${so_state}/ztp-installed"
+# Exists while a file the switchlet reads at its start is newer than the
+# running switchlet, also if a run stops in between.
+so_restart="${so_state}/ztp-restart-switchlet"
+
+# This switch must be the one the Switch object describes: the switchlet
+# presents this serial number with the join token.
+so_serial=""
+for so_try in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  so_serial="$(decode-syseeprom -s 2>/dev/null | tr -d '\000\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | head -n 1)" || so_serial=""
+  if [ -n "${so_serial}" ]; then
+    break
+  fi
+  if [ "${so_try}" != 12 ]; then
+    sleep 5
+  fi
+done
+if [ -z "${so_serial}" ]; then
+  so_fail "cannot read the switch's serial number (decode-syseeprom -s printed nothing for a minute)"
+fi
+if [ "${so_serial}" != {{ shellQuote .Serial }} ]; then
+  so_fail "the switch reports serial number ${so_serial}, but spec.serialNumber of its Switch object is {{ .Serial }}; correct spec.serialNumber or spec.ztp.sourceAddress"
+fi
+
+if [ -e {{ shellQuote .BootstrapDir }} ] || [ -L {{ shellQuote .BootstrapDir }} ]; then
+  so_fail "{{ .BootstrapDir }} exists: a SwitchArtifact installed the agent and the watchdog on this switch; reinstall SONiC through ONIE to move it to the switchlet"
+fi
+
+install -d -m 0700 "${so_state}" || so_fail "cannot create ${so_state}"
+exec 9>"${so_state}/.ztp-install.lock"
+flock -w 300 9 || so_fail "another run of this script is still installing the switchlet"
+rm -rf -- "${so_state}"/ztp-install.*
+so_tmp="$(mktemp -d "${so_state}/ztp-install.XXXXXX")" || so_fail "cannot create a directory in ${so_state}"
+trap 'rm -rf -- "${so_tmp}"' EXIT
+{{ range .Files }}
+printf '%s' {{ shellQuote .Encoded }} | base64 -d >"${so_tmp}/{{ .Name }}"{{ end }}{{ with .Unit }}
+printf '%s' {{ shellQuote .Encoded }} | base64 -d >"${so_tmp}/{{ .Name }}"{{ end }}
+
+# The host profile of this SONiC image, which management and system settings
+# need. Network configuration does not.
+so_known_profiles=" {{ range .Profiles }}{{ .SHA256 }} {{ end }}"
+so_image="$(so_sha /etc/sonic/sonic_version.yml)" || so_fail "cannot read /etc/sonic/sonic_version.yml"
+case "${so_image}" in
+{{ range .Profiles }}{{ .ImageSHA256 }}) # {{ .Name }}
+  printf '%s' {{ shellQuote .Encoded }} | base64 -d >"${so_tmp}/profile"
+  ;;
+{{ end }}*)
+{{ if .NeedsProfile }}  so_fail "there is no host profile for this SONiC image (sha256 of /etc/sonic/sonic_version.yml: ${so_image}), and the switchlet's write ceiling permits host settings; add a profile or remove host from --switchlet-write-ceiling"
+{{ else }}  echo "sonic-operator: there is no host profile for this SONiC image (sha256 of /etc/sonic/sonic_version.yml: ${so_image}); network configuration works, management and system settings are refused" >&2
+{{ end }}  ;;
+esac
+
+# so_check PATH SHA256 stops unless PATH is missing, has that content, or has
+# content this script wrote (recorded in so_record).
+so_check() {
+  local have
+  if [ ! -e "$1" ] && [ ! -L "$1" ]; then
+    return 0
+  fi
+  if [ -L "$1" ] || [ ! -f "$1" ]; then
+    so_fail "$1 exists and is not a regular file (left unchanged)"
+  fi
+  have="$(so_sha "$1")" || so_fail "cannot read $1"
+  if [ "${have}" = "$2" ] || grep -qxF -- "${have}  $1" "${so_record}" 2>/dev/null; then
+    return 0
+  fi
+  if [ "$1" = {{ shellQuote .ProfileFile }} ]; then
+    case "${so_known_profiles}" in *" ${have} "*) return 0 ;; esac
+  fi
+  so_fail "$1 (sha256 ${have}) was not installed by this script (left unchanged); if it is not needed, stop the service that uses it and remove it, or reinstall SONiC through ONIE"
+}
+
+# so_fetch URL DISPLAY SHA256 PATH PROGRAM NAME stages the artifact as NAME,
+# unless PATH already is that artifact.
+so_fetch() {
+  local have code
+  if [ -f "$4" ] && [ "$(so_sha "$4")" = "$3" ]; then
+    cp -- "$4" "${so_tmp}/$6" || so_fail "cannot copy $4"
+  else
+    # Only the status is printed: curl's own message can hold the URL, which
+    # may carry a credential.
+    if ! code="$(curl -fsL --proto '=http,https' --connect-timeout 15 --max-time 900 --max-filesize 268435456 \
+      --retry 3 --retry-delay 5 -o "${so_tmp}/$6" -w '%{http_code}' "$1" 2>/dev/null)"; then
+      so_fail "cannot download $5 from $2 (HTTP status ${code:-none}; 000 means that the server was not reached)"
+    fi
+  fi
+  have="$(so_sha "${so_tmp}/$6")" || so_fail "cannot read the download of $5"
+  if [ "${have}" != "$3" ]; then
+    so_fail "$5 from $2 has sha256 ${have}, want $3; it is not installed and was not run"
+  fi
+  chmod 0700 "${so_tmp}/$6" || so_fail "cannot make $5 executable"
+  case "$("${so_tmp}/$6" --version 2>/dev/null </dev/null || true)" in
+  "$5 "*) ;;
+  *) so_fail "the artifact from $2 is not $5, or does not run on this switch ($(uname -m)); check the artifact URLs and digests" ;;
+  esac
+}
+so_fetch {{ shellQuote .Watchdog.URL }} {{ shellQuote .Watchdog.Display }} {{ .Watchdog.SHA256 }} {{ shellQuote .Watchdog.Path }} {{ .Watchdog.Program }} watchdog
+so_fetch {{ shellQuote .Switchlet.URL }} {{ shellQuote .Switchlet.Display }} {{ .Switchlet.SHA256 }} {{ shellQuote .Switchlet.Path }} {{ .Switchlet.Program }} switchlet
+
+# so_watchdog and so_switchlet FUNCTION call FUNCTION NAME PATH MODE for every
+# file of the watchdog and of the switchlet.
+so_watchdog() {
+  if [ -f "${so_tmp}/profile" ]; then
+    "$1" profile {{ shellQuote .ProfileFile }} 0600
+  fi
+  "$1" watchdog {{ shellQuote .Watchdog.Path }} 0755
+{{ range .Files }}  "$1" {{ .Name }} {{ shellQuote .Path }} {{ .Mode }}
+{{ end }}}
+so_switchlet() {
+{{ with .Unit }}  "$1" {{ .Name }} {{ shellQuote .Path }} {{ .Mode }}
+{{ end }}  "$1" switchlet {{ shellQuote .Switchlet.Path }} 0755
+}
+so_conflict() { so_check "$2" "$(so_sha "${so_tmp}/$1")"; }
+so_watchdog so_conflict
+so_switchlet so_conflict
+# The private directories of both programs. An existing directory is used
+# with its content, never changed.
+for so_dir in{{ range .JournalDirs }} {{ shellQuote . }}{{ end }}; do
+  if [ ! -e "${so_dir}" ] && [ ! -L "${so_dir}" ]; then
+    mkdir -m 0700 -- "${so_dir}" || so_fail "cannot create ${so_dir}"
+  fi
+  if [ -L "${so_dir}" ] || [ ! -d "${so_dir}" ] || [ "$(stat -c '%u %a' -- "${so_dir}")" != "$(id -u) 700" ]; then
+    so_fail "${so_dir} must be a directory owned by root with mode 0700 (left unchanged); correct it by hand"
+  fi
+done
+
+# so_settled waits until no SwitchConfig generation is in flight, so that
+# neither the watchdog nor the switchlet is replaced in the middle of one.
+so_settled() {
+  local journal={{ shellQuote (printf "%s/journal.json" .TxnJournal) }} state i
+  for ((i = 0; i < 60; i++)); do
+    state="$(python3 - "${journal}" <<'EOF'
+import json, sys
+try:
+    with open(sys.argv[1]) as f:
+        entry = json.load(f).get("entry")
+except FileNotFoundError:
+    entry = None
+except Exception:
+    print("unreadable")
+    sys.exit(0)
+print("pending" if entry else "settled")
+EOF
+)" || state=unreadable
+    case "${state}" in
+    settled) return 0 ;;
+    pending) sleep 5 ;;
+    *) so_fail "the transaction journal ${journal} cannot be read, so whether a SwitchConfig generation is in flight is unknown" ;;
+    esac
+  done
+  so_fail "a SwitchConfig generation is still in flight in ${journal} after 5 minutes"
+}
+
+# so_install NAME PATH MODE replaces PATH atomically if its content differs.
+so_install() {
+  local want
+  want="$(so_sha "${so_tmp}/$1")" || so_fail "cannot read ${so_tmp}/$1"
+  if [ -f "$2" ] && [ "$(so_sha "$2")" = "${want}" ]; then
+    if ! chown root:root -- "$2" || ! chmod "$3" -- "$2"; then
+      so_fail "cannot set the owner and mode of $2"
+    fi
+    return 0
+  fi
+  so_settled
+  # Checked again: this is the last look before the file is replaced.
+  so_check "$2" "${want}"
+  rm -f -- "$2.sonic-operator-ztp"
+  install -m "$3" -o root -g root -- "${so_tmp}/$1" "$2.sonic-operator-ztp" || so_fail "cannot write $2"
+  if [ "$(so_sha "$2.sonic-operator-ztp")" != "${want}" ]; then
+    rm -f -- "$2.sonic-operator-ztp"
+    so_fail "the copy of $1 for $2 is damaged; it is not installed"
+  fi
+  # Recorded before the rename, so that a run that stops here can go on.
+  printf '%s  %s\n' "${want}" "$2" >>"${so_record}" || so_fail "cannot write ${so_record}"
+  sync -- "${so_record}" "$2.sonic-operator-ztp" || so_fail "cannot sync $2"
+  case "$1" in
+  switchlet | switchlet.service | config) : >"${so_restart}" || so_fail "cannot write ${so_restart}" ;;
+  esac
+  mv -fT -- "$2.sonic-operator-ztp" "$2" || so_fail "cannot install $2"
+}
+so_watchdog so_install
+sync
+systemctl daemon-reload || so_fail "systemctl daemon-reload failed"
+
+# One pass by hand: it exits non-zero unless it wrote the heartbeat the
+# switchlet looks for.
+if ! systemctl start {{ .WatchdogUnit }}; then
+  so_fail "the rollback watchdog does not complete a pass (see journalctl -u {{ .WatchdogUnit }})"
+fi
+if [ ! -s {{ shellQuote (printf "%s/watchdog.json" .TxnJournal) }} ]; then
+  so_fail "the rollback watchdog wrote no heartbeat to {{ .TxnJournal }}"
+fi
+systemctl enable --now {{ .WatchdogTimer }} || so_fail "cannot start {{ .WatchdogTimer }}"
+echo "sonic-operator: the rollback watchdog is installed and running"
+
+# Only now the switchlet, so that a switch whose new watchdog does not work
+# keeps the switchlet it has.
+so_switchlet so_install
+sync
+systemctl daemon-reload || so_fail "systemctl daemon-reload failed"
+{{ end }}
+{{ define "switchlet-start" }}
+# The switchlet starts last, once the bootstrap (if this run brings one) is
+# in place. A running one is restarted only if its files changed; it picks up
+# a new bootstrap by itself.
+systemctl enable {{ .SwitchletUnit }} || so_fail "cannot enable {{ .SwitchletUnit }}"
+if [ -e "${so_restart}" ]; then
+  so_settled
+  systemctl restart {{ .SwitchletUnit }} || so_fail "cannot start {{ .SwitchletUnit }}"
+  rm -f -- "${so_restart}"
+else
+  systemctl start {{ .SwitchletUnit }} || so_fail "cannot start {{ .SwitchletUnit }}"
+fi
+sleep 5
+if ! systemctl is-active --quiet {{ .SwitchletUnit }}; then
+  so_fail "the switchlet does not stay up (see journalctl -u {{ .SwitchletUnit }})"
+fi
+echo "sonic-operator: the switchlet is installed and running"
+{{ end }}

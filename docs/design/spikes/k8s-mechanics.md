@@ -14,7 +14,7 @@ Every answer below comes from an experiment on a local kind cluster. The scripts
 | 2 | SA-created `kube-apiserver-client` CSRs, `expirationSeconds` | Signed; 30 days honoured exactly. Capped silently at the signer's maximum (1 year by default); minimum 600 s. The approver can get any identity signed except `system:masters`, including kubelet identities | Confirms, with a stronger approver requirement |
 | 3 | Renewal with the current cert; requester/subject check | Works. `spec.username`/`spec.groups` are set by the API server and cannot be forged. But the switch cannot read its CSR back with `create` alone | Confirms the check; **gap**: CSR read permission |
 | 4 | Watch after RoleBinding deletion | **Not cut.** New requests fail at once; open watches keep delivering, for 30 to 60 min by default and indefinitely if the client asks for a long `timeoutSeconds` | **Contradicts** "takes effect immediately" |
-| 5 | What `system:authenticated` alone can do | Discovery, OpenAPI, version and health endpoints, self-reviews. Nothing else on kind | Confirms for kind; target K8s cluster unverified |
+| 5 | What `system:authenticated` alone can do | Discovery, OpenAPI, version and health endpoints, self-reviews. Nothing else on kind | Confirms for kind; other clusters may bind more |
 | 6 | APF flow schema for `sonic-operator:switches` | Matches certificate groups, rejects a flooding switch with 429, other switches and other clients unaffected, revoked switches still covered, watches hold no seats | Confirms |
 
 ## Q1: `resourceNames` with `list` and `watch` via a `metadata.name` field selector
@@ -263,7 +263,7 @@ certificatesigningrequests.certificates.k8s.io                            [creat
 
 **Against the design:** confirms "plus what any authenticated client may do (discovery, self-review)" for kind. It slightly understates what a revoked switch keeps: CSR creation and membership in the switch flow schema. Both are harmless if the approver checks the RoleBinding.
 
-**What kind cannot tell us:** the answer depends on the cluster's own bindings. K8s clusters can get extra RBAC from addons and from whatever operators the user installs. Some managed distributions bind `system:service-account-issuer-discovery` or other roles to `system:authenticated`. Rerun `05-authenticated-baseline.sh` against the target K8s cluster before step 3; the `authn_bindings` query in it lists every such binding.
+**What kind cannot tell us:** the answer depends on the cluster's own bindings. K8s clusters can get extra RBAC from addons and from whatever operators the user installs. Some managed distributions bind `system:service-account-issuer-discovery` or other roles to `system:authenticated`. The `authn_bindings` query in `05-authenticated-baseline.sh` lists every such binding.
 
 ## Q6: does an APF flow schema for `sonic-operator:switches` limit those clients?
 
@@ -308,14 +308,31 @@ Without the flow schema, a single switch can borrow up to 172 seats of `global-d
 
 ## What kind cannot tell us about other K8s clusters
 
-None of the following was tested here; each needs a run against the target K8s cluster:
+None of the following was tested on kind. The design turns them into requirements for any cluster ("Cluster requirements").
 
-- **Signer configuration.** Whether the target K8s cluster's kube-controller-manager signs `kubernetes.io/kube-apiserver-client` CSRs, and its `--cluster-signing-duration`. The design says the target K8s cluster does; this spike only shows kubeadm does.
-- **Admission.** That `CertificateSubjectRestriction` (which blocked `system:masters`) is enabled on the target K8s cluster's kube-apiserver.
-- **Extra RBAC** for `system:authenticated` from K8s addons (Q5).
+- **Signer configuration.** Whether a cluster's kube-controller-manager signs `kubernetes.io/kube-apiserver-client` CSRs, and its `--cluster-signing-duration`. This spike only shows that kubeadm does.
+- **Admission.** That `CertificateSubjectRestriction` (which blocked `system:masters`) is enabled. It is on by default.
+- **Extra RBAC** for `system:authenticated` from addons (Q5).
 - **Multiple kube-apiserver replicas.** RBAC changes reach each replica through its own informer. On one replica they applied at once; on several there is a short propagation delay we did not measure. APF seats are per replica.
-- **The network path.** A K8s cluster may expose its API through a proxy layer (for example a load balancer or a tunnel). Whether that layer can enforce a maximum connection lifetime, which Q4's mitigation needs, and how it treats long watches and HTTP/2 is unverified.
+- **The network path.** A cluster may expose its API through a proxy layer (for example a load balancer or a tunnel). Whether that layer can enforce a maximum connection lifetime, which Q4's mitigation uses, and how it treats long watches and HTTP/2 is unverified.
 - **Server concurrency.** The `--max-requests-inflight` values that set APF seat counts.
+
+### Results on a kubeadm cluster
+
+Checked on December 26, 2026 (issue #274) on a kubeadm cluster with Kubernetes v1.36.4 and one control-plane node. Switches would connect directly to kube-apiserver.
+
+| Point | Result |
+| --- | --- |
+| Signs client CSRs for 30 days | Yes. A request with the subject of a switch and `expirationSeconds: 2592000` was signed within seconds of its approval, for exactly 2592000 s. kube-apiserver accepted the certificate with the expected user and group; it could not read `Switch` objects or Secrets |
+| `CertificateSubjectRestriction` | Listed in `--enable-admission-plugins`; no `system:masters` request was made |
+| Bindings of `system:authenticated` | Only the three defaults |
+| Maximum connection age | None: there is no proxy in front, and kube-apiserver has no setting for it |
+| RBAC changes across replicas | Not testable with one replica |
+| Priority level for 500 switches | Not installed there. With `nominalConcurrencyShares: 10` and the default inflight limits it gets 24 of 600 seats (measured on kind). No load test yet |
+
+A cluster admin created and approved the request, so the operator's own ServiceAccounts were not part of this test.
+
+Do not run the scripts of this spike on a cluster that is in use. They use the real namespaces, request certificates for privileged subjects, restart kube-apiserver and replace the `sonic-operator-switches` flow schema.
 
 ## Proposed changes to target-architecture-revised.md
 
