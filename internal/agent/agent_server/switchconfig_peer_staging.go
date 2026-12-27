@@ -8,11 +8,11 @@ import (
 	"errors"
 	"fmt"
 
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/peerstaging"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 	"google.golang.org/protobuf/proto"
 )
 
