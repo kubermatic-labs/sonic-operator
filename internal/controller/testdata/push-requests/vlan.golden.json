@@ -1,0 +1,84 @@
+[
+  {
+    "source": "VLAN/10",
+    "spec": {
+      "vlanID": 10,
+      "reconcilePolicy": "Additive",
+      "members": [
+        {
+          "interfaceName": "Ethernet8",
+          "taggingMode": "untagged"
+        }
+      ]
+    }
+  },
+  {
+    "source": "VLAN/20",
+    "spec": {
+      "vlanID": 20,
+      "reconcilePolicy": "Additive",
+      "members": [
+        {
+          "interfaceName": "Ethernet4",
+          "taggingMode": "tagged"
+        },
+        {
+          "interfaceName": "Ethernet0",
+          "taggingMode": "tagged"
+        }
+      ]
+    }
+  },
+  {
+    "source": "VLAN/21",
+    "spec": {
+      "vlanID": 21,
+      "reconcilePolicy": "Owned",
+      "members": [
+        {
+          "interfaceName": "Ethernet0",
+          "taggingMode": "tagged"
+        },
+        {
+          "interfaceName": "Ethernet4",
+          "taggingMode": "untagged"
+        }
+      ]
+    }
+  },
+  {
+    "source": "VLAN/22",
+    "spec": {
+      "vlanID": 22,
+      "reconcilePolicy": "Owned",
+      "members": [
+        {
+          "interfaceName": "Ethernet0",
+          "taggingMode": "tagged"
+        }
+      ]
+    }
+  },
+  {
+    "source": "VLAN/23",
+    "spec": {
+      "vlanID": 23,
+      "reconcilePolicy": "Owned",
+      "deletionPolicy": "Delete",
+      "members": [
+        {
+          "interfaceName": "Ethernet0",
+          "taggingMode": "tagged"
+        }
+      ]
+    }
+  },
+  {
+    "source": "VLAN/30",
+    "spec": {
+      "vlanID": 30,
+      "reconcilePolicy": "Additive",
+      "members": []
+    }
+  }
+]

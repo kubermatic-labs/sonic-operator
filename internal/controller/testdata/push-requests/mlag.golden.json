@@ -1,0 +1,24 @@
+[
+  {
+    "source": "MLAG/1",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "domainID": 1,
+      "peerSwitchRef": {
+        "name": "leaf2"
+      },
+      "localAddress": "192.0.2.1",
+      "peerAddress": "192.0.2.2",
+      "peerLink": "PortChannel100",
+      "members": [
+        "PortChannel10",
+        "PortChannel20"
+      ],
+      "keepaliveInterval": 1,
+      "sessionTimeout": 30
+    }
+  }
+]

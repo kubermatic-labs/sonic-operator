@@ -1,0 +1,312 @@
+[
+  {
+    "source": "ACLPolicy/EDGE",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "EDGE",
+      "family": "IPv4",
+      "defaultAction": "Drop",
+      "rules": [
+        {
+          "name": "ssh",
+          "priority": 100,
+          "action": "Permit",
+          "source": "192.0.2.0/24",
+          "destination": "10.0.0.0/8",
+          "protocol": 6,
+          "sourcePort": 0,
+          "destinationPort": 22
+        },
+        {
+          "name": "icmp",
+          "priority": 90,
+          "action": "Permit",
+          "protocol": 1
+        }
+      ]
+    }
+  },
+  {
+    "source": "ACLPolicy/UNBOUND6",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "UNBOUND6",
+      "family": "IPv6",
+      "defaultAction": "Permit",
+      "rules": []
+    }
+  },
+  {
+    "source": "ACLBinding/EDGE",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "policy": "EDGE",
+      "interfaces": [
+        "PortChannel1",
+        "Ethernet8",
+        "Ethernet12"
+      ]
+    }
+  },
+  {
+    "source": "QoSMap/DSCPToTC/dscp",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "dscp",
+      "type": "DSCPToTC",
+      "entries": [
+        {
+          "from": 7,
+          "to": 5
+        },
+        {
+          "from": 0,
+          "to": 0
+        }
+      ]
+    }
+  },
+  {
+    "source": "QoSMap/Dot1pToTC/dot1p",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "dot1p",
+      "type": "Dot1pToTC",
+      "entries": [
+        {
+          "from": 7,
+          "to": 1
+        },
+        {
+          "from": 0,
+          "to": 0
+        }
+      ]
+    }
+  },
+  {
+    "source": "QoSMap/TCToQueue/queue",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "queue",
+      "type": "TCToQueue",
+      "entries": [
+        {
+          "from": 7,
+          "to": 3
+        },
+        {
+          "from": 0,
+          "to": 0
+        }
+      ]
+    }
+  },
+  {
+    "source": "QoSMap/TCToPriorityGroup/pg",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "pg",
+      "type": "TCToPriorityGroup",
+      "entries": [
+        {
+          "from": 7,
+          "to": 7
+        },
+        {
+          "from": 0,
+          "to": 0
+        }
+      ]
+    }
+  },
+  {
+    "source": "Scheduler/strict",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "strict",
+      "algorithm": "STRICT",
+      "meterType": "Bytes"
+    }
+  },
+  {
+    "source": "Scheduler/shaped",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "shaped",
+      "algorithm": "DWRR",
+      "weight": 20,
+      "meterType": "Packets",
+      "committedRate": 1000,
+      "peakRate": 9223372036854775807,
+      "committedBurst": 10,
+      "peakBurst": 20
+    }
+  },
+  {
+    "source": "QoSBinding/Ethernet0",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "interfaceName": "Ethernet0",
+      "dscpToTC": "dscp",
+      "dot1pToTC": "dot1p",
+      "tcToQueue": "queue",
+      "tcToPriorityGroup": "pg",
+      "queues": [
+        {
+          "index": 5,
+          "scheduler": "strict"
+        },
+        {
+          "index": 0,
+          "scheduler": "shaped"
+        }
+      ]
+    }
+  },
+  {
+    "source": "QoSBinding/Ethernet4",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "interfaceName": "Ethernet4",
+      "tcToPriorityGroup": "pg"
+    }
+  },
+  {
+    "source": "BufferPool/in",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "in",
+      "type": "ingress",
+      "mode": "dynamic",
+      "size": 9223372036854775807,
+      "xoff": 0
+    }
+  },
+  {
+    "source": "BufferPool/out",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "out",
+      "type": "egress",
+      "mode": "static",
+      "size": 1
+    }
+  },
+  {
+    "source": "BufferProfile/lossless",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "lossless",
+      "pool": "in",
+      "size": 0,
+      "dynamicThreshold": -3,
+      "xon": 1,
+      "xoff": 2,
+      "xonOffset": 3
+    }
+  },
+  {
+    "source": "BufferProfile/egress",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "egress",
+      "pool": "out",
+      "size": 1518,
+      "staticThreshold": 0
+    }
+  },
+  {
+    "source": "BufferPG/Ethernet0/3-4",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "interfaceName": "Ethernet0",
+      "range": "3-4",
+      "profile": "lossless"
+    }
+  },
+  {
+    "source": "BufferPG/Ethernet4/0",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "interfaceName": "Ethernet4",
+      "range": "0",
+      "profile": "lossless"
+    }
+  },
+  {
+    "source": "BufferQueue/Ethernet0/0-2",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "interfaceName": "Ethernet0",
+      "range": "0-2",
+      "profile": "egress"
+    }
+  },
+  {
+    "source": "BufferQueue/Ethernet0/10",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "interfaceName": "Ethernet0",
+      "range": "10",
+      "profile": "egress"
+    }
+  }
+]
