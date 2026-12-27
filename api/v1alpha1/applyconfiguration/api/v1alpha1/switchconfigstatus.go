@@ -50,11 +50,22 @@ type SwitchConfigStatusApplyConfiguration struct {
 	SupportedSchemaVersions []int32 `json:"supportedSchemaVersions,omitempty"`
 	// Driver describes the driver and its capabilities.
 	Driver *SwitchConfigDriverStatusApplyConfiguration `json:"driver,omitempty"`
+	// VLANs is the membership of the managed VLANs, read from the switch after
+	// the generation it names was applied and confirmed. Only a switchlet
+	// reports it.
+	VLANs *SwitchConfigVLANsStatusApplyConfiguration `json:"vlans,omitempty"`
 	// MLAG is the switchlet's check of spec.mlag on its own switch.
 	MLAG *SwitchConfigMLAGStatusApplyConfiguration `json:"mlag,omitempty"`
 	// Conditions are Configured, Running and Persisted, each for
 	// attemptedGeneration.
 	Conditions []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
+	// Device holds the facts of the device, reported by a switchlet only.
+	// They do not depend on any generation.
+	Device *SwitchConfigDeviceStatusApplyConfiguration `json:"device,omitempty"`
+	// Interfaces lists the ports of the switch with their state and
+	// neighbor, reported by a switchlet only. They do not depend on any
+	// generation.
+	Interfaces []SwitchConfigInterfaceStatusApplyConfiguration `json:"interfaces,omitempty"`
 }
 
 // SwitchConfigStatusApplyConfiguration constructs a declarative configuration of the SwitchConfigStatus type for use with
@@ -113,6 +124,14 @@ func (b *SwitchConfigStatusApplyConfiguration) WithDriver(value *SwitchConfigDri
 	return b
 }
 
+// WithVLANs sets the VLANs field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the VLANs field is set to the value of the last call.
+func (b *SwitchConfigStatusApplyConfiguration) WithVLANs(value *SwitchConfigVLANsStatusApplyConfiguration) *SwitchConfigStatusApplyConfiguration {
+	b.VLANs = value
+	return b
+}
+
 // WithMLAG sets the MLAG field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the MLAG field is set to the value of the last call.
@@ -130,6 +149,27 @@ func (b *SwitchConfigStatusApplyConfiguration) WithConditions(values ...*v1.Cond
 			panic("nil value passed to WithConditions")
 		}
 		b.Conditions = append(b.Conditions, *values[i])
+	}
+	return b
+}
+
+// WithDevice sets the Device field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Device field is set to the value of the last call.
+func (b *SwitchConfigStatusApplyConfiguration) WithDevice(value *SwitchConfigDeviceStatusApplyConfiguration) *SwitchConfigStatusApplyConfiguration {
+	b.Device = value
+	return b
+}
+
+// WithInterfaces adds the given value to the Interfaces field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the Interfaces field.
+func (b *SwitchConfigStatusApplyConfiguration) WithInterfaces(values ...*SwitchConfigInterfaceStatusApplyConfiguration) *SwitchConfigStatusApplyConfiguration {
+	for i := range values {
+		if values[i] == nil {
+			panic("nil value passed to WithInterfaces")
+		}
+		b.Interfaces = append(b.Interfaces, *values[i])
 	}
 	return b
 }

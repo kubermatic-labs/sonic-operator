@@ -718,7 +718,14 @@ func (r *SwitchConfigReconciler) setSourceConditions(ctx context.Context, sw *ap
 		meta.SetStatusCondition(conditions, *applied)
 	}
 	if v, ok := obj.(*api.SwitchVLAN); ok {
-		setVLANDowngraded(v, sw)
+		sc := &api.SwitchConfig{}
+		if err := r.Get(ctx, client.ObjectKey{Namespace: r.namespace(), Name: sw.Name}, sc); err != nil {
+			if !apierrors.IsNotFound(err) {
+				return fmt.Errorf("read SwitchConfig: %w", err)
+			}
+			sc = nil
+		}
+		setVLANDowngraded(v, sw, sc)
 	}
 	if reflect.DeepEqual(*compileSourceConditions(original), *conditions) {
 		return nil
@@ -824,7 +831,7 @@ func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			return !e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp())
 		},
 	})
-	var switchConfigPredicates []predicate.Predicate
+	switchConfigPredicates := []predicate.Predicate{switchConfigNotOnlyFacts}
 	if r.Delivery != nil {
 		if r.Delivery.Network.Client == nil {
 			r.Delivery.Network.Client = r.Client

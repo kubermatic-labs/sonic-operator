@@ -171,7 +171,7 @@ func RecordLockHeld(dir string) bool {
 	}
 	// The kernel lists the mounted filesystem's device. On overlayfs only a
 	// directory reports that one; a file may report the layer it is stored in.
-	id := fmt.Sprintf("%02x:%02x:%d", unix.Major(parent.Dev), unix.Minor(parent.Dev), lock.Ino)
+	id := fmt.Sprintf("%02x:%02x:%d", unix.Major(uint64(parent.Dev)), unix.Minor(uint64(parent.Dev)), lock.Ino) //nolint:unconvert // Dev is an int32 on macOS, where kubectl sonic builds this package.
 	for line := range strings.Lines(locks) {
 		// "1: FLOCK  ADVISORY  WRITE 1234 fc:00:657691 0 EOF"
 		if f := strings.Fields(line); len(f) > 5 && f[1] == "FLOCK" && f[5] == id {

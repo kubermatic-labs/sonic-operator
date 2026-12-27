@@ -109,9 +109,10 @@ func TestTranslateVLANsMatchPushDelivery(t *testing.T) {
 	}
 }
 
-// The switchlet never sends Authoritative or Owned, nor a deletion policy:
-// every VLAN entry is Additive and removes nothing.
-func TestTranslateVLANsAreAdditive(t *testing.T) {
+// Without policies and owners in the SwitchConfig (a manager that predates
+// them), every VLAN entry is Additive, removes nothing and has the VLAN's own
+// key as owner.
+func TestTranslateVLANsWithoutPoliciesAreAdditive(t *testing.T) {
 	d, err := Translate(vlanSwitchConfig(), 0, nil)
 	if err != nil {
 		t.Fatal(err)

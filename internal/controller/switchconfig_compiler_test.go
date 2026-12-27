@@ -10,6 +10,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -454,8 +455,11 @@ func TestSwitchConfigCompileAuthoritativeVLANNotRepresentable(t *testing.T) {
 	if o := r.Outcomes["VLAN/leaf1-vlan20"]; !o.Compiled {
 		t.Fatalf("additive VLAN must still compile: %+v", o)
 	}
-	if len(r.Spec.VLANs) != 1 || r.Spec.VLANs[0].ID != 20 {
-		t.Fatalf("only the additive VLAN may be compiled: %+v", r.Spec.VLANs)
+	// The authoritative VLAN is only listed as observed.
+	if o := r.Spec.Ownership; len(r.Spec.VLANs) != 2 || o == nil || !slices.ContainsFunc(o.Observed, func(t api.SwitchConfigObservedTable) bool {
+		return t.Table == compileKindVLAN && fmt.Sprint(t.Keys) == "[Vlan10]"
+	}) {
+		t.Fatalf("only the additive VLAN may be managed: %+v, %+v", r.Spec.VLANs, o)
 	}
 	if len(r.Spec.Ports) != 1 || fmt.Sprint(r.Spec.Ports[0].VLANs.Tagged) != "[20]" {
 		t.Fatalf("the authoritative VLAN must not add membership: %+v", r.Spec.Ports)

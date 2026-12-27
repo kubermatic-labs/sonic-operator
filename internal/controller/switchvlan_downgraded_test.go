@@ -17,8 +17,8 @@ import (
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
 
-// The switchlet applies every VLAN as Additive. A SwitchVLAN that asks for
-// more says so in its Downgraded condition, naming the switch, for as long as
+// A switchlet that does not report the capability applies every VLAN as
+// Additive. A SwitchVLAN that asks for more says so in its Downgraded condition, naming the switch, for as long as
 // that holds, and an unchanged one is not written again (#222).
 func TestSwitchVLANDowngradedOnASwitchletSwitch(t *testing.T) {
 	enableSwitchletDelivery(t, true)
@@ -98,6 +98,22 @@ func TestSwitchVLANDowngradedOnASwitchletSwitch(t *testing.T) {
 
 	setVLAN(manage, owned, api.VLANDeletionPolicyDelete)
 	expect(reconcile(r), "Switch leaf-7 ")
+	// The switchlet reports that it does both, then it is downgraded.
+	report := func(capabilities ...string) {
+		t.Helper()
+		sc := &api.SwitchConfig{}
+		if err := c.Get(t.Context(), client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: sw.Name}, sc); err != nil {
+			t.Fatal(err)
+		}
+		sc.Status.Driver = &api.SwitchConfigDriverStatus{Name: "sonic", Version: "test", Capabilities: capabilities}
+		if err := c.Status().Update(t.Context(), sc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report(api.SwitchConfigCapabilityVLANOwnership, api.SwitchConfigCapabilityVLANDeletion)
+	expect(reconcile(r))
+	report("vlans")
+	expect(reconcile(r), "Switch leaf-7 ", "deletionPolicy Delete")
 	current := &api.Switch{}
 	if err := c.Get(t.Context(), client.ObjectKeyFromObject(sw), current); err != nil {
 		t.Fatal(err)

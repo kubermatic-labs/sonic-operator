@@ -167,12 +167,16 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.SwitchConfigBufferProfileApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigBuffers"):
 		return &apiv1alpha1.SwitchConfigBuffersApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigDeviceStatus"):
+		return &apiv1alpha1.SwitchConfigDeviceStatusApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigDHCPRelay"):
 		return &apiv1alpha1.SwitchConfigDHCPRelayApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigDriverStatus"):
 		return &apiv1alpha1.SwitchConfigDriverStatusApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigEVPNPeer"):
 		return &apiv1alpha1.SwitchConfigEVPNPeerApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigInterfaceStatus"):
+		return &apiv1alpha1.SwitchConfigInterfaceStatusApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigL2VNI"):
 		return &apiv1alpha1.SwitchConfigL2VNIApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigL3Interface"):
@@ -223,6 +227,10 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.SwitchConfigVLANApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigVLANMembership"):
 		return &apiv1alpha1.SwitchConfigVLANMembershipApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigVLANsStatus"):
+		return &apiv1alpha1.SwitchConfigVLANsStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigVLANStatus"):
+		return &apiv1alpha1.SwitchConfigVLANStatusApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigVRF"):
 		return &apiv1alpha1.SwitchConfigVRFApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigVXLAN"):

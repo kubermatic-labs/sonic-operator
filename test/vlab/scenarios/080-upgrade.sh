@@ -55,8 +55,9 @@
 #
 # Not tested, because the feature does not exist yet (each part logs a SKIP
 # line with its issue):
-# - the switchlet as an artifact: the generated agent unit cannot carry
-#   --switchlet, and a switchlet refuses every artifact operation
+# - the switchlet as an artifact: the supervisor can upgrade one, but nothing
+#   can request it (a switchlet refuses every artifact operation), and ZTP
+#   does not install the supervisor
 #   (SwitchletRefusesPush). The unit's transaction options are tested by
 #   scenario 082;
 # - the watchdog upgraded separately from the agent: bootstrap.hostRecovery,
@@ -512,6 +513,6 @@ vlab::log "6. the resumed rollout confirmed generation ${gen_resumed} on ${sw}"
 
 # ---- not testable yet ------------------------------------------------------
 
-vlab::log "SKIP part: switchlet as an artifact: the generated agent unit cannot run the agent as switchlet, and a switchlet refuses artifact operations (${ISSUE_SWITCHLET})"
+vlab::log "SKIP part: switchlet as an artifact: the supervisor can upgrade one, but nothing can request it from a switchlet, and ZTP does not install the supervisor (${ISSUE_SWITCHLET})"
 vlab::log "SKIP part: watchdog upgraded separately: bootstrap.hostRecovery is immutable (${ISSUE_WATCHDOG})"
 vlab::log "agent upgrade through SwitchArtifact passed on ${sw}"

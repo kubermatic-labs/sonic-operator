@@ -406,6 +406,23 @@ type SwitchConfigVLAN struct {
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=4094
 	ID uint32 `json:"id"`
+	// ReconcilePolicy says which members the switch removes when a generation
+	// no longer lists them. Missing means Additive: none.
+	// +optional
+	ReconcilePolicy SwitchConfigVLANReconcilePolicy `json:"reconcilePolicy,omitempty"`
+	// DeletionPolicy says what happens to the VLAN when a generation no longer
+	// has it. Missing means Orphan: it stays. Delete needs reconcilePolicy
+	// Owned, and removes the members and the VLAN that the switch added.
+	// +optional
+	DeletionPolicy VLANDeletionPolicy `json:"deletionPolicy,omitempty"`
+	// OwnerID is the UID of the SwitchVLAN. The switch keeps what it added per
+	// owner, so that a later SwitchVLAN with the same VLAN ID never inherits
+	// the members of an earlier one. On a VLAN that spec.ownership only
+	// observes, it tells the switch to keep what it owns there and to write
+	// nothing: the SwitchVLAN exists but is not applied.
+	// +optional
+	// +kubebuilder:validation:MaxLength=128
+	OwnerID string `json:"ownerID,omitempty"`
 	// L2VNI maps the VLAN to a VXLAN network identifier.
 	// +optional
 	L2VNI *SwitchConfigL2VNI `json:"l2vni,omitempty"`
@@ -984,6 +1001,11 @@ type SwitchConfigStatus struct {
 	// Driver describes the driver and its capabilities.
 	// +optional
 	Driver *SwitchConfigDriverStatus `json:"driver,omitempty"`
+	// VLANs is the membership of the managed VLANs, read from the switch after
+	// the generation it names was applied and confirmed. Only a switchlet
+	// reports it.
+	// +optional
+	VLANs *SwitchConfigVLANsStatus `json:"vlans,omitempty"`
 	// MLAG is the switchlet's check of spec.mlag on its own switch.
 	// +optional
 	MLAG *SwitchConfigMLAGStatus `json:"mlag,omitempty"`
@@ -993,6 +1015,18 @@ type SwitchConfigStatus struct {
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+	// Device holds the facts of the device, reported by a switchlet only.
+	// They do not depend on any generation.
+	// +optional
+	Device *SwitchConfigDeviceStatus `json:"device,omitempty"`
+	// Interfaces lists the ports of the switch with their state and
+	// neighbor, reported by a switchlet only. They do not depend on any
+	// generation.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=1024
+	Interfaces []SwitchConfigInterfaceStatus `json:"interfaces,omitempty"`
 }
 
 // +kubebuilder:object:root=true

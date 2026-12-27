@@ -49,6 +49,8 @@ type AgentOptions struct {
 	// can narrow, never widen; a group the flags above do not permit is
 	// rejected instead of being silently dropped.
 	WriteCeiling []string `json:"writeCeiling,omitempty"`
+	// Switchlet runs the agent as switchlet instead of as push agent.
+	Switchlet *SwitchletOptions `json:"switchlet,omitempty"`
 }
 
 // Fixed switch paths of the typed agent options. The ownership record lives on
@@ -180,6 +182,9 @@ func (b Bundle) Validate(content bool) error {
 		if _, err := AgentUnit(*b.Agent); err != nil {
 			return err
 		}
+		if b.Agent.Switchlet != nil {
+			return b.validateSwitchletBundle()
+		}
 	}
 	return nil
 }
@@ -223,6 +228,9 @@ func (o AgentOptions) EffectiveCeiling() (ceiling.Ceiling, error) {
 
 //nolint:gocyclo // One check per typed option; each names its fix.
 func AgentUnit(o AgentOptions) ([]byte, error) {
+	if o.Switchlet != nil {
+		return switchletUnit(o)
+	}
 	ip, err := netip.ParseAddr(o.BindAddress)
 	if err != nil || ip.Zone() != "" || o.Port < 1 || o.Port > 65535 || (!o.Network && (o.FRRMigration || o.TrafficPolicy || o.Redundancy)) {
 		return nil, fmt.Errorf("invalid typed agent options")

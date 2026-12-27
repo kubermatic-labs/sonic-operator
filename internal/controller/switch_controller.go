@@ -35,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
@@ -140,9 +141,13 @@ func (r *SwitchReconciler) reconcile(ctx context.Context, log logr.Logger, s *ne
 		switchUtil.ForgetSwitch(s.UID)
 		c, requeue := r.setSwitchletConnected(ctx, s)
 		s.Status.State = switchletState(c)
+		if retry := r.copySwitchletFacts(ctx, log, s, c); retry > 0 {
+			requeue = min(requeue, retry)
+		}
 		return ctrl.Result{RequeueAfter: requeue}, nil
 	}
 	r.leases.forget(r.switchNamespace(), s.Name)
+	meta.RemoveStatusCondition(&s.Status.Conditions, networkingv1alpha1.SwitchConditionDeviceReported)
 
 	// A Switch is declaratively ready as soon as it is accepted by the
 	// controller. The SONiC agent enriches status when reachable, but agent
@@ -255,7 +260,7 @@ func (r *SwitchReconciler) EnsureInterface(ctx context.Context, log logr.Logger,
 		return fmt.Errorf("cannot adopt interface with incomplete identity or switch UID")
 	}
 
-	key := client.ObjectKey{Name: strings.ToLower(fmt.Sprintf("%s-%s", s.Name, iface.Name))}
+	key := client.ObjectKey{Name: switchInterfaceName(s.Name, iface.Name)}
 	existing := &networkingv1alpha1.SwitchInterface{}
 	err := r.Get(ctx, key, existing)
 	if apierrors.IsNotFound(err) {
@@ -282,14 +287,31 @@ func (r *SwitchReconciler) EnsureInterface(ctx context.Context, log logr.Logger,
 	if err != nil {
 		return err
 	}
-	owner := metav1.GetControllerOf(existing)
-	if owner == nil || owner.UID != s.UID || owner.Name != s.Name || owner.Kind != "Switch" || owner.APIVersion != networkingv1alpha1.GroupVersion.String() ||
-		existing.Spec.SwitchRef == nil || existing.Spec.SwitchRef.Name != s.Name || existing.Spec.NativeName != iface.NativeName || existing.Spec.Handle != iface.Name || !existing.DeletionTimestamp.IsZero() {
+	if !interfaceAdopted(existing, s, iface) {
 		return fmt.Errorf("interface adoption conflict for %q: existing ownership or identity does not match switch %q and native interface %q", key.Name, s.Name, iface.NativeName)
 	}
 
 	log.Info("Ensured Interface")
 	return nil
+}
+
+// switchInterfaceName is the name of the SwitchInterface the manager creates
+// for the interface handle of a switch.
+func switchInterfaceName(switchName, handle string) string {
+	return strings.ToLower(switchName + "-" + handle)
+}
+
+// interfaceAdopted reports whether existing is the live SwitchInterface that
+// the manager created for iface of s.
+func interfaceAdopted(existing *networkingv1alpha1.SwitchInterface, s *networkingv1alpha1.Switch, iface agent.Interface) bool {
+	owner := metav1.GetControllerOf(existing)
+	return owner != nil && owner.UID == s.UID && owner.Name == s.Name && owner.Kind == "Switch" && owner.APIVersion == networkingv1alpha1.GroupVersion.String() &&
+		interfaceIdentity(existing, s.Name, iface) && existing.DeletionTimestamp.IsZero()
+}
+
+// interfaceIdentity reports whether existing names iface of the switch.
+func interfaceIdentity(existing *networkingv1alpha1.SwitchInterface, switchName string, iface agent.Interface) bool {
+	return existing.Spec.SwitchRef != nil && existing.Spec.SwitchRef.Name == switchName && existing.Spec.NativeName == iface.NativeName && existing.Spec.Handle == iface.Name
 }
 
 func closeAgentClient(agentClient agentclient.SwitchAgentClient) error {
@@ -306,7 +328,7 @@ func (r *SwitchReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.APIReader == nil {
 		r.APIReader = mgr.GetAPIReader()
 	}
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		// Own status patches must not re-trigger reconciliation; the periodic
 		// requeue and error backoff drive agent polling.
 		For(&networkingv1alpha1.Switch{}, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}, predicate.Funcs{
@@ -317,8 +339,16 @@ func (r *SwitchReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// Interface status updates do not change the Switch; only adoption-relevant
 		// create, delete and spec changes re-trigger it.
 		Owns(&networkingv1alpha1.SwitchInterface{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Named("switch").
-		Complete(r)
+		Named("switch")
+	if switchUtil.SwitchletDeliveryEnabled() {
+		b = b.Watches(&networkingv1alpha1.SwitchConfig{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []ctrl.Request {
+			if obj.GetNamespace() != r.switchNamespace() {
+				return nil
+			}
+			return []ctrl.Request{{NamespacedName: client.ObjectKey{Name: obj.GetName()}}}
+		}), builder.WithPredicates(switchletFactsChanged))
+	}
+	return b.Complete(r)
 }
 
 // switchletHeartbeatCheck is the longest wait between two reads of a

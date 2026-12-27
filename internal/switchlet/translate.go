@@ -3,8 +3,6 @@
 package switchlet
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,15 +38,14 @@ const (
 // OwnerPrefix starts every owner ID the switchlet derives. The manager's push
 // delivery uses source object UIDs instead; a switch whose journals hold
 // those is not taken over by the switchlet (see PushDeliveryClaims).
-const OwnerPrefix = "switchlet-"
+const OwnerPrefix = agent.SwitchletOwnerPrefix
 
 // OwnerID is the owner of the object of kind with target in the network
 // journal. It depends only on what the object configures, not on a
 // Kubernetes object, so the same configuration keeps its owner across
 // generations and SwitchConfig objects.
 func OwnerID(kind, target string) string {
-	sum := sha256.Sum256([]byte(kind + "|" + target))
-	return OwnerPrefix + hex.EncodeToString(sum[:])[:40]
+	return agent.SwitchletOwnerID(kind, target)
 }
 
 // SupportedKind reports whether the switchlet derives entries of kind.
@@ -146,15 +143,7 @@ func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretVa
 	d := &agent.SwitchConfigDelivery{SwitchConfigUID: string(sc.UID), Generation: sc.Generation, RequireTransaction: true}
 	common := api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: sc.Name}, ManagementPolicy: api.NetworkManagementPolicyManage}
 	add := func(kind, target string, s any) error {
-		raw, err := json.Marshal(s)
-		if err != nil {
-			return err
-		}
-		d.Entries = append(d.Entries, agent.SwitchConfigEntry{
-			Source:  kind + "/" + target,
-			Network: &agent.NetworkRequest{Kind: kind, OwnerID: OwnerID(kind, target), Spec: raw},
-		})
-		return nil
+		return appendEntry(d, kind, target, OwnerID(kind, target), s)
 	}
 	// The entries are in the order of the push delivery, except for the VLANs.
 	if err := addHostAndPorts(sc, common, secrets, add); err != nil {
@@ -178,7 +167,7 @@ func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretVa
 	// Unlike push delivery, which stages the entries of a new VLAN over
 	// several rounds, the switchlet sends one generation: a VLAN comes before
 	// its VLAN interface, which the agent refuses without the VLAN.
-	if err := addVLANs(spec, add); err != nil {
+	if err := addVLANs(d, spec); err != nil {
 		return nil, err
 	}
 	for _, v := range spec.VRFs {
@@ -247,32 +236,16 @@ func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretVa
 	return d, agent.ValidateSwitchConfigDelivery(d)
 }
 
-// addVLANs adds one VLAN entry per VLAN of spec that the generation manages.
-func addVLANs(spec *api.SwitchConfigSpec, add func(kind, target string, spec any) error) error {
-	vlans, err := vlanRequests(spec)
+// appendEntry adds the request of one object to d.
+func appendEntry(d *agent.SwitchConfigDelivery, kind, target, owner string, spec any) error {
+	raw, err := json.Marshal(spec)
 	if err != nil {
 		return err
 	}
-	for _, v := range vlans {
-		if vlanObserved(spec, v.VLANID) {
-			if len(v.Members) > 0 {
-				return fmt.Errorf("VLAN %d has the member %s, but spec.ownership only observes the VLAN", v.VLANID, v.Members[0].InterfaceName)
-			}
-			continue
-		}
-		// The owner is keyed by the VLAN ID, not by the object that asked
-		// for the VLAN: push delivery uses the SwitchVLAN UID, which the
-		// SwitchConfig does not carry. Every SwitchVLAN that is ever
-		// compiled to this VLAN ID therefore shares one record and one set
-		// of owned members. That is safe only while every VLAN is Additive
-		// (vlanReconcilePolicy), because the record then never removes
-		// anything. Before Owned removal is enabled, the owner key must be
-		// decided: with this key, an Owned generation would remove members
-		// that an earlier, different SwitchVLAN of the same ID added.
-		if err := add(kindVLAN, strconv.FormatUint(uint64(v.VLANID), 10), v); err != nil {
-			return err
-		}
-	}
+	d.Entries = append(d.Entries, agent.SwitchConfigEntry{
+		Source:  kind + "/" + target,
+		Network: &agent.NetworkRequest{Kind: kind, OwnerID: owner, Spec: raw},
+	})
 	return nil
 }
 
@@ -427,18 +400,6 @@ func hostSNMP(s *api.SwitchConfigSNMP, secrets *SecretValues) (*host.SNMP, error
 	return out, nil
 }
 
-// vlanReconcilePolicy is the reconcile policy of every VLAN the switchlet
-// writes. Schema version 1 does not carry the policy of the SwitchVLAN a
-// VLAN was compiled from, so the switchlet sends the push delivery's
-// default: members are added, and a member that a later generation no
-// longer lists stays on the switch. Additive never removes a member, so no
-// foreign member can be lost. Authoritative is never sent: an authoritative
-// VLAN goes through its own RPC (ReconcileVLANAuthority), which the
-// switchlet does not serve, the compiler leaves such a SwitchVLAN out of the
-// SwitchConfig, and the agent refuses a VLAN entry for a VLAN that holds
-// authoritative ownership.
-const vlanReconcilePolicy = api.VLANReconcilePolicyAdditive
-
 // vlanRequest is the spec of a VLAN network request, field for field the
 // one the manager's push delivery sends for a SwitchVLAN
 // (controller.vlanNetworkRequest).
@@ -463,7 +424,11 @@ func vlanRequests(spec *api.SwitchConfigSpec) ([]*vlanRequest, error) {
 		if byID[v.ID] != nil {
 			return nil, fmt.Errorf("VLAN %d is declared twice", v.ID)
 		}
-		r := &vlanRequest{VLANID: v.ID, ReconcilePolicy: vlanReconcilePolicy, Members: []api.SwitchVLANMember{}}
+		policy, deletion, err := vlanPolicies(&v)
+		if err != nil {
+			return nil, err
+		}
+		r := &vlanRequest{VLANID: v.ID, ReconcilePolicy: policy, DeletionPolicy: deletion, Members: []api.SwitchVLANMember{}}
 		byID[v.ID] = r
 		out = append(out, r)
 	}
@@ -583,6 +548,7 @@ func unsupportedParts(spec *api.SwitchConfigSpec) []string {
 	parts = append(parts, evpnUnsupported(spec)...)
 	check(mlagModeUnknown(spec), "mlag.mode")
 	parts = append(parts, unsupportedACLTables(spec)...)
+	parts = append(parts, unsupportedVLANPolicies(spec)...)
 	for _, p := range spec.BGPPeers {
 		if p.PasswordSecretKey != "" {
 			parts = append(parts, "bgpPeers["+string(vrfOrDefault(p.VRF))+"/"+string(p.Address)+"].passwordSecretKey")
@@ -603,6 +569,9 @@ func ownership(spec *api.SwitchConfigSpec, entries []agent.SwitchConfigEntry, co
 		if !SupportedKind(kind) {
 			claims[agent.KindClaim(kind)] = true
 		}
+	}
+	for _, c := range heldVLANClaims(spec) {
+		claims[c] = true
 	}
 	if checkedMLAGClaim(spec) != "" {
 		// Nothing of a section that is only checked is claimed as owned, but

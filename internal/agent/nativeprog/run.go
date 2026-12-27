@@ -17,8 +17,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"slices"
+	"time"
 )
+
+// PingRequest is `ping -4|-6 -n -c 1 -W SECONDS -I DEVICE ADDRESS`: one echo
+// request out of Device, answered by Address within Timeout.
+type PingRequest struct {
+	Device  string
+	Address netip.Addr
+	Timeout time.Duration
+}
 
 // Env is where the answers come from. Its zero value uses the real system
 // bus, netlink and ICMP; tests replace parts of it with WithEnv.
