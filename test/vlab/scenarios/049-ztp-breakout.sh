@@ -215,6 +215,16 @@ fi
 snap=/root/vlab-049-config.json
 patterns=("PORT|${children[0]}" "PORT|${children[1]}" "PORT|${children[2]}" "PORT|${children[3]}" "BREAKOUT_CFG|*" "INTERFACE|${port}" "INTERFACE|${port}|*")
 installed=""
+# forget_children deletes the SwitchInterfaces of the ports the breakout added:
+# the manager keeps those of a port that is gone, and 052 waits for every one
+# it finds to come back.
+forget_children() {
+  local names
+  names="$(kubectl get switchinterfaces -o json | jq -r --arg sw "${sw}" \
+    '.items[] | select(.spec.switchRef.name == $sw and (.spec.nativeName | IN($ARGS.positional[]))) | .metadata.name' --args "${children[@]:1}")" || return 1
+  # shellcheck disable=SC2086 # names is a list
+  [[ -z "${names}" ]] || kubectl delete switchinterface --wait=false ${names} >/dev/null
+}
 cleanup() {
   set +e
   kubectl patch switch "${sw}" --type=json -p '[{"op": "remove", "path": "/spec/baseConfiguration"}]' >/dev/null 2>&1
@@ -231,6 +241,7 @@ cleanup() {
   fi
   vlab::ssh "${ip}" "sudo rm -f '${dev:?}/platform.json' '${dev:?}/${hwsku:?}/hwsku.json' /root/vlab-049-config.json"
   vlab::sync_saved_config "${ip}"
+  forget_children || vlab::log "${sw}: the SwitchInterfaces of ${children[*]:1} are left"
 }
 trap cleanup EXIT
 
