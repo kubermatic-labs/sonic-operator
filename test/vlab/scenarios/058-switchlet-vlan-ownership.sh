@@ -8,7 +8,8 @@
 # SwitchVLANs in reconcilePolicy Owned and deletionPolicy Delete:
 #
 # 1. One VLAN gets a port untagged and a port channel tagged, the other is
-#    empty. A member added by hand is foreign from the start.
+#    empty. Their objects are Ready for the current generation. A member
+#    added by hand is foreign from the start.
 # 2. The untagged port moves to the other VLAN by one change to both
 #    SwitchVLANs. Nothing is rolled back.
 # 3. The port channel leaves the VLAN and its SwitchPortChannel is deleted:
@@ -208,6 +209,12 @@ for n in 1 2; do
   downgraded="$(kubectl get switchvlan "${P}-${n}" -o jsonpath='{.status.conditions[?(@.type=="Downgraded")].message}')"
   [[ -z "${downgraded}" ]] || fail "SwitchVLAN ${P}-${n} is downgraded: ${downgraded}"
 done
+ready() { # both VLANs and the port channel are Ready, reason Applied, for their current generation
+  kubectl get "switchvlan/${P}-1" "switchvlan/${P}-2" "switchportchannel/${P}-lag" -o json | jq -e '
+    [.items[] | .metadata.generation as $g | .status.conditions[]?
+      | select(.type == "Ready" and .status == "True" and .reason == "Applied" and .observedGeneration == $g)] | length == 3' >/dev/null
+}
+reach "the SwitchVLANs and the SwitchPortChannel are Ready" ready
 foreign="${ports[0]}"
 cdb "HSET 'VLAN_MEMBER|Vlan${V1}|${foreign}' tagging_mode tagged" >/dev/null
 
