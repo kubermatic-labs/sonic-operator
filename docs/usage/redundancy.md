@@ -59,6 +59,39 @@ The controller calls the peer's read-only `GetNetworkResource` with the peer's U
 
 The native read-only backend has been tested on a three-switch setup, including failure and recovery observations. See [native MLAG verification](mlag.md) for the manifest contract, results, the peer-link failure limitation and the cleanup-order finding.
 
+### MLAG with switchlet delivery
+
+The manager never connects to a switch with `spec.configDelivery: Switchlet`, so the checks above work differently there. Nothing has to be configured for it: create the two `SwitchMLAG` objects as above.
+
+1. **The manager compares the pair**: the same requirements as [Reciprocal checks](#reciprocal-checks), and exactly one `SwitchMLAG` with `Manage` per switch. **Both** switches must use switchlet delivery; a pair with one side on push is refused. Without a match neither switch gets the MLAG.
+2. **Both switchlets check their own switch**, without writing anything, and report in `status.mlag` of their `SwitchConfig` (see [MLAG in the switchlet](switchlet.md#mlag)).
+3. **The manager releases one switch after the other**: the first by name when both reports are eligible, no older than 5 minutes and of the current pair, both switchlets are connected and the switch has applied its other configuration. The second follows when the first has applied and confirmed the MLAG.
+
+The `Compiled` condition of each `SwitchMLAG` shows where it stands:
+
+| Reason | Meaning |
+| --- | --- |
+| `Compiled` (`True`) | Released to the switch. `Applied` shows whether the switch applied it |
+| `MLAGPairMismatch` | The pair does not match. The message names each difference |
+| `MLAGCheckPending` | A report is missing or old, a switchlet is not connected or must be upgraded, or the switch has other configuration to apply first |
+| `MLAGNotEligible` | A switch reported that it cannot take the MLAG. The message has its reason |
+| `MLAGWaitingForPeer` | Both are eligible; the other switch goes first |
+| `MLAGReleaseRolledBack` | The switch rolled the release back. The message has what it reported |
+
+A report counts as old by the manager's clock. Synchronize the clocks of the switches (NTP).
+
+**What stays once MLAG is released.** Old reports, a disconnected switchlet, a manager restart or a pair that no longer matches do not take it back. A mismatch is reported, and the message says that the switch keeps the MLAG.
+
+**Changing a released pair.** Edit both objects. While they do not match, both switches keep the released section. Once they match again, the pair is checked like a new one, and released in the same order. Until then both switches keep the MLAG configuration they have; nothing is removed. The agent only adds to MLAG configuration: you can add members, but a changed address, peer link or timer, or a removed member, is reported as `ConfigurationConflict`. Undo the change, or reprovision the switch.
+
+**Deleting one side.** The switch of the deleted object keeps its MLAG configuration, because the switch never deletes it, and reports it as `DeleteBlocked` (see [Releasing kept configuration](switchcommand.md#releasing-kept-configuration)). The other switch keeps its MLAG too and reports the mismatch.
+
+**After a rollback.** If a switch rolls the release back, its MLAG goes back to being checked only, so that it does not fail the switch's other changes. It is not released again on its own, and neither is a second switch that waits for it. Fix the cause, then delete the `SwitchMLAG` of that switch and create it again.
+
+**Reprovisioning one switch.** After a new `spec.provisioningGeneration` the switch gets its MLAG in the same steps as a new one. The other switch keeps its MLAG meanwhile.
+
+In a `Fabric` with a [staged rollout](staged-rollout.md), the check and the release are two changes, and each waits for its batch.
+
 ## EVPN/VXLAN
 
 | Resource | Spec | Immutable target identity |

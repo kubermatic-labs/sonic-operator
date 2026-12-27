@@ -71,7 +71,7 @@ func TestDeviceKinds(t *testing.T) {
 	}
 	for _, k := range kinds {
 		d := &deviceObject{kind: k}
-		special := slices.Contains([]string{"SwitchPortBreakout", "SwitchFRRMigration", "SwitchMLAG"}, k)
+		special := slices.Contains([]string{"SwitchPortBreakout", "SwitchFRRMigration"}, k)
 		if switchlet.SupportedKind(d.networkKind()) == special {
 			t.Errorf("%s: the switchlet's name of the kind, %q, is wrong, or its support changed", k, d.networkKind())
 		}
@@ -247,7 +247,6 @@ func TestCheckReprovision(t *testing.T) {
 		{Address: "192.0.2.2", RemoteASN: 65002, AdminState: api.AdminStateUp, PasswordSecretKey: "peer"},
 		{Address: "192.0.2.3", RemoteASN: 65002, AdminState: api.AdminStateDown}}
 	sc.Spec.EVPNPeers = []api.SwitchConfigEVPNPeer{{Address: "192.0.2.4", AdminState: api.AdminStateUp}}
-	sc.Spec.MLAG = &api.SwitchConfigMLAG{}
 	vlan := func(name string, id uint32, p api.VLANReconcilePolicy) *api.SwitchVLAN {
 		return &api.SwitchVLAN{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchVLANSpec{SwitchRef: api.SwitchVLANReference{Name: "leaf"}, VLANID: id, ReconcilePolicy: p, ManagementPolicy: api.VLANManagementPolicyManage}}
 	}
@@ -261,18 +260,18 @@ func TestCheckReprovision(t *testing.T) {
 	c = fakeClient(t, sw, sc, vlan("v10", 10, api.VLANReconcilePolicyAuthoritative), vlan("v20", 20, api.VLANReconcilePolicyOwned), leftOut, observed, heldVRF("held", "leaf"),
 		breakout("mine", "leaf"), breakout("others", "spine"),
 		&api.SwitchFRRMigration{ObjectMeta: metav1.ObjectMeta{Name: "frr"}, Spec: api.SwitchFRRMigrationSpec{NetworkResourceSpec: network("leaf")}},
-		&api.SwitchMLAG{ObjectMeta: metav1.ObjectMeta{Name: "mlag"}, Spec: api.SwitchMLAGSpec{NetworkResourceSpec: network("leaf")}})
+		&api.SwitchMLAG{ObjectMeta: metav1.ObjectMeta{Name: "mlag"}, Spec: api.SwitchMLAGSpec{NetworkResourceSpec: network("leaf"), PeerSwitchRef: api.NetworkSwitchReference{Name: "spine"}}})
 	out, err := plugin(t.Context(), c, enrolledAt, false, "reprovision", "check", "leaf")
 	if !errors.Is(err, ErrNotReady) {
 		t.Fatalf("%q %v", out, err)
 	}
 	blockers, warnings, _ := strings.Cut(out, "Warnings:")
-	for _, want := range []string{"serialNumber", "does not apply mlag", "bgpPeers[default/192.0.2.2].passwordSecretKey", "SwitchVLAN v10", "SwitchPortBreakout mine", "SwitchFRRMigration frr", "SwitchMLAG mlag", "SwitchVRF left-out is not in the SwitchConfig (ConflictingClaim)"} {
+	for _, want := range []string{"serialNumber", "bgpPeers[default/192.0.2.2].passwordSecretKey", "SwitchVLAN v10", "SwitchPortBreakout mine", "SwitchFRRMigration frr", "SwitchVRF left-out is not in the SwitchConfig (ConflictingClaim)"} {
 		if !strings.Contains(blockers, want) {
 			t.Errorf("no blocker %q in %s", want, blockers)
 		}
 	}
-	for _, want := range []string{"BGP peer 192.0.2.2 (VRF default) is Up", "EVPN peer 192.0.2.4 is Up", "InstallOS", "container sonic-agent", "baseConfiguration.frrMode", "1 objects are only observed", "1 objects carry a finalizer"} {
+	for _, want := range []string{"BGP peer 192.0.2.2 (VRF default) is Up", "EVPN peer 192.0.2.4 is Up", "SwitchMLAG mlag: the MLAG of the pair with spine is down", "InstallOS", "container sonic-agent", "baseConfiguration.frrMode", "1 objects are only observed", "1 objects carry a finalizer"} {
 		if !strings.Contains(warnings, want) {
 			t.Errorf("no warning %q in %s", want, warnings)
 		}

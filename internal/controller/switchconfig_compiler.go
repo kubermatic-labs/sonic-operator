@@ -75,6 +75,9 @@ type compileOutcome struct {
 	// mappingRefs, in the compiler's order. SwitchConfig delivery sends them
 	// with the object (#147).
 	Mappings []string `json:"mappings,omitempty"`
+	// Kept is set for a SwitchMLAG that is not compiled now, but whose
+	// configuration is in the SwitchConfig from an earlier release.
+	Kept bool `json:"kept,omitempty"`
 }
 
 // compileResult is the deterministic output of compileSwitchConfig.
@@ -979,10 +982,7 @@ func (c *compiler) addNetwork(kind string, obj client.Object, spec any) error {
 		if c.mlag != nil {
 			return excluded(compiledReasonConflict, "the switch already has MLAG domain %d", c.mlag.DomainID)
 		}
-		c.mlag = &api.SwitchConfigMLAG{
-			DomainID: s.DomainID, LocalAddress: s.LocalAddress, PeerAddress: s.PeerAddress, PeerLink: s.PeerLink,
-			Members: sortedStrings(s.Members), KeepaliveInterval: s.KeepaliveInterval, SessionTimeout: s.SessionTimeout,
-		}
+		c.mlag = mlagSection(s)
 	case *api.SwitchACLPolicySpec:
 		rules := slices.Clone(s.Rules)
 		if rules == nil {

@@ -29,7 +29,9 @@ applies changes.
 - On each peer: the peer-link and member PortChannels already exist with Ethernet
   members, and the local address is configured and reachable to the peer.
 - Two reciprocal MLAG resources, one per peer, both with `managementPolicy: Manage`.
-- The manager and agent redundancy write gates enabled.
+- The manager and agent redundancy write gates enabled. For a switch with switchlet
+  delivery only the agent's matter; see
+  [MLAG with switchlet delivery](redundancy.md#mlag-with-switchlet-delivery).
 
 ## Configuration
 

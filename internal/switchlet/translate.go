@@ -25,7 +25,7 @@ var SupportedSchemaVersions = []int32{1}
 // SwitchConfig spec. Every other section of the spec is refused as a whole
 // (ErrUnsupported): nothing of such a generation is applied.
 var supportedKinds = []string{"System", "Management", "Port", "PortChannel", "VRF", "L3Interface", "StaticRoute", "BGP", "BGPPeer", kindVLAN,
-	"VXLANTunnel", "VLANVNI", "EVPN", "EVPNPeer", "DHCPRelay",
+	"VXLANTunnel", "VLANVNI", "EVPN", "EVPNPeer", "DHCPRelay", kindMLAG,
 	"ACLPolicy", "ACLBinding", "QoSMap", "Scheduler", "QoSBinding", "BufferPool", "BufferProfile", "BufferPG", "BufferQueue"}
 
 // kindVLAN is the VLAN kind, and also its CONFIG_DB table. defaultVRF is the
@@ -221,6 +221,9 @@ func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretVa
 		return nil, err
 	}
 	if err := addOverlay(spec, common, add); err != nil {
+		return nil, err
+	}
+	if err := addMLAG(spec, common, add); err != nil {
 		return nil, err
 	}
 	if err := addTraffic(spec, common, add); err != nil {
@@ -543,7 +546,7 @@ func unsupportedParts(spec *api.SwitchConfigSpec) []string {
 	check(spec.System != nil && spec.System.Hostname != "", "system.hostname")
 	check(len(spec.Breakouts) > 0, "breakouts")
 	parts = append(parts, evpnUnsupported(spec)...)
-	check(spec.MLAG != nil, "mlag")
+	check(mlagModeUnknown(spec), "mlag.mode")
 	parts = append(parts, unsupportedACLTables(spec)...)
 	parts = append(parts, unsupportedVLANPolicies(spec)...)
 	for _, p := range spec.BGPPeers {
@@ -569,6 +572,11 @@ func ownership(spec *api.SwitchConfigSpec, entries []agent.SwitchConfigEntry, co
 	}
 	for _, c := range heldVLANClaims(spec) {
 		claims[c] = true
+	}
+	if checkedMLAGClaim(spec) != "" {
+		// Nothing of a section that is only checked is claimed as owned, but
+		// MLAG configuration the switch has must not count as dropped.
+		claims[agent.KindClaim(kindMLAG)] = true
 	}
 	out := &agent.SwitchConfigOwnership{ConfirmedGeneration: confirmed}
 	for c := range claims {
@@ -598,7 +606,7 @@ func deliveredKinds() []string {
 	all := []string{"PortChannel", "VRF", "L3Interface", "StaticRoute", "BGP", "BGPPeer", "DHCPRelay",
 		"ACLPolicy", "ACLBinding", "QoSMap", "Scheduler", "QoSBinding",
 		"BufferPool", "BufferProfile", "BufferPG", "BufferQueue", "VXLANTunnel", "VLANVNI", kindVLAN,
-		"Port", "EVPN", "EVPNPeer", "MLAG", "Management", "System"}
+		"Port", "EVPN", "EVPNPeer", kindMLAG, "Management", "System"}
 	out := all[:0:0]
 	for _, k := range all {
 		if agent.SwitchConfigDeliveredKind(k) {

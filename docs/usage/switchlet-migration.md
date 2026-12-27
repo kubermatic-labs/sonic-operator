@@ -39,9 +39,10 @@ push**: afterwards the manager no longer dials it.
 | `Authoritative` SwitchVLAN | Set `deletionPolicy: Orphan`, delete it, wait until it is gone, and create a SwitchVLAN with `reconcilePolicy: Owned` for the same VLAN. The policy cannot be changed in place. |
 | `SwitchPortBreakout` | Delete it; the layout stays. Set the breakout on the reinstalled switch by hand before the first SwitchConfig that uses the new ports: port breakouts are not in the [base configuration](provisioning.md#base-configuration) yet. |
 | `SwitchFRRMigration` | Delete it, wait until it is gone, and set `spec.baseConfiguration.frrMode: Unified` on the Switch. |
-| Egress ACLs, BGP passwords, MLAG, more EVPN peers or L2VNIs than the [limits](switchlet.md#vxlan-evpn-and-dhcp-relay) | The switch cannot move while it needs them. |
+| Egress ACLs, BGP passwords, more EVPN peers or L2VNIs than the [limits](switchlet.md#vxlan-evpn-and-dhcp-relay) | The switch cannot move while it needs them. |
 | An object that is not in the SwitchConfig | Solve the reason its `Compiled` condition gives, or the reinstalled switch does not get it. |
 | BGP or EVPN peers that are `Up` (warning) | See step 2. |
+| `SwitchMLAG` (warning) | The MLAG of the pair is down until both switches are moved. See [Order in the fleet](#order-in-the-fleet). |
 
 The check cannot see the switch. Configuration that is not in the cluster is
 lost: objects with `managementPolicy: Observe` only describe it, and what was
@@ -197,7 +198,7 @@ The cluster cannot show the reinstall itself. With `--yes` you confirm that
 SONiC was installed again through ONIE.
 
 The switchlet does not check the VLAN authority journal, nor records of kinds it
-does not apply (`SwitchMLAG`, `SwitchFRRMigration`). If objects depend on them, the
+does not apply (`SwitchFRRMigration`). If objects depend on them, the
 command refuses until you looked on the switch and repeat it with
 `--journals-checked`:
 
@@ -236,10 +237,13 @@ not cover reinstalls: nothing stops you from reinstalling two switches at once.
 1. Start with one switch whose loss is harmless, of each platform and SONiC
    image, and check there that the journals are gone (step 3).
 2. Then the leaves, one at a time. Never reinstall both switches of an MLAG pair,
-   or two leaves that serve the same hosts, at once. Verify the first one, with
-   its MLAG up again, before the second one. The switchlet does not apply MLAG
-   yet, so a switch with a `SwitchMLAG` is a blocker of the check and stays on
-   push delivery.
+   or two leaves that serve the same hosts, at once. Verify the first one before
+   the second one. A `SwitchMLAG` is
+   [released](redundancy.md#mlag-with-switchlet-delivery) only when both switches
+   of the pair use switchlet delivery: from the reinstall of the first one until
+   both are moved, the pair has no working MLAG, and what is attached through it
+   has no redundancy. Move both in one maintenance window, and find out
+   beforehand how the attached hosts behave without MLAG.
 3. Then the spines, one at a time. The others must carry the traffic alone.
 
 Push and switchlet switches can run next to each other for as long as you need.

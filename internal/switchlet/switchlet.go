@@ -99,7 +99,7 @@ var Driver = api.SwitchConfigDriverStatus{
 	Name: "sonic-community",
 	// The sections of a SwitchConfig this switchlet applies, and
 	// commit-confirm of every generation.
-	Capabilities: []string{"bgp", "bgp-peer", "commit-confirm", "l3-interface", "management", "port", "port-channel", "static-route", "system", "vrf"},
+	Capabilities: []string{"bgp", "bgp-peer", "commit-confirm", "l3-interface", "management", api.SwitchConfigCapabilityMLAG, "port", "port-channel", "static-route", "system", "vrf"},
 }
 
 // Config configures a switchlet.
@@ -153,6 +153,14 @@ type Config struct {
 	// VLANDeletion: the agent keeps the ownership record that deletionPolicy
 	// Delete of a VLAN needs.
 	VLANDeletion bool
+	// MLAGChecker checks spec.mlag on the switch; nil reports every requested
+	// check as failed.
+	MLAGChecker MLAGChecker
+	// MLAGCheckInterval is how often a requested check runs again, and
+	// MLAGRefreshInterval how often an unchanged eligible result is written
+	// again with a new checkedAt. Default 30s and 2m.
+	MLAGCheckInterval   time.Duration
+	MLAGRefreshInterval time.Duration
 	// MaxCommandOutput bounds the output kept of one command. Default 64 KiB,
 	// at most 256 KiB.
 	MaxCommandOutput int
@@ -221,6 +229,8 @@ type Switchlet struct {
 	// blocked are the deletes the switch refused with the generation it
 	// applied last in this process; only Sync uses it.
 	blocked blockedDeletes
+	// mlag is the check of spec.mlag; only Run's loop uses it.
+	mlag mlagCheckState
 
 	mu sync.Mutex
 	// uid is the UID of the SwitchConfig a generation is applied for.
@@ -264,6 +274,12 @@ func New(cfg Config) (*Switchlet, error) {
 	}
 	if cfg.RequestTimeout <= 0 {
 		cfg.RequestTimeout = 30 * time.Second
+	}
+	if cfg.MLAGCheckInterval <= 0 {
+		cfg.MLAGCheckInterval = 30 * time.Second
+	}
+	if cfg.MLAGRefreshInterval <= 0 {
+		cfg.MLAGRefreshInterval = 2 * time.Minute
 	}
 	if cfg.Logf == nil {
 		cfg.Logf = log.Printf
@@ -357,14 +373,22 @@ func (s *Switchlet) Run(ctx context.Context) {
 	backoff := s.cfg.MinBackoff
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
+	// The check of spec.mlag has its own timer: it neither waits for the
+	// retry of a generation nor causes one.
+	mlagTimer := time.NewTimer(time.Hour)
+	mlagTimer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			mlagTimer.Stop()
 			wg.Wait()
 			return
 		case <-s.wake:
 		case <-timer.C:
+		case <-mlagTimer.C:
+			resetTimer(mlagTimer, s.syncMLAG(ctx))
+			continue
 		}
 		if !s.informer.HasSynced() {
 			timer.Reset(time.Second)
@@ -381,6 +405,7 @@ func (s *Switchlet) Run(ctx context.Context) {
 			timer.Reset(backoff)
 			backoff = min(backoff*2, s.cfg.MaxBackoff)
 		}
+		resetTimer(mlagTimer, s.syncMLAG(ctx))
 	}
 }
 

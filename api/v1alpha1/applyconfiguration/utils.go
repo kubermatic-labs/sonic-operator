@@ -185,6 +185,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.SwitchConfigManagementApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigMLAG"):
 		return &apiv1alpha1.SwitchConfigMLAGApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigMLAGStatus"):
+		return &apiv1alpha1.SwitchConfigMLAGStatusApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigObservedTable"):
 		return &apiv1alpha1.SwitchConfigObservedTableApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigOwnership"):

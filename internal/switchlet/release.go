@@ -112,6 +112,9 @@ func (s *Switchlet) wantedClaims(ctx context.Context, sc *api.SwitchConfig) ([]s
 	}
 	wanted = append(wanted, heldVLANClaims(&sc.Spec)...)
 	wanted = append(wanted, vlanClaimAliases(&sc.Spec)...)
+	if c := checkedMLAGClaim(&sc.Spec); c != "" {
+		wanted = append(wanted, c)
+	}
 	return wanted, nil
 }
 

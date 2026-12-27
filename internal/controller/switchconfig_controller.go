@@ -303,13 +303,9 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	current := &api.SwitchConfig{}
-	exists := true
-	if err := r.Get(ctx, client.ObjectKey{Namespace: r.namespace(), Name: sw.Name}, current); err != nil {
-		if !apierrors.IsNotFound(err) {
-			return ctrl.Result{}, err
-		}
-		exists = false
+	current, exists, err := r.currentSwitchConfig(ctx, sw, sources)
+	if err != nil {
+		return ctrl.Result{}, err
 	}
 
 	version, supported := selectSchemaVersion(current.Status.SupportedSchemaVersions)
@@ -323,7 +319,12 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, err
 	}
 	result.Spec.SecretRevision = secretRevision.spec
+	mlag, err := r.releaseMLAG(ctx, sw, sources, current, &result)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	desired := r.desiredSwitchConfig(sw, result.Spec)
+	mlag.annotate(desired)
 	size, err := encodedSize(desired)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -368,7 +369,7 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err := r.recordRollout(ctx, sw, fabric, inputs, written); err != nil {
 		return ctrl.Result{}, err
 	}
-	requeue := resyncAfter(result)
+	requeue := mlag.requeue(resyncAfter(result))
 	var report *deliveryReport
 	switchlet := switchutil.DeliveredBySwitchlet(sw)
 	if r.Delivery != nil && !switchlet {
@@ -580,12 +581,14 @@ func (r *SwitchConfigReconciler) writeSwitchConfig(ctx context.Context, current 
 		}
 		return desired, nil
 	}
-	if specEqual(&current.Spec, &desired.Spec) && reflect.DeepEqual(current.OwnerReferences, desired.OwnerReferences) {
+	if specEqual(&current.Spec, &desired.Spec) && reflect.DeepEqual(current.OwnerReferences, desired.OwnerReferences) &&
+		current.Annotations[switchConfigMLAGAnnotation] == desired.Annotations[switchConfigMLAGAnnotation] {
 		return current, nil
 	}
 	updated := current.DeepCopy()
 	updated.Spec = desired.Spec
 	updated.OwnerReferences = desired.OwnerReferences
+	setMLAGAnnotation(updated, desired.Annotations[switchConfigMLAGAnnotation])
 	if err := r.Update(ctx, updated); err != nil {
 		return nil, fmt.Errorf("update SwitchConfig: %w", err)
 	}
@@ -691,7 +694,7 @@ func compiledCondition(o compileOutcome) metav1.Condition {
 func appliedCondition(o compileOutcome, sc *api.SwitchConfig) *metav1.Condition {
 	c := &metav1.Condition{Type: ConditionApplied}
 	switch {
-	case !o.Compiled:
+	case !o.Compiled && !o.Kept:
 		c.Status, c.Reason, c.Message = metav1.ConditionFalse, appliedReasonNotCompiled, "The object is not part of the switch's SwitchConfig"
 	case sc.Generation > 0 && sc.Status.FailedGeneration == sc.Generation:
 		c.Status, c.Reason, c.Message = metav1.ConditionFalse, appliedReasonRolledBack, "The switch rolled back the SwitchConfig generation that includes this object"
@@ -854,6 +857,9 @@ func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			}
 			return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: obj.GetName()}}}
 		}), builder.WithPredicates(switchConfigPredicates...))
+	if switchutil.SwitchletDeliveryEnabled() {
+		b = r.watchMLAGPeers(b)
+	}
 	if r.StagedRollout {
 		b = b.Watches(&api.Fabric{}, r.enqueueFabricSwitches())
 	}

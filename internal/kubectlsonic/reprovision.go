@@ -382,6 +382,10 @@ func checkObjects(f *findings, sw *api.Switch, objs []*deviceObject) {
 			case authoritativeVLAN(o):
 				block("%s (VLAN %d) is Authoritative, which needs push delivery. While the switch is still delivered by push, set deletionPolicy Orphan, delete it, and create an Owned SwitchVLAN once it is gone", d, o.Spec.VLANID)
 			}
+		case *api.SwitchMLAG:
+			if d.policy != string(api.NetworkManagementPolicyObserve) {
+				f.warn("%s: the MLAG of the pair with %s is down from the reinstall of the first switch until both switches run their switchlets and are released. Hosts and switches attached through the pair then have no redundancy", d, o.Spec.PeerSwitchRef.Name)
+			}
 		case *api.SwitchPortBreakout:
 			// The compiler leaves out an observed one.
 			if d.policy != string(api.NetworkManagementPolicyObserve) {
