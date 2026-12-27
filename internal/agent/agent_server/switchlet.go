@@ -167,7 +167,9 @@ type switchletOptions struct {
 	// Commands serves SwitchCommand (--switchlet-commands).
 	Commands bool
 	// Upgrade reports to the artifact supervisor; nil without one.
-	Upgrade       func(context.Context, artifact.SwitchletReport) (*artifact.SwitchletUpgrade, error)
+	Upgrade func(context.Context, artifact.SwitchletReport) (*artifact.SwitchletUpgrade, error)
+	// Upgrader requests declared releases from it; nil without one.
+	Upgrader      switchlet.Upgrader
 	CommandOutput int
 	// CommandRecordDir is switchlet.Config.CommandRecordDir.
 	CommandRecordDir string
@@ -201,7 +203,7 @@ func switchletOptionsFromFlags() switchletOptions {
 	}
 	// Only the unit that the supervisor installs has this flag.
 	if *artifactReservationV1 {
-		o.Upgrade = artifact.ReportSwitchlet
+		o.Upgrade, o.Upgrader = artifact.ReportSwitchlet, newSupervisorUpgrader()
 	}
 	return o
 }
@@ -308,7 +310,7 @@ func startSwitchlet(ctx context.Context, server *proxyServer, writes ceiling.Cei
 	s, err := switchlet.New(switchlet.Config{
 		Endpoint: switchlet.EndpointOf(b), Credentials: creds, Name: b.Switch, Username: b.Username,
 		Applier: applier, Releaser: applier, Facts: server.SwitchAgent, VLANs: applier, MLAGChecker: applier, VLANDeletion: server.ownership != nil, DriverVersion: releaseinfo.Current().SourceCommit, Renewal: renewal,
-		Commander: commander, MaxCommandOutput: o.CommandOutput, CommandRecordDir: o.CommandRecordDir, Logf: o.Logf,
+		Commander: commander, Upgrader: o.Upgrader, MaxCommandOutput: o.CommandOutput, CommandRecordDir: o.CommandRecordDir, Logf: o.Logf,
 	})
 	if err != nil {
 		return err

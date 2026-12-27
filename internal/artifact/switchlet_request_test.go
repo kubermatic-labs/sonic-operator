@@ -169,7 +169,10 @@ func TestSwitchletRequestRefusals(t *testing.T) {
 		prepare func(*provisionedSwitch) []byte
 		want    string
 	}{
-		"no policy": {func(p *provisionedSwitch) []byte { p.e.Policy.SwitchletUpgrades = nil; return release(p.fakeSwitch, "v2") }, "not enabled"},
+		"no policy": {func(p *provisionedSwitch) []byte {
+			p.e.Policy.SwitchletUpgrades = nil
+			return release(p.fakeSwitch, "v2")
+		}, "not enabled"},
 		"other policy": {func(p *provisionedSwitch) []byte {
 			p.e.Policy.SwitchletUpgrades.Releases = "Anything"
 			return release(p.fakeSwitch, "v2")
