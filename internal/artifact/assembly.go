@@ -23,7 +23,7 @@ func NewNativeEngine(root, state string, policy Policy, fence WriterFence) (*Eng
 	if fence == nil {
 		return nil, nil, fmt.Errorf("cooperating writer fence required")
 	}
-	n := &Native{}
+	n := &Native{recordLockHeld: host.RecordLockHeld}
 	e, err := Open(root, state, policy, n.Health, n.Activate)
 	if err != nil {
 		return nil, nil, err
