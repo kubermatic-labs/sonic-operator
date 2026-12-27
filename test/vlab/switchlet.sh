@@ -12,10 +12,11 @@
 # - 050 enrolls it from scratch: no key, no bootstrap. It leaves the leaf
 #   delivered by its switchlet.
 # - 060 revokes its identity and enrolls it again as the next identity.
+# - 065 cuts it from kube-apiserver while it applies a generation.
 # - 070 waits for a certificate rotation and then hands the leaf back to
 #   push delivery (sl::to_push), so that the lab ends as it started.
 #
-# 060 and 070 enroll first if the leaf is not delivered by an enrolled
+# 060, 065 and 070 enroll first if the leaf is not delivered by an enrolled
 # switchlet, so each also runs alone; only 070 hands the leaf back.
 #
 # Lab plumbing, all of it lab-only (VLAB_ENROLLMENT=1, see up.sh):

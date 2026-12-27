@@ -89,6 +89,7 @@ const (
 	ReasonRoutingModeMismatch     = "RoutingModeMismatch"
 	ReasonNotApplied              = "NotApplied"
 	ReasonOperationPending        = "NetworkOperationPending"
+	ReasonInconclusive            = "Inconclusive"
 )
 
 // Driver describes the switch's driver in status.driver.
@@ -220,6 +221,9 @@ type Switchlet struct {
 	// accept the switch's credential (identityRefusal); zero once it
 	// accepted it again. It counts only for identityRefusalEvidence.
 	identityRefusedAt time.Time
+	// inconclusive is a report of a rolled-back attempt that status does not
+	// show yet.
+	inconclusive *inconclusiveAttempt
 }
 
 // New validates cfg and builds the switchlet. It does not contact the API.
@@ -446,9 +450,12 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 	}
 	// The generation is applied only when it is still current and the API
 	// is reachable now: commit-confirm needs a status write within the
-	// deadline, and an outage would roll the generation back and latch it.
+	// deadline, and an outage would roll the generation back.
 	if err := s.probe(ctx, sc); err != nil {
 		s.cfg.Logf("not applying generation %d: %v; keeping the last applied configuration", gen, err)
+		return retryBackoff
+	}
+	if !s.reportInconclusive(ctx, sc, st, notApplied) {
 		return retryBackoff
 	}
 	s.mu.Lock()
@@ -543,6 +550,11 @@ func (s *Switchlet) report(ctx context.Context, sc *api.SwitchConfig, st *api.Sw
 		return s.write(ctx, sc, st, 0)
 	case agenterrors.NETWORK_OPERATION_PENDING:
 		notApplied(ReasonOperationPending, res.Message)
+	case agenterrors.INCONCLUSIVE:
+		s.cfg.Logf("generation %d not applied: %s", gen, res.Message)
+		s.keepInconclusive(sc, res.Message)
+		s.reportInconclusive(ctx, sc, st, notApplied)
+		return retryBackoff
 	default:
 		notApplied(ReasonNotApplied, res.Message)
 	}

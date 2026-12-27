@@ -414,8 +414,10 @@ generation's conditions `False` (reason `Failed`) instead of keeping them
    generation of the old object is not confirmed. If the applied
    configuration broke the switch's path to kube-apiserver or its
    credentials, the write fails, and the engine (or the watchdog, if the
-   agent dies) rolls the generation back and latches it. The watchdog and
-   the latch are unchanged.
+   agent dies) rolls the generation back and latches it. An outage of
+   kube-apiserver also makes the write fail, but does not latch the
+   generation; see
+   [API outage during confirmation](#api-outage-during-confirmation).
 5. **Report.** The switchlet patches `status` only when it differs, with
    the same UID and `resourceVersion` check. It sets
    `appliedGeneration`, `failedGeneration`, the `Configured`, `Running` and
@@ -712,6 +714,44 @@ stays reported as applied: `appliedGeneration` is unchanged,
 `Configured` keeps reason `OwnershipUnknown` and says that the confirmation
 was rolled back. The engine latches the generation number, so the switchlet
 does not send it again; confirm the claims of the next generation instead.
+
+### API outage during confirmation
+
+A generation that is not confirmed before its deadline is always rolled
+back: while it is active, the switch cannot tell whether the generation or
+an outage of kube-apiserver is the cause. Afterwards, with the previous
+configuration restored, the switchlet reads its SwitchConfig over a new
+connection, for up to 30 seconds:
+
+| kube-apiserver | Result |
+| --- | --- |
+| Answers, also with a refusal such as `403` | The generation is taken as the cause and latched: reason `RolledBack`, `status.failedGeneration`. It is not attempted again until the SwitchConfig changes. |
+| Does not answer, or answers with a `5xx`, `408` or `429` | The attempt is inconclusive. The generation is not latched and is applied again once kube-apiserver answers. |
+
+The 30 seconds give the network time to come back after the rollback, so
+that a generation that cut the path does not pass for an outage. In turn, an
+outage that ends within them latches the generation. Other writes on the
+switch stay frozen until the check has ended.
+
+After an inconclusive attempt:
+
+- The agent logs it. While kube-apiserver is unreachable, status cannot be
+  written. Once it is reachable, and before the generation is applied again,
+  `Configured` turns `False` with reason `Inconclusive` and the attempt's
+  number.
+- The switchlet retries with its usual backoff (2 seconds to 5 minutes), so
+  after a long outage it can take up to 5 minutes until the generation is
+  applied.
+- At most 3 attempts are made: if the third is not confirmed either, the
+  generation is latched. The count is kept in the transaction journal and survives an
+  agent restart. It is one count with the attempts that an agent restart, a
+  reboot or a switch that was not ready ended, each of which keeps its own
+  limit (2 for restarts and reboots, 5 for not ready), so a mix of them can
+  latch earlier. To apply a latched generation again, change the
+  SwitchConfig.
+
+A rollback by the watchdog latches as before, and so does a deadline that
+passed while the agent was not running: neither can check kube-apiserver.
 
 ### Kept configuration of dropped objects
 
