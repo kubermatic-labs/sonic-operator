@@ -319,6 +319,9 @@ When the script runs again:
 - **A switchlet that an upgrade from the cluster confirmed is kept**, also if
   the manager's flags name another version. The script says so. To change it,
   declare a release in the `SwitchArtifact` of the switch.
+- It stops if the kept switchlet runs with another write ceiling than
+  `--switchlet-write-ceiling`. The ceiling of such a switch changes only with a
+  reinstallation of SONiC.
 - It stops if that switchlet is not the installed one (`the switchlet that an
   upgrade from the cluster confirmed on this switch is not the installed one`):
   reboot the switch, so that the supervisor restores it, or reinstall SONiC.

@@ -289,6 +289,13 @@ kept\ *)
   if [ "${so_have}" != "${so_kept}" ]; then
     so_fail "the switchlet that an upgrade from the cluster confirmed on this switch is not the installed one, and the artifact supervisor has not restored it (see journalctl -u sonic-operator-artifact-supervisor.service); reboot the switch to let it, or reinstall SONiC through ONIE"
   fi
+  # The kept unit carries the write ceiling: another one is never ignored.
+  so_ceiling() { grep -o -m 1 -e '--write-ceiling=[^ ]*' -- "$1" || true; }
+  so_have="$(so_ceiling {{ shellQuote .Unit.Path }})"
+  so_want="$(so_ceiling "${so_tmp}/{{ .Unit.Name }}")"
+  if [ "${so_have}" != "${so_want}" ]; then
+    so_fail "the switchlet that an upgrade from the cluster confirmed runs with ${so_have}, and the manager now asks for ${so_want}, which this script cannot change on such a switch; set --switchlet-write-ceiling back, or reinstall SONiC through ONIE"
+  fi
   echo "sonic-operator: keeping the switchlet that an upgrade from the cluster confirmed; to change it, declare a release in the SwitchArtifact of this switch"
   ;;
 *)

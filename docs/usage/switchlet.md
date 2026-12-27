@@ -1166,8 +1166,8 @@ once the token was refused).
   agent recorded earlier, not a write the caller requests, and it predates
   switchlet mode.
 - **The watchdog and the artifact supervisor need a ZTP run to be upgraded.**
-  So do the switchlet's flags, for example its write ceiling. The switchlet
-  itself is upgraded through a `SwitchArtifact`, if that was turned on; see
+  Once a switchlet was upgraded from the cluster, its write ceiling changes
+  only with a reinstallation of SONiC. The switchlet itself is upgraded through a `SwitchArtifact`, if that was turned on; see
   [Switchlet upgrade](../site-artifacts.md#switchlet-upgrade).
 - **Releases are not signed.** The switch checks the declared SHA-256 digest
   of a switchlet release, and nothing else says who made it.

@@ -137,6 +137,11 @@ func TestGeneratedScriptKeepsAnUpgradedSwitchlet(t *testing.T) {
 			if h.read(testWatchdogPath) != h.watchdog {
 				t.Error("the watchdog was not updated")
 			}
+			h.install.WriteCeiling = "base"
+			if out, err := h.run(); err == nil || !strings.Contains(out, "--write-ceiling=base,network, and the manager now asks for --write-ceiling=base,") {
+				t.Fatalf("another write ceiling was ignored: %v: %s", err, out)
+			}
+			h.install.WriteCeiling = "base,network"
 			// Changed by hand since: neither kept nor overwritten.
 			h.write(testAgentPath, "foreign", 0o755)
 			if out, err := h.run(); err == nil || !strings.Contains(out, "is not the installed one") || h.read(testAgentPath) != "foreign" {
