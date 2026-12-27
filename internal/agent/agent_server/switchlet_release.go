@@ -43,7 +43,7 @@ func releasableKind(kind string) bool {
 // and the ownership record: a release that was cut off between the two is
 // still seen, and so is a record of the journal that the ownership record
 // lost. Kinds the generation keeps with a kind claim (such as MLAG and EVPN)
-// are included.
+// are included; ports are not.
 func (a *switchletApplier) DroppedClaims(ctx context.Context, wanted []string) ([]switchlet.DroppedClaim, error) {
 	backend, ok := a.server.SwitchAgent.(networkReleaseBackend)
 	if !ok || a.server.ownership == nil {
@@ -71,7 +71,9 @@ func (a *switchletApplier) DroppedClaims(ctx context.Context, wanted []string) (
 	var out []switchlet.DroppedClaim
 	for _, claim := range slices.Sorted(maps.Keys(held)) {
 		kind, _, _ := strings.Cut(claim, "/")
-		if !releasableKind(kind) {
+		if !releasableKind(kind) || kind == "Port" {
+			// A port is never deleted: a dropped one stays as foreign
+			// configuration, and no delete was blocked.
 			continue
 		}
 		d := switchlet.DroppedClaim{Claim: claim, Keys: held[claim]}

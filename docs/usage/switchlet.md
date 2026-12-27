@@ -883,8 +883,9 @@ rollout counts the switch as unhealthy meanwhile.
 
 The switchlet reads this from the switch's records on every pass, so the
 report survives a restart and covers every claim that the generation does not
-want: also those of kinds the switchlet does not write (MLAG, EVPN, buffers)
-and those dropped while the ownership record was lost. A delete that was
+want: also those of kinds the switchlet does not write (MLAG)
+and those dropped while the ownership record was lost. Ports are left out: a
+port is never deleted, so nothing was blocked. A delete that was
 blocked for a reason that passes, such as a reference, is tried again with
 the next generation. For the rest, release the claims (see
 [Releasing kept configuration](switchcommand.md#releasing-kept-configuration)).
