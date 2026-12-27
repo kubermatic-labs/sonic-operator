@@ -397,8 +397,10 @@ operator's confirmation.
   DHCPRelay and buffer configuration is never deleted by the agent: the
   dropped claim is reported as blocked and stays. MLAG, EVPN, EVPNPeer and
   FRRMigration configuration is not deleted either; the manager does not ask
-  for it, so the configuration of a deleted object stays without a report. The
-  same holds for management and system configuration. A dropped Port claim only removes the agent's record; the
+  for it, so with push delivery the configuration of a deleted object stays
+  without a report. A switchlet reports kept MLAG, EVPN and EVPNPeer
+  configuration like the rest. Management and system configuration stays
+  without a report in both cases. A dropped Port claim only removes the agent's record; the
   port stays as it is. So does a dropped VLAN claim, unless its `SwitchVLAN`
   had `reconcilePolicy: Owned` with `deletionPolicy: Delete`: then the members
   and the VLAN that the operator added are removed. A delete of a VLAN that
@@ -417,7 +419,11 @@ operator's confirmation.
   before the confirmation stays on the switch.
 
 The SwitchConfig `Configured` condition reports `OwnershipUnknown` and
-blocked deletes (`DeleteBlocked`).
+blocked deletes (`DeleteBlocked`). On a switch in switchlet mode,
+`kubectl sonic release` ends the ownership of configuration that the switch
+kept, without deleting it (see
+[Releasing kept configuration](switchcommand.md#releasing-kept-configuration)).
+There is no such command for push delivery.
 
 ## Transactions
 

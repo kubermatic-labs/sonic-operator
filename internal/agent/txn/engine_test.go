@@ -1254,3 +1254,36 @@ func TestInFlightReadsTheJournalWithoutItsLock(t *testing.T) {
 		t.Fatal("a missing journal directory was accepted")
 	}
 }
+
+// WhileIdle runs its function only when nothing is in flight, and keeps a
+// transaction from starting until it returns.
+func TestWhileIdle(t *testing.T) {
+	f := newFixture(t)
+	ran := 0
+	run := func() error { return f.e.WhileIdle(t.Context(), func(Status) error { ran++; return nil }) }
+	if _, err := f.e.Apply(t.Context(), f.plan(1, "a"), "c1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); !errors.Is(err, ErrPending) || ran != 0 {
+		t.Fatalf("in flight: %v, ran %d", err, ran)
+	}
+	f.clock.advance(DefaultConfirmSettle + time.Second)
+	if r, err := f.e.Apply(t.Context(), f.plan(1, "a"), "c2"); err != nil || r.Outcome != OutcomeApplied {
+		t.Fatalf("confirm: %+v %v", r, err)
+	}
+	err := f.e.WhileIdle(t.Context(), func(st Status) error {
+		ran++
+		if st.Applied == nil || st.Applied.Number != 1 {
+			t.Errorf("applied %+v", st.Applied)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		if _, err := f.e.Apply(ctx, f.plan(2, "b"), "c1"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("a transaction started meanwhile: %v", err)
+		}
+		return nil
+	})
+	if err != nil || ran != 1 {
+		t.Fatalf("idle: %v, ran %d", err, ran)
+	}
+}

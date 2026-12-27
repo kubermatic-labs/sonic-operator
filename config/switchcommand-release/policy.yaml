@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# Separates releasing ownership records from running read commands on a
+# switch, like config/switchcommand-reboot does for Reboot. This policy admits
+# a SwitchCommand with a new ReleaseClaims request only from a user who may
+# create the virtual subresource switchcommands/release of that SwitchCommand
+# (switchcommand-release-role), checked with kube-apiserver's own authorizer.
+# Other commands and removing a request are not affected, and the switch's own
+# checks (write ceiling, the claims themselves) still apply.
+#
+# Needs Kubernetes 1.30 or later (ValidatingAdmissionPolicy v1).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: sonic-switchcommand-release
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - sonic.k8c.io
+      apiVersions:
+      - '*'
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - switchcommands
+  matchConditions:
+  # Every write that leaves a ReleaseClaims request the object did not hold
+  # before exactly (see config/switchcommand-reboot/policy.yaml).
+  - name: new-release-request
+    expression: >-
+      has(object.spec) && has(object.spec.request) && object.spec.request.command == 'ReleaseClaims' &&
+      (oldObject == null || !has(oldObject.spec) || !has(oldObject.spec.request) || oldObject.spec.request != object.spec.request)
+  validations:
+  - expression: >-
+      authorizer.group('sonic.k8c.io').resource('switchcommands').subresource('release')
+      .namespace(object.metadata.namespace).name(object.metadata.name).check('create').allowed()
+    messageExpression: >-
+      'issuing a ReleaseClaims on SwitchCommand ' + object.metadata.namespace + '/' + object.metadata.name +
+      ' needs create on switchcommands/release (switchcommand-release-role)'
+    reason: Forbidden
