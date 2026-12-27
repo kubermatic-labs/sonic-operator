@@ -33,6 +33,7 @@ func (a *recordingApplier) EngineStatus(context.Context) (txn.Status, error) {
 }
 func (a *recordingApplier) Claims(context.Context) ([]string, error)       { return nil, nil }
 func (a *recordingApplier) OwnershipUnknown(context.Context) (bool, error) { return false, nil }
+func (a *recordingApplier) RoutingMode(context.Context) (string, error)    { return "Unified", nil }
 
 func (a *recordingApplier) deliveries() []*agent.SwitchConfigDelivery {
 	a.mu.Lock()
