@@ -41,6 +41,9 @@ const (
 	UpgradeReasonWaiting        = "WaitingForPreviousRelease"
 )
 
+// reasonHealthUnverified is the supervisor's.
+const reasonHealthUnverified = "HealthUnverified"
+
 const (
 	defaultUpgradePoll = 5 * time.Second
 	upgradeIdlePoll    = 5 * time.Minute
@@ -318,7 +321,7 @@ func stateReport(st *UpgradeState) api.ArtifactSwitchletStatus {
 
 func upgradeMessage(st *UpgradeState) string {
 	switch {
-	case st.Phase == api.ArtifactPhaseRolledBack && st.Reason == "HealthUnverified":
+	case st.Phase == api.ArtifactPhaseRolledBack && st.Reason == reasonHealthUnverified:
 		return "the new switchlet did not stay running; the previous version was restored. It is not installed again for this generation"
 	case st.Phase == api.ArtifactPhaseRolledBack && st.Reason == "SwitchletUnproven" && !st.Final:
 		return "the new switchlet did not reach kube-apiserver in time; the previous version was restored. It is tried again"

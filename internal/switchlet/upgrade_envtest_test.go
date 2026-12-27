@@ -215,9 +215,9 @@ func TestSwitchletReportsFailedReleases(t *testing.T) {
 	})
 	e.waitReport("second attempt", func(s *api.ArtifactSwitchletStatus) bool { return s.Phase == "Staged" && s.Attempt == 2 })
 	f.set(func(f *fakeSupervisor) {
-		f.state.Phase, f.state.Reason, f.state.Settled, f.state.Final = "RolledBack", "HealthUnverified", true, true
+		f.state.Phase, f.state.Reason, f.state.Settled, f.state.Final = "RolledBack", reasonHealthUnverified, true, true
 	})
-	if r := e.waitReport("rolled back", phase("RolledBack")); !r.Final || r.Reason != "HealthUnverified" || r.RunningSHA256 != sha("a") {
+	if r := e.waitReport("rolled back", phase("RolledBack")); !r.Final || r.Reason != reasonHealthUnverified || r.RunningSHA256 != sha("a") {
 		t.Fatalf("%+v", r)
 	}
 	stop()

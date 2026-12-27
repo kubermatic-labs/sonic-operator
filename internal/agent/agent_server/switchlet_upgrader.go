@@ -76,17 +76,19 @@ func (u *supervisorUpgrader) Fetch(ctx context.Context, from, digest string) err
 	return err
 }
 
+const schemeHTTPS = "https"
+
 // download writes the file at from to w. Its errors name the host only: path
 // and query may hold a credential, and they end in the object's status.
 func download(ctx context.Context, from string, w io.Writer) error {
 	u, err := url.Parse(from)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+	if err != nil || (u.Scheme != "http" && u.Scheme != schemeHTTPS) || u.Host == "" || u.User != nil {
 		return errors.New("the release URL must be http or https without a user name")
 	}
 	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: 30 * time.Second, ResponseHeaderTimeout: time.Minute}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if len(via) >= 5 || (r.URL.Scheme != "https" && (r.URL.Scheme != "http" || via[len(via)-1].URL.Scheme == "https")) {
+		if len(via) >= 5 || (r.URL.Scheme != schemeHTTPS && (r.URL.Scheme != "http" || via[len(via)-1].URL.Scheme == schemeHTTPS)) {
 			return errors.New("redirect refused")
 		}
 		return nil

@@ -101,10 +101,10 @@ func (l *upgradeLab) report(name string, r api.ArtifactSwitchletStatus) {
 	}
 }
 
-func (l *upgradeLab) setSwitch(name string, mod func(*api.Switch)) {
+func (l *upgradeLab) setSwitch(mod func(*api.Switch)) {
 	l.t.Helper()
 	sw := &api.Switch{}
-	if err := l.c.Get(l.t.Context(), client.ObjectKey{Name: name}, sw); err != nil {
+	if err := l.c.Get(l.t.Context(), client.ObjectKey{Name: "leaf-a"}, sw); err != nil {
 		l.t.Fatal(err)
 	}
 	status := sw.DeepCopy()
@@ -176,10 +176,10 @@ func TestSwitchletReleaseGates(t *testing.T) {
 		"flag off":     {func(l *upgradeLab) { l.r.AllowSwitchletUpgrades = false }, "Blocked", "--allow-switchlet-upgrades"},
 		"observe only": {func(l *upgradeLab) { l.r.ObserveOnly = true }, "Blocked", "--observe-only"},
 		"push delivery": {func(l *upgradeLab) {
-			l.setSwitch("leaf-a", func(s *api.Switch) { s.Spec.ConfigDelivery = api.ConfigDeliveryPush })
+			l.setSwitch(func(s *api.Switch) { s.Spec.ConfigDelivery = api.ConfigDeliveryPush })
 		}, "Blocked", "configDelivery"},
-		"paused":       {func(l *upgradeLab) { l.setSwitch("leaf-a", func(s *api.Switch) { s.Spec.Paused = true }) }, reasonSwitchPaused, ""},
-		"disconnected": {func(l *upgradeLab) { l.setSwitch("leaf-a", func(s *api.Switch) { s.Status.Conditions = nil }) }, "Blocked", "not connected"},
+		"paused":       {func(l *upgradeLab) { l.setSwitch(func(s *api.Switch) { s.Spec.Paused = true }) }, reasonSwitchPaused, ""},
+		"disconnected": {func(l *upgradeLab) { l.setSwitch(func(s *api.Switch) { s.Status.Conditions = nil }) }, "Blocked", "not connected"},
 		"no supervisor": {func(l *upgradeLab) {
 			sc := &api.SwitchConfig{}
 			if err := l.c.Get(l.t.Context(), l.key("leaf-a"), sc); err != nil {
@@ -310,7 +310,7 @@ func TestDeletedSwitchletReleaseHoldsTheGate(t *testing.T) {
 		if done, err := l.r.switchletSettled(t.Context(), late); err != nil || done {
 			t.Fatalf("given up on a switch that still reports: %t %v", done, err)
 		}
-		l.setSwitch("leaf-a", func(s *api.Switch) { s.Status.Conditions = nil })
+		l.setSwitch(func(s *api.Switch) { s.Status.Conditions = nil })
 		if done, err := l.r.switchletSettled(t.Context(), l.get("leaf-a")); err != nil || done {
 			t.Fatalf("given up at once: %t %v", done, err)
 		}
