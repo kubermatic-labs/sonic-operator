@@ -30,7 +30,10 @@ type generatedModeTemplateData struct {
 	Enrollment    *generatedModeEnrollmentData
 	// EnrollmentSkipped says why a switch that enrolls gets no bootstrap.
 	EnrollmentSkipped string
-	Containers        []generatedModeContainerData
+	// ClientFile holds the switchlet's key and client certificate. A switch
+	// at first boot without a certificate needs a join token.
+	ClientFile string
+	Containers []generatedModeContainerData
 	// ConfigSaveLock is the host path of the agent's config save lock (in
 	// its host unit directory), which the hostname save holds; empty when
 	// no container has a host unit directory.
@@ -101,6 +104,7 @@ func buildGeneratedModeTemplateData(
 	}
 
 	data := &generatedModeTemplateData{
+		ClientFile: switchletCredentialsDir + "/client.pem",
 		SwitchName: switchObject.Name,
 		Hostname:   hostname,
 		Containers: make([]generatedModeContainerData, 0, len(switchObject.Spec.Containers)),

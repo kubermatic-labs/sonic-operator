@@ -37,7 +37,7 @@ EOF
 systemctl daemon-reload
 systemctl enable --now onieboot.mount
 systemctl enable --now sonic-operator-onie-install.service
-{{ end }}{{ if .UnifiedFRR }}{{ template "frr-mode-check" }}{{ end }}
+{{ end }}{{ template "first-boot-check" . }}{{ if .UnifiedFRR }}{{ template "frr-mode-check" }}{{ end }}{{ template "first-boot-ports" }}
 config hostname {{ shellQuote .Hostname }}
 # Persist only the hostname (and the FRR mode of the base configuration, if
 # declared). Saving the whole running configuration would also
@@ -46,49 +46,15 @@ config hostname {{ shellQuote .Hostname }}
 # running configuration only while it holds the save lock in its host
 # unit directory; the script holds it too, so neither puts back what the other
 # just saved.
+# At first boot there is no saved configuration yet: it is written at the end.
+if [ -z "${so_first_boot}" ]; then
 python3 - {{ shellQuote .Hostname }} {{ shellQuote .SaveLock }}{{ if .UnifiedFRR }} frr_mgmt_framework_config=true docker_routing_config_mode=unified{{ end }} <<'EOF'
 import fcntl, json, os, stat, sys, time
 path, lock = "/etc/sonic/config_db.json", sys.argv[2]
 want = {"hostname": sys.argv[1], **dict(a.split("=", 1) for a in sys.argv[3:])}
 def fail(message):
     sys.exit("sonic-operator: " + message + "; the hostname is not saved and enrollment does not start; run the script again once fixed")
-def agents_own(dir_fd):
-    # The host unit directory as the agent leaves it: the script's user's
-    # (root's), no special bit, not writable by others, holding only the
-    # agent's files (only the lock unless it is 0700). The lock is never
-    # created in another directory, nor through a link.
-    st = os.fstat(dir_fd)
-    mode = stat.S_IMODE(st.st_mode)
-    if st.st_uid != os.geteuid() or mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX | stat.S_IWGRP | stat.S_IWOTH):
-        return False
-    for name in os.listdir(dir_fd):
-        if name != ".config-save.lock" and (mode != 0o700 or not name.startswith((".input-", "sonic-operator-host-"))):
-            return False
-    return True
-dir_fd = -1
-if lock:
-    try:
-        dir_fd = os.open(os.path.dirname(lock), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except FileNotFoundError:
-        pass  # Without the directory no agent that takes the lock has run.
-    except OSError:
-        print("sonic-operator: " + os.path.dirname(lock) + " is not a directory; the save lock is not taken", file=sys.stderr)
-if dir_fd >= 0 and not agents_own(dir_fd):
-    print("sonic-operator: " + os.path.dirname(lock) + " is not the agent's own directory; the save lock is not taken there", file=sys.stderr)
-    os.close(dir_fd)
-    dir_fd = -1
-if dir_fd >= 0:
-    fd = os.open(os.path.basename(lock), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
-    os.close(dir_fd)
-    deadline = time.monotonic() + 120
-    while True:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
-        except BlockingIOError:
-            if time.monotonic() > deadline:
-                fail("the agent's save lock " + lock + " is still held after 120s")
-            time.sleep(0.05)
+{{ template "save-lock" }}
 try:
     f = open(path)
 except FileNotFoundError:
@@ -121,6 +87,7 @@ dir_fd = os.open(os.path.dirname(path), os.O_RDONLY)
 os.fsync(dir_fd)
 os.close(dir_fd)
 EOF
+fi
 {{ if .UnifiedFRR }}{{ template "frr-mode-apply" }}{{ end }}{{ if .Install }}{{ template "switchlet-install" .Install }}{{ end }}{{ if .InstallSkipped }}
 echo {{ shellQuote (printf "sonic-operator: %s" .InstallSkipped) }} >&2
 {{ end }}{{ if .Enrollment }}
@@ -134,7 +101,7 @@ install -d -m 0700 {{ shellQuote .Enrollment.Dir }}
 # No enrollment bootstrap: this provisioning window issues no further join
 # token. An existing bootstrap and key on the switch are left alone.
 echo {{ shellQuote (printf "sonic-operator: no enrollment bootstrap: %s" .EnrollmentSkipped) }} >&2
-{{ end }}{{ if .Install }}{{ template "switchlet-start" .Install }}{{ end }}{{ if .Containers }}
+{{ end }}{{ template "first-boot-capture" . }}{{ if .Install }}{{ template "switchlet-start" .Install }}{{ end }}{{ if .Containers }}
 # containers
 {{ if .ConfigSaveLock }}# A host unit directory refused below is named in this file, and the script
 # exits non-zero at its end; other container failures only print a message.
@@ -202,4 +169,4 @@ fi
   echo "sonic-operator: host unit directory refused, its container is not started (see /var/lib/sonic-operator/ztp-host-unit-refused)" >&2
   exit 1
 fi
-{{ end }}
+{{ end }}{{ template "first-boot-save" . }}

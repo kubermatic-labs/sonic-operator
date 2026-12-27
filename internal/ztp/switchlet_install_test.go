@@ -47,6 +47,7 @@ type ztpHost struct {
 	switchlet, watchdog string
 	install             SwitchletInstall
 	sw                  *networkingv1alpha1.Switch
+	issuer              TokenIssuer
 }
 
 // artifact is a program that notes every run and prints its version.
@@ -97,7 +98,7 @@ func newZTPHost(t *testing.T) *ztpHost {
 			t.Skipf("%s not available", program)
 		}
 	}
-	h := &ztpHost{t: t, root: t.TempDir()}
+	h := &ztpHost{t: t, root: t.TempDir(), issuer: fixedIssuer{}}
 	h.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, ok := h.served[r.URL.Path]
 		if !ok {
@@ -148,8 +149,12 @@ if [ "$*" = "start sonic-operator-host-recovery.service" ]; then
 fi
 if [ "$*" = "enable sonic-operator-agent.service" ] && [ -e `+h.path("enable-fails")+` ]; then
   exit 1
+fi
+if [ "$1" = is-active ] && [ -e `+h.path("start-fails")+` ]; then
+  exit 3
 fi`)
-	stub("sonic-cfggen", "cat "+h.path("live.json"))
+	// -d reads the running configuration, -H -k SKU the hardware description.
+	stub("sonic-cfggen", `if [ "$1" = -d ]; then cat `+h.path("live.json")+`; else cat `+h.path("hardware.json")+`; fi`)
 	stub("sonic-db-cli", note("sonic-db-cli")+`
 if [ "$2" = HGET ]; then
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["DEVICE_METADATA"]["localhost"].get(sys.argv[2], ""))' `+h.path("live.json")+` "$4"
@@ -157,8 +162,9 @@ else
   python3 -c '
 import json, sys
 db = json.load(open(sys.argv[1]))
-db["DEVICE_METADATA"]["localhost"].update(zip(sys.argv[2::2], sys.argv[3::2]))
-json.dump(db, open(sys.argv[1], "w"))' `+h.path("live.json")+` "${@:4}"
+table, key = sys.argv[2].split("|", 1)
+db.setdefault(table, {}).setdefault(key, {}).update(zip(sys.argv[3::2], sys.argv[4::2]))
+json.dump(db, open(sys.argv[1], "w"))' `+h.path("live.json")+` "${@:3}"
 fi`)
 	stub("docker", note("docker")+"\necho 'frrcfgd RUNNING pid 1'")
 	return h
@@ -183,7 +189,7 @@ func (h *ztpHost) script() (int, string) {
 	}
 	mux := http.NewServeMux()
 	RegisterGenerated(mux, fake.NewClientBuilder().WithScheme(scheme).WithObjects(h.sw.DeepCopy()).Build(), GeneratedOptions{
-		Enrollment: &EnrollmentOptions{Issuer: fixedIssuer{}, APIServer: "https://api.example:6443", Install: &h.install}})
+		Enrollment: &EnrollmentOptions{Issuer: h.issuer, APIServer: "https://api.example:6443", Install: &h.install}})
 	req := httptest.NewRequest(http.MethodGet, "http://provisioning.example/ztp", nil)
 	req.RemoteAddr = matchingSwitchRemoteAddr
 	rec := httptest.NewRecorder()

@@ -359,7 +359,7 @@ The manager's push delivery already sends ports, management, system, VXLAN, EVPN
 - Exit: a generation is applied and confirmed on hardware, and a generation that cuts the management path is rolled back.
 
 **M1. Every bench switch runs as switchlet.** This is the critical path:
-- *First boot.* Generated ZTP installs the switchlet, the rollback watchdog and a base configuration. It installs the switchlet and the watchdog and sets the FRR mode; port breakouts and a run on hardware are missing. The base configuration sets what `SwitchConfig` cannot change on a running switch yet: port breakouts and the FRR mode (`frrcfgd`, which the default BGP backend needs).
+- *First boot.* Generated ZTP installs the switchlet, the rollback watchdog and a base configuration. It installs the switchlet and the watchdog, sets the FRR mode, and writes the saved configuration last, so that SONiC's ZTP repeats a run that failed; port breakouts and a run on hardware are missing. The base configuration sets what `SwitchConfig` cannot change on a running switch yet: port breakouts and the FRR mode (`frrcfgd`, which the default BGP backend needs).
 - *Port, system and management settings* in the switchlet.
 - *VLANs.* Remove members the switchlet added (`Owned`) and report the members on the switch. Authoritative VLANs are not carried over: a reprovisioned switch starts without foreign members, so `Owned` replaces them.
 - *Outages.* An API outage does not latch a good generation.
