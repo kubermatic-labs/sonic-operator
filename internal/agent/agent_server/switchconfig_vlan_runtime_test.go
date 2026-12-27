@@ -39,7 +39,7 @@ func TestVLANRuntimeProblemsBeforeTheGeneration(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			b := &vlanRuntimeBackend{message: tt.before}
-			s := NewProxyServer(b).(*proxyServer)
+			s := NewProxyServer(b)
 			r := switchConfigRequest([2]string{"VLAN", "v1"})
 			base := s.observeBaseline(t.Context(), r)
 			b.message = tt.after

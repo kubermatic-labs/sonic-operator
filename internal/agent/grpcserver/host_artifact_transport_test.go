@@ -1,7 +1,7 @@
 //go:build integration
 
 // SPDX-License-Identifier: Apache-2.0
-package agent_server
+package grpcserver
 
 import (
 	"context"
@@ -13,6 +13,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	agentserver "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_server"
 
 	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
@@ -46,7 +48,7 @@ func TestCombinedArtifactFreshTransportUsesLoadedCertificate(t *testing.T) {
 			t.Fatal(err)
 		}
 		pb.RegisterArtifactServiceServer(s, &artifactServer{allow: true, execute: func(ctx context.Context, _ artifact.Request) (*artifact.Result, error) {
-			if hostConnection(ctx) == "" {
+			if agentserver.Connection(ctx) == "" {
 				t.Error("missing combined transport identity")
 			}
 			return &artifact.Result{Runtime: true, Configuration: true, Persistence: true}, nil
@@ -134,7 +136,7 @@ type blockedArtifactUpload struct {
 }
 
 func (s *blockedArtifactUpload) UploadContent(ctx context.Context, _ *pb.ArtifactChunkRequest) (*pb.ArtifactChunkResponse, error) {
-	s.entered <- hostConnection(ctx)
+	s.entered <- agentserver.Connection(ctx)
 	<-s.release
 	return nil, status.Error(codes.Canceled, "test upload complete")
 }
@@ -155,7 +157,7 @@ func TestCombinedHostArtifactRealTransport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hp.RegisterHostServiceServer(s, &hostServer{engine: e, writes: true})
+	hp.RegisterHostServiceServer(s, &hostServer{engine: func(context.Context) (*host.Engine, error) { return e, nil }, writes: true})
 	upload := &blockedArtifactUpload{entered: make(chan string, 2), release: make(chan struct{})}
 	pb.RegisterArtifactServiceServer(s, upload)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")

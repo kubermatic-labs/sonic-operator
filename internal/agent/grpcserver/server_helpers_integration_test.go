@@ -2,7 +2,7 @@
 
 // SPDX-License-Identifier: Apache-2.0
 
-package agent_server
+package grpcserver
 
 import (
 	"google.golang.org/grpc"

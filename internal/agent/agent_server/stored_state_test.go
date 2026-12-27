@@ -11,12 +11,12 @@ import (
 	"testing"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	switchAgent "github.com/kubermatic-labs/sonic-operator/internal/agent/interface"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
 
 // The files below were written by an agent from before the gRPC server was

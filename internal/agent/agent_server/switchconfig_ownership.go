@@ -18,10 +18,10 @@ import (
 	"strings"
 	"syscall"
 
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
 
 var switchConfigOwnershipFile = flag.String("switchconfig-ownership-file", "", "Private absolute path of the local ownership record: the claims of the last applied SwitchConfig generation. With it, a claim that a new generation drops is deleted on the switch, and a lost record is reported as OwnershipUnknown until an operator confirms the claims; nothing is deleted meanwhile. Requires --switchconfig-transactions. Unset: the agent never deletes")

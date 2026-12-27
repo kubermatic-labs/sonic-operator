@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
 
 const (

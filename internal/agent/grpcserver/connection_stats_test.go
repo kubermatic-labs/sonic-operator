@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-package agent_server
+package grpcserver
 
 import (
 	"context"
 	"testing"
+
+	agentserver "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_server"
 
 	"google.golang.org/grpc/stats"
 	"google.golang.org/grpc/tap"
@@ -13,13 +15,13 @@ func TestCombinedStatsRetainsTransportAndLeaseThroughEnd(t *testing.T) {
 	a := newArtifactAdmission()
 	s := combinedStats{handlers: []stats.Handler{hostConnectionStats{}, a}}
 	ctx := s.TagConn(t.Context(), &stats.ConnTagInfo{})
-	id := hostConnection(ctx)
+	id := agentserver.Connection(ctx)
 	ctx, err := a.tap(ctx, &tap.Info{FullMethodName: "/artifact.ArtifactService/UploadContent"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx = s.TagRPC(ctx, &stats.RPCTagInfo{})
-	if hostConnection(ctx) != id || id == "" || len(a.slots) != 1 {
+	if agentserver.Connection(ctx) != id || id == "" || len(a.slots) != 1 {
 		t.Fatal("stats discarded context")
 	}
 	canceled, cancel := context.WithCancel(ctx)

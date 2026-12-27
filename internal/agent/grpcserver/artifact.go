@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-package agent_server
+package grpcserver
 
 import (
 	"context"
-	"flag"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 
@@ -14,9 +13,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
-
-var allowArtifacts = flag.Bool("allow-artifacts", false, "Deprecated: use the write ceiling group artifacts. Allow declared site artifacts through the independently installed durable supervisor")
-var artifactReservationV1 = flag.Bool("artifact-reservation-v1", false, "Require reciprocal durable artifact publication fencing (compatibility floor)")
 
 type artifactServer struct {
 	pb.UnimplementedArtifactServiceServer

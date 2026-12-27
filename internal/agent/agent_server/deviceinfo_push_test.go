@@ -6,9 +6,9 @@ import (
 	"context"
 	"testing"
 
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	switchAgent "github.com/kubermatic-labs/sonic-operator/internal/agent/interface"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
 
 type deviceBackend struct{ switchAgent.SwitchAgent }

@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -286,7 +286,7 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 	if err != nil {
 		return switchConfigNotAttempted(request, err.Error())
 	}
-	conn := hostConnection(ctx)
+	conn := Connection(ctx)
 	if prior, priorDigest := s.inflight.containedIn(request, digest); prior != nil {
 		out, confirmed := s.confirmContained(ctx, request, prior, priorDigest, conn)
 		switch {

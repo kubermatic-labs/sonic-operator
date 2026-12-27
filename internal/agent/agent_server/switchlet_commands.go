@@ -19,12 +19,12 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchcommand"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
 
 var (

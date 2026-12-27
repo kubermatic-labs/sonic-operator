@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package agent_server
+package grpcserver
 
 import (
 	"context"
@@ -16,12 +16,29 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
 	hp "github.com/kubermatic-labs/sonic-operator/internal/agent/hostproto"
+	switchAgent "github.com/kubermatic-labs/sonic-operator/internal/agent/interface"
+	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
 
+// recordingBackend records the network writes that reach it.
+type recordingBackend struct {
+	switchAgent.SwitchAgent
+	ensured []string
+}
+
+func (b *recordingBackend) GetNetworkResource(context.Context, *agent.NetworkRequest) (*agent.NetworkResult, *agent.Status) {
+	return &agent.NetworkResult{}, nil
+}
+
+func (b *recordingBackend) EnsureNetworkResource(_ context.Context, r *agent.NetworkRequest) (*agent.NetworkResult, *agent.Status) {
+	b.ensured = append(b.ensured, r.OwnerID)
+	return &agent.NetworkResult{Exists: true}, nil
+}
+
 // serveWithGates serves s over an in-memory connection with the same
 // interceptors as the agent's mTLS server.
-func serveWithGates(t *testing.T, s *proxyServer, c ceiling.Ceiling, switchletMode bool) pb.SwitchAgentServiceClient {
+func serveWithGates(t *testing.T, s pb.SwitchAgentServiceServer, c ceiling.Ceiling, switchletMode bool) pb.SwitchAgentServiceClient {
 	t.Helper()
 	server := grpc.NewServer(writeGateOptions(c, switchletMode)...)
 	pb.RegisterSwitchAgentServiceServer(server, s)
@@ -47,9 +64,8 @@ func TestSwitchletRefusesStateChangingRPCs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, b, _ := txServer(t)
-	s.switchlet = true
-	c := serveWithGates(t, s, network, true)
+	b := &recordingBackend{}
+	c := serveWithGates(t, NewProxyServer(b), network, true)
 	vrf := &pb.NetworkRequest{Kind: "VRF", OwnerId: "push-uid-1", SpecJson: []byte(`{"name":"Vrfred"}`)}
 	for name, call := range map[string]func() error{
 		"EnsureNetworkResource":  func() error { _, err := c.EnsureNetworkResource(t.Context(), vrf); return err },
@@ -89,8 +105,8 @@ func TestPushAgentStillServesWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, b, _ := txServer(t)
-	c := serveWithGates(t, s, network, false)
+	b := &recordingBackend{}
+	c := serveWithGates(t, NewProxyServer(b), network, false)
 	if _, err := c.EnsureNetworkResource(t.Context(), &pb.NetworkRequest{Kind: "VRF", OwnerId: "push-uid-1", SpecJson: []byte(`{"name":"Vrfred"}`)}); err != nil {
 		t.Fatal(err)
 	}

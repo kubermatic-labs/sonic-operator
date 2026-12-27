@@ -5,44 +5,29 @@ package agent_server
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
 	"log"
-	"net"
 	"slices"
-	"strconv"
 	"sync/atomic"
 	"time"
 
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/nativeprog"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/transport"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
-	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 
 	switchAgent "github.com/kubermatic-labs/sonic-operator/internal/agent/interface"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/stats"
-	grpcstatus "google.golang.org/grpc/status"
 )
 
 var (
-	port                    = flag.Int("port", 50051, "The server port")
 	redisAddr               = flag.String("redis-addr", "127.0.0.1:6379", "The Redis address")
-	bindAddress             = flag.String("bind-address", "127.0.0.1", "The server bind address")
 	readOnly                = flag.Bool("read-only", true, "Deprecated: use --write-ceiling=observe-only. Serve only read RPCs and reject all writes, streaming and unknown RPCs. Set to false to enable the write features selected by the --allow-* flags")
-	tlsCertFile             = flag.String("tls-cert-file", "", "Required PEM server certificate file")
-	tlsKeyFile              = flag.String("tls-key-file", "", "Required PEM server private key file")
-	tlsClientCAFile         = flag.String("tls-client-ca-file", "", "Required PEM CA bundle trusted to issue client certificates")
 	allowAuthoritativeVLANs = flag.Bool("allow-authoritative-vlans", false, "Deprecated: use the write ceiling group authoritative-vlans. Allow authoritative VLAN reconciliation and ownership release when read-only is disabled")
 	vlanAuthorityJournalDir = flag.String("vlan-authority-journal-dir", "", "Persistent root-only VLAN authority journal directory; required for authoritative writes")
 	allowBreakout           = flag.Bool("allow-breakout", false, "Deprecated: use the write ceiling group breakout. Allow port breakout reconciliation when read-only is disabled")
@@ -56,6 +41,8 @@ var (
 	hostUnitDir             = flag.String("host-unit-dir", "", "Directory of the host units' input and output files (for example /var/lib/sonic-operator-host-units, mounted into the agent container). Set, the agent runs the switch's programs that its image does not have (sonic-cfggen, python3, chronyd, chronyc, ntpq, the management ip writes) on the host as systemd transient units over the system D-Bus, which management and system settings need. Unset: they are started in the agent's own file system")
 	hostUnitHostDir         = flag.String("host-unit-host-dir", "", "The -host-unit-dir directory as the host sees it, when the agent container mounts it elsewhere. Default: the same path")
 	writeCeiling            = flag.String("write-ceiling", "", "Local write ceiling, fixed on the switch: \""+ceiling.ObserveOnly+"\" or a comma-separated list of the table groups the agent may write (base, network, traffic-policy, redundancy, frr-migration, authoritative-vlans, breakout, host, artifacts, reboot). The controller cannot raise it. Replaces --read-only and the --allow-* write flags; when those are also given, only what both permit is allowed. Unset: the deprecated flags apply, which default to observe-only")
+	allowArtifacts          = flag.Bool("allow-artifacts", false, "Deprecated: use the write ceiling group artifacts. Allow declared site artifacts through the independently installed durable supervisor")
+	artifactReservationV1   = flag.Bool("artifact-reservation-v1", false, "Require reciprocal durable artifact publication fencing (compatibility floor)")
 )
 
 // legacyWriteFlags are the deprecated flags that --write-ceiling replaces.
@@ -89,51 +76,87 @@ func resolveWriteCeiling(fs *flag.FlagSet) (ceiling.Ceiling, error) {
 	return c, nil
 }
 
-// ceilingWriteGate enforces the per-group write gates of the ceiling.
-func ceilingWriteGate(c ceiling.Ceiling) grpc.UnaryServerInterceptor {
-	return writeGateInterceptor(c.ObserveOnly(), c.Allows(ceiling.AuthoritativeVLANs), c.Allows(ceiling.Breakout), c.Allows(ceiling.Network),
-		c.Allows(ceiling.FRRMigration), c.Allows(ceiling.TrafficPolicy), c.Allows(ceiling.Redundancy))
+// AdmitNetworkWrite checks one network write against the local write ceiling
+// before anything is written. Its kind is checked before its spec is parsed.
+func AdmitNetworkWrite(c ceiling.Ceiling, r *pb.NetworkRequest) error {
+	if !c.Allows(ceiling.Network) || c.ObserveOnly() {
+		return callError(CodePermissionDenied, "network configuration requires the network group in the local write ceiling (deprecated: --allow-network-config=true and --read-only=false)")
+	}
+	if r == nil {
+		return callError(CodeInvalidArgument, "network request required")
+	}
+	if err := networkKindGate(r.GetKind(), c); err != nil {
+		return err
+	}
+	return vlanGate(r.GetKind() == kindVLAN, c)
 }
 
-// baseWriteGate refuses the ungated write RPCs unless the ceiling permits
-// the base group. The deprecated --read-only=false permitted them.
-func baseWriteGate(c ceiling.Ceiling) grpc.UnaryServerInterceptor {
-	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		switch info.FullMethod {
-		case pb.SwitchAgentService_SetInterfaceAdminStatus_FullMethodName, pb.SwitchAgentService_SetInterfaceAliasName_FullMethodName,
-			pb.SwitchAgentService_SaveConfig_FullMethodName, pb.SwitchAgentService_EnsureVLAN_FullMethodName:
-			if !c.Allows(ceiling.Base) {
-				return nil, grpcstatus.Errorf(codes.PermissionDenied, "outside the local write ceiling (%s): requires group %s", c, ceiling.Base)
-			}
-		case pb.SwitchAgentService_EnsureNetworkResource_FullMethodName, pb.SwitchAgentService_RecoverNetworkResource_FullMethodName, pb.SwitchAgentService_ApplySwitchConfig_FullMethodName:
-			if writesVLAN(req) && !c.AllowsNetworkKind(kindVLAN) {
-				return nil, grpcstatus.Errorf(codes.PermissionDenied, "VLANs are outside the local write ceiling (%s): requires groups %s and %s", c, ceiling.Base, ceiling.Network)
-			}
-			if r, ok := req.(*pb.ApplySwitchConfigRequest); ok && writesHost(r) && !c.Allows(ceiling.Host) {
-				return nil, grpcstatus.Errorf(codes.PermissionDenied, "management and system configuration is outside the local write ceiling (%s): requires group %s", c, ceiling.Host)
-			}
-		}
-		return handler(ctx, req)
+// AdmitSwitchConfig checks a generation against the local write ceiling
+// before anything is written. A generation is admitted only if every entry
+// would be admitted on its own; otherwise nothing is applied.
+func AdmitSwitchConfig(c ceiling.Ceiling, r *pb.ApplySwitchConfigRequest) error {
+	if !c.Allows(ceiling.Network) || c.ObserveOnly() {
+		return callError(CodePermissionDenied, "SwitchConfig delivery requires the network group in the local write ceiling (deprecated: --allow-network-config=true and --read-only=false)")
 	}
+	if r == nil {
+		return callError(CodeInvalidArgument, "switch config request required")
+	}
+	for _, entry := range r.GetEntries() {
+		if entry.GetNetwork() == nil {
+			return callError(CodeInvalidArgument, "network request required in every entry")
+		}
+		if err := networkKindGate(entry.GetNetwork().GetKind(), c); err != nil {
+			return err
+		}
+	}
+	if err := vlanGate(writesVLAN(r), c); err != nil {
+		return err
+	}
+	if writesHost(r) && !c.Allows(ceiling.Host) {
+		return callError(CodePermissionDenied, fmt.Sprintf("management and system configuration is outside the local write ceiling (%s): requires group %s", c, ceiling.Host))
+	}
+	return nil
+}
+
+// vlanGate checks a write with VLANs against the ceiling.
+func vlanGate(writes bool, c ceiling.Ceiling) error {
+	if writes && !c.AllowsNetworkKind(kindVLAN) {
+		return callError(CodePermissionDenied, fmt.Sprintf("VLANs are outside the local write ceiling (%s): requires groups %s and %s", c, ceiling.Base, ceiling.Network))
+	}
+	return nil
+}
+
+// networkKindGate applies the per-kind groups of the ceiling to one network write.
+// Noncanonical kinds are rejected by ValidateNetworkRequest before any
+// backend dispatch.
+func networkKindGate(kind string, c ceiling.Ceiling) error {
+	if kind == "FRRMigration" && !c.Allows(ceiling.FRRMigration) {
+		return callError(CodePermissionDenied, "FRR migration requires the frr-migration group in the local write ceiling (deprecated: --allow-frr-migration=true)")
+	}
+	switch kind {
+	case "MLAG", "VXLANTunnel", "VLANVNI", "EVPNPeer", "EVPN":
+		if !c.Allows(ceiling.Redundancy) {
+			return callError(CodePermissionDenied, "redundancy requires the redundancy group in the local write ceiling (deprecated: --allow-redundancy=true)")
+		}
+	case "BufferPool", "BufferProfile", "BufferPG", "BufferQueue", "ACLPolicy", "ACLBinding", "QoSMap", "Scheduler", "QoSBinding":
+		if !c.Allows(ceiling.TrafficPolicy) {
+			return callError(CodePermissionDenied, "traffic policy requires the traffic-policy group in the local write ceiling (deprecated: --allow-traffic-policy=true)")
+		}
+	}
+	return nil
 }
 
 // kindVLAN is the network kind of a VLAN in a SwitchConfig generation.
 const kindVLAN = "VLAN"
 
-// writesVLAN reports whether a network write or a generation contains a VLAN.
-func writesVLAN(req any) bool {
-	switch r := req.(type) {
-	case *pb.NetworkRequest:
-		return r.GetKind() == kindVLAN
-	case *pb.ApplySwitchConfigRequest:
-		return slices.ContainsFunc(r.GetEntries(), func(e *pb.SwitchConfigEntry) bool { return e.GetNetwork().GetKind() == kindVLAN })
-	}
-	return false
+// writesVLAN reports whether a generation contains a VLAN.
+func writesVLAN(r *pb.ApplySwitchConfigRequest) bool {
+	return slices.ContainsFunc(r.GetEntries(), func(e *pb.SwitchConfigEntry) bool { return e.GetNetwork().GetKind() == kindVLAN })
 }
 
+// proxyServer applies and reads the switch's configuration for the
+// switchlet and, through a Frontend, for the gRPC server.
 type proxyServer struct {
-	pb.UnimplementedSwitchAgentServiceServer
-
 	SwitchAgent switchAgent.SwitchAgent
 	// transactions, when set, applies SwitchConfig generations through the
 	// transaction engine (--switchconfig-transactions).
@@ -161,6 +184,14 @@ type proxyServer struct {
 	switchlet bool
 }
 
+// Server is the agent's apply and read path as a Frontend sees it.
+type Server = proxyServer
+
+// NewProxyServer returns a Server backed by the given SwitchAgent.
+func NewProxyServer(switchAgentImpl switchAgent.SwitchAgent) *Server {
+	return &proxyServer{SwitchAgent: switchAgentImpl}
+}
+
 func (s *proxyServer) GetDeviceInfo(ctx context.Context, request *pb.GetDeviceInfoRequest) (*pb.GetDeviceInfoResponse, error) {
 	log.Printf("GetDeviceInfo called")
 
@@ -176,7 +207,7 @@ func (s *proxyServer) GetDeviceInfo(ctx context.Context, request *pb.GetDeviceIn
 	}
 
 	if device == nil {
-		return nil, grpcstatus.Error(codes.Internal, "backend returned no device information")
+		return nil, callError(CodeInternal, "backend returned no device information")
 	}
 	return &pb.GetDeviceInfoResponse{
 		Status: &pb.Status{
@@ -206,7 +237,7 @@ func (s *proxyServer) ListInterfaces(ctx context.Context, request *pb.ListInterf
 	}
 
 	if interfaceList == nil {
-		return nil, grpcstatus.Error(codes.Internal, "backend returned no interface list")
+		return nil, callError(CodeInternal, "backend returned no interface list")
 	}
 	var interfaces = make([]*pb.Interface, 0, len(interfaceList.Items))
 	for _, iface := range interfaceList.Items {
@@ -229,42 +260,6 @@ func (s *proxyServer) ListInterfaces(ctx context.Context, request *pb.ListInterf
 	}, nil
 }
 
-func (s *proxyServer) SetInterfaceAdminStatus(ctx context.Context, request *pb.SetInterfaceAdminStatusRequest) (*pb.SetInterfaceAdminStatusResponse, error) {
-	log.Printf("SetInterfaceAdminStatus called: interface=%s, status=%s", request.GetInterfaceName(), request.GetAdminStatus())
-
-	iface, status := s.SwitchAgent.SetInterfaceAdminStatus(ctx, &agent.Interface{
-		TypeMeta: agent.TypeMeta{
-			Kind: agent.InterfaceKind,
-		},
-		Name:        request.GetInterfaceName(),
-		AdminStatus: agent.DeviceStatus(request.GetAdminStatus()),
-	})
-
-	if status != nil {
-		return &pb.SetInterfaceAdminStatusResponse{
-			Status: &pb.Status{
-				Code:    status.Code,
-				Message: status.Message,
-			},
-		}, nil
-	}
-
-	return &pb.SetInterfaceAdminStatusResponse{
-		Status: &pb.Status{
-			Code:    0,
-			Message: "Success",
-		},
-		Interface: &pb.Interface{
-			Name:                     iface.Name,
-			NativeName:               iface.NativeName,
-			MacAddress:               "",
-			OperationalStatus:        string(iface.OperationStatus),
-			AdminStatus:              string(iface.AdminStatus),
-			AdminPersistenceVerified: iface.AdminPersistenceVerified,
-		},
-	}, nil
-}
-
 func (s *proxyServer) ListPorts(ctx context.Context, request *pb.ListPortsRequest) (*pb.ListPortsResponse, error) {
 	log.Printf("ListPorts called")
 
@@ -279,7 +274,7 @@ func (s *proxyServer) ListPorts(ctx context.Context, request *pb.ListPortsReques
 	}
 
 	if portList == nil {
-		return nil, grpcstatus.Error(codes.Internal, "backend returned no port list")
+		return nil, callError(CodeInternal, "backend returned no port list")
 	}
 	var ports = make([]*pb.Port, 0, len(portList.Items))
 	for _, port := range portList.Items {
@@ -317,7 +312,7 @@ func (s *proxyServer) GetInterface(ctx context.Context, request *pb.GetInterface
 	}
 
 	if iface == nil {
-		return nil, grpcstatus.Error(codes.Internal, "backend returned no interface")
+		return nil, callError(CodeInternal, "backend returned no interface")
 	}
 	return &pb.GetInterfaceResponse{
 		Status: &pb.Status{
@@ -329,42 +324,6 @@ func (s *proxyServer) GetInterface(ctx context.Context, request *pb.GetInterface
 			NativeName:        iface.NativeName,
 			AliasName:         iface.AliasName,
 			MacAddress:        iface.MacAddress,
-			OperationalStatus: string(iface.OperationStatus),
-			AdminStatus:       string(iface.AdminStatus),
-		},
-	}, nil
-}
-
-func (s *proxyServer) SetInterfaceAliasName(ctx context.Context, request *pb.SetInterfaceAliasNameRequest) (*pb.SetInterfaceAliasNameResponse, error) {
-	log.Printf("SetInterfaceAliasName called: interface=%s, alias=%s", request.GetInterfaceName(), request.GetAliasName())
-
-	iface, status := s.SwitchAgent.SetInterfaceAliasName(ctx, &agent.Interface{
-		TypeMeta: agent.TypeMeta{
-			Kind: agent.InterfaceKind,
-		},
-		Name:      request.GetInterfaceName(),
-		AliasName: request.GetAliasName(),
-	})
-
-	if status != nil {
-		return &pb.SetInterfaceAliasNameResponse{
-			Status: &pb.Status{
-				Code:    status.Code,
-				Message: status.Message,
-			},
-		}, nil
-	}
-
-	return &pb.SetInterfaceAliasNameResponse{
-		Status: &pb.Status{
-			Code:    0,
-			Message: "Success",
-		},
-		Interface: &pb.Interface{
-			Name:              iface.Name,
-			AliasName:         iface.AliasName,
-			NativeName:        iface.GetNativeName(),
-			MacAddress:        "",
 			OperationalStatus: string(iface.OperationStatus),
 			AdminStatus:       string(iface.AdminStatus),
 		},
@@ -390,7 +349,7 @@ func (s *proxyServer) GetInterfaceNeighbor(ctx context.Context, request *pb.GetI
 	}
 
 	if ifaceNeighbor == nil {
-		return nil, grpcstatus.Error(codes.Internal, "backend returned no interface neighbor")
+		return nil, callError(CodeInternal, "backend returned no interface neighbor")
 	}
 	return &pb.GetInterfaceNeighborResponse{
 		Status: &pb.Status{
@@ -406,171 +365,38 @@ func (s *proxyServer) GetInterfaceNeighbor(ctx context.Context, request *pb.GetI
 	}, nil
 }
 
-func (s *proxyServer) SaveConfig(ctx context.Context, request *pb.SaveConfigRequest) (*pb.SaveConfigResponse, error) {
-	log.Printf("SaveConfig called")
-
-	status := s.SwitchAgent.SaveConfig(ctx)
-	if status != nil {
-		return &pb.SaveConfigResponse{
-			Status: &pb.Status{
-				Code:    status.Code,
-				Message: fmt.Sprintf("failed to save config: %v", status.Message),
-			},
-		}, nil
-	}
-
-	return &pb.SaveConfigResponse{
-		Status: &pb.Status{
-			Code:    0,
-			Message: "Success",
-		},
-	}, nil
+// Frontend serves the agent's handlers to other machines. The gRPC server of
+// push delivery is the only one; a switchlet runs without.
+type Frontend interface {
+	// Register takes the handlers. It is called once, before Serve.
+	Register(server *Server, hosts *HostEngines)
+	// Serve listens and serves until the frontend stops. It ends the
+	// process when that fails.
+	Serve()
+	Stop()
 }
 
-// NewProxyServer creates a proxyServer backed by the given SwitchAgent.
-// This is exported so tests can instantiate a server with a fake agent.
-func NewProxyServer(switchAgentImpl switchAgent.SwitchAgent) pb.SwitchAgentServiceServer {
-	return &proxyServer{SwitchAgent: switchAgentImpl}
-}
+// OpenFrontend validates the frontend's configuration and prepares it, before
+// the agent contacts the switch. It ends the process when the configuration
+// is invalid, and returns nil when the agent serves nothing (a switchlet
+// without a server certificate).
+type OpenFrontend func(writes ceiling.Ceiling, switchletMode bool) Frontend
 
-func readOnlyInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-	if !rpcReadOnly[info.FullMethod] {
-		return nil, grpcstatus.Error(codes.PermissionDenied, "agent is read-only (local write ceiling observe-only): RPC is not allowed")
+// requireJournalDirs ends the process when a permitted write has no journal.
+func requireJournalDirs(writes ceiling.Ceiling) {
+	if writes.Allows(ceiling.AuthoritativeVLANs) && *vlanAuthorityJournalDir == "" {
+		log.Fatal("--vlan-authority-journal-dir is required when authoritative VLANs are enabled")
 	}
-	return handler(ctx, req)
-}
-
-// networkKindGate applies the per-kind --allow-* gates to one network write.
-// Noncanonical kinds are rejected by ValidateNetworkRequest before any
-// backend dispatch.
-func networkKindGate(kind string, allowMigration, allowTraffic, allowRedundancy bool) error {
-	if kind == "FRRMigration" && !allowMigration {
-		return grpcstatus.Error(codes.PermissionDenied, "FRR migration requires the frr-migration group in the local write ceiling (deprecated: --allow-frr-migration=true)")
+	if writes.Allows(ceiling.Breakout) && *breakoutJournalDir == "" {
+		log.Fatal("--breakout-journal-dir is required when breakout writes are enabled")
 	}
-	switch kind {
-	case "MLAG", "VXLANTunnel", "VLANVNI", "EVPNPeer", "EVPN":
-		if !allowRedundancy {
-			return grpcstatus.Error(codes.PermissionDenied, "redundancy requires the redundancy group in the local write ceiling (deprecated: --allow-redundancy=true)")
-		}
-	case "BufferPool", "BufferProfile", "BufferPG", "BufferQueue", "ACLPolicy", "ACLBinding", "QoSMap", "Scheduler", "QoSBinding":
-		if !allowTraffic {
-			return grpcstatus.Error(codes.PermissionDenied, "traffic policy requires the traffic-policy group in the local write ceiling (deprecated: --allow-traffic-policy=true)")
-		}
-	}
-	return nil
-}
-
-// writeGateInterceptor enforces the --read-only and --allow-* write gates
-// before any write handler runs.
-func writeGateInterceptor(readOnly, allowAuthoritative, allowBreakout, allowNetwork, allowMigration, allowTraffic, allowRedundancy bool) grpc.UnaryServerInterceptor {
-	allow := allowAuthoritative && !readOnly
-	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		switch info.FullMethod {
-		case pb.SwitchAgentService_EnsureNetworkResource_FullMethodName, pb.SwitchAgentService_RecoverNetworkResource_FullMethodName:
-			if !allowNetwork || readOnly {
-				return nil, grpcstatus.Error(codes.PermissionDenied, "network configuration requires the network group in the local write ceiling (deprecated: --allow-network-config=true and --read-only=false)")
-			}
-			// Gate the envelope kind before spec parsing.
-			r, ok := req.(*pb.NetworkRequest)
-			if !ok || r == nil {
-				return nil, grpcstatus.Error(codes.InvalidArgument, "network request required")
-			}
-			if err := networkKindGate(r.GetKind(), allowMigration, allowTraffic, allowRedundancy); err != nil {
-				return nil, err
-			}
-		case pb.SwitchAgentService_ApplySwitchConfig_FullMethodName:
-			// A generation is admitted only if every entry would be admitted
-			// on its own by EnsureNetworkResource; otherwise nothing is applied.
-			if !allowNetwork || readOnly {
-				return nil, grpcstatus.Error(codes.PermissionDenied, "SwitchConfig delivery requires the network group in the local write ceiling (deprecated: --allow-network-config=true and --read-only=false)")
-			}
-			r, ok := req.(*pb.ApplySwitchConfigRequest)
-			if !ok || r == nil {
-				return nil, grpcstatus.Error(codes.InvalidArgument, "switch config request required")
-			}
-			for _, entry := range r.GetEntries() {
-				if entry.GetNetwork() == nil {
-					return nil, grpcstatus.Error(codes.InvalidArgument, "network request required in every entry")
-				}
-				if err := networkKindGate(entry.GetNetwork().GetKind(), allowMigration, allowTraffic, allowRedundancy); err != nil {
-					return nil, err
-				}
-			}
-		case pb.SwitchAgentService_ReconcileVLANAuthority_FullMethodName, pb.SwitchAgentService_ReleaseVLANAuthority_FullMethodName:
-			if !allow {
-				return nil, grpcstatus.Error(codes.PermissionDenied, "authoritative VLANs require the authoritative-vlans group in the local write ceiling (deprecated: --allow-authoritative-vlans=true and --read-only=false)")
-			}
-		case pb.SwitchAgentService_ReconcilePortBreakout_FullMethodName:
-			if !allowBreakout || readOnly {
-				return nil, grpcstatus.Error(codes.PermissionDenied, "port breakout requires the breakout group in the local write ceiling (deprecated: --allow-breakout=true and --read-only=false)")
-			}
-		}
-		return handler(ctx, req)
+	if writes.Allows(ceiling.Network) && *networkJournalDir == "" {
+		log.Fatal("--network-journal-dir is required when network writes are enabled")
 	}
 }
 
-// newGRPCServerWithCeiling builds the server whose write gates enforce the
-// local write ceiling c. An observe-only ceiling serves only read RPCs.
-func newGRPCServerWithCeiling(certFile, keyFile, clientCAFile string, c ceiling.Ceiling, switchletMode bool) (*grpc.Server, *transport.LoadedTLS, error) {
-	tlsConfig, proof, err := transport.LoadTLSConfigWithEvidence(certFile, keyFile, clientCAFile)
-	if err != nil {
-		return nil, nil, err
-	}
-	tlsConfig.ClientCAs = tlsConfig.RootCAs
-	tlsConfig.RootCAs = nil
-	tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
-	admission := newArtifactAdmission()
-	opts := append([]grpc.ServerOption{grpc.Creds(credentials.NewTLS(tlsConfig)), grpc.MaxRecvMsgSize(4 << 20), grpc.InTapHandle(admission.tap), grpc.StatsHandler(combinedStats{handlers: []stats.Handler{hostConnectionStats{}, admission}})},
-		writeGateOptions(c, switchletMode)...)
-	return grpc.NewServer(opts...), proof, nil
-}
-
-// writeGateOptions are the server's interceptors: the switchlet guard when
-// the agent runs as switchlet, the write gates of the local write ceiling c,
-// and in observe-only mode the read-only interceptor.
-func writeGateOptions(c ceiling.Ceiling, switchletMode bool) []grpc.ServerOption {
-	var opts []grpc.ServerOption
-	if switchletMode {
-		opts = append(opts, grpc.ChainUnaryInterceptor(switchletGuard), grpc.ChainStreamInterceptor(switchletStreamGuard))
-	}
-	opts = append(opts, grpc.ChainUnaryInterceptor(ceilingWriteGate(c), baseWriteGate(c)))
-	if c.ObserveOnly() {
-		opts = append(opts, grpc.ChainUnaryInterceptor(readOnlyInterceptor),
-			// Streaming RPCs, including reflection, and unknown methods are rejected.
-			grpc.StreamInterceptor(func(any, grpc.ServerStream, *grpc.StreamServerInfo, grpc.StreamHandler) error {
-				return grpcstatus.Error(codes.PermissionDenied, "agent is read-only (local write ceiling observe-only): streaming RPCs are not allowed")
-			}),
-			grpc.UnknownServiceHandler(func(any, grpc.ServerStream) error {
-				return grpcstatus.Error(codes.PermissionDenied, "agent is read-only (local write ceiling observe-only): unknown RPC is not allowed")
-			}),
-		)
-	}
-	return opts
-}
-
-// newAgentGRPCServer validates the TLS configuration and builds the gRPC
-// server. A switchlet needs none; it serves one only when it is given a
-// server certificate, and otherwise gets a server that is never served, so
-// that the services' start-up (host recovery) stays the same.
-func newAgentGRPCServer(writes ceiling.Ceiling) (*grpc.Server, bool) {
-	if *switchletMode && !*switchConfigTransactions {
-		log.Fatal("--switchlet requires --switchconfig-transactions: every generation from kube-apiserver is applied through the transaction engine")
-	}
-	if *switchletMode && *tlsCertFile == "" {
-		return grpc.NewServer(), false
-	}
-	// Validate security configuration before opening a listener or contacting the backend.
-	s, proof, err := newGRPCServerWithCeiling(*tlsCertFile, *tlsKeyFile, *tlsClientCAFile, writes, *switchletMode)
-	if err != nil {
-		log.Fatalf("invalid agent TLS configuration: %v", err)
-	}
-	if err := transport.PublishLoadedTLS(transport.LoadedTLSPath, proof); err != nil {
-		log.Fatal("cannot publish process-bound TLS load evidence")
-	}
-	return s, true
-}
-
-func StartServer() {
+// StartServer runs the agent. It returns only when the frontend stops.
+func StartServer(open OpenFrontend) {
 	flag.Parse()
 	writes, err := resolveWriteCeiling(flag.CommandLine)
 	if err != nil {
@@ -581,17 +407,14 @@ func StartServer() {
 		log.Fatal("artifact writes require reservation-v1 and all cooperating journals")
 	}
 
-	s, serveGRPC := newAgentGRPCServer(writes)
-	defer s.Stop()
-	if writes.Allows(ceiling.AuthoritativeVLANs) && *vlanAuthorityJournalDir == "" {
-		log.Fatal("--vlan-authority-journal-dir is required when authoritative VLANs are enabled")
+	if *switchletMode && !*switchConfigTransactions {
+		log.Fatal("--switchlet requires --switchconfig-transactions: every generation from kube-apiserver is applied through the transaction engine")
 	}
-	if writes.Allows(ceiling.Breakout) && *breakoutJournalDir == "" {
-		log.Fatal("--breakout-journal-dir is required when breakout writes are enabled")
+	frontend := open(writes, *switchletMode)
+	if frontend != nil {
+		defer frontend.Stop()
 	}
-	if writes.Allows(ceiling.Network) && *networkJournalDir == "" {
-		log.Fatal("--network-journal-dir is required when network writes are enabled")
-	}
+	requireJournalDirs(writes)
 
 	swAgent, err := sonic.NewSonicRedisAgent(*redisAddr)
 	if err != nil {
@@ -630,31 +453,25 @@ func StartServer() {
 	if err := configureOwnership(context.Background(), server, *switchConfigOwnershipFile, *switchConfigTransactions); err != nil {
 		log.Fatalf("invalid ownership configuration: %v", err)
 	}
-	pb.RegisterSwitchAgentServiceServer(s, server)
-	hosts, err := registerHost(s, swAgent, writes.Allows(ceiling.Host))
+	hosts, err := openHostEngines(swAgent, writes.Allows(ceiling.Host))
 	if err != nil {
 		log.Fatal("host recovery initialization failed")
 	}
 	if *hostJournalDir != "" {
-		resolve := hosts.hostEngine
+		resolve := hosts.Engine
 		server.hostEngine.Store(&resolve)
 	}
-	pb.RegisterArtifactServiceServer(s, &artifactServer{allow: writes.Allows(ceiling.Artifacts), execute: artifact.SupervisorRequest})
+	if frontend != nil {
+		frontend.Register(server, hosts)
+	}
 
 	if *switchletMode {
-		runSwitchlet(server, writes, confirmer, serveGRPC)
+		runSwitchlet(server, writes, confirmer, frontend != nil)
 	}
-
-	lis, err := net.Listen("tcp", net.JoinHostPort(*bindAddress, strconv.Itoa(*port)))
-	if err != nil {
-		log.Fatalf("failed to listen: %v", err)
+	if frontend == nil {
+		log.Fatal("the agent has neither a gRPC server nor --switchlet: nothing would deliver its configuration")
 	}
-	defer func() { _ = lis.Close() }()
-
-	log.Printf("gRPC server listening at %v", lis.Addr())
-	if err := s.Serve(lis); err != nil {
-		log.Fatalf("failed to serve: %v", err)
-	}
+	frontend.Serve()
 }
 
 // startBreakoutRecovery starts recoverBreakout when the agent may write
