@@ -6,27 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"time"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
-
-func vlanVNIOverlap(a, b *api.SwitchVLANVNI) bool {
-	if a.Spec.VLANID == b.Spec.VLANID || a.Spec.VNI == b.Spec.VNI || a.Spec.RouteDistinguisher == b.Spec.RouteDistinguisher {
-		return true
-	}
-	for _, targets := range [][]api.RouteIdentifier{a.Spec.ImportRouteTargets, a.Spec.ExportRouteTargets} {
-		for _, rt := range targets {
-			if slices.Contains(b.Spec.ImportRouteTargets, rt) || slices.Contains(b.Spec.ExportRouteTargets, rt) {
-				return true
-			}
-		}
-	}
-	return false
-}
 
 // Shared neighbor identity is independent of address-family ownership. Both
 // reconcilers check the other API, including endpoint aliases and deleting claims.
