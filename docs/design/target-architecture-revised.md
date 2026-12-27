@@ -262,7 +262,7 @@ The switchlet's transaction engine talks to the NOS only through a driver interf
 
 ## Lifecycle, upgrades and operations
 
-Everything on the switch ships as a signed, digest-pinned artifact and upgrades the same way. *Not implemented yet:* release images are signed in CI, but nothing on the switch verifies a signature. The generated ZTP script checks the digests of the switchlet and the watchdog it installs, but not a signature. An agent running as switchlet also refuses every `SwitchArtifact` operation, so it cannot be upgraded this way.
+Everything on the switch ships as a signed, digest-pinned artifact and upgrades the same way. *Not implemented yet:* release images are signed in CI, but nothing on the switch verifies a signature. The generated ZTP script checks the digests of the switchlet and the watchdog it installs, but not a signature. The supervisor can upgrade a switchlet with confirm-or-rollback, where the new version proves itself (see [Switchlet upgrade](../site-artifacts.md#switchlet-upgrade)), but nothing requests it yet: an agent running as switchlet refuses every `SwitchArtifact` operation, and ZTP does not install the supervisor.
 
 - **Artifacts:** the switchlet, the watchdog, drivers and helper containers. Each is installed A/B with confirm-or-rollback, the fork's artifact supervisor made generic and smaller. The watchdog is upgraded separately from the switchlet, never in the same transaction.
 - **Rollout:** a `SwitchArtifact` (or fleet-level rollout object) selects switches by label, with batch size and pause-on-failure. Config generations use the same batching (see Config delivery).

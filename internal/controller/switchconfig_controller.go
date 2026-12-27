@@ -828,7 +828,7 @@ func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			return !e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp())
 		},
 	})
-	var switchConfigPredicates []predicate.Predicate
+	switchConfigPredicates := []predicate.Predicate{switchConfigNotOnlyFacts}
 	if r.Delivery != nil {
 		if r.Delivery.Network.Client == nil {
 			r.Delivery.Network.Client = r.Client

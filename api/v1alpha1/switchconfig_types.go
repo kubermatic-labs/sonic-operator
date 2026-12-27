@@ -997,6 +997,18 @@ type SwitchConfigStatus struct {
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+	// Device holds the facts of the device, reported by a switchlet only.
+	// They do not depend on any generation.
+	// +optional
+	Device *SwitchConfigDeviceStatus `json:"device,omitempty"`
+	// Interfaces lists the ports of the switch with their state and
+	// neighbor, reported by a switchlet only. They do not depend on any
+	// generation.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=1024
+	Interfaces []SwitchConfigInterfaceStatus `json:"interfaces,omitempty"`
 }
 
 // +kubebuilder:object:root=true

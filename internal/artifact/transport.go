@@ -70,6 +70,10 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "artifact admission full", http.StatusTooManyRequests)
 		return
 	}
+	if r.Method == http.MethodPost && r.URL.Path == switchletProofPath {
+		e.serveSwitchlet(w, r)
+		return
+	}
 	if r.Method != http.MethodPost || r.URL.Path != "/artifact" {
 		http.Error(w, "unsupported request", http.StatusBadRequest)
 		return
@@ -103,12 +107,25 @@ func SupervisorRequest(ctx context.Context, r Request) (*Result, error) {
 	if len(data) > MaxMetadataBytes {
 		return nil, fmt.Errorf("artifact metadata too large")
 	}
+	raw, err := supervisorPost(ctx, "/artifact", data)
+	if err != nil {
+		return nil, err
+	}
+	var out Result
+	if err := Decode(raw, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// supervisorPost sends data to the supervisor's socket and returns its answer.
+func supervisorPost(ctx context.Context, path string, data []byte) ([]byte, error) {
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", SocketPath)
 	}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 90 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://supervisor/artifact", bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://supervisor"+path, bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
@@ -129,9 +146,5 @@ func SupervisorRequest(ctx context.Context, r Request) (*Result, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read supervisor response")
 	}
-	var out Result
-	if err := Decode(raw, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
+	return raw, nil
 }

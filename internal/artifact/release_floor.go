@@ -98,7 +98,8 @@ func validateAgentPlans(policy Policy, plans []stagedPlan) error {
 	if len(agent) == 0 {
 		return nil
 	}
-	if len(agent) != 5 {
+	switchlet := runsSwitchlet(agent["AgentUnit"].file.Data) || runsSwitchlet(agent["AgentUnit"].previous)
+	if !switchlet && len(agent) != 5 {
 		return fmt.Errorf("complete declared agent recovery set required")
 	}
 	for _, p := range agent {
@@ -112,6 +113,9 @@ func validateAgentPlans(policy Policy, plans []stagedPlan) error {
 		if p.record.PreviousMode != mode {
 			return fmt.Errorf("protected old agent input mode is not restorable")
 		}
+	}
+	if switchlet {
+		return validateSwitchletSet(policy, agent)
 	}
 	b := agent["AgentBinary"]
 	if ValidateAgentRelease(policy, Digest(b.file.Data)) != nil || ValidateAgentRelease(policy, Digest(b.previous)) != nil {

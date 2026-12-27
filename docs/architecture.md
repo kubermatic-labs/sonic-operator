@@ -58,7 +58,9 @@ A walkthrough: [First switch](/installation/first-switch).
 In the target architecture the manager never connects to a switch. Each
 switch enrolls once, receives a per-switch client certificate, and its
 switchlet watches its own `SwitchConfig` in kube-apiserver and applies it with
-the same transaction engine. The switchlet and enrollment exist
+the same transaction engine. It reports the device's facts, ports and neighbors
+in the status of that `SwitchConfig`, from which the manager fills the `Switch`
+and creates its `SwitchInterface` objects. The switchlet and enrollment exist
 (`--enable-switchlet-delivery`, `--enable-enrollment`); removing push delivery
 is tracked in #58. See the
 [target architecture](/design/target-architecture-revised) and

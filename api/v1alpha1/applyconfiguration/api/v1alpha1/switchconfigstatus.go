@@ -57,6 +57,13 @@ type SwitchConfigStatusApplyConfiguration struct {
 	// Conditions are Configured, Running and Persisted, each for
 	// attemptedGeneration.
 	Conditions []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
+	// Device holds the facts of the device, reported by a switchlet only.
+	// They do not depend on any generation.
+	Device *SwitchConfigDeviceStatusApplyConfiguration `json:"device,omitempty"`
+	// Interfaces lists the ports of the switch with their state and
+	// neighbor, reported by a switchlet only. They do not depend on any
+	// generation.
+	Interfaces []SwitchConfigInterfaceStatusApplyConfiguration `json:"interfaces,omitempty"`
 }
 
 // SwitchConfigStatusApplyConfiguration constructs a declarative configuration of the SwitchConfigStatus type for use with
@@ -132,6 +139,27 @@ func (b *SwitchConfigStatusApplyConfiguration) WithConditions(values ...*v1.Cond
 			panic("nil value passed to WithConditions")
 		}
 		b.Conditions = append(b.Conditions, *values[i])
+	}
+	return b
+}
+
+// WithDevice sets the Device field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Device field is set to the value of the last call.
+func (b *SwitchConfigStatusApplyConfiguration) WithDevice(value *SwitchConfigDeviceStatusApplyConfiguration) *SwitchConfigStatusApplyConfiguration {
+	b.Device = value
+	return b
+}
+
+// WithInterfaces adds the given value to the Interfaces field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the Interfaces field.
+func (b *SwitchConfigStatusApplyConfiguration) WithInterfaces(values ...*SwitchConfigInterfaceStatusApplyConfiguration) *SwitchConfigStatusApplyConfiguration {
+	for i := range values {
+		if values[i] == nil {
+			panic("nil value passed to WithInterfaces")
+		}
+		b.Interfaces = append(b.Interfaces, *values[i])
 	}
 	return b
 }

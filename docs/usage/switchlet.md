@@ -62,6 +62,9 @@ With the flag, for a `Switchlet` switch the manager:
   longer than a lease duration (`LeaseReadFailed`). Whether a generation was applied is reported by
   the SwitchConfig and `status.appliedSwitchConfigGeneration`, not by the
   state, as under push;
+- copies the device facts the switchlet reports into the Switch and its
+  `SwitchInterface` objects, and creates those objects; see
+  [Device facts](#device-facts);
 - sets the `SwitchletConnected` condition from the switch's Lease:
 
   | Reason | Meaning |
@@ -121,7 +124,7 @@ The manager reads Leases in `sonic-switches` with the Role
 it every Switchlet switch reports `LeaseUnreadable` with a `forbidden`
 message.
 
-Per-kind objects (`SwitchVRF`, `SwitchVLAN`, `SwitchInterface` and so on)
+Per-kind objects (`SwitchVRF`, `SwitchVLAN` and so on)
 of a `Switchlet` switch are not written: the manager does not dial the
 switch for them either, so each of their reconciles fails with
 `ErrSwitchlet` ("the switch receives its configuration as a switchlet …")
@@ -129,6 +132,87 @@ and is retried with error backoff. The switchlet applies only its
 SwitchConfig, and only the sections listed in
 [What it applies](#what-it-applies). Do not combine per-kind objects with a
 `Switchlet` switch. The push path is unchanged for every other switch.
+
+### Device facts
+
+The manager reads the MAC address, SKU, firmware, ports and neighbors of a
+push switch over gRPC. A switchlet reports them itself, in the status of its
+own `SwitchConfig`, the only object besides its `SwitchCommand` and its Lease
+that it may write:
+
+- `status.device`: `macAddress`, `sku` and `firmwareVersion`;
+- `status.interfaces[]`, one entry per port: `name` (the native name, such as
+  `Ethernet0`), `adminState`, `operationalState`, `aliasName`, `macAddress`,
+  `neighbor` (from LLDP) and `physicalPort` (false for all but the first
+  interface of a broken-out port).
+
+```sh
+kubectl get switchconfig -n sonic-switches leaf-01 -o jsonpath='{.status.device}'
+kubectl get switchinterfaces -o wide
+```
+
+**When.** The switchlet reads them when its SwitchConfig appears and then
+every minute, and writes them only when they changed. A changed fact is
+therefore in the SwitchConfig about a minute later, and a port or neighbor that flaps
+costs one write a minute; what happened between two reads is not reported.
+Nothing is read while the switchlet applies a generation or a transaction is
+in flight, so a changed fact arrives after it. A read that is running then is
+dropped, a status write that was already sent is completed; a generation never
+waits for either. If a read fails,
+the last report stays, the agent logs why, and the switchlet retries after 5
+seconds, doubling up to a minute.
+
+**New switches.** The report does not need an applied generation. The compiler
+writes a first, empty SwitchConfig for every Switch, the switchlet reports
+into it once it enrolled, and the manager creates one `SwitchInterface` per
+reported port, named as under push (`<switch>-eth<n>-<m>`), with
+`spec.adminState` set to the state found. A Switch that is created with
+`spec.paused: true` gets no SwitchConfig, and so no report, until the pause
+is lifted.
+
+**Limits.** A report holds at most 1024 ports, and at most 256 KiB for them;
+beyond that the neighbors, then the aliases of the last ports are left out,
+which the agent logs. Texts are cut (128 bytes for a neighbor's name) and
+stripped of characters that cannot be printed.
+
+**What the manager does with it.** The report is input from the switch. The
+manager checks every name and value again, reads it only for the Switch that
+controls the SwitchConfig, and creates or updates only `SwitchInterface`
+objects of that Switch:
+
+- It never deletes a `SwitchInterface`, also when a report no longer lists the
+  port. Delete the object of a port that is gone yourself.
+- An object that you declared under the same name for the same port stays
+  yours: only its status is filled.
+- An object of that name for another switch or port is left alone and named in
+  `DeviceReported`.
+- Once a switch has 2048 `SwitchInterface` objects, no more are created from
+  its report.
+
+The `DeviceReported` condition of the Switch says whether its facts are
+current:
+
+| Status | Reason | Meaning |
+|--------|--------|---------|
+| `True` | `Reported` | The facts are those the switchlet reports. |
+| `False` | `ReportNotTakenOver` | A part of the report was not taken over, or objects are still being created. The message names what and why. The rest is current. |
+| `Unknown` | `SwitchletNotConnected` | The switchlet is not connected. MAC address, SKU, firmware and ports are its last report. |
+| `Unknown` | `SwitchletObserving` | The manager has just started and has not seen the switchlet renew its Lease yet. |
+| `Unknown` | `NotReported` | The switchlet has not reported yet, or runs an earlier release that does not report. |
+| `Unknown` | `NoSwitchConfig` | The Switch has no SwitchConfig: see its `Compiled` condition. |
+
+A `SwitchInterface` has the same in its `Observed` condition, and its
+`status.state` follows it: `Ready` while its values are current, `Failed`
+once the switchlet is not connected, `Pending` before the first report. When
+the switchlet stops, `operationalState`, `neighbor` and the other values keep
+the last report; read them together with `state` or `Observed`. A port that
+the report does not list has `Observed` `False` with reason `PortNotReported`
+and the states `Unknown`, not `Down`. Reason `IdentityConflict` means that
+`spec.handle` and `spec.nativeName` name different ports.
+
+Update the CRDs and the manager before the agents. A cluster with the CRDs of
+an earlier release drops the facts; the switchlet then tries again every ten
+minutes.
 
 ### Finalizers left by push delivery
 
@@ -160,10 +244,11 @@ either:
 1. set `spec.configDelivery` of the Switch back to `Push`. The manager then
    recovers the recorded operation (or releases the VLAN authority) through
    the agent as before, and removes the finalizer; or
-2. reprovision the switch, which clears its journals, and then remove the
-   finalizer by hand. This is the same step the switchlet asks for: it
-   refuses a switch whose journals hold push-delivery records with reason
-   `PushDeliveryState`.
+2. reprovision the switch, and then remove the finalizers with
+   `kubectl sonic reprovision finalizers SWITCH`, which refuses while the
+   cluster does not show that the switch enrolled again and holds no push
+   records; see [Moving a switch to the
+   switchlet](switchlet-migration.md#7-remove-the-finalizers-of-push-delivery).
 
 Without `--enable-switchlet-delivery` recovery is unchanged.
 
@@ -422,7 +507,8 @@ generation's conditions `False` (reason `Failed`) instead of keeping them
    the same UID and `resourceVersion` check. It sets
    `appliedGeneration`, `failedGeneration`, the `Configured`, `Running` and
    `Persisted` conditions, `supportedSchemaVersions` and `driver` (name,
-   version, capabilities).
+   version, capabilities). It reports the [device facts](#device-facts)
+   separately, at most once a minute.
 6. **Heartbeat.** The switchlet renews the Lease `sonic-switches/<switch>`
    every 10 seconds (GET, then update; 40-second duration). It records the
    certificate expiry in the annotation
@@ -728,7 +814,8 @@ order of [EVPN/VXLAN](/usage/evpn-vxlan#deployment-order) apply.
 EVPN peer only after it was saved `Down`. A generation that creates peers as
 `Up` is rolled back and not tried again until the SwitchConfig changes. That
 also holds for a reprovisioned switch: set the peers to `Down` first, then to
-`Up` as the deployment order says.
+`Up` as the deployment order says. `kubectl sonic reprovision check` lists the
+peers that are `Up`.
 
 The SwitchConfig does not carry everything the device objects hold. The
 switchlet recovers it, or refuses the generation with reason `InvalidSpec` and
@@ -769,8 +856,16 @@ already applied are refused by the agent and the generation is rolled back.
 #### Push-delivery state
 
 A switch whose journals hold records written by the manager's push delivery
-is refused with reason `PushDeliveryState`. Moving a pushed switch to
-switchlet mode is not supported yet: reprovision it.
+is refused with reason `PushDeliveryState`. The switchlet does not take over
+a pushed switch: reinstall it, see [Moving a switch to the
+switchlet](switchlet-migration.md).
+
+The switchlet looks at the network journal and at the ownership record, for
+the kinds it applies. It does not look at the VLAN authority and breakout
+journals, nor report records of kinds it does not apply. It also does not look
+when the engine's journal says that the current generation of the same
+SwitchConfig object is applied already. A SwitchConfig that was deleted and
+created again is always checked.
 
 Referenced Secret keys are read from the switch's own Secret
 `sonic-switches/<switch>`. A Secret or key that does not exist is reported
@@ -990,5 +1085,8 @@ once the token was refused).
   journal (`RecoverExpired`). That is local recovery of a transaction the
   agent recorded earlier, not a write the caller requests, and it predates
   switchlet mode.
+- **An upgrade needs a ZTP run.** The supervisor can upgrade a switchlet and
+  roll it back, but nothing can request it yet; see [Switchlet
+  upgrade](../site-artifacts.md#switchlet-upgrade).
 - The key is a file. A TPM-backed key is not implemented.
 - OpenTelemetry tracing is not implemented.
