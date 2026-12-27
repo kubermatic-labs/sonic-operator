@@ -212,9 +212,13 @@ spec:
       mode: 4x25G
 ```
 
-It checks both before it changes anything. Then it breaks out the ports, sets
-the hostname, saves all of it to `config_db.json` in one write, switches the
-FRR mode, and installs and starts the switchlet.
+It checks both before it changes anything, except that at the [first
+boot](#first-boot) it adds the missing port data of the hardware description
+before it checks the breakouts. Then it breaks out the ports, sets the hostname,
+switches the FRR mode, and installs and starts the switchlet. On a switch that
+is configured already it saves the hostname, the FRR mode and the ports to
+`config_db.json` in one write, before it switches the FRR mode. At the first
+boot all of it is in the file written at the end.
 
 #### FRR mode
 
@@ -254,6 +258,12 @@ holds exactly the ports SONiC computes for the mode and that nothing else
 changed, and waits up to 90 seconds until the new ports exist in `APPL_DB`,
 `STATE_DB` and the kernel. Only then are they saved. New ports are admin down
 until a `SwitchConfig` says otherwise.
+
+At the first boot nothing is saved yet, so only the running configuration is
+checked, and the default mode of the HwSKU (`default_brkout_mode` in its
+`hwsku.json`) counts as the saved one: that is what a reboot returns to. If a
+later step fails, ZTP runs the script again, which keeps the ports that have
+their mode already.
 
 A port that has its mode, running and saved, is left alone, whatever is
 configured on it: running the script again changes nothing. Otherwise the
