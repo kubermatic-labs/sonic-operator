@@ -93,6 +93,10 @@ An empty/partial discovery or failed operation never authorizes broad pruning.
 
 ## Status and recovery
 
+This is the status on a switch delivered by push. For a switchlet switch see
+[Status of the network and host
+objects](switchlet.md#status-of-the-network-and-host-objects).
+
 - `observedGeneration`: the spec generation evaluated in this attempt.
 - `mode`, `supportedModes`, `children`: latest valid observation, with child lanes,
   speed, admin state and MTU represented by Kubernetes API types.

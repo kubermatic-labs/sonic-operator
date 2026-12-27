@@ -124,14 +124,13 @@ The manager reads Leases in `sonic-switches` with the Role
 it every Switchlet switch reports `LeaseUnreadable` with a `forbidden`
 message.
 
-Per-kind objects (`SwitchVRF`, `SwitchVLAN` and so on)
-of a `Switchlet` switch are not written: the manager does not dial the
-switch for them either, so each of their reconciles fails with
-`ErrSwitchlet` ("the switch receives its configuration as a switchlet …")
-and is retried with error backoff. The switchlet applies only its
-SwitchConfig, and only the sections listed in
-[What it applies](#what-it-applies). Do not combine per-kind objects with a
-`Switchlet` switch. The push path is unchanged for every other switch.
+The network and host objects (`SwitchVRF`, `SwitchVLAN` and so on) of a
+`Switchlet` switch are compiled into its SwitchConfig, and the switchlet
+applies the sections listed in [What it applies](#what-it-applies). Their own
+controllers leave them alone: they do not dial the switch, write nothing and
+add no finalizer. What the objects report is described in [Status of the
+network and host objects](#status-of-the-network-and-host-objects). The push
+path is unchanged for every other switch.
 
 ### Device facts
 
@@ -213,6 +212,57 @@ and the states `Unknown`, not `Down`. Reason `IdentityConflict` means that
 Update the CRDs and the manager before the agents. A cluster with the CRDs of
 an earlier release drops the facts; the switchlet then tries again every ten
 minutes.
+
+### Status of the network and host objects
+
+The manager reads nothing from a `Switchlet` switch, so it cannot observe a
+single object there. `Ready`, `Synced` and the other conditions of a
+`SwitchVRF`, `SwitchVLAN`, `SwitchSystem` and so on follow from what the
+switchlet reports for the `SwitchConfig` generation that includes the object.
+The SwitchConfig compiler writes them together with `Compiled` and `Applied`;
+`--deliver-switchconfig` makes no difference. The manager needs
+`--enable-switchconfig-compiler`: without it there is no SwitchConfig, and
+nothing updates these conditions.
+
+`Ready=True` means: the switchlet applied a generation that includes the
+object as it is declared now, read its configuration back, confirmed the
+generation, saved it, and is connected. It does not mean that a BGP session is
+established or that traffic flows. As usual, a condition counts only when its
+`observedGeneration` is the object's `metadata.generation`; health checks that
+read `Ready` and `observedGeneration` work.
+
+| `Ready` | Reason | Meaning |
+|---------|--------|---------|
+| `True` | `Applied` | See above. |
+| `Unknown` | `Pending` | The switchlet has not finished the generation yet. |
+| `False` | `RolledBack` | The switch rolled the generation back. The switchlet's message names the entry that failed: the object of that entry says that it failed, the others name that object. If it names none (a deadline passed, for example), every object has the whole message. |
+| `False` | a reason of the SwitchConfig, such as `SecretMissing`, `InvalidSpec`, `NotSupportedBySwitchlet` or `PushDeliveryState` | The switchlet does not apply the generation. |
+| `False` | the reason of `Compiled`, such as `InvalidConfiguration`, `ConflictingClaim` or `NotRepresentable` | The object is not in the SwitchConfig. |
+| `False` | `SwitchPaused`, `RolloutPending`, `SwitchConfigTooLarge` and other reasons of a held SwitchConfig | The object as it is declared now is held back. Objects that the hold does not touch keep the status of the generation the switch has. |
+| `Unknown` | `ObserveNotReported` | The object has `managementPolicy: Observe`. The switchlet leaves its configuration alone and does not report it, so the object is neither written nor observed. This is not an error. |
+| `Unknown` | `SwitchletNotConnected` | The switchlet is not connected. The message has the last known state. |
+| `Unknown` | `SwitchletObserving` | The manager has just started and has not seen the switchlet renew its Lease yet. An object that was ready before stays ready meanwhile. |
+| `Unknown` or `False` | `SwitchletRecoveryPending`, `SwitchletAuthorityPending` | The object has a [finalizer of push delivery](#finalizers-left-by-push-delivery). |
+
+The other conditions and fields:
+
+- `Synced`, `ConfigurationReady`, `PersistenceReady` and, on host objects,
+  `RecoveryReady` are the same as `Ready`: the switchlet reports a generation
+  only as a whole.
+- `RuntimeReady` is never `True`. While `Ready` is `True`, it is `Unknown` with
+  reason `RuntimeNotReported`: the switchlet checks the runtime of VRFs, L3
+  interfaces, port channels, VLANs and host settings while it applies a
+  generation, but does not report it per object. `runtimeVerified` stays false.
+- `exists`, `configurationVerified` and `persistenceVerified` follow `Ready`.
+  `status.observed`, a VLAN's `adoptionDigest` and a breakout's `mode` and
+  `children` are empty: what push delivery observed is removed.
+- A `SwitchVLAN` lists in `status.members` the members that the switchlet read
+  back for the applied generation, and has no `exists` when it reported none.
+- A `SwitchInterface` has these conditions in `status.portConfiguration`.
+  `AdminPersistenceReady` stays `False` on a `Switchlet` switch.
+
+A switchlet does not migrate the FRR mode, which is set when the switch is
+provisioned: a `SwitchFRRMigration` is not in the SwitchConfig.
 
 ### Finalizers left by push delivery
 
