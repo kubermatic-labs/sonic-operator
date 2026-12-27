@@ -44,6 +44,13 @@ const (
 	// MaxSwitchletBytes bounds a switchlet binary.
 	MaxSwitchletBytes = 96 << 20
 
+	// Where ZTP installs the supervisor, its unit and its policy, and the
+	// directory of the supervisor's journal.
+	SupervisorFile     = "/" + supervisorPath
+	SupervisorUnitFile = "/" + supervisorUnitPath
+	PolicyFile         = "/" + bootstrapPolicyPath
+	StateDir           = "/host/sonic-operator-artifacts"
+
 	switchletUpgradePath = "/switchlet/upgrade"
 	maxAccepted          = 4
 )
@@ -55,6 +62,14 @@ type SwitchletUpgradePolicy struct {
 	// Accepted are the SHA-256 digests of the switchlets ZTP installed, the
 	// first version an upgrade may fall back to.
 	Accepted []string `json:"accepted"`
+}
+
+// ProvisionedPolicy is the policy that ZTP installs on a switch with the
+// SONiC image whose sonic_version.yml has the digest image, and the switchlet
+// with the digest switchlet.
+func ProvisionedPolicy(image, switchlet string) ([]byte, error) {
+	return json.Marshal(Policy{Baseline: SwitchletBaseline, ImageSHA256: image,
+		SwitchletUpgrades: &SwitchletUpgradePolicy{Releases: SwitchletReleasesDeclared, Accepted: []string{switchlet}}})
 }
 
 func (p *SwitchletUpgradePolicy) validate() error {

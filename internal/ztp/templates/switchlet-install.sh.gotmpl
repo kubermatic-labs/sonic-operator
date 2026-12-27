@@ -15,6 +15,8 @@ so_record="${so_state}/ztp-installed"
 # Exists while a file the switchlet reads at its start is newer than the
 # running switchlet, also if a run stops in between.
 so_restart="${so_state}/ztp-restart-switchlet"
+# The same for the artifact supervisor.
+so_restart_supervisor="${so_state}/ztp-restart-supervisor"
 
 # This switch must be the one the Switch object describes: the switchlet
 # presents this serial number with the join token.
@@ -63,6 +65,34 @@ case "${so_image}" in
 {{ end }}  ;;
 esac
 
+{{ with .Supervisor }}printf '%s' {{ shellQuote .Unit.Encoded }} | base64 -d >"${so_tmp}/{{ .Unit.Name }}"
+printf '%s' {{ shellQuote .Policy.Encoded }} | base64 -d | sed "s/{{ .Placeholder }}/${so_image}/" >"${so_tmp}/{{ .Policy.Name }}"
+
+{{ end }}# so_supervisor_state prints what the artifact supervisor last did: "none",
+# "busy", "unreadable", or, once a switchlet version was confirmed by an
+# upgrade from the cluster, "kept BINARY-SHA256 UNIT-SHA256". Such a version is
+# never replaced by the one of this script: it is newer, and the supervisor
+# would restore it at the next boot.
+so_supervisor_state() {
+  python3 - {{ shellQuote .SupervisorJournal }} <<'EOF' || echo unreadable
+import json, sys
+try:
+    with open(sys.argv[1]) as f:
+        j = json.load(f)
+    if j["phase"] not in ("Confirmed", "RolledBack", "Conflict"):
+        print("busy")
+    elif j.get("active"):
+        files = {f["slot"]: f["hash"] for f in j["active"]["files"]}
+        print("kept", files["AgentBinary"], files["AgentUnit"])
+    else:
+        print("none")
+except FileNotFoundError:
+    print("none")
+except Exception:
+    print("unreadable")
+EOF
+}
+
 # so_check PATH SHA256 stops unless PATH is missing, has that content, or has
 # content this script wrote (recorded in so_record).
 so_check() {
@@ -108,7 +138,8 @@ so_fetch() {
   esac
 }
 so_fetch {{ shellQuote .Watchdog.URL }} {{ shellQuote .Watchdog.Display }} {{ .Watchdog.SHA256 }} {{ shellQuote .Watchdog.Path }} {{ .Watchdog.Program }} watchdog
-so_fetch {{ shellQuote .Switchlet.URL }} {{ shellQuote .Switchlet.Display }} {{ .Switchlet.SHA256 }} {{ shellQuote .Switchlet.Path }} {{ .Switchlet.Program }} switchlet
+{{ with .Supervisor }}so_fetch {{ shellQuote .Artifact.URL }} {{ shellQuote .Artifact.Display }} {{ .Artifact.SHA256 }} {{ shellQuote .Artifact.Path }} {{ .Artifact.Program }} supervisor
+{{ end }}so_fetch {{ shellQuote .Switchlet.URL }} {{ shellQuote .Switchlet.Display }} {{ .Switchlet.SHA256 }} {{ shellQuote .Switchlet.Path }} {{ .Switchlet.Program }} switchlet
 
 # so_watchdog and so_switchlet FUNCTION call FUNCTION NAME PATH MODE for every
 # file of the watchdog and of the switchlet.
@@ -123,9 +154,19 @@ so_switchlet() {
 {{ with .Unit }}  "$1" {{ .Name }} {{ shellQuote .Path }} {{ .Mode }}
 {{ end }}  "$1" switchlet {{ shellQuote .Switchlet.Path }} 0755
 }
-so_conflict() { so_check "$2" "$(so_sha "${so_tmp}/$1")"; }
+{{ with .Supervisor }}so_supervisor() {
+  "$1" supervisor {{ shellQuote .Artifact.Path }} 0755
+{{ with .Unit }}  "$1" {{ .Name }} {{ shellQuote .Path }} {{ .Mode }}
+{{ end }}{{ with .Policy }}  "$1" {{ .Name }} {{ shellQuote .Path }} {{ .Mode }}
+{{ end }}}
+{{ end }}so_conflict() { so_check "$2" "$(so_sha "${so_tmp}/$1")"; }
 so_watchdog so_conflict
-so_switchlet so_conflict
+{{ if .Supervisor }}so_supervisor so_conflict
+{{ end }}case "$(so_supervisor_state)" in
+kept\ * | busy) ;; # Decided below, once the supervisor is at rest.
+unreadable) so_fail "the journal {{ .SupervisorJournal }} of the artifact supervisor cannot be read, so which switchlet belongs on this switch is unknown; run the script again once the supervisor works (see journalctl -u sonic-operator-artifact-supervisor.service), or reinstall SONiC through ONIE" ;;
+*) so_switchlet so_conflict ;;
+esac
 # The private directories of both programs. An existing directory is used
 # with its content, never changed.
 for so_dir in{{ range .JournalDirs }} {{ shellQuote . }}{{ end }}; do
@@ -155,12 +196,21 @@ except Exception:
 print("pending" if entry else "settled")
 EOF
 )" || state=unreadable
+    if [ "${state}" = settled ]; then
+      case "$(so_supervisor_state)" in
+      busy) state=upgrade ;;
+      unreadable) so_fail "the journal {{ .SupervisorJournal }} of the artifact supervisor cannot be read, so whether an upgrade is in flight is unknown" ;;
+      esac
+    fi
     case "${state}" in
     settled) return 0 ;;
-    pending) sleep 5 ;;
+    pending | upgrade) sleep 5 ;;
     *) so_fail "the transaction journal ${journal} cannot be read, so whether a SwitchConfig generation is in flight is unknown" ;;
     esac
   done
+  if [ "${state}" = upgrade ]; then
+    so_fail "an upgrade is still in flight after 5 minutes (see journalctl -u sonic-operator-artifact-supervisor.service)"
+  fi
   so_fail "a SwitchConfig generation is still in flight in ${journal} after 5 minutes"
 }
 
@@ -188,6 +238,7 @@ so_install() {
   sync -- "${so_record}" "$2.sonic-operator-ztp" || so_fail "cannot sync $2"
   case "$1" in
   switchlet | switchlet.service | config) : >"${so_restart}" || so_fail "cannot write ${so_restart}" ;;
+  supervisor | supervisor.service | policy) : >"${so_restart_supervisor}" || so_fail "cannot write ${so_restart_supervisor}" ;;
   esac
   mv -fT -- "$2.sonic-operator-ztp" "$2" || so_fail "cannot install $2"
 }
@@ -206,9 +257,45 @@ fi
 systemctl enable --now {{ .WatchdogTimer }} || so_fail "cannot start {{ .WatchdogTimer }}"
 echo "sonic-operator: the rollback watchdog is installed and running"
 
+{{ with .Supervisor }}
+# The artifact supervisor takes the switchlet releases that the cluster
+# declares. It starts before the switchlet: at boot it restores the version
+# confirmed last. An upgrade in flight ends before anything is replaced.
+so_policy_dir="$(dirname -- {{ shellQuote .Policy.Path }})"
+if [ ! -e "${so_policy_dir}" ] && [ ! -L "${so_policy_dir}" ]; then
+  mkdir -m 0700 -- "${so_policy_dir}" || so_fail "cannot create ${so_policy_dir}"
+fi
+so_supervisor so_install
+sync
+systemctl daemon-reload || so_fail "systemctl daemon-reload failed"
+systemctl enable {{ .UnitName }} || so_fail "cannot enable {{ .UnitName }}"
+if [ -e "${so_restart_supervisor}" ]; then
+  so_settled
+  systemctl restart {{ .UnitName }} || so_fail "the artifact supervisor does not start (see journalctl -u {{ .UnitName }})"
+  rm -f -- "${so_restart_supervisor}"
+else
+  systemctl start {{ .UnitName }} || so_fail "the artifact supervisor does not start (see journalctl -u {{ .UnitName }})"
+fi
+systemctl is-active --quiet {{ .UnitName }} || so_fail "the artifact supervisor does not stay up (see journalctl -u {{ .UnitName }})"
+echo "sonic-operator: the artifact supervisor is installed and running"
+{{ end }}
 # Only now the switchlet, so that a switch whose new watchdog does not work
 # keeps the switchlet it has.
-so_switchlet so_install
+so_settled
+so_kept="$(so_supervisor_state)"
+case "${so_kept}" in
+kept\ *)
+  so_have="kept $(so_sha {{ shellQuote .Switchlet.Path }} 2>/dev/null) $(so_sha {{ shellQuote .Unit.Path }} 2>/dev/null)" || true
+  if [ "${so_have}" != "${so_kept}" ]; then
+    so_fail "the switchlet that an upgrade from the cluster confirmed on this switch is not the installed one, and the artifact supervisor has not restored it (see journalctl -u sonic-operator-artifact-supervisor.service); reboot the switch to let it, or reinstall SONiC through ONIE"
+  fi
+  echo "sonic-operator: keeping the switchlet that an upgrade from the cluster confirmed; to change it, declare a release in the SwitchArtifact of this switch"
+  ;;
+*)
+  so_switchlet so_conflict
+  so_switchlet so_install
+  ;;
+esac
 sync
 systemctl daemon-reload || so_fail "systemctl daemon-reload failed"
 {{ end }}

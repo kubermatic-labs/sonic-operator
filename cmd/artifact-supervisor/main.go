@@ -47,7 +47,7 @@ func main() {
 	if err != nil {
 		log.Fatal("cooperating writer journals cannot be verified")
 	}
-	engine, native, err := artifact.NewNativeEngine("/", "/host/sonic-operator-artifacts", policy, fence)
+	engine, native, err := artifact.NewNativeEngine("/", artifact.StateDir, policy, fence)
 	if err != nil {
 		log.Fatal("cannot open exclusive artifact recovery state")
 	}
