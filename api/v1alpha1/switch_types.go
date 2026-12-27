@@ -141,6 +141,27 @@ const (
 	NextBootModeInstallOS NextBootMode = "InstallOS"
 )
 
+// FRRMode selects the daemon that writes the configuration of FRR.
+type FRRMode string
+
+const (
+	// FRRModeUnified runs frrcfgd (frr_mgmt_framework_config true,
+	// docker_routing_config_mode unified).
+	FRRModeUnified FRRMode = "Unified"
+)
+
+// BaseConfiguration is configuration that has to be in place before the
+// switch applies its first SwitchConfig, and that SwitchConfig does not carry.
+type BaseConfiguration struct {
+	// FRRMode sets the FRR mode at first boot. Unified runs frrcfgd, which the
+	// default BGP backend needs. A switch that is not in this mode and already
+	// has routing configuration, or has run its switchlet, is refused and left
+	// unchanged. If omitted, the mode is left as it is.
+	// +optional
+	// +kubebuilder:validation:Enum=Unified
+	FRRMode FRRMode `json:"frrMode,omitempty"`
+}
+
 // EnrollmentApproval selects how an enrollment certificate request of a
 // switch is approved.
 type EnrollmentApproval string
@@ -312,6 +333,11 @@ type SwitchSpec struct {
 	// +optional
 	// +kubebuilder:validation:Enum=None;InstallOS
 	NextBootMode NextBootMode `json:"nextBootMode,omitempty"`
+
+	// BaseConfiguration is applied once by --ztp-mode=generated, at first boot.
+	// Changing it later does not change a configured switch.
+	// +optional
+	BaseConfiguration *BaseConfiguration `json:"baseConfiguration,omitempty"`
 
 	// MacAddress is the MAC address assigned to this interface.
 	MacAddress string `json:"macAddress"`

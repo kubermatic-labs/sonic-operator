@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"time"
 
+	"google.golang.org/grpc"
+
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
@@ -74,6 +76,13 @@ func switchConfigTimeout(entries int) time.Duration {
 	return max(floor, time.Duration(entries)*perEntry)
 }
 
+// maxSwitchConfigResponse bounds an answer to ApplySwitchConfig. It carries
+// the runtime evidence of every entry: for a VLANVNI up to 256 remote MACs
+// and 256 replication entries, about 44 KB, so that a delivery of 256 of them
+// (switchConfigMaxVLANVNIEntries in internal/controller) can exceed gRPC's
+// default of 4 MiB.
+const maxSwitchConfigResponse = 16 << 20
+
 func (c *defaultSwitchAgentClient) ApplySwitchConfig(ctx context.Context, d *agent.SwitchConfigDelivery) ([]agent.SwitchConfigEntryResult, error) {
 	results, _, err := c.ApplySwitchConfigReport(ctx, d)
 	return results, err
@@ -89,7 +98,7 @@ func (c *defaultSwitchAgentClient) ApplySwitchConfigReport(ctx context.Context, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, switchConfigTimeout(len(d.Entries)))
 	defer cancel()
-	resp, err := c.client.ApplySwitchConfig(ctx, wire)
+	resp, err := c.client.ApplySwitchConfig(ctx, wire, grpc.MaxCallRecvMsgSize(maxSwitchConfigResponse))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -97,7 +106,7 @@ func (c *defaultSwitchAgentClient) ApplySwitchConfigReport(ctx context.Context, 
 	if results == nil {
 		return nil, nil, err
 	}
-	report := &agent.SwitchConfigReport{Ownership: resp.GetOwnership(), Deleted: resp.GetDeleted(), DeleteBlocked: resp.GetDeleteBlocked(), Transactional: resp.GetTransactional(), ConfirmOnlySupported: resp.GetConfirmOnlySupported()}
+	report := &agent.SwitchConfigReport{Ownership: resp.GetOwnership(), Deleted: resp.GetDeleted(), DeleteBlocked: resp.GetDeleteBlocked(), Transactional: resp.GetTransactional(), ConfirmOnlySupported: resp.GetConfirmOnlySupported(), VLANVNIBatchSupported: resp.GetVlanvniBatchSupported()}
 	return results, report, err
 }
 

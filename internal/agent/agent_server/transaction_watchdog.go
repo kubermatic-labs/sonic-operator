@@ -54,7 +54,7 @@ func (w *installedWatchdog) Arm(ctx context.Context, e txn.Entry) error {
 func (w *installedWatchdog) installed() error {
 	cfg, err := w.config()
 	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("no rollback watchdog is installed (%s does not exist): bootstrap the host recovery with journalLayout %s (SwitchArtifact spec.bootstrap.hostRecovery), which watches %s", host.RecoveryConfigFile, host.FleetLayoutV2, host.FleetTransactionJournalDir)
+		return fmt.Errorf("no rollback watchdog is installed (%s does not exist): bootstrap the host recovery with journalLayout %s (SwitchArtifact spec.bootstrap.hostRecovery, or on a switchlet the generated ZTP script; see docs/usage/provisioning.md), which watches %s", host.RecoveryConfigFile, host.FleetLayoutV2, host.FleetTransactionJournalDir)
 	}
 	if err != nil {
 		return fmt.Errorf("the rollback watchdog's configuration %s cannot be read safely (it must be a valid JSON file owned by root with mode 0600): %w", host.RecoveryConfigFile, err)

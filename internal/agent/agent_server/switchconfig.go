@@ -55,7 +55,7 @@ func (s *proxyServer) ApplySwitchConfig(ctx context.Context, request *pb.ApplySw
 		latched, err := s.transactions.Latched(ctx, txn.Generation{UID: request.GetSwitchConfigUid(), Number: request.GetGeneration()})
 		if err != nil {
 			out := switchConfigNotAttempted(request, "transaction: "+err.Error())
-			out.Transactional, out.ConfirmOnlySupported = true, true
+			s.reportTransactionSupport(out)
 			return out, nil
 		}
 		// A confirm-only request writes nothing but the confirmation, so
@@ -63,12 +63,12 @@ func (s *proxyServer) ApplySwitchConfig(ctx context.Context, request *pb.ApplySw
 		if request.GetRequireTransaction() && latched == nil && !request.GetConfirmOnly() {
 			if message := s.completePendingNetwork(ctx, request); message != "" {
 				out := switchConfigOperationPending(request, message)
-				out.Transactional, out.ConfirmOnlySupported = true, true
+				s.reportTransactionSupport(out)
 				return out, nil
 			}
 		}
 		out := s.applySwitchConfigTransaction(ctx, request)
-		out.Transactional, out.ConfirmOnlySupported = true, true
+		s.reportTransactionSupport(out)
 		return out, nil
 	}
 	if request.GetRequireTransaction() {
@@ -87,6 +87,15 @@ func (s *proxyServer) ApplySwitchConfig(ctx context.Context, request *pb.ApplySw
 		return switchConfigNotInFlight(request, "the agent runs without --switchconfig-transactions, so no transaction is in flight to confirm"), nil
 	}
 	return s.dispatchSwitchConfig(ctx, request), nil
+}
+
+// reportTransactionSupport sets what an agent with the transaction engine
+// supports on its answer to a generation. The manager reads each of them from
+// the last answer and falls back to the behaviour for an older agent without.
+func (s *proxyServer) reportTransactionSupport(out *pb.ApplySwitchConfigResponse) {
+	out.Transactional, out.ConfirmOnlySupported = true, true
+	// The same condition as batchHandler inside a transaction.
+	_, out.VlanvniBatchSupported = s.SwitchAgent.(networkVLANVNIBackend)
 }
 
 // dispatchSwitchConfig dispatches every entry of a validated request.

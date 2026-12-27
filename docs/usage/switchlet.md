@@ -10,6 +10,8 @@ flag `--enable-switchlet-delivery` and the Switch field
 
 ## Requirements
 
+- A cluster that meets the
+  [cluster requirements](/usage/provisioning#cluster-requirements).
 - Enrollment (`docs/usage/provisioning.md`, "Enrollment"): the ZTP script
   writes `/etc/sonic-operator/enrollment/bootstrap.json` and the switch
   redeems its join token for a client certificate.
@@ -19,7 +21,9 @@ flag `--enable-switchlet-delivery` and the Switch field
   ClusterRole and ClusterRoleBinding that let the switch read back its
   renewal request.
 - The agent with `--switchconfig-transactions` and the rollback watchdog.
-  Every generation goes through the transaction engine.
+  Every generation goes through the transaction engine. The generated ZTP
+  script can install both; see [Installing the
+  switchlet](provisioning.md#installing-the-switchlet).
 
 ## The Switch
 
