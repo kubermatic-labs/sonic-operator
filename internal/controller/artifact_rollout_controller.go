@@ -41,6 +41,10 @@ type ArtifactRolloutReconciler struct {
 	Now       func() time.Time
 	// Recorder reports status writes the API server rejects. Optional.
 	Recorder events.EventRecorder
+	// AllowArtifacts and AllowSwitchletUpgrades are the manager's: a rollout
+	// of a kind that the manager does not act on is left alone, so that it
+	// never waits for confirmations that cannot come.
+	AllowArtifacts, AllowSwitchletUpgrades bool
 }
 
 // statusRejected emits an Event when the API server refuses a status write as
@@ -103,7 +107,7 @@ func desiredArtifactSpec(ro *api.SwitchArtifactRollout, sw string, child *api.Sw
 	spec := &api.SwitchArtifactSpec{
 		Bootstrap: t.Bootstrap, BootstrapMigrationFrom: t.BootstrapMigrationFrom, RetireLegacyHook: t.RetireLegacyHook,
 		Activation: t.Activation, SwitchName: sw, Baseline: t.Baseline, ManagementPolicy: t.ManagementPolicy,
-		Files: t.Files, Agent: t.Agent,
+		Files: t.Files, Agent: t.Agent, Switchlet: t.Switchlet,
 	}
 	for _, slot := range ro.Spec.RetainSlots {
 		found := false
@@ -122,8 +126,12 @@ func desiredArtifactSpec(ro *api.SwitchArtifactRollout, sw string, child *api.Sw
 	return spec, ""
 }
 
-func artifactRolloutChildName(ro, sw string) (string, string) {
-	name := ro + "-" + sw
+func artifactRolloutChildName(ro *api.SwitchArtifactRollout, sw string) (string, string) {
+	name := ro.Name + "-" + sw
+	if ro.Spec.Template.Switchlet != nil {
+		// The switch reads the object of its own name.
+		name = sw
+	}
 	if errs := validation.IsDNS1123Subdomain(name); len(errs) > 0 {
 		return "", fmt.Sprintf("SwitchArtifact name %q is not valid", name)
 	}
@@ -611,7 +619,7 @@ func stepArtifactRollout(in *artifactRolloutInput, prev api.SwitchArtifactRollou
 		if c := in.children[sw]; c != nil {
 			name = c.Name
 		} else {
-			name, _ = artifactRolloutChildName(in.rollout.Name, sw)
+			name, _ = artifactRolloutChildName(in.rollout, sw)
 		}
 		release = append(release, api.SwitchArtifactRolloutRelease{Switch: sw, Artifact: name, Revision: in.revision, Spine: in.selectorSpine[sw], MLAGGroup: in.mlagGroup(sw)})
 	}
@@ -673,6 +681,9 @@ func (r *ArtifactRolloutReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	if !ro.DeletionTimestamp.IsZero() {
 		// The SwitchArtifacts stay: they carry the owner binding the switches
 		// recorded.
+		return ctrl.Result{}, nil
+	}
+	if on := ro.Spec.Template.Switchlet != nil; on && !r.AllowSwitchletUpgrades || !on && !r.AllowArtifacts {
 		return ctrl.Result{}, nil
 	}
 	in, err := r.input(ctx, ro)
@@ -841,6 +852,9 @@ func (r *ArtifactRolloutReconciler) input(ctx context.Context, ro *api.SwitchArt
 		stage: map[string]int{}, children: map[string]*api.SwitchArtifact{},
 		desired: map[string]*api.SwitchArtifactSpec{}, held: map[string]string{},
 	}
+	if ro.Spec.Template.Switchlet != nil && ro.Namespace != api.SwitchConfigNamespace {
+		return nil, reconcile.TerminalError(fmt.Errorf("a rollout of a switchlet release must be in the namespace %s, where switches read their SwitchArtifact", api.SwitchConfigNamespace))
+	}
 	selector, err := metav1.LabelSelectorAsSelector(&ro.Spec.Selector)
 	if err != nil {
 		return nil, reconcile.TerminalError(fmt.Errorf("spec.selector: %w", err))
@@ -892,7 +906,7 @@ func (r *ArtifactRolloutReconciler) input(ctx context.Context, ro *api.SwitchArt
 			continue
 		}
 		if in.children[sw] == nil {
-			if _, why := artifactRolloutChildName(ro.Name, sw); why != "" {
+			if _, why := artifactRolloutChildName(ro, sw); why != "" {
 				in.held[sw] = why
 				continue
 			}

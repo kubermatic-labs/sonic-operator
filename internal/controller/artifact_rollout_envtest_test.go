@@ -66,7 +66,7 @@ var _ = Describe("SwitchArtifactRollout MLAG and spine gate", func() {
 		return ro
 	}
 	stepWith := func(c client.Client, ro *api.SwitchArtifactRollout) (*api.SwitchArtifactRollout, error) {
-		r := &ArtifactRolloutReconciler{Client: c, APIReader: k8sClient, Now: func() time.Time { return time.Now() }}
+		r := &ArtifactRolloutReconciler{AllowArtifacts: true, Client: c, APIReader: k8sClient, Now: func() time.Time { return time.Now() }}
 		var err error
 		for range 3 {
 			var res ctrl.Result
@@ -81,7 +81,7 @@ var _ = Describe("SwitchArtifactRollout MLAG and spine gate", func() {
 	}
 	step := func(ro *api.SwitchArtifactRollout) *api.SwitchArtifactRollout {
 		GinkgoHelper()
-		r := &ArtifactRolloutReconciler{Client: k8sClient, APIReader: k8sClient, Now: func() time.Time { return time.Now() }}
+		r := &ArtifactRolloutReconciler{AllowArtifacts: true, Client: k8sClient, APIReader: k8sClient, Now: func() time.Time { return time.Now() }}
 		for range 3 {
 			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(ro)})
 			Expect(err).NotTo(HaveOccurred())
@@ -389,7 +389,7 @@ var _ = Describe("SwitchArtifactRollout MLAG and spine gate", func() {
 		// Past one's progress deadline nothing has reported that the switch
 		// settled: one pauses, and the release stays in flight, in
 		// status.stalled, until one is resumed.
-		later := &ArtifactRolloutReconciler{Client: k8sClient, APIReader: k8sClient, Now: func() time.Time { return time.Now().Add(time.Hour) }}
+		later := &ArtifactRolloutReconciler{AllowArtifacts: true, Client: k8sClient, APIReader: k8sClient, Now: func() time.Time { return time.Now().Add(time.Hour) }}
 		stepLater := func(ro *api.SwitchArtifactRollout) *api.SwitchArtifactRollout {
 			GinkgoHelper()
 			_, err := later.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(ro)})
