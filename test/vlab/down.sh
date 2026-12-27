@@ -15,6 +15,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 
 vlab::stop_manager
 vlab::stop_approver
+vlab::stop_artifact_server
 
 if vlab::cluster_exists; then
   # destroy.sh deletes namespaces in the current kubectl context, so it only

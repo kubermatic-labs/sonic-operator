@@ -39,7 +39,8 @@ systemctl enable --now onieboot.mount
 systemctl enable --now sonic-operator-onie-install.service
 
 config hostname 'switch-1.lab.example'
-# Persist only the hostname. Saving the whole running configuration would also
+# Persist only the hostname (and the FRR mode of the base configuration, if
+# declared). Saving the whole running configuration would also
 # write a SwitchConfig generation that is applied but not confirmed yet, and a
 # rollback would then not undo it after a reboot. A running agent saves the
 # running configuration only while it holds the save lock in its host
@@ -47,8 +48,8 @@ config hostname 'switch-1.lab.example'
 # just saved.
 python3 - 'switch-1.lab.example' '/var/lib/sonic-operator-host-units/.config-save.lock' <<'EOF'
 import fcntl, json, os, stat, sys, time
-path, hostname = "/etc/sonic/config_db.json", sys.argv[1]
-lock = sys.argv[2] if len(sys.argv) > 2 else ""
+path, lock = "/etc/sonic/config_db.json", sys.argv[2]
+want = {"hostname": sys.argv[1], **dict(a.split("=", 1) for a in sys.argv[3:])}
 def fail(message):
     sys.exit("sonic-operator: " + message + "; the hostname is not saved and enrollment does not start; run the script again once fixed")
 def agents_own(dir_fd):
@@ -101,9 +102,9 @@ with f:
 if not isinstance(data, dict):
     fail(path + " is not a saved configuration (not a JSON object)")
 meta = data.setdefault("DEVICE_METADATA", {}).setdefault("localhost", {})
-if meta.get("hostname") == hostname:
+if all(meta.get(field) == value for field, value in want.items()):
     sys.exit(0)
-meta["hostname"] = hostname
+meta.update(want)
 tmp = path + ".sonic-operator-ztp"
 with open(tmp, "w") as f:
     json.dump(data, f, indent=4, sort_keys=True)
