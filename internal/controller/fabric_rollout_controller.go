@@ -1587,13 +1587,13 @@ func (r *FabricRolloutReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	for name := range in.members {
+	for name, sw := range in.members {
 		var supported []int32
 		if sc := in.configs[name]; sc != nil {
 			supported = sc.Status.SupportedSchemaVersions
 		}
 		version, _ := selectSchemaVersion(supported)
-		in.inputs[name] = compileInputs(version, sources[name])
+		in.inputs[name] = compileInputs(version, append(sources[name], baseConfigurationSource(sw)...))
 	}
 	mlags := &api.SwitchMLAGList{}
 	if err := r.List(ctx, mlags); err != nil {

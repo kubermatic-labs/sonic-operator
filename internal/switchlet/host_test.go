@@ -229,10 +229,11 @@ func TestSyncChecksTheRoutingMode(t *testing.T) {
 				t.Fatalf("applied %v, want %v", got, tc.applied)
 			}
 			f.mu.Lock()
-			defer f.mu.Unlock()
+			lastPatch := f.lastPatch
+			f.mu.Unlock()
 			var patched api.SwitchConfig
-			if len(f.lastPatch) > 0 {
-				if err := json.Unmarshal(f.lastPatch, &patched); err != nil {
+			if len(lastPatch) > 0 {
+				if err := json.Unmarshal(lastPatch, &patched); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -245,6 +246,18 @@ func TestSyncChecksTheRoutingMode(t *testing.T) {
 			}
 			if c == nil || c.Reason != tc.reason {
 				t.Fatalf("condition %+v, want reason %s", c, tc.reason)
+			}
+			if tc.applied {
+				return
+			}
+			if patched.Status.FailedGeneration != 0 || patched.Status.AppliedGeneration != 0 {
+				t.Fatalf("a refused generation is reported as tried: %+v", patched.Status)
+			}
+			// The same generation is applied once the switch has the mode.
+			a.mode = "Unified"
+			s.Sync(t.Context())
+			if len(a.deliveries()) != 1 {
+				t.Fatalf("%d deliveries after the mode was corrected", len(a.deliveries()))
 			}
 		})
 	}
