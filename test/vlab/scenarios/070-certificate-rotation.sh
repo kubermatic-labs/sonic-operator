@@ -49,16 +49,24 @@ not_after_annotation() { lease_field '{.metadata.annotations.sonic\.k8c\.io/clie
 sl::ensure_switchlet
 identity="$(sl::identity)"
 since="$(vlab::ssh "${SL_IP}" "date -u +%Y-%m-%dT%H:%M:%SZ" | tr -d '\r')"
-serial0="$(sl::cert_field -serial)"
-nb0="$(epoch "$(cert_date startdate)")"
-na0="$(epoch "$(cert_date enddate)")"
+# The switchlet writes a new certificate's notAfter with its next Lease
+# renewal, up to 10 seconds after it installed the certificate, and the
+# scenario may start right after a renewal: read both until they agree.
+read_certificate() {
+  local annotated
+  serial0="$(sl::cert_field -serial)"
+  nb0="$(epoch "$(cert_date startdate)")"
+  na0="$(epoch "$(cert_date enddate)")"
+  annotated="$(not_after_annotation)"
+  [[ -n "${serial0}" && -n "${na0}" && -n "${annotated}" && "$(epoch "${annotated}")" == "${na0}" ]]
+}
+vlab::wait_for 30 2 "the Lease of ${SL_SW} to record its certificate's notAfter" read_certificate ||
+  vlab::die "${SL_SW}: the Lease records notAfter $(not_after_annotation), the certificate has $(cert_date enddate)"
 life=$((na0 - nb0))
 ((life <= 3600)) ||
   vlab::skip "the client certificate of ${SL_SW} is valid for ${life}s; the scenario needs a lab lifetime of an hour or less (VLAB_CERT_LIFETIME)"
 due=$((nb0 + life * 2 / 3))
 vlab::log "${SL_SW}: certificate ${serial0} for ${identity}, valid $(date -u -d "@${nb0}" +%T) to $(date -u -d "@${na0}" +%T) (${life}s); renewal due about $(date -u -d "@${due}" +%T)"
-[[ "$(epoch "$(not_after_annotation)")" == "${na0}" ]] ||
-  vlab::die "${SL_SW}: the Lease records notAfter $(not_after_annotation), the certificate has $(date -u -d "@${na0}" +%FT%TZ)"
 
 # Watch until the old certificate has been expired for a minute.
 deadline=$((na0 + 60))

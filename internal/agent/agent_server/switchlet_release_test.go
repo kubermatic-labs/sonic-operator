@@ -78,6 +78,19 @@ func (b *releaseBackend) ReleaseNetworkClaims(ctx context.Context, claims []stri
 	return out, nil
 }
 
+// A dropped port is not reported as kept configuration: a port is never
+// deleted, so nothing was blocked. The record of one that push delivery
+// adopted stays under the kind claim while the switchlet writes no ports.
+func TestDroppedClaimsLeavesOutPorts(t *testing.T) {
+	s, own, _, _ := ownServer(t)
+	s.SwitchAgent = &releaseBackend{ownBackend: own, extra: map[string][]string{"Port/p": {"PORT|Ethernet124"}, "MLAG/m": {"MCLAG_DOMAIN|1"}}}
+	apply(t, s, ownedRequest(1, []string{"VRF/a", "Port/*", "MLAG/*"}, "a"))
+	dropped, err := newSwitchletApplier(s, s.writes).DroppedClaims(t.Context(), []string{"VRF/a"})
+	if err != nil || len(dropped) != 1 || dropped[0].Claim != "MLAG/m" {
+		t.Fatalf("dropped %+v %v", dropped, err)
+	}
+}
+
 // A release drops the record of a claim that the applied generation no
 // longer wants, and nothing else; every other release is refused without a
 // change.

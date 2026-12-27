@@ -65,5 +65,5 @@ func (n *Native) hostRecordHeld() bool {
 	if err != nil || host.StrictDecode(raw, &cfg) != nil {
 		return false
 	}
-	return host.RecordLockHeld(filepath.Join(n.Engine.root.Name(), cfg.JournalDir))
+	return n.recordLockHeld(filepath.Join(n.Engine.root.Name(), cfg.JournalDir))
 }
