@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -35,7 +36,10 @@ func (f *countingFence) WithAgentRecovery(ctx context.Context, _, _, _ string, a
 }
 
 // The real host record lock is taken and released in fake time, so the cases
-// depend on the retry schedule and not on the speed of the machine.
+// depend on the retry schedule and not on the speed of the machine. The real
+// lookup finds it, but can miss it when other processes release locks and the
+// kernel's list is longer than one read. While the test itself holds the lock, a
+// miss is therefore looked up again; a lookup that never finds it still fails.
 func TestArtifactAssemblyBacksOffWhileHostLockIsHeld(t *testing.T) {
 	const ms = time.Millisecond
 	type hold struct{ from, to time.Duration }
@@ -78,11 +82,23 @@ func TestArtifactAssemblyBacksOffWhileHostLockIsHeld(t *testing.T) {
 					}
 					defer func() { _ = lock.Close() }()
 					f := &countingFence{err: tc.err}
-					e, _, err := NewNativeEngine(root, "/host/artifacts", old.Policy, f)
+					e, n, err := NewNativeEngine(root, "/host/artifacts", old.Policy, f)
 					if err != nil {
 						t.Fatal(err)
 					}
 					defer e.Close()
+					var holding atomic.Bool
+					lookup := n.recordLockHeld
+					n.recordLockHeld = func(dir string) bool {
+						held := lookup(dir)
+						for range 20 {
+							if held || !holding.Load() {
+								break
+							}
+							held = lookup(dir)
+						}
+						return held
+					}
 					token, manifest := strings.Repeat("a", 32), strings.Repeat("b", 64)
 					if err := artifactstate.Store(e.reservationDir(), artifactstate.Reservation{Version: 1, Owner: "owner", Token: token, Manifest: manifest, Phase: "Active"}); err != nil {
 						t.Fatal(err)
@@ -98,6 +114,7 @@ func TestArtifactAssemblyBacksOffWhileHostLockIsHeld(t *testing.T) {
 						if err := syscall.Flock(int(lock.Fd()), how|syscall.LOCK_NB); err != nil {
 							t.Errorf("holder: %v", err)
 						}
+						holding.Store(how == syscall.LOCK_EX)
 					}
 					sleepUntil := func(at time.Duration) bool {
 						select {

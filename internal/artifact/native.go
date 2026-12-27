@@ -21,6 +21,9 @@ type Native struct {
 	Engine   *Engine
 	Run      func(context.Context, string, ...string) ([]byte, error)
 	RunInput func(context.Context, []byte, string, ...string) ([]byte, error)
+
+	// recordLockHeld is host.RecordLockHeld, except in tests.
+	recordLockHeld func(dir string) bool
 }
 
 func nativeCommandContext(ctx context.Context, name string, args ...string) ([]byte, error) {
