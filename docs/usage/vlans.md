@@ -146,7 +146,7 @@ removing the VLANs from delivery first.
 | `Owned` | members that the operator added for this `SwitchVLAN` and that the spec no longer lists |
 | `Authoritative` | every member the spec does not list |
 
-`Owned` needs `--deliver-switchconfig`; without it the object is not written and
+On a switch with push delivery, `Owned` needs `--deliver-switchconfig`; without it the object is not written and
 reports `Ready=False`, reason `RequiresSwitchConfigDelivery`.
 
 - A member that was on the switch before the operator managed the VLAN, or that
@@ -177,28 +177,36 @@ reports `Ready=False`, reason `RequiresSwitchConfigDelivery`.
 
 ### `Owned` on a switchlet switch: the `Downgraded` condition
 
-A switch in [switchlet mode](/usage/switchlet#vlans) applies every VLAN as
-`Additive`, because the SwitchConfig does not carry the policy of a
-`SwitchVLAN`. A `SwitchVLAN` in `Manage` with `reconcilePolicy: Owned` on such a
-switch gets the condition `Downgraded=True`, reason `SwitchletAdditive`. Its
-message names the switch and what is not in effect: a member removed from the
-spec stays on the switch and, with `deletionPolicy: Delete`, so do the VLAN and
-its members after the `SwitchVLAN` is deleted. Remove them on the switch by hand.
+A switch in [switchlet mode](/usage/switchlet#vlans) applies `Owned` and
+`deletionPolicy: Delete` like push delivery, without the manager flags
+`--deliver-switchconfig` and `--switchconfig-ownership`. Its switchlet reports
+in `SwitchConfig.status.driver.capabilities` that it does. A `SwitchVLAN` in
+`Manage` with `reconcilePolicy: Owned` that asks for more than the switchlet
+reports gets the condition `Downgraded=True`:
+
+| Reason | Missing capability | Not in effect |
+| --- | --- | --- |
+| `SwitchletAdditive` | `vlan-ownership`: a switchlet that predates this, or that never reported | `Owned`: a removed member stays on the switch. With `deletionPolicy: Delete`, so do the VLAN and its members |
+| `SwitchletNoDeletion` | `vlan-deletion`: the agent runs without `--switchconfig-ownership-file` | `deletionPolicy: Delete`: the VLAN and its members stay when the `SwitchVLAN` is deleted |
+
+The message names the switch and the remedy: upgrade the agent, set the flag, or
+remove the members on the switch by hand.
 
 ```sh
 kubectl get switchvlans -o custom-columns='NAME:.metadata.name,DOWNGRADED:.status.conditions[?(@.type=="Downgraded")].message'
 ```
 
 The condition does not change `Compiled`, `Applied` or `Ready`. It is removed once
-the policy is `Additive`, the `SwitchVLAN` is in `Observe`, or the switch is
-delivered by push. An `Authoritative` `SwitchVLAN` never gets it: it is not
-delivered to a switchlet switch at all (`Compiled=False`, reason
-`NotRepresentable`). `SwitchVLAN`s that a `Subnet` produces are `Owned` with
-`--deliver-switchconfig`, so they carry the condition on switchlet switches too.
+the switchlet reports the capability, the policy is `Additive`, the `SwitchVLAN`
+is in `Observe`, or the switch is delivered by push. An `Authoritative`
+`SwitchVLAN` never gets it: it is not delivered to a switchlet switch at all
+(`Compiled=False`, reason `NotRepresentable`). `SwitchVLAN`s that a `Subnet`
+produces are `Owned` when the switchlet reports `vlan-ownership`, and `Additive`
+otherwise.
 
 ### Deleting the VLAN: `deletionPolicy: Delete`
 
-`Owned` with `deletionPolicy: Delete` also needs ownership: the manager flag
+With push delivery, `Owned` with `deletionPolicy: Delete` also needs ownership: the manager flag
 `--switchconfig-ownership` and the agent flag `--switchconfig-ownership-file`.
 Without it, the `SwitchVLAN` is not written (`Applied=False`, reason
 `RequiresSwitchConfigOwnership`), because otherwise the VLAN would silently stay

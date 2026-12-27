@@ -24,7 +24,8 @@ type SwitchVLANSpecApplyConfiguration struct {
 	// ReconcilePolicy defaults to Additive, which never removes a member.
 	// Owned also removes members that the operator added itself and that are
 	// no longer declared; it never removes members that were there before or
-	// that others added, and needs the manager flag --deliver-switchconfig.
+	// that others added. With push delivery it needs the manager flag
+	// --deliver-switchconfig.
 	// Authoritative owns the entire VLAN membership, pruning omitted members
 	// and replacing tagging modes.
 	ReconcilePolicy *apiv1alpha1.VLANReconcilePolicy `json:"reconcilePolicy,omitempty"`
@@ -33,9 +34,9 @@ type SwitchVLANSpecApplyConfiguration struct {
 	// only to agent-confirmed ownership by this CR UID, with all authoritative
 	// write gates enabled. Delete under Owned removes the members and the VLAN
 	// that the operator added, once the SwitchVLAN is gone, and keeps a VLAN
-	// that still has other members or is still used; it needs the manager
-	// flags --deliver-switchconfig and --switchconfig-ownership. Under
-	// Additive it has no effect.
+	// that still has other members or is still used. With push delivery it
+	// needs the manager flags --deliver-switchconfig and
+	// --switchconfig-ownership. Under Additive it has no effect.
 	DeletionPolicy *apiv1alpha1.VLANDeletionPolicy `json:"deletionPolicy,omitempty"`
 	// AdoptionDigest approves the exact agent snapshot for first takeover of an
 	// existing VLAN. Review status.adoptionDigest; newly created VLANs need none.

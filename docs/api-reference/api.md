@@ -2938,6 +2938,7 @@ _Appears in:_
 | `failedGeneration` _integer_ | FailedGeneration is the last generation that was rolled back or crashed<br />the switch twice. It is not retried until the generation changes. |  |  |
 | `supportedSchemaVersions` _integer array_ | SupportedSchemaVersions lists the spec.schemaVersion values the switch<br />can apply. |  |  |
 | `driver` _[SwitchConfigDriverStatus](#switchconfigdriverstatus)_ | Driver describes the driver and its capabilities. |  |  |
+| `vlans` _[SwitchConfigVLANsStatus](#switchconfigvlansstatus)_ | VLANs is the membership of the managed VLANs, read from the switch after<br />the generation it names was applied and confirmed. Only a switchlet<br />reports it. |  |  |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | Conditions are Configured, Running and Persisted, each for<br />attemptedGeneration. |  |  |
 | `device` _[SwitchConfigDeviceStatus](#switchconfigdevicestatus)_ | Device holds the facts of the device, reported by a switchlet only.<br />They do not depend on any generation. |  |  |
 | `interfaces` _[SwitchConfigInterfaceStatus](#switchconfiginterfacestatus) array_ | Interfaces lists the ports of the switch with their state and<br />neighbor, reported by a switchlet only. They do not depend on any<br />generation. |  | MaxItems: 1024 <br /> |
@@ -2976,6 +2977,9 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `id` _integer_ |  |  | Maximum: 4094 <br />Minimum: 1 <br /> |
+| `reconcilePolicy` _[SwitchConfigVLANReconcilePolicy](#switchconfigvlanreconcilepolicy)_ | ReconcilePolicy says which members the switch removes when a generation<br />no longer lists them. Missing means Additive: none. |  | Enum: [Additive Owned] <br /> |
+| `deletionPolicy` _[VLANDeletionPolicy](#vlandeletionpolicy)_ | DeletionPolicy says what happens to the VLAN when a generation no longer<br />has it. Missing means Orphan: it stays. Delete needs reconcilePolicy<br />Owned, and removes the members and the VLAN that the switch added. |  | Enum: [Orphan Delete] <br /> |
+| `ownerID` _string_ | OwnerID is the UID of the SwitchVLAN. The switch keeps what it added per<br />owner, so that a later SwitchVLAN with the same VLAN ID never inherits<br />the members of an earlier one. On a VLAN that spec.ownership only<br />observes, it tells the switch to keep what it owns there and to write<br />nothing: the SwitchVLAN exists but is not applied. |  | MaxLength: 128 <br /> |
 | `l2vni` _[SwitchConfigL2VNI](#switchconfigl2vni)_ | L2VNI maps the VLAN to a VXLAN network identifier. |  |  |
 | `dhcpRelay` _[SwitchConfigDHCPRelay](#switchconfigdhcprelay)_ | DHCPRelay relays DHCP from the VLAN interface. |  |  |
 
@@ -2997,6 +3001,61 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `untagged` _integer_ | Untagged is the access or native VLAN. |  | Maximum: 4094 <br />Minimum: 1 <br /> |
 | `tagged` _[VLANRange](#vlanrange) array_ | Tagged lists VLAN IDs and ranges carried tagged. |  | MaxItems: 256 <br />MaxLength: 9 <br />Pattern: `^(409[0-4]\|40[0-8][0-9]\|[1-3][0-9]\{3\}\|[1-9][0-9]\{0,2\})(-(409[0-4]\|40[0-8][0-9]\|[1-3][0-9]\{3\}\|[1-9][0-9]\{0,2\}))?$` <br /> |
+
+
+#### SwitchConfigVLANReconcilePolicy
+
+_Underlying type:_ _string_
+
+SwitchConfigVLANReconcilePolicy selects which members the switch removes
+from a VLAN: none (Additive), or those it added itself for the same owner
+(Owned).
+
+_Validation:_
+- Enum: [Additive Owned]
+
+_Appears in:_
+- [SwitchConfigVLAN](#switchconfigvlan)
+
+| Field | Description |
+| --- | --- |
+| `Additive` |  |
+| `Owned` |  |
+
+
+#### SwitchConfigVLANStatus
+
+
+
+SwitchConfigVLANStatus is the membership of one VLAN on the switch.
+
+
+
+_Appears in:_
+- [SwitchConfigVLANsStatus](#switchconfigvlansstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `id` _integer_ |  |  | Maximum: 4094 <br />Minimum: 1 <br /> |
+| `members` _[SwitchVLANObservedMember](#switchvlanobservedmember) array_ | Members are all members of the VLAN, also those that the operator did<br />not add, and those that SONiC has not taken out yet. |  |  |
+
+
+#### SwitchConfigVLANsStatus
+
+
+
+SwitchConfigVLANsStatus is the membership of the VLANs that one generation
+manages, as it is on the switch. It is evidence for that generation only.
+
+
+
+_Appears in:_
+- [SwitchConfigStatus](#switchconfigstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `generation` _integer_ | Generation is the generation that was applied and confirmed when the<br />members were read. |  |  |
+| `items` _[SwitchConfigVLANStatus](#switchconfigvlanstatus) array_ | Items has one entry per managed VLAN, in ascending order of the ID. A<br />managed VLAN that is missing here was left out to bound the size of<br />this object: its members are not known. |  | MaxItems: 4094 <br /> |
 
 
 #### SwitchConfigVRF
@@ -3966,6 +4025,7 @@ names outside the Ethernet/PortChannel scope allowed in spec.
 
 
 _Appears in:_
+- [SwitchConfigVLANStatus](#switchconfigvlanstatus)
 - [SwitchVLANStatus](#switchvlanstatus)
 
 | Field | Description | Default | Validation |
@@ -4006,8 +4066,8 @@ _Appears in:_
 | `switchRef` _[SwitchVLANReference](#switchvlanreference)_ | SwitchRef is immutable. Only one CR may claim a switch/VLAN pair. |  |  |
 | `vlanID` _integer_ | VLANID is immutable and excludes reserved VLAN IDs. |  | Maximum: 4094 <br />Minimum: 1 <br /> |
 | `managementPolicy` _[VLANManagementPolicy](#vlanmanagementpolicy)_ | ManagementPolicy defaults to observation. Manage also requires both the<br />controller's observe-only gate and the agent's read-only gate to be disabled. | Observe | Enum: [Observe Manage] <br /> |
-| `reconcilePolicy` _[VLANReconcilePolicy](#vlanreconcilepolicy)_ | ReconcilePolicy defaults to Additive, which never removes a member.<br />Owned also removes members that the operator added itself and that are<br />no longer declared; it never removes members that were there before or<br />that others added, and needs the manager flag --deliver-switchconfig.<br />Authoritative owns the entire VLAN membership, pruning omitted members<br />and replacing tagging modes. | Additive | Enum: [Additive Owned Authoritative] <br /> |
-| `deletionPolicy` _[VLANDeletionPolicy](#vlandeletionpolicy)_ | DeletionPolicy defaults to Orphan, which leaves the VLAN and its members<br />on the switch. Delete under Authoritative deletes the VLAN, and applies<br />only to agent-confirmed ownership by this CR UID, with all authoritative<br />write gates enabled. Delete under Owned removes the members and the VLAN<br />that the operator added, once the SwitchVLAN is gone, and keeps a VLAN<br />that still has other members or is still used; it needs the manager<br />flags --deliver-switchconfig and --switchconfig-ownership. Under<br />Additive it has no effect. | Orphan | Enum: [Orphan Delete] <br /> |
+| `reconcilePolicy` _[VLANReconcilePolicy](#vlanreconcilepolicy)_ | ReconcilePolicy defaults to Additive, which never removes a member.<br />Owned also removes members that the operator added itself and that are<br />no longer declared; it never removes members that were there before or<br />that others added. With push delivery it needs the manager flag<br />--deliver-switchconfig.<br />Authoritative owns the entire VLAN membership, pruning omitted members<br />and replacing tagging modes. | Additive | Enum: [Additive Owned Authoritative] <br /> |
+| `deletionPolicy` _[VLANDeletionPolicy](#vlandeletionpolicy)_ | DeletionPolicy defaults to Orphan, which leaves the VLAN and its members<br />on the switch. Delete under Authoritative deletes the VLAN, and applies<br />only to agent-confirmed ownership by this CR UID, with all authoritative<br />write gates enabled. Delete under Owned removes the members and the VLAN<br />that the operator added, once the SwitchVLAN is gone, and keeps a VLAN<br />that still has other members or is still used. With push delivery it<br />needs the manager flags --deliver-switchconfig and<br />--switchconfig-ownership. Under Additive it has no effect. | Orphan | Enum: [Orphan Delete] <br /> |
 | `adoptionDigest` _string_ | AdoptionDigest approves the exact agent snapshot for first takeover of an<br />existing VLAN. Review status.adoptionDigest; newly created VLANs need none. |  | Pattern: `^[a-f0-9]\{64\}$` <br /> |
 | `members` _[SwitchVLANMember](#switchvlanmember) array_ | Members are the members the VLAN must have; the complete set under<br />Authoritative. ReconcilePolicy says what happens to a removed one. |  |  |
 
@@ -4245,6 +4305,7 @@ _Validation:_
 - Enum: [Orphan Delete]
 
 _Appears in:_
+- [SwitchConfigVLAN](#switchconfigvlan)
 - [SwitchVLANSpec](#switchvlanspec)
 
 | Field | Description |

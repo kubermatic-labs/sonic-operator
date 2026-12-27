@@ -311,6 +311,9 @@ func (c *compiler) compileOne(s compileSource) {
 		}
 		outcome = compileOutcome{Reason: reason, Message: err.Error()}
 	}
+	if v, ok := s.Obj.(*api.SwitchVLAN); ok && (err != nil || outcome.Observed) {
+		c.holdVLAN(v)
+	}
 	c.result.Outcomes[id] = outcome
 }
 
@@ -596,7 +599,7 @@ func (c *compiler) compileVLAN(v *api.SwitchVLAN) (compileOutcome, error) {
 		}
 	}
 	c.commitClaim(key, id)
-	c.vlan(v.Spec.VLANID)
+	c.manageVLAN(v)
 	for _, m := range v.Spec.Members {
 		mem := c.membership[m.InterfaceName]
 		if mem == nil {

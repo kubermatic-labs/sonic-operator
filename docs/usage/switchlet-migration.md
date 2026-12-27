@@ -36,7 +36,7 @@ push**: afterwards the manager no longer dials it.
 
 | Found | What to do |
 | --- | --- |
-| `Authoritative` SwitchVLAN | Set `deletionPolicy: Orphan`, delete it, wait until it is gone, and create a SwitchVLAN with `reconcilePolicy: Owned` for the same VLAN. The policy cannot be changed in place. The switchlet delivers `Owned` as `Additive`: it never removes a VLAN or a member. |
+| `Authoritative` SwitchVLAN | Set `deletionPolicy: Orphan`, delete it, wait until it is gone, and create a SwitchVLAN with `reconcilePolicy: Owned` for the same VLAN. The policy cannot be changed in place. |
 | `SwitchPortBreakout` | Delete it; the layout stays. Set the breakout on the reinstalled switch by hand before the first SwitchConfig that uses the new ports: port breakouts are not in the [base configuration](provisioning.md#base-configuration) yet. |
 | `SwitchFRRMigration` | Delete it, wait until it is gone, and set `spec.baseConfiguration.frrMode: Unified` on the Switch. |
 | Egress ACLs, BGP passwords, MLAG, more EVPN peers or L2VNIs than the [limits](switchlet.md#vxlan-evpn-and-dhcp-relay) | The switch cannot move while it needs them. |

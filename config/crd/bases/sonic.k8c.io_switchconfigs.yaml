@@ -1468,6 +1468,15 @@ spec:
                 items:
                   description: SwitchConfigVLAN declares one VLAN.
                   properties:
+                    deletionPolicy:
+                      description: |-
+                        DeletionPolicy says what happens to the VLAN when a generation no longer
+                        has it. Missing means Orphan: it stays. Delete needs reconcilePolicy
+                        Owned, and removes the members and the VLAN that the switch added.
+                      enum:
+                      - Orphan
+                      - Delete
+                      type: string
                     dhcpRelay:
                       description: DHCPRelay relays DHCP from the VLAN interface.
                       properties:
@@ -1568,6 +1577,23 @@ spec:
                       - routeDistinguisher
                       - vni
                       type: object
+                    ownerID:
+                      description: |-
+                        OwnerID is the UID of the SwitchVLAN. The switch keeps what it added per
+                        owner, so that a later SwitchVLAN with the same VLAN ID never inherits
+                        the members of an earlier one. On a VLAN that spec.ownership only
+                        observes, it tells the switch to keep what it owns there and to write
+                        nothing: the SwitchVLAN exists but is not applied.
+                      maxLength: 128
+                      type: string
+                    reconcilePolicy:
+                      description: |-
+                        ReconcilePolicy says which members the switch removes when a generation
+                        no longer lists them. Missing means Additive: none.
+                      enum:
+                      - Additive
+                      - Owned
+                      type: string
                   required:
                   - id
                   type: object
@@ -1857,6 +1883,60 @@ spec:
                   type: integer
                 type: array
                 x-kubernetes-list-type: set
+              vlans:
+                description: |-
+                  VLANs is the membership of the managed VLANs, read from the switch after
+                  the generation it names was applied and confirmed. Only a switchlet
+                  reports it.
+                properties:
+                  generation:
+                    description: |-
+                      Generation is the generation that was applied and confirmed when the
+                      members were read.
+                    format: int64
+                    type: integer
+                  items:
+                    description: |-
+                      Items has one entry per managed VLAN, in ascending order of the ID. A
+                      managed VLAN that is missing here was left out to bound the size of
+                      this object: its members are not known.
+                    items:
+                      description: SwitchConfigVLANStatus is the membership of one
+                        VLAN on the switch.
+                      properties:
+                        id:
+                          format: int32
+                          maximum: 4094
+                          minimum: 1
+                          type: integer
+                        members:
+                          description: |-
+                            Members are all members of the VLAN, also those that the operator did
+                            not add, and those that SONiC has not taken out yet.
+                          items:
+                            description: |-
+                              SwitchVLANObservedMember includes unmanaged members, which may use interface
+                              names outside the Ethernet/PortChannel scope allowed in spec.
+                            properties:
+                              interfaceName:
+                                type: string
+                              taggingMode:
+                                type: string
+                            required:
+                            - interfaceName
+                            - taggingMode
+                            type: object
+                          type: array
+                          x-kubernetes-list-type: atomic
+                      required:
+                      - id
+                      type: object
+                    maxItems: 4094
+                    type: array
+                    x-kubernetes-list-type: atomic
+                required:
+                - generation
+                type: object
             type: object
         required:
         - spec

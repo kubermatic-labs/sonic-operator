@@ -51,6 +51,7 @@ var networkVLANMoveWait = 15 * time.Second
 
 type networkVLANPlan struct {
 	identity string
+	ownerID  string
 	id       uint32
 	members  []agent.VLANMember
 	desired  vlanChangeDB
@@ -82,7 +83,7 @@ func decodeNetworkVLAN(r *agent.NetworkRequest) (*networkVLANPlan, error) {
 	if spec.DeletionPolicy != "" && spec.DeletionPolicy != "Orphan" && (spec.DeletionPolicy != networkVLANDeletionDelete || spec.ReconcilePolicy != "Owned") {
 		return nil, fmt.Errorf("deletionPolicy must be Orphan, or Delete with reconcilePolicy Owned")
 	}
-	p := &networkVLANPlan{identity: fmt.Sprintf("VLAN|%d", spec.VLANID), id: spec.VLANID, removeOwned: spec.ReconcilePolicy == "Owned",
+	p := &networkVLANPlan{identity: fmt.Sprintf("VLAN|%d", spec.VLANID), ownerID: r.OwnerID, id: spec.VLANID, removeOwned: spec.ReconcilePolicy == "Owned",
 		deleteOnDrop: spec.DeletionPolicy == networkVLANDeletionDelete}
 	for _, m := range spec.Members {
 		p.members = append(p.members, agent.VLANMember{InterfaceName: m.InterfaceName, TaggingMode: m.TaggingMode})
@@ -355,7 +356,7 @@ func planRecordedVLAN(locks hostWriterLocks, state *networkJournalState, r *agen
 			return nil, agenterrors.ALREADY_EXISTS, fmt.Errorf("VLAN has authoritative ownership; release it before another SwitchVLAN manages the VLAN")
 		}
 	}
-	if record := state.Records[p.identity]; record != nil && (record.OwnerID != r.OwnerID || record.Kind != r.Kind) {
+	if record := state.Records[p.identity]; record != nil && (record.OwnerID != r.OwnerID || record.Kind != r.Kind) && (write || !vlanOwnerSucceeds(record, r.OwnerID)) {
 		return nil, agenterrors.ALREADY_EXISTS, fmt.Errorf("network identity owned by a different UID or kind; ownership cannot transfer")
 	}
 	return p, 0, nil
@@ -615,7 +616,7 @@ func (m *SonicAgent) observeNetworkVLANs(ctx context.Context, j *vlanAuthorityJo
 		r := state.Records[p.identity]
 		// A record with another deletionPolicy is written again, even when
 		// CONFIG_DB already matches: the policy is part of the record.
-		out.PersistenceVerified = out.ConfigurationVerified && !unsaved && r != nil && r.Pending == nil && r.Fingerprint == hash && reflect.DeepEqual(r.Fields, p.desired) &&
+		out.PersistenceVerified = out.ConfigurationVerified && !unsaved && r != nil && r.OwnerID == p.ownerID && r.Pending == nil && r.Fingerprint == hash && reflect.DeepEqual(r.Fields, p.desired) &&
 			r.DeletionPolicy == p.deletionPolicy()
 		if runtimeErr != nil {
 			out.Message = "runtime observation failed: " + runtimeErr.Error()

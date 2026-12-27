@@ -381,8 +381,6 @@ func checkObjects(f *findings, sw *api.Switch, objs []*deviceObject) {
 			switch {
 			case authoritativeVLAN(o):
 				block("%s (VLAN %d) is Authoritative, which needs push delivery. While the switch is still delivered by push, set deletionPolicy Orphan, delete it, and create an Owned SwitchVLAN once it is gone", d, o.Spec.VLANID)
-			case o.Spec.ReconcilePolicy == api.VLANReconcilePolicyOwned:
-				f.warn("%s (VLAN %d) is Owned, but the switchlet delivers VLANs as Additive: it never removes the VLAN or a member", d, o.Spec.VLANID)
 			}
 		case *api.SwitchPortBreakout:
 			// The compiler leaves out an observed one.

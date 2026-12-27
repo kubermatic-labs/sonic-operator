@@ -153,6 +153,9 @@ func (s *proxyServer) switchConfigPlan(request *pb.ApplySwitchConfigRequest, dig
 			began := time.Now()
 			ctx, meter := txn.WithWaitMeter(ctx)
 			s.baselines.set(digest, s.observeBaseline(ctx, request))
+			if err := s.prepareVLANs(ctx, request, round); err != nil {
+				return err
+			}
 			// Dropped claims are deleted first, so that their fields are
 			// free for the entries of this generation.
 			if round != nil {

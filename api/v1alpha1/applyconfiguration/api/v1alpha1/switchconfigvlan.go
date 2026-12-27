@@ -5,12 +5,29 @@
 
 package v1alpha1
 
+import (
+	apiv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+)
+
 // SwitchConfigVLANApplyConfiguration represents a declarative configuration of the SwitchConfigVLAN type for use
 // with apply.
 //
 // SwitchConfigVLAN declares one VLAN.
 type SwitchConfigVLANApplyConfiguration struct {
 	ID *uint32 `json:"id,omitempty"`
+	// ReconcilePolicy says which members the switch removes when a generation
+	// no longer lists them. Missing means Additive: none.
+	ReconcilePolicy *apiv1alpha1.SwitchConfigVLANReconcilePolicy `json:"reconcilePolicy,omitempty"`
+	// DeletionPolicy says what happens to the VLAN when a generation no longer
+	// has it. Missing means Orphan: it stays. Delete needs reconcilePolicy
+	// Owned, and removes the members and the VLAN that the switch added.
+	DeletionPolicy *apiv1alpha1.VLANDeletionPolicy `json:"deletionPolicy,omitempty"`
+	// OwnerID is the UID of the SwitchVLAN. The switch keeps what it added per
+	// owner, so that a later SwitchVLAN with the same VLAN ID never inherits
+	// the members of an earlier one. On a VLAN that spec.ownership only
+	// observes, it tells the switch to keep what it owns there and to write
+	// nothing: the SwitchVLAN exists but is not applied.
+	OwnerID *string `json:"ownerID,omitempty"`
 	// L2VNI maps the VLAN to a VXLAN network identifier.
 	L2VNI *SwitchConfigL2VNIApplyConfiguration `json:"l2vni,omitempty"`
 	// DHCPRelay relays DHCP from the VLAN interface.
@@ -28,6 +45,30 @@ func SwitchConfigVLAN() *SwitchConfigVLANApplyConfiguration {
 // If called multiple times, the ID field is set to the value of the last call.
 func (b *SwitchConfigVLANApplyConfiguration) WithID(value uint32) *SwitchConfigVLANApplyConfiguration {
 	b.ID = &value
+	return b
+}
+
+// WithReconcilePolicy sets the ReconcilePolicy field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the ReconcilePolicy field is set to the value of the last call.
+func (b *SwitchConfigVLANApplyConfiguration) WithReconcilePolicy(value apiv1alpha1.SwitchConfigVLANReconcilePolicy) *SwitchConfigVLANApplyConfiguration {
+	b.ReconcilePolicy = &value
+	return b
+}
+
+// WithDeletionPolicy sets the DeletionPolicy field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the DeletionPolicy field is set to the value of the last call.
+func (b *SwitchConfigVLANApplyConfiguration) WithDeletionPolicy(value apiv1alpha1.VLANDeletionPolicy) *SwitchConfigVLANApplyConfiguration {
+	b.DeletionPolicy = &value
+	return b
+}
+
+// WithOwnerID sets the OwnerID field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the OwnerID field is set to the value of the last call.
+func (b *SwitchConfigVLANApplyConfiguration) WithOwnerID(value string) *SwitchConfigVLANApplyConfiguration {
+	b.OwnerID = &value
 	return b
 }
 

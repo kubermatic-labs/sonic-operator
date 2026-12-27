@@ -50,6 +50,10 @@ type SwitchConfigStatusApplyConfiguration struct {
 	SupportedSchemaVersions []int32 `json:"supportedSchemaVersions,omitempty"`
 	// Driver describes the driver and its capabilities.
 	Driver *SwitchConfigDriverStatusApplyConfiguration `json:"driver,omitempty"`
+	// VLANs is the membership of the managed VLANs, read from the switch after
+	// the generation it names was applied and confirmed. Only a switchlet
+	// reports it.
+	VLANs *SwitchConfigVLANsStatusApplyConfiguration `json:"vlans,omitempty"`
 	// Conditions are Configured, Running and Persisted, each for
 	// attemptedGeneration.
 	Conditions []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
@@ -115,6 +119,14 @@ func (b *SwitchConfigStatusApplyConfiguration) WithSupportedSchemaVersions(value
 // If called multiple times, the Driver field is set to the value of the last call.
 func (b *SwitchConfigStatusApplyConfiguration) WithDriver(value *SwitchConfigDriverStatusApplyConfiguration) *SwitchConfigStatusApplyConfiguration {
 	b.Driver = value
+	return b
+}
+
+// WithVLANs sets the VLANs field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the VLANs field is set to the value of the last call.
+func (b *SwitchConfigStatusApplyConfiguration) WithVLANs(value *SwitchConfigVLANsStatusApplyConfiguration) *SwitchConfigStatusApplyConfiguration {
+	b.VLANs = value
 	return b
 }
 

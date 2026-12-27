@@ -269,6 +269,7 @@ spec:
       table: PORT
     - keys:
       - Vlan22
+      - Vlan999
       table: VLAN
     shared:
     - fields:
@@ -380,8 +381,15 @@ spec:
       - 65000:10010
       routeDistinguisher: 10.0.0.11:10
       vni: 10010
+    ownerID: uid-leaf1-vlan10
   - id: 20
+    ownerID: uid-leaf1-vlan20
   - id: 21
+    ownerID: uid-leaf1-vlan21
+  - id: 22
+    ownerID: uid-leaf1-vlan22
+  - id: 999
+    ownerID: uid-leaf1-vlan999-duplicate-a
   vrfs:
   - name: VrfTenant
   vxlan:

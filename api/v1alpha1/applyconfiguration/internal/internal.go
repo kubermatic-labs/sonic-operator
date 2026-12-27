@@ -2349,6 +2349,9 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             scalar: numeric
           elementRelationship: associative
+    - name: vlans
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLANsStatus
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSystem
   map:
     fields:
@@ -2367,6 +2370,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLAN
   map:
     fields:
+    - name: deletionPolicy
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANDeletionPolicy
     - name: dhcpRelay
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigDHCPRelay
@@ -2376,6 +2382,12 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: l2vni
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigL2VNI
+    - name: ownerID
+      type:
+        scalar: string
+    - name: reconcilePolicy
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLANReconcilePolicy
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLANMembership
   map:
     fields:
@@ -2388,6 +2400,32 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: untagged
       type:
         scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLANReconcilePolicy
+  scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLANStatus
+  map:
+    fields:
+    - name: id
+      type:
+        scalar: numeric
+    - name: members
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANObservedMember
+          elementRelationship: atomic
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLANsStatus
+  map:
+    fields:
+    - name: generation
+      type:
+        scalar: numeric
+    - name: items
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLANStatus
+          elementRelationship: atomic
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVRF
   map:
     fields:
