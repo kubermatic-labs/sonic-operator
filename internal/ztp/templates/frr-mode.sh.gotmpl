@@ -1,0 +1,78 @@
+{{ define "frr-mode-check" }}
+# Base configuration: FRR mode Unified (frrcfgd). Checked before anything is
+# changed: on a switch that is not in this mode yet, the mode is changed only
+# while it has no routing configuration and has run no switchlet.
+if ! python3 - <<'EOF'
+import json, os, subprocess, sys
+TARGET = {"frr_mgmt_framework_config": "true", "docker_routing_config_mode": "unified"}
+DEFAULTS = {"frr_mgmt_framework_config": ("", "false"), "docker_routing_config_mode": ("", "separated")}
+# As the agent's FRR migration: tables that hold or produce routing.
+ROUTING = ("BGP", "BFD", "OSPF", "ISIS", "PIM", "IGMP", "MROUTE", "STATIC_ROUTE", "VRF", "VNET", "VXLAN", "EVPN", "SRV6",
+           "SEGMENT_ROUTING", "ROUTE", "PREFIX", "AS_PATH", "COMMUNITY", "EXTENDED_COMMUNITY", "REDISTRIBUTE", "POLICY",
+           "TUNNEL", "INTERFACE", "LOOPBACK_INTERFACE", "VLAN_INTERFACE", "PORTCHANNEL_INTERFACE", "VLAN_SUB_INTERFACE")
+JOURNAL = "/host/sonic-operator-transaction-journal/journal.json"
+def refuse(message):
+    sys.exit("sonic-operator: spec.baseConfiguration.frrMode Unified: " + message + ". Nothing was changed; reinstall SONiC through ONIE, or remove frrMode from the Switch")
+def check(where, db):
+    meta = (db.get("DEVICE_METADATA") or {}).get("localhost") or {}
+    if all(meta.get(f) == v for f, v in TARGET.items()):
+        return
+    if os.path.lexists(JOURNAL):
+        refuse("the switch is not in this mode, and its switchlet has run already (" + JOURNAL + " exists); the base configuration is applied only at first boot")
+    for f, v in TARGET.items():
+        if meta.get(f, "") != v and meta.get(f, "") not in DEFAULTS[f]:
+            refuse("the " + where + " sets DEVICE_METADATA|localhost " + f + " to " + repr(meta.get(f)))
+    if meta.get("bgp_asn") not in (None, "", "None"):
+        refuse("the " + where + " sets DEVICE_METADATA|localhost bgp_asn")
+    found = sorted(t for t, rows in db.items() if t.startswith(ROUTING) and rows and
+                   not (t == "BGP_DEVICE_GLOBAL" and rows == {"STATE": {"idf_isolation_state": "unisolated", "tsa_enabled": "false", "wcmp_enabled": "false"}}))
+    if found:
+        refuse("the " + where + " already holds routing configuration (" + ", ".join(found) + ")")
+try:
+    live = json.loads(subprocess.check_output(["sonic-cfggen", "-d", "--print-data"], stderr=subprocess.DEVNULL))
+    assert isinstance(live, dict)
+except Exception:
+    refuse("cannot read the running configuration (sonic-cfggen -d --print-data)")
+check("running configuration", live)
+try:
+    with open("/etc/sonic/config_db.json") as f:
+        saved = json.load(f)
+except (FileNotFoundError, ValueError):
+    saved = None  # Refused by the save below, with its own message.
+if isinstance(saved, dict):
+    check("saved configuration", saved)
+EOF
+then
+  exit 1
+fi
+{{ end }}
+{{ define "frr-mode-apply" }}
+# The mode is saved above; set it in the running configuration and restart
+# only the bgp service.
+so_frr_get() { sonic-db-cli CONFIG_DB HGET 'DEVICE_METADATA|localhost' "$1"; }
+so_frr_running() { [[ "$(docker exec bgp supervisorctl status frrcfgd 2>/dev/null || true)" == *RUNNING* ]]; }
+so_frr_wait() {
+  local i
+  for ((i = 0; i < 60; i++)); do
+    if so_frr_running; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+so_frr_restart=""
+if [ "$(so_frr_get frr_mgmt_framework_config)" != true ] || [ "$(so_frr_get docker_routing_config_mode)" != unified ]; then
+  sonic-db-cli CONFIG_DB HSET 'DEVICE_METADATA|localhost' frr_mgmt_framework_config true docker_routing_config_mode unified >/dev/null
+  so_frr_restart=yes
+elif ! so_frr_wait; then
+  so_frr_restart=yes
+fi
+if [ -n "${so_frr_restart}" ]; then
+  systemctl restart bgp.service
+  if ! so_frr_wait; then
+    echo "sonic-operator: frrcfgd does not run in the bgp container after FRR mode Unified was set and bgp.service restarted; enrollment does not start; see docker logs bgp and run the script again" >&2
+    exit 1
+  fi
+fi
+{{ end }}

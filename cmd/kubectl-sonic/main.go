@@ -27,6 +27,9 @@ func main() {
 	case err == nil:
 	case errors.Is(err, kubectlsonic.ErrDifferences):
 		os.Exit(1)
+	case errors.Is(err, kubectlsonic.ErrRequirementNotMet):
+		fmt.Fprintln(os.Stderr, "error:", kubectlsonic.ErrorLine(err))
+		os.Exit(1)
 	default:
 		// The error may embed what the plugin read from the cluster: it is
 		// escaped to one line, so that it can forge no line of output.
