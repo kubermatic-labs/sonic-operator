@@ -625,6 +625,54 @@ you enroll the first switch:
 | `nominalConcurrencyShares` fits your number of switches | Size it, see **Seats** below. |
 | The API endpoint that switches use ends connections after a maximum age, for example 15 minutes | Recommended. It ends watches that a revoked switch still holds. kube-apiserver has no setting for it; it needs a proxy or load balancer in front. |
 
+`kubectl sonic preflight` checks them (see
+[kubectl sonic](switchcommand.md#kubectl-sonic) for how to install it). Run it
+as a cluster administrator, and again with `--switches` once
+`config/switch-access` is applied:
+
+```sh
+kubectl sonic preflight --sign-test-certificate \
+  --switches 500 --enrollment-apiserver-url https://api.example.com:6443
+```
+
+It reports each requirement as `MET`, `NOT MET` or `NOT CHECKED`, with what it
+found and what to do. What you have no permission to check is `NOT CHECKED`,
+never `MET`.
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | Every required requirement is met. |
+| 1 | A required requirement is not met. |
+| 2 | None is known to be unmet, but a required one was not checked; or another error, such as a test request that could not be deleted. |
+
+- **Signing** is checked only with `--sign-test-certificate`, because it writes
+  to the cluster; without it the exit code is never 0. Preflight creates and
+  approves one CertificateSigningRequest, `kubectl-sonic-preflight-<random>`,
+  for a user of the same name without permissions of its own, and reads the
+  lifetime from the issued certificate. It deletes the request again, also when
+  the check fails or on Ctrl-C. If that fails, or if preflight is killed
+  (`SIGKILL`), delete the request yourself: preflight prints its name first. The
+  key stays in memory, and neither it nor the certificate is printed. It needs
+  `create`, `get` and `delete` on `certificatesigningrequests`, `update` on
+  `certificatesigningrequests/approval` and `approve` on the signer; if one is
+  missing, it creates nothing. The CSR approver and the admission policies of
+  this repository leave the request alone.
+- **CertificateSubjectRestriction** is read from the flags of the
+  `kube-apiserver` pods in `kube-system`. Managed control planes do not show
+  them, so there it stays `NOT CHECKED` and the exit code 2: ask the provider.
+- **Seats** are required with `--switches`. They fit if a request may take
+  200 ms on average (25 switches per seat). Preflight reads the metrics of the
+  one kube-apiserver replica that answers.
+- **API address** is required with `--enrollment-apiserver-url`; give it the
+  value of the manager's flag, and `--enrollment-apiserver-ca-file` if the
+  manager has it. Preflight connects to the address from your machine; if it
+  cannot reach it, the requirement is `NOT CHECKED`. An IP address is `NOT MET`.
+- **Maximum connection age** is always `NOT CHECKED`: a client cannot see it.
+  It is optional and does not change the exit code.
+
+Everything except signing only reads. The commands below make the same checks
+by hand.
+
 **Signing.** This needs permission to create and approve
 CertificateSigningRequests. It has a certificate issued for a user without any
 permissions of its own and deletes the key and the request again. `notAfter`
