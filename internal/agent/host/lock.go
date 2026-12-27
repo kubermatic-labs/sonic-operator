@@ -2,6 +2,7 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -152,24 +153,44 @@ func lockRecordMode(ctx context.Context, dir string, syncFn func(*os.File) error
 // lock of dir. It is a hint for a caller that waits after ErrBusy, never a
 // permit. It reads /proc/locks instead of trying the lock, because even a
 // momentary flock would make the agent's non-blocking attempt fail. False also
-// means unknown: an unreadable file, or a filesystem that lists another device.
+// means unknown: an unreadable file, a filesystem that lists another device, or
+// an entry that readLocks missed.
 func RecordLockHeld(dir string) bool {
 	var parent, lock unix.Stat_t
 	if unix.Lstat(dir, &parent) != nil || unix.Lstat(filepath.Join(dir, "lock"), &lock) != nil {
 		return false
 	}
-	locks, err := os.ReadFile("/proc/locks")
+	f, err := os.Open("/proc/locks")
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	locks, err := readLocks(f)
 	if err != nil {
 		return false
 	}
 	// The kernel lists the mounted filesystem's device. On overlayfs only a
 	// directory reports that one; a file may report the layer it is stored in.
 	id := fmt.Sprintf("%02x:%02x:%d", unix.Major(parent.Dev), unix.Minor(parent.Dev), lock.Ino)
-	for line := range strings.Lines(string(locks)) {
+	for line := range strings.Lines(locks) {
 		// "1: FLOCK  ADVISORY  WRITE 1234 fc:00:657691 0 EOF"
 		if f := strings.Fields(line); len(f) > 5 && f[1] == "FLOCK" && f[5] == id {
 			return true
 		}
 	}
 	return false
+}
+
+// readLocks reads the kernel's lock list with as few read calls as possible. One
+// call sees one state of the list, but the next continues at a line number: if
+// an earlier entry went away in between, the list has moved up and an entry that
+// was there the whole time is skipped. os.ReadFile starts with 512 bytes, about
+// ten locks. The kernel returns at most about a page per call, whatever the size
+// of the buffer, so a list of more than about 75 locks still needs several calls
+// and can still miss an entry.
+func readLocks(r io.Reader) (string, error) {
+	var b bytes.Buffer
+	b.Grow(64 << 10)
+	_, err := b.ReadFrom(r)
+	return b.String(), err
 }
