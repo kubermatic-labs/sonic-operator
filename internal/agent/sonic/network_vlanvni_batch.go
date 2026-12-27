@@ -605,6 +605,9 @@ type cachedQoSRead struct {
 	db     vlanChangeDB
 	hashes map[string]map[string]string
 	keyset map[string][]string
+	// unlisted are the APPL_DB tables whose keys could not be listed as a
+	// whole (tableKeys).
+	unlisted map[string]bool
 }
 
 func (c *cachedQoSRead) hash(ctx context.Context, db, key string) (map[string]string, error) {
@@ -628,6 +631,9 @@ func (c *cachedQoSRead) keys(ctx context.Context, db, pattern string) ([]string,
 	if keys, ok := c.keyset[id]; ok {
 		return keys, nil
 	}
+	if keys, ok := c.tableKeys(ctx, db, pattern); ok {
+		return keys, nil
+	}
 	keys, err := c.read.keys(ctx, db, pattern)
 	if err != nil {
 		return nil, err
@@ -637,6 +643,36 @@ func (c *cachedQoSRead) keys(ctx context.Context, db, pattern string) ([]string,
 	}
 	c.keyset[id] = keys
 	return keys, nil
+}
+
+// tableKeys returns the keys that match pattern, "<table>:<prefix>*", from one
+// list of the APPL_DB table's keys. Every key pattern costs a scan of the
+// whole database, routes included, and each mapping asks for its own rows of
+// two tables: with a scan per mapping, a few hundred of them do not fit the
+// time of an observation on a switch with many routes. It returns false for
+// any other pattern, and when the table's keys cannot be listed (a table with
+// more keys than one read may return); pattern is then read on its own.
+func (c *cachedQoSRead) tableKeys(ctx context.Context, db, pattern string) ([]string, bool) {
+	prefix, glob := strings.CutSuffix(pattern, "*")
+	table, rest, _ := strings.Cut(prefix, ":")
+	if db != "APPL_DB" || !glob || rest == "" || strings.ContainsAny(prefix, `*?[\`) || c.unlisted[table] {
+		return nil, false
+	}
+	all, err := c.keys(ctx, db, table+":*")
+	if err != nil {
+		if c.unlisted == nil {
+			c.unlisted = map[string]bool{}
+		}
+		c.unlisted[table] = true
+		return nil, false
+	}
+	var keys []string
+	for _, key := range all {
+		if strings.HasPrefix(key, prefix) {
+			keys = append(keys, key)
+		}
+	}
+	return keys, true
 }
 
 func (c *cachedQoSRead) configSnapshot(context.Context) (vlanChangeDB, error) { return c.db, nil }

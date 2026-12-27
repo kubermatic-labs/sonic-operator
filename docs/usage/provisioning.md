@@ -32,8 +32,11 @@ a manager that used them:
 ## Generated ZTP mode
 
 The entire ZTP script is rendered from the matching `Switch` object. It
-configures the hostname, writes any requested global credential, and starts
-declared Docker containers. It saves only the hostname to
+configures the hostname and the [base configuration](#base-configuration),
+installs the switchlet and its rollback watchdog [if
+configured](#installing-the-switchlet), writes any requested global
+credential, and starts declared Docker containers. It saves only the hostname
+and the FRR mode of the base configuration to
 `/etc/sonic/config_db.json`, and leaves the file alone when the hostname is
 already saved. It never runs `config save`: when the script runs again on an
 enrolled switch, a SwitchConfig generation may be applied but not confirmed,
@@ -124,6 +127,41 @@ mount the record lives in the container: every new container starts with
 an empty one and refuses every `Reboot` for about an hour (see
 [the switch's record of executed Reboots](switchcommand.md#the-switchs-record-of-executed-reboots)).
 
+### Base configuration
+
+`SwitchConfig` does not carry every setting a switch needs before its first
+generation. The script applies these at first boot:
+
+```yaml
+spec:
+  baseConfiguration:
+    frrMode: Unified
+```
+
+`frrMode: Unified` runs `frrcfgd`, which the default BGP backend needs. The
+script sets `frr_mgmt_framework_config` to `true` and
+`docker_routing_config_mode` to `unified` in `DEVICE_METADATA|localhost`, in
+`config_db.json` and in the running configuration, restarts `bgp.service` and
+waits until `frrcfgd` runs. Without `frrMode` the mode is left as it is. A
+switch that is in this mode already is left alone, whatever else it is
+configured with.
+
+The script changes the mode only on a switch without routing configuration.
+Otherwise it stops with "Nothing was changed", before it sets the hostname,
+and names what it found:
+
+- routing in the running or the saved configuration, such as `BGP_NEIGHBOR`,
+  `INTERFACE` or `LOOPBACK_INTERFACE` rows or a `bgp_asn`. Some factory
+  configurations (for example SONiC's `t1` preset) contain such rows;
+- another value of one of the two fields;
+- a transaction journal: the switch has run its switchlet already.
+
+Reinstall the switch, start it without a routing preset, or remove `frrMode`.
+
+Port breakouts are not part of the base configuration yet. Set them on the
+switch by hand before the first `SwitchConfig` generation that uses the new
+ports.
+
 ### ONIE boot discovery
 
 Generated ZTP can persistently configure the next SONiC reboot to enter ONIE
@@ -176,6 +214,74 @@ This is a shared bootstrap credential. Use a restricted identity only; do not
 mount an administrator kubeconfig. The current ZTP endpoint is HTTP, so this
 mechanism is appropriate for controlled lab networks only until credential
 delivery is protected by HTTPS and a short-lived bootstrap flow.
+
+## Installing the switchlet
+
+With the four artifact flags below, the script installs the switchlet
+(`cmd/agent`) and the independent rollback watchdog (`cmd/host-recovery`),
+without which the switchlet refuses to apply. It does so on every `Switch` with
+`spec.configDelivery: Switchlet` and `spec.provisioningGeneration` above 0.
+
+```sh
+--switchlet-artifact-url=https://files.example/v0.2.0/host-artifact-agent-linux-amd64
+--switchlet-artifact-digest=sha256:<hex>
+--watchdog-artifact-url=https://files.example/v0.2.0/host-artifact-watchdog-linux-amd64
+--watchdog-artifact-digest=sha256:<hex>
+```
+
+The names are those of the [release assets](../development/releasing.md), whose
+digests are in `SHA256SUMS`. Serve them where the switches reach them during
+ZTP. The four flags belong together: the manager does not start with only some
+of them, except `--switchlet-artifact-digest` alone, which installs nothing. A
+URL must be `http` or `https` without a user name or password; the script
+prints it without its query.
+
+`--switchlet-write-ceiling` (default `base,network`) is the local write ceiling
+of the installed switchlets. `traffic-policy`, `redundancy`, `host` and
+`reboot` can be added.
+
+The script, in this order:
+
+1. compares the serial number the switch reports (`decode-syseeprom -s`) with
+   `spec.serialNumber`, and stops if they differ or none can be read;
+2. downloads both binaries and checks their digests. A binary with another
+   digest is neither installed nor run;
+3. looks at every file it is about to install. A file with other content that
+   an earlier run did not write stops it, and is left unchanged. So does an
+   installation by a `SwitchArtifact`
+   (`/host/sonic-operator-host-bootstrap`);
+4. creates the journal directories of the
+   [`FleetHostV2` layout](agent.md#the-fleet-layouts) on `/host`, private to
+   root. An existing one must be so already;
+5. installs the watchdog, its configuration and its systemd units, and the
+   host profile of the switch's SONiC image if this release has one
+   (`config/agent/profiles`). It runs one watchdog pass, which must succeed,
+   and enables the timer;
+6. installs the switchlet as `sonic-operator-agent.service`;
+7. writes the enrollment bootstrap and starts the switchlet.
+
+If a step fails, the script exits non-zero with a message that names the cause.
+The switchlet is then not started, and up to step 6 no bootstrap is written, so
+the join token is not used. Run the script again once the cause is fixed.
+
+An image without a host profile gets no management and system settings; network
+configuration works. With `host` in the write ceiling the script stops instead.
+
+Running the script again is safe. Files that are right already are kept and
+nothing is restarted. With new digests it replaces the files it installed,
+the watchdog first, after it waited up to 5 minutes for a SwitchConfig
+generation in flight. The digests it installed are recorded in
+`/var/lib/sonic-operator/ztp-installed`. A new version that does not work is
+not rolled back: if the new watchdog fails its pass, the old switchlet stays,
+and applies nothing until the script succeeds.
+
+A `Switch` whose `spec.containers` already runs the agent with `--switchlet`
+gets neither the switchlet nor the watchdog, and the script says so. Remove the
+container to let the script install them.
+
+The artifact's signature is not verified, only its digest. The signing key
+would arrive with the same script as the digest, so it adds nothing on first
+boot.
 
 ## Enrollment
 
@@ -471,7 +577,8 @@ Enrollment flags:
   manager's Role there.
 - `--provisioning-window`: window length (default `30m`).
 - `--enrollment-apiserver-url` (required): kube-apiserver `https` URL as
-  switches reach it.
+  switches reach it. Prefer a DNS name, see
+  [Cluster requirements](#cluster-requirements).
 - `--enrollment-apiserver-ca-file`: CA bundle for that URL; defaults to the CA
   of the manager's own connection.
 - `--enrollment-server-url`: provisioning server URL as switches reach it;
@@ -479,6 +586,10 @@ Enrollment flags:
 - `--switchlet-artifact-url`, `--switchlet-artifact-digest`,
   `--switchlet-artifact-signing-key-file`: the switchlet artifact written into
   the bootstrap. A digest (`sha256:<hex>`) is required when any of them is set.
+- `--watchdog-artifact-url`, `--watchdog-artifact-digest`,
+  `--switchlet-write-ceiling`: with the switchlet's URL and digest, the script
+  installs both programs; see [Installing the
+  switchlet](#installing-the-switchlet).
 - `--enable-csr-approver`: run the process as the CSR approver and nothing
   else; see below. It is a separate Deployment (`config/switch-access`), not
   a flag of the manager that runs enrollment.
@@ -496,6 +607,128 @@ during an open window can race the switch. Keep windows short, use
 where ONIE supports it. Generated mode and `injectControlKubeconfig` keep
 working unchanged; a switch that also injects the control kubeconfig still
 receives that credential.
+
+### Cluster requirements
+
+Enrollment works on any cluster that has these properties. Check them before
+you enroll the first switch:
+
+| Property | |
+|----------|---|
+| The cluster signs `kubernetes.io/kube-apiserver-client` CertificateSigningRequests for at least 30 days | Required. Some managed control planes do not sign them; no switch can enroll there. |
+| The admission plugin `CertificateSubjectRestriction` is enabled | Required. It is on by default, so check that `--disable-admission-plugins` of kube-apiserver does not list it. |
+| `system:authenticated` is bound only to `system:basic-user`, `system:discovery` and `system:public-info-viewer` | Required. A revoked switch keeps whatever this group may do. |
+| `nominalConcurrencyShares` fits your number of switches | Size it, see **Seats** below. |
+| The API endpoint that switches use ends connections after a maximum age, for example 15 minutes | Recommended. It ends watches that a revoked switch still holds. kube-apiserver has no setting for it; it needs a proxy or load balancer in front. |
+
+`kubectl sonic preflight` checks them (see
+[kubectl sonic](switchcommand.md#kubectl-sonic) for how to install it). Run it
+as a cluster administrator, and again with `--switches` once
+`config/switch-access` is applied:
+
+```sh
+kubectl sonic preflight --sign-test-certificate \
+  --switches 500 --enrollment-apiserver-url https://api.example.com:6443
+```
+
+It reports each requirement as `MET`, `NOT MET` or `NOT CHECKED`, with what it
+found and what to do. What you have no permission to check is `NOT CHECKED`,
+never `MET`.
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | Every required requirement is met. |
+| 1 | A required requirement is not met. |
+| 2 | None is known to be unmet, but a required one was not checked; or another error, such as a test request that could not be deleted. |
+
+- **Signing** is checked only with `--sign-test-certificate`, because it writes
+  to the cluster; without it the exit code is never 0. Preflight creates and
+  approves one CertificateSigningRequest, `kubectl-sonic-preflight-<random>`,
+  for a user of the same name without permissions of its own, and reads the
+  lifetime from the issued certificate. It deletes the request again, also when
+  the check fails or on Ctrl-C. If that fails, or if preflight is killed
+  (`SIGKILL`), delete the request yourself: preflight prints its name first. The
+  key stays in memory, and neither it nor the certificate is printed. It needs
+  `create`, `get` and `delete` on `certificatesigningrequests`, `update` on
+  `certificatesigningrequests/approval` and `approve` on the signer; if one is
+  missing, it creates nothing. The CSR approver and the admission policies of
+  this repository leave the request alone.
+- **CertificateSubjectRestriction** is read from the flags of the
+  `kube-apiserver` pods in `kube-system`. Managed control planes do not show
+  them, so there it stays `NOT CHECKED` and the exit code 2: ask the provider.
+- **Seats** are required with `--switches`. They fit if a request may take
+  200 ms on average (25 switches per seat). Preflight reads the metrics of the
+  one kube-apiserver replica that answers.
+- **API address** is required with `--enrollment-apiserver-url`; give it the
+  value of the manager's flag, and `--enrollment-apiserver-ca-file` if the
+  manager has it. Preflight connects to the address from your machine; if it
+  cannot reach it, the requirement is `NOT CHECKED`. An IP address is `NOT MET`.
+- **Maximum connection age** is always `NOT CHECKED`: a client cannot see it.
+  It is optional and does not change the exit code.
+
+Everything except signing only reads. The commands below make the same checks
+by hand.
+
+**Signing.** This needs permission to create and approve
+CertificateSigningRequests. It has a certificate issued for a user without any
+permissions of its own and deletes the key and the request again. `notAfter`
+must be about 30 days after `notBefore`:
+
+```sh
+(
+set -eu
+d=$(mktemp -d); n=switchlet-csr-test
+trap 'rm -rf "$d"; kubectl delete csr "$n" --ignore-not-found' EXIT
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$d/key" -subj "/CN=$n" -out "$d/csr" 2>/dev/null
+kubectl create -f - <<YAML
+apiVersion: certificates.k8s.io/v1
+kind: CertificateSigningRequest
+metadata:
+  name: $n
+spec:
+  signerName: kubernetes.io/kube-apiserver-client
+  expirationSeconds: 2592000
+  usages: ["digital signature", "client auth"]
+  request: $(base64 < "$d/csr" | tr -d '\n')
+YAML
+kubectl certificate approve "$n"
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  c=$(kubectl get csr "$n" -o jsonpath='{.status.certificate}')
+  [ -n "$c" ] && break
+  sleep 1
+done
+[ -n "$c" ] || { echo "NOT SIGNED"; kubectl get csr "$n" -o yaml; exit 1; }
+printf %s "$c" | openssl base64 -d -A | openssl x509 -noout -subject -issuer -dates
+)
+```
+
+**Bindings.** This lists every binding of `system:authenticated` (needs `jq`):
+
+```sh
+kubectl get clusterrolebindings,rolebindings -A -o json | jq -r '.items[]
+  | select(any(.subjects[]?; .name == "system:authenticated"))
+  | "\(.kind) \(.metadata.name) -> \(.roleRef.name)"'
+```
+
+**Seats.** Once `config/switch-access` is applied, this shows how many
+requests of all switches together one kube-apiserver replica serves at the same
+time:
+
+```sh
+kubectl get --raw /metrics |
+  grep 'apiserver_flowcontrol_nominal_limit_seats{priority_level="sonic-operator-switches"}'
+```
+
+The default of 10 shares gives 24 seats with the default inflight limits. A
+switch sends two requests every 10 seconds to renew its Lease, so 500 switches
+send about 100 per second. That fits as long as a request takes less than 240 ms
+on average. Many switches reconnecting at once after an outage need more; this
+has not been load tested.
+
+**API address.** `--enrollment-apiserver-url` is written into each switch at
+first boot. Use a DNS name that is in the serving certificate of kube-apiserver,
+not an IP address. You can then put a proxy in front or add control-plane nodes
+later without running ZTP on every switch again.
 
 ### Approval and switch API access
 
@@ -956,7 +1189,8 @@ enrolled.
 **Flow schema.** All requests from `sonic-operator:switches`, including
 revoked switches, go to the `sonic-operator-switches` priority level
 (`ByUser`, queued, no lending or borrowing). Size
-`nominalConcurrencyShares` for your switch count on the target cluster.
+`nominalConcurrencyShares` for your switch count; see
+[Cluster requirements](#cluster-requirements).
 
 ## ONIE
 - Files are served from the installer directory at HTTP root (`/`).

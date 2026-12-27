@@ -69,6 +69,27 @@ func TestEnrollmentFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if opts.Install != nil {
+		t.Error("a digest without a URL installs the switchlet")
+	}
+	digest := "sha256:" + strings.Repeat("a", 64)
+	install := []string{"--enrollment-apiserver-url=https://api.example:6443",
+		"--switchlet-artifact-url=https://files.example/agent", "--switchlet-artifact-digest=" + digest,
+		"--watchdog-artifact-url=https://files.example/watchdog", "--watchdog-artifact-digest=" + digest}
+	installOpts, err := parse(install...).ztpOptions(nil, ca, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := installOpts.Install; i == nil || i.Watchdog.URL != "https://files.example/watchdog" || i.Switchlet.Digest != digest || i.WriteCeiling != "base,network" {
+		t.Errorf("switchlet installation %+v", i)
+	}
+	// Every flag of the installation is needed.
+	for i := 1; i < len(install); i++ {
+		args := append(append([]string{}, install[:i]...), install[i+1:]...)
+		if _, err := parse(args...).ztpOptions(nil, ca, ""); err == nil {
+			t.Errorf("accepted %v", args)
+		}
+	}
 	if opts.Switchlet == nil || opts.Switchlet.Digest == "" {
 		t.Errorf("switchlet artifact missing: %+v", opts)
 	}

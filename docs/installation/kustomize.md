@@ -93,6 +93,9 @@ journal directories and the rollback watchdog; see
 - Kubernetes 1.30 or later. `config/default` installs a
   `ValidatingAdmissionPolicy` (`admissionregistration.k8s.io/v1`), which is
   served from 1.30 on.
+- For switches that run as switchlet, the cluster must also meet the
+  [cluster requirements](/usage/provisioning#cluster-requirements) of
+  enrollment. Push delivery does not need them.
 - `kubectl` with its built-in kustomize (kustomize v5; checked with kubectl
   1.34), and permission to create CRDs, ClusterRoles, namespaces and
   admission policies.
