@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
@@ -18,7 +17,7 @@ import (
 // switchConfigDeliveryFromProto converts the wire request. It does not
 // validate; ValidateSwitchConfigDelivery does.
 func switchConfigDeliveryFromProto(request *pb.ApplySwitchConfigRequest) *agent.SwitchConfigDelivery {
-	d := &agent.SwitchConfigDelivery{SwitchConfigUID: request.GetSwitchConfigUid(), Generation: request.GetGeneration(), Ownership: client.SwitchConfigOwnershipFromProto(request.GetOwnership()), RequireTransaction: request.GetRequireTransaction(), ConfirmOnly: request.GetConfirmOnly()}
+	d := &agent.SwitchConfigDelivery{SwitchConfigUID: request.GetSwitchConfigUid(), Generation: request.GetGeneration(), Ownership: agent.SwitchConfigOwnershipFromProto(request.GetOwnership()), RequireTransaction: request.GetRequireTransaction(), ConfirmOnly: request.GetConfirmOnly()}
 	for _, e := range request.GetEntries() {
 		entry := agent.SwitchConfigEntry{Source: e.GetSource()}
 		if n := e.GetNetwork(); n != nil {

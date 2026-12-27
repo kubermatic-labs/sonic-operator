@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
@@ -23,6 +23,36 @@ func ProtoStatusToStatus(pbStatus *pb.Status) Status {
 		Code:    pbStatus.Code,
 		Message: pbStatus.Message,
 	}
+}
+
+// SwitchConfigOwnershipToProto converts the ownership section of a delivery.
+func SwitchConfigOwnershipToProto(o *SwitchConfigOwnership) *pb.SwitchConfigOwnership {
+	if o == nil {
+		return nil
+	}
+	out := &pb.SwitchConfigOwnership{Claims: append([]string(nil), o.Claims...), ConfirmedGeneration: o.ConfirmedGeneration}
+	for _, t := range o.Observed {
+		out.Observed = append(out.Observed, &pb.SwitchConfigObservedTable{Table: t.Table, Keys: append([]string(nil), t.Keys...)})
+	}
+	for _, k := range o.Shared {
+		out.Shared = append(out.Shared, &pb.SwitchConfigSharedKey{Table: k.Table, Key: k.Key, Fields: append([]string(nil), k.Fields...)})
+	}
+	return out
+}
+
+// SwitchConfigOwnershipFromProto converts the wire ownership section.
+func SwitchConfigOwnershipFromProto(o *pb.SwitchConfigOwnership) *SwitchConfigOwnership {
+	if o == nil {
+		return nil
+	}
+	out := &SwitchConfigOwnership{Claims: append([]string(nil), o.GetClaims()...), ConfirmedGeneration: o.GetConfirmedGeneration()}
+	for _, t := range o.GetObserved() {
+		out.Observed = append(out.Observed, SwitchConfigObservedTable{Table: t.GetTable(), Keys: append([]string(nil), t.GetKeys()...)})
+	}
+	for _, k := range o.GetShared() {
+		out.Shared = append(out.Shared, SwitchConfigSharedKey{Table: k.GetTable(), Key: k.GetKey(), Fields: append([]string(nil), k.GetFields()...)})
+	}
+	return out
 }
 
 func ValidateDeviceStatusStr(status string) (string, error) {

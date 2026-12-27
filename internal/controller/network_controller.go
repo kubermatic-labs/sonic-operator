@@ -15,7 +15,6 @@ import (
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
-	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	corev1 "k8s.io/api/core/v1"
@@ -135,7 +134,7 @@ func switchletRefusalMessage(sw string, err error) string {
 // SwitchletRefusesPush and retries after switchletRefusalRetry instead of
 // with error backoff.
 func switchletRefused(switchName string, err error) (string, bool) {
-	if err == nil || !agenterrors.IsSwitchletRefusal(err) {
+	if err == nil || !agentclient.IsSwitchletRefusal(err) {
 		return "", false
 	}
 	return switchletRefusalMessage(switchName, err), true
@@ -285,7 +284,7 @@ func (r *NetworkReconciler) reconcileNetwork(ctx context.Context, req ctrl.Reque
 				reason, message = reasonTargetBound, targetReboundMessage
 				return ctrl.Result{RequeueAfter: time.Second}, nil
 			}
-			if agenterrors.IsSwitchletRefusal(err) {
+			if agentclient.IsSwitchletRefusal(err) {
 				reason, message = networkReasonSwitchletRefusesPush, switchletRefusalMessage(common.SwitchRef.Name, err)
 				return ctrl.Result{RequeueAfter: switchletRefusalRetry}, nil
 			}
@@ -530,7 +529,7 @@ func (r *NetworkReconciler) reconcileNetwork(ctx context.Context, req ctrl.Reque
 	response, err := nc.EnsureNetworkResource(writeCtx, desired)
 	cancel()
 	if err != nil {
-		if agenterrors.IsSwitchletRefusal(err) {
+		if agentclient.IsSwitchletRefusal(err) {
 			// Refused before any handler ran: the outcome is known and
 			// nothing was written. Whatever came with the refusal is not
 			// evidence, and the refused write confirmed nothing.

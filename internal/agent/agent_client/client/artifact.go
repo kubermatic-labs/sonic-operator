@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
 	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
@@ -98,7 +97,7 @@ func (c *defaultSwitchAgentClient) ArtifactFresh(ctx context.Context, r artifact
 			manifest.Blobs = append(manifest.Blobs, &pb.ArtifactBlob{Sha256: hash, Size: uint64(len(data))})
 		}
 		prepared, err := client.PrepareContent(ctx, manifest)
-		if agenterrors.IsSwitchletRefusal(err) {
+		if IsSwitchletRefusal(err) {
 			// Kept recognizable: the agent runs as switchlet and wrote nothing.
 			return nil, fmt.Errorf("artifact content preparation failed: %w", err)
 		}
@@ -191,7 +190,7 @@ func agentReleasePolicy(b artifact.Bundle) (artifact.Policy, string, error) {
 // artifactRPCError keeps the gRPC code and the agent's filtered reason, so a
 // rejected operation can be diagnosed from the controller.
 func artifactRPCError(operation string, err error) error {
-	if agenterrors.IsSwitchletRefusal(err) {
+	if IsSwitchletRefusal(err) {
 		// The refusal's text is the agent's own fixed message; it stays
 		// recognizable to the controller.
 		return fmt.Errorf("artifact %s RPC failed: %w", operation, err)

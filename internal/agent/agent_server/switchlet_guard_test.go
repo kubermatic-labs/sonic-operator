@@ -13,8 +13,8 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
-	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	hp "github.com/kubermatic-labs/sonic-operator/internal/agent/hostproto"
 	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
@@ -70,7 +70,7 @@ func TestSwitchletRefusesStateChangingRPCs(t *testing.T) {
 		"SaveConfig": func() error { _, err := c.SaveConfig(t.Context(), &pb.SaveConfigRequest{}); return err },
 	} {
 		err := call()
-		if grpcstatus.Code(err) != codes.FailedPrecondition || !agenterrors.IsSwitchletRefusal(err) {
+		if grpcstatus.Code(err) != codes.FailedPrecondition || !client.IsSwitchletRefusal(err) {
 			t.Errorf("%s on a switchlet: %v", name, err)
 		}
 	}
@@ -121,7 +121,7 @@ func TestSwitchletClassifiesEveryRPC(t *testing.T) {
 		t.Fatal("an unclassified RPC reached its handler")
 		return nil, nil
 	})
-	if !agenterrors.IsSwitchletRefusal(err) {
+	if !client.IsSwitchletRefusal(err) {
 		t.Fatalf("unclassified RPC: %v", err)
 	}
 }

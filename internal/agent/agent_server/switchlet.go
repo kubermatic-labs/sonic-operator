@@ -14,7 +14,6 @@ import (
 
 	"google.golang.org/grpc"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
@@ -76,7 +75,7 @@ func (a *switchletApplier) ApplySwitchConfig(ctx context.Context, d *agent.Switc
 	if err := agent.ValidateSwitchConfigDelivery(d); err != nil {
 		return switchlet.ApplyResult{}, err
 	}
-	req := &pb.ApplySwitchConfigRequest{SwitchConfigUid: d.SwitchConfigUID, Generation: d.Generation, Ownership: client.SwitchConfigOwnershipToProto(d.Ownership), RequireTransaction: d.RequireTransaction, ConfirmOnly: d.ConfirmOnly}
+	req := &pb.ApplySwitchConfigRequest{SwitchConfigUid: d.SwitchConfigUID, Generation: d.Generation, Ownership: agent.SwitchConfigOwnershipToProto(d.Ownership), RequireTransaction: d.RequireTransaction, ConfirmOnly: d.ConfirmOnly}
 	for _, e := range d.Entries {
 		req.Entries = append(req.Entries, &pb.SwitchConfigEntry{Source: e.Source, Network: &pb.NetworkRequest{Kind: e.Network.Kind, OwnerId: e.Network.OwnerID, SpecJson: e.Network.Spec}})
 	}
