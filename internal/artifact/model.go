@@ -72,6 +72,10 @@ type File struct {
 	Data []byte `json:"data,omitempty"`
 }
 type Bundle struct {
+	// Provisioned marks a release that the switchlet of a switch installed by
+	// ZTP requested (switchlet_request.go). It has no Bootstrap: ZTP installed
+	// the supervisor and the rollback watchdog. No remote request carries it.
+	Provisioned      bool          `json:"provisioned,omitempty"`
 	Bootstrap        *Bootstrap    `json:"bootstrap,omitempty"`
 	RetireLegacyHook bool          `json:"retireLegacyHook,omitempty"`
 	Activation       string        `json:"activation,omitempty"`
@@ -133,13 +137,16 @@ func SecretSlot(slot string) bool {
 
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
 func (b Bundle) Validate(content bool) error {
+	if b.Provisioned && (b.Bootstrap != nil || b.Agent == nil || b.Agent.Switchlet == nil) {
+		return fmt.Errorf("a requested release is a switchlet without bootstrap")
+	}
 	if b.Agent != nil && b.Agent.HostConfig && (b.Bootstrap == nil || b.Bootstrap.HostRecovery == nil || !b.Agent.HostGuard) {
 		return fmt.Errorf("HostConfig requires immutable host recovery and HostGuard")
 	}
 	if b.Bootstrap != nil && b.Bootstrap.HostRecovery != nil && (b.Agent == nil || !b.Agent.HostGuard) {
 		return fmt.Errorf("host baseline requires retained HostGuard")
 	}
-	if b.Agent != nil && b.Agent.Transactions && (b.Bootstrap == nil || b.Bootstrap.HostRecovery == nil || b.Bootstrap.HostRecovery.JournalLayout != host.FleetLayoutV2) {
+	if !b.Provisioned && b.Agent != nil && b.Agent.Transactions && (b.Bootstrap == nil || b.Bootstrap.HostRecovery == nil || b.Bootstrap.HostRecovery.JournalLayout != host.FleetLayoutV2) {
 		return errTransactionsNeedFleetHostV2
 	}
 	if b.Bootstrap != nil {
