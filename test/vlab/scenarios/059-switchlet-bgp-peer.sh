@@ -66,10 +66,10 @@ cdb() { sl::cdb "${SL_IP}" "$1"; }
 sc() { sl::sc_field "${SL_SW}" "$1"; }
 first_port() { sl::cdb "$1" "KEYS 'PORT|Ethernet*'" | sed 's/^PORT|//' | sort -V | head -n 1; }
 vtysh_on() { # IP COMMAND...: vtysh in the bgp container
-  local ip="$1" args="" c
+  local ip="$1" flags="" c
   shift
-  for c in "$@"; do args+=" -c $(printf '%q' "${c}")"; done
-  vlab::ssh "${ip}" "docker exec bgp vtysh${args}" </dev/null | tr -d '\r'
+  for c in "$@"; do flags+=" -c $(printf '%q' "${c}")"; done
+  vlab::ssh "${ip}" "docker exec bgp vtysh${flags}" </dev/null | tr -d '\r'
 }
 dump() {
   kubectl get switchconfig -n "${SL_NAMESPACE}" "${SL_SW}" -o yaml >&2 || true
