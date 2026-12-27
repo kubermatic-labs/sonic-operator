@@ -111,6 +111,7 @@ _Appears in:_
 - [SwitchConfigBGPPeer](#switchconfigbgppeer)
 - [SwitchConfigBreakout](#switchconfigbreakout)
 - [SwitchConfigEVPNPeer](#switchconfigevpnpeer)
+- [SwitchConfigInterfaceStatus](#switchconfiginterfacestatus)
 - [SwitchConfigPort](#switchconfigport)
 - [SwitchConfigPortChannel](#switchconfigportchannel)
 - [SwitchConfigVXLAN](#switchconfigvxlan)
@@ -881,6 +882,7 @@ Neighbor represents a connected neighbor device.
 
 
 _Appears in:_
+- [SwitchConfigInterfaceStatus](#switchconfiginterfacestatus)
 - [SwitchInterfaceStatus](#switchinterfacestatus)
 
 | Field | Description | Default | Validation |
@@ -1169,6 +1171,7 @@ _Underlying type:_ _string_
 
 
 _Appears in:_
+- [SwitchConfigInterfaceStatus](#switchconfiginterfacestatus)
 - [SwitchInterfaceStatus](#switchinterfacestatus)
 
 | Field | Description |
@@ -2422,6 +2425,25 @@ _Appears in:_
 | `ipv6Servers` _string array_ |  |  | MaxItems: 16 <br />items:MaxLength: 45 <br /> |
 
 
+#### SwitchConfigDeviceStatus
+
+
+
+SwitchConfigDeviceStatus are the facts of the device that the switchlet
+read last. The manager copies them into the Switch status.
+
+
+
+_Appears in:_
+- [SwitchConfigStatus](#switchconfigstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `macAddress` _string_ | MACAddress is the MAC address of the switch. |  | MaxLength: 17 <br /> |
+| `sku` _string_ | SKU is the hardware SKU of the switch. |  | MaxLength: 128 <br /> |
+| `firmwareVersion` _string_ | FirmwareVersion is the SONiC version running on the switch. |  | MaxLength: 128 <br /> |
+
+
 #### SwitchConfigDriverStatus
 
 
@@ -2460,6 +2482,30 @@ _Appears in:_
 | `adminState` _[AdminState](#adminstate)_ |  |  | Enum: [Up Down] <br /> |
 | `importRouteTargets` _[RouteIdentifier](#routeidentifier) array_ |  |  | MaxItems: 16 <br />MaxLength: 21 <br />Pattern: `^((0\|[1-9][0-9]\{0,9\})\|([0-9]\{1,3\}\.)\{3\}[0-9]\{1,3\}):(0\|[1-9][0-9]\{0,9\})$` <br /> |
 | `exportRouteTargets` _[RouteIdentifier](#routeidentifier) array_ |  |  | MaxItems: 16 <br />MaxLength: 21 <br />Pattern: `^((0\|[1-9][0-9]\{0,9\})\|([0-9]\{1,3\}\.)\{3\}[0-9]\{1,3\}):(0\|[1-9][0-9]\{0,9\})$` <br /> |
+
+
+#### SwitchConfigInterfaceStatus
+
+
+
+SwitchConfigInterfaceStatus is what the switchlet read last about one port.
+The manager copies it into the status of the port's SwitchInterface, which
+it creates if there is none.
+
+
+
+_Appears in:_
+- [SwitchConfigStatus](#switchconfigstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name is the native name of the port, such as Ethernet0. |  | MaxLength: 15 <br />Pattern: `^Ethernet(0\|[1-9][0-9]*)$` <br /> |
+| `adminState` _[AdminState](#adminstate)_ | AdminState is the configured administrative state of the port. |  | Enum: [Up Down Unknown] <br /> |
+| `operationalState` _[OperationState](#operationstate)_ | OperationalState is the operational state of the port. |  | Enum: [Up Down Unknown] <br /> |
+| `aliasName` _string_ | AliasName is the configured alias of the port. |  | MaxLength: 64 <br /> |
+| `macAddress` _string_ | MACAddress is the MAC address of the port. |  | MaxLength: 17 <br /> |
+| `physicalPort` _boolean_ | PhysicalPort is true for the interface that stands for a front-panel<br />port: every port, but of a broken-out port only the first interface.<br />These are the ports of the Switch status. |  |  |
+| `neighbor` _[Neighbor](#neighbor)_ | Neighbor is the LLDP neighbor of the port, if any. |  |  |
 
 
 #### SwitchConfigL2VNI
@@ -2893,6 +2939,8 @@ _Appears in:_
 | `supportedSchemaVersions` _integer array_ | SupportedSchemaVersions lists the spec.schemaVersion values the switch<br />can apply. |  |  |
 | `driver` _[SwitchConfigDriverStatus](#switchconfigdriverstatus)_ | Driver describes the driver and its capabilities. |  |  |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | Conditions are Configured, Running and Persisted, each for<br />attemptedGeneration. |  |  |
+| `device` _[SwitchConfigDeviceStatus](#switchconfigdevicestatus)_ | Device holds the facts of the device, reported by a switchlet only.<br />They do not depend on any generation. |  |  |
+| `interfaces` _[SwitchConfigInterfaceStatus](#switchconfiginterfacestatus) array_ | Interfaces lists the ports of the switch with their state and<br />neighbor, reported by a switchlet only. They do not depend on any<br />generation. |  | MaxItems: 1024 <br /> |
 
 
 #### SwitchConfigSystem

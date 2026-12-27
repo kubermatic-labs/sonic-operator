@@ -11,6 +11,12 @@
 # compared with what the switch itself says over SSH, because a Switch is
 # Ready as soon as it is accepted, also when its agent cannot be reached.
 #
+# A switch with spec.configDelivery Switchlet is not dialed: its switchlet
+# reports the same facts in its SwitchConfig. For such a switch the scenario
+# also requires that the report is current (DeviceReported, and Ready on every
+# SwitchInterface) and compares the operational state and the LLDP neighbor of
+# every port with the switch. 052 runs it with a switchlet leaf.
+#
 # Migration step 1 extends this scenario: convergence through SwitchConfig,
 # with appliedGeneration matching the compiled generation and per-source
 # Compiled and Applied conditions set.
@@ -83,6 +89,50 @@ check_against_device() {
   return "${ok}"
 }
 
+uses_switchlet() { [[ "$(switch_field "$1" '{.spec.configDelivery}')" == "Switchlet" ]]; }
+
+# device_ports IP prints "PORT|OPER|NEIGHBOR" for every port, as the switch
+# has it now. OPER is up, down or empty; NEIGHBOR is the LLDP system name.
+device_ports() {
+  vlab::ssh "$1" "bash -s" <<'EOS' | tr -d '\r' | sort
+set -eu
+for p in $(sonic-db-cli CONFIG_DB KEYS 'PORT|*' | sed 's/^PORT|//'); do
+  oper="$(sonic-db-cli APPL_DB HGET "PORT_TABLE:${p}" oper_status </dev/null)"
+  name="$(sonic-db-cli APPL_DB HGET "LLDP_ENTRY_TABLE:${p}" lldp_rem_sys_name </dev/null)"
+  printf '%s|%s|%s\n' "${p}" "${oper}" "${name}"
+done
+EOS
+}
+
+# reported_ports SWITCH prints the same from the SwitchInterfaces that are
+# Ready.
+reported_ports() {
+  kubectl get switchinterfaces -o json | jq -r --arg sw "$1" '.items[]
+    | select(.spec.switchRef.name == $sw and .status.state == "Ready")
+    | [.spec.nativeName, ({"Up": "up", "Down": "down"}[.status.operationalState] // ""), (.status.neighbor.systemName // "")]
+    | join("|")' | sort -u
+}
+
+# ports_match SWITCH IP succeeds once both agree. The switchlet reports within
+# a minute, so it is polled.
+# shellcheck disable=SC2329 # called by vlab::wait_for
+ports_match() {
+  local dev st
+  [[ "$(switch_field "$1" '{.status.conditions[?(@.type=="DeviceReported")].status}')" == "True" ]] || return 1
+  dev="$(device_ports "$2")" && st="$(reported_ports "$1")" && [[ -n "${dev}" && "${dev}" == "${st}" ]]
+}
+
+check_reported_ports() {
+  local sw="$1" ip
+  ip="$(switch_field "${sw}" '{.spec.management.host}')"
+  if ! vlab::wait_for 240 10 "${sw}: port states and neighbors as on the switch" ports_match "${sw}" "${ip}"; then
+    vlab::log "${sw}: port|oper|neighbor, switch (<) and SwitchInterfaces (>):"
+    diff <(device_ports "${ip}") <(reported_ports "${sw}") >&2 || true
+    return 1
+  fi
+  vlab::log "${sw}: port states and neighbors reported by its switchlet match the switch"
+}
+
 mapfile -t switches < <(kubectl get switches -l "${VLAB_SWITCH_LABEL}" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
 ((${#switches[@]} > 0)) || vlab::die "no lab Switch objects found (label ${VLAB_SWITCH_LABEL})"
 
@@ -90,7 +140,7 @@ rc=0
 for sw in "${switches[@]}"; do
   vlab::log "waiting for ${sw} to converge"
   if vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 10 "${sw} to converge" switch_converged "${sw}" &&
-    check_against_device "${sw}"; then
+    check_against_device "${sw}" && { ! uses_switchlet "${sw}" || check_reported_ports "${sw}"; }; then
     vlab::log "${sw}: converged"
   else
     kubectl get switch "${sw}" -o yaml >&2 || true

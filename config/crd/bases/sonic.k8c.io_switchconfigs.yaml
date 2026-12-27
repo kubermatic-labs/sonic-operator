@@ -1726,6 +1726,25 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              device:
+                description: |-
+                  Device holds the facts of the device, reported by a switchlet only.
+                  They do not depend on any generation.
+                properties:
+                  firmwareVersion:
+                    description: FirmwareVersion is the SONiC version running on the
+                      switch.
+                    maxLength: 128
+                    type: string
+                  macAddress:
+                    description: MACAddress is the MAC address of the switch.
+                    maxLength: 17
+                    type: string
+                  sku:
+                    description: SKU is the hardware SKU of the switch.
+                    maxLength: 128
+                    type: string
+                type: object
               driver:
                 description: Driver describes the driver and its capabilities.
                 properties:
@@ -1749,6 +1768,75 @@ spec:
                   the switch twice. It is not retried until the generation changes.
                 format: int64
                 type: integer
+              interfaces:
+                description: |-
+                  Interfaces lists the ports of the switch with their state and
+                  neighbor, reported by a switchlet only. They do not depend on any
+                  generation.
+                items:
+                  description: |-
+                    SwitchConfigInterfaceStatus is what the switchlet read last about one port.
+                    The manager copies it into the status of the port's SwitchInterface, which
+                    it creates if there is none.
+                  properties:
+                    adminState:
+                      description: AdminState is the configured administrative state
+                        of the port.
+                      enum:
+                      - Up
+                      - Down
+                      - Unknown
+                      type: string
+                    aliasName:
+                      description: AliasName is the configured alias of the port.
+                      maxLength: 64
+                      type: string
+                    macAddress:
+                      description: MACAddress is the MAC address of the port.
+                      maxLength: 17
+                      type: string
+                    name:
+                      description: Name is the native name of the port, such as Ethernet0.
+                      maxLength: 15
+                      pattern: ^Ethernet(0|[1-9][0-9]*)$
+                      type: string
+                    neighbor:
+                      description: Neighbor is the LLDP neighbor of the port, if any.
+                      properties:
+                        interfaceHandle:
+                          description: InterfaceHandle is the name of the remote switch
+                            interface.
+                          type: string
+                        macAddress:
+                          description: MacAddress is the MAC address of the neighbor
+                            device.
+                          type: string
+                        systemName:
+                          description: SystemName is the name of the neighbor device.
+                          type: string
+                      type: object
+                    operationalState:
+                      description: OperationalState is the operational state of the
+                        port.
+                      enum:
+                      - Up
+                      - Down
+                      - Unknown
+                      type: string
+                    physicalPort:
+                      description: |-
+                        PhysicalPort is true for the interface that stands for a front-panel
+                        port: every port, but of a broken-out port only the first interface.
+                        These are the ports of the Switch status.
+                      type: boolean
+                  required:
+                  - name
+                  type: object
+                maxItems: 1024
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               ownershipAcceptedGeneration:
                 description: |-
                   OwnershipAcceptedGeneration is the last generation whose ownership

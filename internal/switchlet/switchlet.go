@@ -38,6 +38,7 @@ import (
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	"github.com/kubermatic-labs/sonic-operator/internal/devicefacts"
 	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
 )
 
@@ -119,6 +120,12 @@ type Config struct {
 	Username string
 	// Applier applies generations.
 	Applier Applier
+	// Facts reads the device facts reported in status.device and
+	// status.interfaces; nil reports none.
+	Facts FactsReader
+	// FactsInterval is how often they are read, and the least time between
+	// two writes of them. Default DefaultFactsInterval.
+	FactsInterval time.Duration
 	// DriverVersion is reported in status.driver.version.
 	DriverVersion string
 	// LeaseDuration and RenewInterval set the heartbeat. Default 40s and 10s.
@@ -194,6 +201,8 @@ type Switchlet struct {
 	// commit-confirm window, and while a Reboot runs and the switch shuts
 	// down after it (Config.RebootApplyHold): the two never overlap.
 	applying sync.Mutex
+	// facts reports the device facts; it never holds up a generation.
+	facts factsReporter
 	// identityWake asks rotation to read the bootstrap's identity now.
 	identityWake chan struct{}
 	// identityProblem is the last bootstrap identity problem logged, so
@@ -256,6 +265,9 @@ func New(cfg Config) (*Switchlet, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.FactsInterval <= 0 {
+		cfg.FactsInterval = DefaultFactsInterval
+	}
 	if cfg.RebootApplyHold <= 0 {
 		cfg.RebootApplyHold = DefaultRebootApplyHold
 	}
@@ -267,7 +279,7 @@ func New(cfg Config) (*Switchlet, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Switchlet{cfg: cfg, clients: clients, wake: make(chan struct{}, 1), identityWake: make(chan struct{}, 1)}
+	s := &Switchlet{cfg: cfg, clients: clients, wake: make(chan struct{}, 1), identityWake: make(chan struct{}, 1), facts: factsReporter{wake: make(chan struct{}, 1)}}
 	lw := cache.NewListWatchFromClient(clients.switchConfigs, "switchconfigs", cfg.Namespace, fields.OneTermEqualSelector("metadata.name", cfg.Name))
 	s.informer = cache.NewSharedIndexInformer(lw, &api.SwitchConfig{}, 10*time.Minute, cache.Indexers{})
 	// A watch or list refused with 401 while the store holds a valid
@@ -280,8 +292,20 @@ func New(cfg Config) (*Switchlet, error) {
 	}
 	notify := func(any) { s.poke() }
 	if _, err := s.informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    notify,
-		UpdateFunc: func(_, obj any) { notify(obj) },
+		AddFunc: func(obj any) {
+			notify(obj)
+			s.facts.poke()
+		},
+		UpdateFunc: func(old, obj any) {
+			// The switchlet's own report of device facts is nothing to
+			// apply, and must not cut the backoff of a generation short.
+			before, ok1 := old.(*api.SwitchConfig)
+			after, ok2 := obj.(*api.SwitchConfig)
+			if ok1 && ok2 && devicefacts.OnlyChange(before, after) {
+				return
+			}
+			notify(obj)
+		},
 		// A deleted SwitchConfig is not an instruction to remove
 		// configuration: the switch keeps its last applied generation.
 		DeleteFunc: func(any) {
@@ -315,6 +339,10 @@ func (s *Switchlet) Run(ctx context.Context) {
 	if s.cfg.Renewal != nil {
 		wg.Add(1)
 		go func() { defer wg.Done(); s.rotate(ctx) }()
+	}
+	if s.cfg.Facts != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); s.reportFacts(ctx) }()
 	}
 	if s.commands != nil {
 		wg.Add(1)
@@ -467,7 +495,9 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 		s.cfg.Logf("not applying generation %d while a reboot runs", gen)
 		return retryBackoff
 	}
+	resumeFacts := s.facts.hold()
 	res, err := s.cfg.Applier.ApplySwitchConfig(ctx, d)
+	resumeFacts()
 	s.applying.Unlock()
 	if err != nil {
 		notApplied(ReasonNotApplied, err.Error())

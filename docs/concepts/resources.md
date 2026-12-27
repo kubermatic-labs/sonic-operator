@@ -46,6 +46,9 @@ Status fields:
 - `adminState`: observed admin state.
 - `operationalState`: observed operational state.
 - `neighbor`: neighbor details, when available.
+- `state` and, for a switch delivered by its switchlet, the condition
+  `Observed`: whether these values are current. See
+  [Device facts](/usage/switchlet#device-facts).
 
 ### SwitchCredentials
 

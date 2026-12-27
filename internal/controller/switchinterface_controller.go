@@ -90,7 +90,14 @@ func (r *SwitchInterfaceReconciler) reconcile(ctx context.Context, log logr.Logg
 		return ctrl.Result{}, err
 	}
 
+	if sw, err := r.switchletSwitch(ctx, i); err != nil {
+		return ctrl.Result{}, err
+	} else if sw != nil {
+		return r.observeSwitchlet(ctx, i, sw)
+	}
+
 	original := i.DeepCopy()
+	meta.RemoveStatusCondition(&i.Status.Conditions, networkingv1alpha1.SwitchInterfaceConditionObserved)
 	i.Status.AdminStateManaged = !r.ObserveOnly && i.Annotations[interfaceManageAdminAnnotation] == "true"
 	i.Status.AdminStateRequest = i.Annotations[interfaceAdminRequestAnnotation]
 	i.Status.AdminStateDigest = interfaceAdminDigest(i, r.ObserveOnly)
@@ -114,17 +121,12 @@ func (r *SwitchInterfaceReconciler) reconcile(ctx context.Context, log logr.Logg
 		if retErr != nil {
 			i.Status.State = networkingv1alpha1.SwitchInterfaceStateFailed
 		}
-		condition := metav1.Condition{Type: "AdminPersistenceReady", Status: metav1.ConditionFalse, Reason: "NotVerified", Message: "Managed admin persistence has not been verified", ObservedGeneration: i.Generation}
+		condition := adminPersistenceCondition(i, r.DeliverThroughSwitchConfig)
 		switch {
 		case isRefusal:
 			condition.Reason, condition.Message = networkReasonSwitchletRefusesPush, truncateMessage(refused)
 		case paused:
 			condition.Reason, condition.Message = reasonSwitchPaused, held
-		case !i.Status.AdminStateManaged:
-			condition.Reason, condition.Message = "WritesDisabled", "Admin state is observed only; explicit admin opt-in and manager write gate are required"
-		case r.DeliverThroughSwitchConfig:
-			condition.Status, condition.Reason = metav1.ConditionUnknown, interfaceReasonAdminDelivered
-			condition.Message = "The admin state is written, verified and saved with the switch's SwitchConfig generation; see status.portConfiguration and the Applied condition"
 		}
 		if persistenceVerified && retErr == nil {
 			condition.Status, condition.Reason, condition.Message = metav1.ConditionTrue, "SavedStateVerified", "Desired admin state verified in live and saved PORT configuration"
@@ -257,10 +259,29 @@ func (r *SwitchInterfaceReconciler) reconcile(ctx context.Context, log logr.Logg
 	return ctrl.Result{RequeueAfter: 60 * time.Second}, nil
 }
 
+// adminPersistenceCondition is AdminPersistenceReady before any write: the
+// admin state is only observed, written with the SwitchConfig generation
+// (delivered), or not verified yet.
+func adminPersistenceCondition(i *networkingv1alpha1.SwitchInterface, delivered bool) metav1.Condition {
+	condition := metav1.Condition{Type: "AdminPersistenceReady", Status: metav1.ConditionFalse, Reason: "NotVerified", Message: "Managed admin persistence has not been verified", ObservedGeneration: i.Generation}
+	switch {
+	case !i.Status.AdminStateManaged:
+		condition.Reason, condition.Message = "WritesDisabled", "Admin state is observed only; explicit admin opt-in and manager write gate are required"
+	case delivered:
+		condition.Status, condition.Reason = metav1.ConditionUnknown, interfaceReasonAdminDelivered
+		condition.Message = "The admin state is written, verified and saved with the switch's SwitchConfig generation; see status.portConfiguration and the Applied condition"
+	}
+	return condition
+}
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *SwitchInterfaceReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&networkingv1alpha1.SwitchInterface{}).
-		Named("switchinterface").
-		Complete(r)
+		Named("switchinterface")
+	if switchUtil.SwitchletDeliveryEnabled() {
+		b = b.Watches(&networkingv1alpha1.SwitchConfig{}, r.enqueueReportedInterfaces()).
+			Watches(&networkingv1alpha1.Switch{}, r.enqueueSwitchletInterfaces())
+	}
+	return b.Complete(r)
 }

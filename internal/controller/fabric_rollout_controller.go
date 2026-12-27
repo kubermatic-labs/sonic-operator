@@ -1740,7 +1740,7 @@ func (r *FabricRolloutReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				return nil
 			}
 			return bySwitchName(ctx, obj.GetName())
-		})).
+		}), builder.WithPredicates(switchConfigNotOnlyFacts)).
 		Watches(&api.SwitchMLAG{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
 			m := obj.(*api.SwitchMLAG)
 			return bySwitchName(ctx, m.Spec.SwitchRef.Name, m.Spec.PeerSwitchRef.Name)
