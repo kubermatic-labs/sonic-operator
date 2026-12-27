@@ -1240,7 +1240,7 @@ func (s *Switchlet) diff(ctx context.Context, out io.Writer, limit int) (note st
 		return "", fmt.Errorf("the switch has no SwitchConfig %s/%s", s.cfg.Namespace, s.cfg.Name)
 	}
 	rep := switchcommand.DiffReport{SwitchConfig: sc.Name, Generation: sc.Generation, AppliedGeneration: sc.Status.AppliedGeneration}
-	var secrets map[string][]byte
+	var secrets *SecretValues
 	if keys := ReferencedSecretKeys(&sc.Spec); len(keys) > 0 {
 		if secrets, err = s.secretValues(ctx, keys); err != nil {
 			return "", err

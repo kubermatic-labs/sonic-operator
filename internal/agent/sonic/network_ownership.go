@@ -94,6 +94,13 @@ func (m *SonicAgent) NetworkPlannedKeys(ctx context.Context, r *agent.NetworkReq
 	if err != nil {
 		return nil, err
 	}
+	if r.Kind == networkKindVLANVNI {
+		// The rows depend on the request alone. A generation can carry
+		// hundreds of these entries, and a CONFIG_DB snapshot for each of
+		// them does not fit a transaction's deadline.
+		_, desired, err := decodeVLANVNI(r)
+		return plannedKeys(desired), err
+	}
 	locks, unlock, err := (&networkGroup{m: m}).lock(ctx)
 	if err != nil {
 		return nil, err
@@ -121,11 +128,16 @@ func (m *SonicAgent) NetworkPlannedKeys(ctx context.Context, r *agent.NetworkReq
 	if p == nil {
 		return nil, fmt.Errorf("no network plan")
 	}
+	return plannedKeys(p.Desired), nil
+}
+
+// plannedKeys returns the keys of rows with their sorted fields.
+func plannedKeys(rows vlanChangeDB) map[string][]string {
 	out := map[string][]string{}
-	for key, fields := range p.Desired {
+	for key, fields := range rows {
 		out[key] = slices.Sorted(maps.Keys(fields))
 	}
-	return out, nil
+	return out
 }
 
 var physicalPortName = regexp.MustCompile(`^Ethernet[0-9]+$`)

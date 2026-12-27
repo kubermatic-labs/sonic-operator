@@ -169,32 +169,64 @@ func vlanVNIRuntime(ctx context.Context, read qosRead, db vlanChangeDB, config [
 	return evpnObservation(ok, "FRR RD/RT plus tunnel-linked ASIC VLAN/VNI mapping", evidence, err)
 }
 
+// vlanVNIKeys returns the keys of a mapping's tunnel map and FRR VNI rows.
+func vlanVNIKeys(s evpnMapSpec) (mapKey, vniKey string) {
+	return fmt.Sprintf("VXLAN_TUNNEL_MAP|%s|map_%d_Vlan%d", s.Tunnel, s.VNI, s.VLANID), fmt.Sprintf("BGP_GLOBALS_EVPN_VNI|default|%s|%d", evpnAF, s.VNI)
+}
+
+// decodeVLANVNI decodes a VLANVNI request and returns the rows it writes,
+// which depend on the request alone.
+func decodeVLANVNI(r *agent.NetworkRequest) (evpnMapSpec, vlanChangeDB, error) {
+	var s evpnMapSpec
+	if err := routingDecode(r, "VLANVNI", &s, "tunnel vlanID vni routeDistinguisher importRouteTargets exportRouteTargets"); err != nil {
+		return s, nil, err
+	}
+	if !evpnName.MatchString(s.Tunnel) || s.VLANID < 1 || s.VLANID > 4094 || s.VNI < 1 || s.VNI > 16777215 {
+		return s, nil, fmt.Errorf("invalid tunnel, VLAN or VNI")
+	}
+	if err := evpnRD(s.RouteDistinguisher); err != nil {
+		return s, nil, err
+	}
+	var err error
+	if s.ImportRouteTargets, err = evpnRTs(s.ImportRouteTargets); err != nil {
+		return s, nil, err
+	}
+	if s.ExportRouteTargets, err = evpnRTs(s.ExportRouteTargets); err != nil {
+		return s, nil, err
+	}
+	vlan, vni := fmt.Sprintf("Vlan%d", s.VLANID), strconv.FormatUint(uint64(s.VNI), 10)
+	mapKey, vniKey := vlanVNIKeys(s)
+	desired := vlanChangeDB{mapKey: {"vlan": vlan, "vni": vni}, vniKey: {"route-distinguisher": s.RouteDistinguisher}}
+	// frrcfgd's native RT table is keyed by RT, with a *hyphenated* field.
+	// Combining a shared import/export RT into 'both' avoids duplicate keys.
+	for _, rt := range s.ImportRouteTargets {
+		desired["BGP_GLOBALS_EVPN_VNI_RT|default|"+evpnAF+"|"+vni+"|"+rt] = map[string]string{"route-target-type": "import"}
+	}
+	for _, rt := range s.ExportRouteTargets {
+		key := "BGP_GLOBALS_EVPN_VNI_RT|default|" + evpnAF + "|" + vni + "|" + rt
+		typ := "export"
+		if desired[key] != nil {
+			typ = "both"
+		}
+		desired[key] = map[string]string{"route-target-type": typ}
+	}
+	return s, desired, nil
+}
+
 // planVLANVNI checks a VLANVNI request against CONFIG_DB, without looking at
 // the runtime.
 //
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
 func planVLANVNI(db vlanChangeDB, r *agent.NetworkRequest) (*vlanVNIPlan, error) {
-	var s evpnMapSpec
-	if err := routingDecode(r, "VLANVNI", &s, "tunnel vlanID vni routeDistinguisher importRouteTargets exportRouteTargets"); err != nil {
-		return nil, err
-	}
-	if !evpnName.MatchString(s.Tunnel) || s.VLANID < 1 || s.VLANID > 4094 || s.VNI < 1 || s.VNI > 16777215 {
-		return nil, fmt.Errorf("invalid tunnel, VLAN or VNI")
-	}
-	if err := evpnRD(s.RouteDistinguisher); err != nil {
-		return nil, err
-	}
-	var err error
-	if s.ImportRouteTargets, err = evpnRTs(s.ImportRouteTargets); err != nil {
-		return nil, err
-	}
-	if s.ExportRouteTargets, err = evpnRTs(s.ExportRouteTargets); err != nil {
+	s, desired, err := decodeVLANVNI(r)
+	if err != nil {
 		return nil, err
 	}
 	if err := evpnSafeConfig(db); err != nil {
 		return nil, err
 	}
 	vlan, vni := fmt.Sprintf("Vlan%d", s.VLANID), strconv.FormatUint(uint64(s.VNI), 10)
+	mapKey, vniKey := vlanVNIKeys(s)
 	if db["VLAN|"+vlan]["vlanid"] != strconv.FormatUint(uint64(s.VLANID), 10) {
 		return nil, fmt.Errorf("VLAN must already exist with matching vlanid")
 	}
@@ -214,22 +246,6 @@ func planVLANVNI(db vlanChangeDB, r *agent.NetworkRequest) (*vlanVNIPlan, error)
 	}
 	if nvos != 1 {
 		return nil, fmt.Errorf("existing unique NVO for tunnel required")
-	}
-	mapKey := fmt.Sprintf("VXLAN_TUNNEL_MAP|%s|map_%d_%s", s.Tunnel, s.VNI, vlan)
-	vniKey := "BGP_GLOBALS_EVPN_VNI|default|" + evpnAF + "|" + vni
-	desired := vlanChangeDB{mapKey: {"vlan": vlan, "vni": vni}, vniKey: {"route-distinguisher": s.RouteDistinguisher}}
-	// frrcfgd's native RT table is keyed by RT, with a *hyphenated* field.
-	// Combining a shared import/export RT into 'both' avoids duplicate keys.
-	for _, rt := range s.ImportRouteTargets {
-		desired["BGP_GLOBALS_EVPN_VNI_RT|default|"+evpnAF+"|"+vni+"|"+rt] = map[string]string{"route-target-type": "import"}
-	}
-	for _, rt := range s.ExportRouteTargets {
-		key := "BGP_GLOBALS_EVPN_VNI_RT|default|" + evpnAF + "|" + vni + "|" + rt
-		typ := "export"
-		if desired[key] != nil {
-			typ = "both"
-		}
-		desired[key] = map[string]string{"route-target-type": typ}
 	}
 	for key, row := range db {
 		if strings.HasPrefix(key, "VXLAN_TUNNEL_MAP|") && key != mapKey && (row["vni"] == vni || row["vlan"] == vlan) {

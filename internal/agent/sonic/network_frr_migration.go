@@ -78,6 +78,37 @@ func planNetworkFRRMigration(_ vlanChangeDB, r *agent.NetworkRequest) (*networkP
 	}, nil
 }
 
+// RoutingMode returns the routing configuration framework CONFIG_DB is set
+// to: Unified (frrcfgd) or Traditional (bgpcfgd), or "" when its fields name
+// neither consistently. It reads only the configuration, not the daemons.
+func (m *SonicAgent) RoutingMode(ctx context.Context) (string, error) {
+	const key = "DEVICE_METADATA|localhost"
+	rdb, err := m.ConnectContext(ctx, "CONFIG_DB")
+	if err != nil {
+		return "", err
+	}
+	meta, err := rdb.HGetAll(ctx, key).Result()
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", key, err)
+	}
+	if len(meta) == 0 {
+		return "", fmt.Errorf("CONFIG_DB has no %s", key)
+	}
+	return routingMode(meta), nil
+}
+
+func routingMode(meta map[string]string) string {
+	if frrMigrationTraditional(vlanChangeDB{"DEVICE_METADATA|localhost": meta}) {
+		return "Traditional"
+	}
+	for field, want := range frrMigrationDesired("Unified")["DEVICE_METADATA|localhost"] {
+		if meta[field] != want {
+			return ""
+		}
+	}
+	return "Unified"
+}
+
 func frrMigrationTraditional(db vlanChangeDB) bool {
 	meta := db["DEVICE_METADATA|localhost"]
 	return meta != nil && (meta["frr_mgmt_framework_config"] == "" || meta["frr_mgmt_framework_config"] == "false") && (meta["docker_routing_config_mode"] == "" || meta["docker_routing_config_mode"] == "separated")

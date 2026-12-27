@@ -58,6 +58,10 @@ type Applier interface {
 	// (--switchconfig-ownership-file) and has lost it: it then deletes
 	// nothing until an operator confirms the claims of a generation.
 	OwnershipUnknown(ctx context.Context) (bool, error)
+	// RoutingMode returns the routing configuration framework the switch is
+	// configured for: Unified or Traditional, or "" when CONFIG_DB names
+	// neither consistently.
+	RoutingMode(ctx context.Context) (string, error)
 }
 
 // ApplyResult is the agent's answer to one generation.
@@ -82,6 +86,7 @@ const (
 	ReasonInvalidSpec             = "InvalidSpec"
 	ReasonSecretMissing           = "SecretMissing"
 	ReasonPushDeliveryState       = "PushDeliveryState"
+	ReasonRoutingModeMismatch     = "RoutingModeMismatch"
 	ReasonNotApplied              = "NotApplied"
 	ReasonOperationPending        = "NetworkOperationPending"
 )
@@ -91,7 +96,7 @@ var Driver = api.SwitchConfigDriverStatus{
 	Name: "sonic-community",
 	// The sections of a SwitchConfig this switchlet applies, and
 	// commit-confirm of every generation.
-	Capabilities: []string{"bgp", "bgp-peer", "commit-confirm", "l3-interface", "port-channel", "static-route", "vrf"},
+	Capabilities: []string{"bgp", "bgp-peer", "commit-confirm", "l3-interface", "management", "port", "port-channel", "static-route", "system", "vrf"},
 }
 
 // Config configures a switchlet.
@@ -412,7 +417,7 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 		notApplied(ReasonPushDeliveryState, fmt.Sprintf("the switch holds configuration written by the manager's push delivery (%s); the switchlet does not take it over. Reprovision the switch, or deliver this switch by push", truncate(fmt.Sprint(push), 512)))
 		return s.write(ctx, sc, st, 5*time.Minute)
 	}
-	var secrets map[string][]byte
+	var secrets *SecretValues
 	if keys := ReferencedSecretKeys(&sc.Spec); len(keys) > 0 {
 		secrets, err = s.secretValues(ctx, keys)
 		if err != nil && !errors.Is(err, errSecretMissing) {
@@ -430,15 +435,14 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 			return retryBackoff
 		}
 	}
-	d, err := Translate(sc, confirmedOwnership(sc), secrets)
+	d, refused, err := s.derive(ctx, sc, secrets)
 	if err != nil {
-		reason := ReasonInvalidSpec
-		var unsupported *UnsupportedError
-		if errors.As(err, &unsupported) {
-			reason = ReasonNotSupportedBySwitchlet
-		}
-		notApplied(reason, err.Error())
-		return s.write(ctx, sc, st, 0)
+		s.cfg.Logf("not applying generation %d: %v", gen, err)
+		return retryBackoff
+	}
+	if refused != nil {
+		notApplied(refused.reason, refused.message)
+		return s.write(ctx, sc, st, refused.retry)
 	}
 	// The generation is applied only when it is still current and the API
 	// is reachable now: commit-confirm needs a status write within the
@@ -463,6 +467,54 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 		return retryBackoff
 	}
 	return s.report(ctx, sc, st, res, resend, notApplied)
+}
+
+// refusal is why a generation is not applied, and when to look again.
+type refusal struct {
+	reason, message string
+	retry           time.Duration
+}
+
+// derive returns the delivery of sc, or why the switchlet refuses it. An
+// error is no answer about sc: it is retried and not reported.
+func (s *Switchlet) derive(ctx context.Context, sc *api.SwitchConfig, secrets *SecretValues) (*agent.SwitchConfigDelivery, *refusal, error) {
+	d, err := Translate(sc, confirmedOwnership(sc), secrets)
+	if err != nil {
+		reason := ReasonInvalidSpec
+		var unsupported *UnsupportedError
+		if errors.As(err, &unsupported) {
+			reason = ReasonNotSupportedBySwitchlet
+		}
+		return nil, &refusal{reason: reason, message: err.Error()}, nil
+	}
+	mismatch, err := s.checkRoutingMode(ctx, sc)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading the routing mode: %w", err)
+	}
+	if mismatch != "" {
+		// The mode is changed on the switch, not by a new generation.
+		return nil, &refusal{reason: ReasonRoutingModeMismatch, message: mismatch, retry: 5 * time.Minute}, nil
+	}
+	return d, nil, nil
+}
+
+// checkRoutingMode compares spec.system.frrMode with the mode the switch is
+// configured for. The switchlet never changes the mode: that is a migration
+// of the running routing configuration. It returns why the generation is not
+// applied, or "".
+func (s *Switchlet) checkRoutingMode(ctx context.Context, sc *api.SwitchConfig) (string, error) {
+	if sc.Spec.System == nil || sc.Spec.System.FRRMode == "" {
+		return "", nil
+	}
+	want := sc.Spec.System.FRRMode
+	have, err := s.cfg.Applier.RoutingMode(ctx)
+	if err != nil || have == want {
+		return "", err
+	}
+	if have == "" {
+		have = "neither Unified nor Traditional"
+	}
+	return fmt.Sprintf("spec.system.frrMode is %s, but the switch is configured for %s (docker_routing_config_mode and frr_mgmt_framework_config of DEVICE_METADATA|localhost in CONFIG_DB); the switchlet does not change the mode. Provision the switch with %s", want, have, want), nil
 }
 
 // report reports the agent's answer to one generation. resend and
@@ -717,7 +769,7 @@ var errSecretMissing = errors.New("secret missing")
 // secretValues reads the referenced keys of the switch's own Secret. A
 // Secret or key that does not exist is errSecretMissing; any other error is
 // returned as it is.
-func (s *Switchlet) secretValues(ctx context.Context, keys []string) (map[string][]byte, error) {
+func (s *Switchlet) secretValues(ctx context.Context, keys []string) (*SecretValues, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.RequestTimeout)
 	defer cancel()
 	secret, err := s.clients.core.CoreV1().Secrets(s.cfg.Namespace).Get(ctx, s.cfg.Name, metav1.GetOptions{})
@@ -727,7 +779,7 @@ func (s *Switchlet) secretValues(ctx context.Context, keys []string) (map[string
 	if err != nil {
 		return nil, fmt.Errorf("read Secret %s/%s: %w", s.cfg.Namespace, s.cfg.Name, err)
 	}
-	out := map[string][]byte{}
+	out := &SecretValues{Values: map[string][]byte{}, Version: secret.ResourceVersion}
 	var missing []string
 	for _, k := range keys {
 		v, ok := secret.Data[k]
@@ -735,7 +787,7 @@ func (s *Switchlet) secretValues(ctx context.Context, keys []string) (map[string
 			missing = append(missing, k)
 			continue
 		}
-		out[k] = v
+		out.Values[k] = v
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("%w: the Secret %s/%s has no key %v", errSecretMissing, s.cfg.Namespace, s.cfg.Name, missing)

@@ -30,6 +30,7 @@ import (
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/kubectlsonic"
@@ -554,5 +555,18 @@ func TestSwitchletCommandThroughDockerAPI(t *testing.T) {
 		}
 	} else if err != nil || len(argvs) != 1 {
 		t.Fatalf("with docker: %v %q", err, argvs)
+	}
+}
+
+// A diff reads management and system entries through the host engine: the
+// network path does not know their kinds.
+func TestSwitchletObserveReadsHostKindsThroughTheHostEngine(t *testing.T) {
+	c := newSwitchletCommander(&proxyServer{}, ceiling.Ceiling{})
+	for _, q := range []host.Request{systemRequest(), managementRequest()} {
+		n := hostEntry(t, q).GetNetwork()
+		_, err := c.Observe(t.Context(), agent.SwitchConfigEntry{Source: q.Kind, Network: &agent.NetworkRequest{Kind: n.GetKind(), OwnerID: n.GetOwnerId(), Spec: n.GetSpecJson()}})
+		if err == nil || !strings.Contains(err.Error(), "--host-journal-dir") {
+			t.Fatalf("%s: %v", q.Kind, err)
+		}
 	}
 }

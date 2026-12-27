@@ -26,6 +26,9 @@ type enrollmentFlags struct {
 	switchletURL     string
 	switchletDigest  string
 	switchletKeyFile string
+	watchdogURL      string
+	watchdogDigest   string
+	switchletCeiling string
 	readFile         func(string) ([]byte, error)
 
 	csrApprover         bool
@@ -50,9 +53,13 @@ func (f *enrollmentFlags) bind(fs *flag.FlagSet) {
 	fs.StringVar(&f.apiServer, "enrollment-apiserver-url", "", "kube-apiserver https URL as switches reach it, written into the enrollment bootstrap. Required with --enable-enrollment.")
 	fs.StringVar(&f.apiServerCAFile, "enrollment-apiserver-ca-file", "", "PEM CA bundle that verifies --enrollment-apiserver-url. Defaults to the CA of the manager's own kube-apiserver connection.")
 	fs.StringVar(&f.serverURL, "enrollment-server-url", "", "Base URL of the provisioning server as switches reach it. Defaults to the scheme and host of each ZTP request.")
-	fs.StringVar(&f.switchletURL, "switchlet-artifact-url", "", "Download URL of the switchlet artifact, written into the enrollment bootstrap.")
-	fs.StringVar(&f.switchletDigest, "switchlet-artifact-digest", "", "Digest (sha256:<hex>) of the switchlet artifact, written into the enrollment bootstrap.")
+	fs.StringVar(&f.switchletURL, "switchlet-artifact-url", "", "Download URL (http or https) of the switchlet binary (cmd/agent). The generated ZTP script then installs it, and the rollback watchdog, on every enrolling Switch with spec.configDelivery Switchlet. "+
+		"Requires --switchlet-artifact-digest, --watchdog-artifact-url and --watchdog-artifact-digest.")
+	fs.StringVar(&f.switchletDigest, "switchlet-artifact-digest", "", "Digest (sha256:<hex>) of the switchlet binary. The script installs nothing whose digest differs.")
 	fs.StringVar(&f.switchletKeyFile, "switchlet-artifact-signing-key-file", "", "PEM public key that verifies the switchlet artifact signature, written into the enrollment bootstrap.")
+	fs.StringVar(&f.watchdogURL, "watchdog-artifact-url", "", "Download URL (http or https) of the rollback watchdog binary (cmd/host-recovery), without which a switchlet refuses to apply. Set together with --switchlet-artifact-url.")
+	fs.StringVar(&f.watchdogDigest, "watchdog-artifact-digest", "", "Digest (sha256:<hex>) of the rollback watchdog binary. The script installs nothing whose digest differs.")
+	fs.StringVar(&f.switchletCeiling, "switchlet-write-ceiling", ztp.DefaultSwitchletWriteCeiling, "Local write ceiling (--write-ceiling) of the switchlets the generated ZTP script installs: base,network and optionally traffic-policy, redundancy, host and reboot.")
 	fs.Float64Var(&f.ratePerSource, "enrollment-rate-per-source", enrollment.DefaultRatePerSource,
 		"Requests per second that /ztp and the enrollment endpoints accept from one source address, with --enable-enrollment. "+
 			"Switches behind one source NAT share this limit; raise it (and the burst) for them.")
@@ -149,5 +156,29 @@ func (f *enrollmentFlags) ztpOptions(issuer ztp.TokenIssuer, restCAData []byte, 
 		}
 		opts.Switchlet = artifact
 	}
+	if opts.Install, err = f.switchletInstall(); err != nil {
+		return nil, err
+	}
 	return opts, nil
+}
+
+// switchletInstall returns what the generated ZTP script installs, or nil
+// without a switchlet URL. A switchlet without its watchdog refuses to apply,
+// so one artifact without the other is refused.
+func (f *enrollmentFlags) switchletInstall() (*ztp.SwitchletInstall, error) {
+	if f.switchletURL == "" && f.watchdogURL == "" && f.watchdogDigest == "" {
+		return nil, nil
+	}
+	if f.switchletURL == "" || f.watchdogURL == "" || f.watchdogDigest == "" {
+		return nil, fmt.Errorf("--switchlet-artifact-url, --switchlet-artifact-digest, --watchdog-artifact-url and --watchdog-artifact-digest must be set together: a switchlet refuses to apply without the rollback watchdog")
+	}
+	install := &ztp.SwitchletInstall{
+		Switchlet:    enrollment.SwitchletArtifact{URL: f.switchletURL, Digest: f.switchletDigest},
+		Watchdog:     enrollment.SwitchletArtifact{URL: f.watchdogURL, Digest: f.watchdogDigest},
+		WriteCeiling: f.switchletCeiling,
+	}
+	if err := install.Validate(); err != nil {
+		return nil, err
+	}
+	return install, nil
 }

@@ -499,6 +499,23 @@ Apply and verify must finish within the deadline minus the confirm window
   confirmed transaction are not applied either. The agent reports
   `confirm_only_supported`, and the controller sends such entries again only
   to an agent that does.
+- **EVPN entries per delivery.** One delivery carries at most 8 entries of
+  the EVPN kinds (`VXLANTunnel`, `VLANVNI`, `EVPN`, `EVPNPeer`), because the
+  agent checks them one at a time within the transaction's deadline; the
+  rest of the generation follows in further rounds. An agent that checks and
+  writes the `VLANVNI` entries of a transaction together reports
+  `vlanvni_batch_supported`. The controller then sends it up to 256
+  `VLANVNI` entries in one delivery, with at least 4 entries of the other
+  EVPN kinds. It relies only on the agent's last answer, for at most 15
+  minutes: the first delivery, and the one after an agent did not answer or
+  the controller restarted, carry at most 8 EVPN entries again. If a larger
+  delivery still awaits its confirmation after a controller restart, the
+  agent refuses the smaller one, and the controller then sends every entry
+  of the round confirm-only, which confirms the larger one. This must happen
+  before the transaction's deadline. The controller first reads every entry
+  that is not in sync from the agent, so with hundreds of them on a slow
+  switch it can be too late, and the generation is rolled back and latched.
+  The limit of 256 is not measured on switch hardware yet.
 - **Rollback restores the saved configuration.** Restore puts back the
   CONFIG_DB fields the generation wrote and leaves `config_db.json` alone
   when it is unchanged since the snapshot. Only when it changed (the
@@ -657,6 +674,10 @@ edit the recovery configuration or the receipt in
 refuse an installation whose files differ from its receipt, and host
 management stops on that switch. Use `FleetHostV2` for switches that are
 bootstrapped from now on and that will apply SwitchConfig transactions.
+
+The generated ZTP script installs the watchdog of a switchlet with the paths of
+`FleetHostV2`, but without a `SwitchArtifact` and its installation receipt; see
+[Installing the switchlet](provisioning.md#installing-the-switchlet).
 
 The lab installs its own watchdog with
 `test/emulation/clos/install_watchdog.sh`, with journals under `/var/lib`.

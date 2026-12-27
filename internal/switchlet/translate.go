@@ -6,14 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
-	"reflect"
 	"sort"
 	"strconv"
 	"strings"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
@@ -22,10 +23,10 @@ import (
 // never emits a version that is not listed there.
 var SupportedSchemaVersions = []int32{1}
 
-// supportedKinds are the network kinds the switchlet derives from a
+// supportedKinds are the kinds the switchlet derives from a
 // SwitchConfig spec. Every other section of the spec is refused as a whole
 // (ErrUnsupported): nothing of such a generation is applied.
-var supportedKinds = []string{"PortChannel", "VRF", "L3Interface", "StaticRoute", "BGP", "BGPPeer", "VLAN"}
+var supportedKinds = []string{"System", "Management", "Port", "PortChannel", "VRF", "L3Interface", "StaticRoute", "BGP", "BGPPeer", "VLAN"}
 
 // OwnerPrefix starts every owner ID the switchlet derives. The manager's push
 // delivery uses source object UIDs instead; a switch whose journals hold
@@ -100,15 +101,32 @@ func ReferencedSecretKeys(spec *api.SwitchConfigSpec) []string {
 	return out
 }
 
-// Translate derives the delivery of one SwitchConfig generation: one network
-// request per object of a supported kind, with the same spec the manager's
-// per-kind write path sends for an equivalent device object, and the
-// ownership section. secrets holds the values of ReferencedSecretKeys.
+// SecretValues are values of the switch's own Secret.
+type SecretValues struct {
+	// Values holds the value of each of ReferencedSecretKeys.
+	Values map[string][]byte
+	// Version is the Secret's resourceVersion.
+	Version string
+}
+
+// value returns the value of a referenced key. Its error never carries one.
+func (s *SecretValues) value(key api.SwitchSecretKey) (host.Credential, error) {
+	if s == nil || len(s.Values[string(key)]) == 0 {
+		return "", fmt.Errorf("the key %q of the switch's Secret is missing or empty", key)
+	}
+	return host.Credential(s.Values[string(key)]), nil
+}
+
+// Translate derives the delivery of one SwitchConfig generation: one request
+// per object of a supported kind, with the same spec the manager's push
+// delivery sends for an equivalent device object, and the ownership section.
+// secrets holds the values of ReferencedSecretKeys; it may be nil when there
+// are none. The entries hold those values: never log or report them.
 //
 // The claims list every entry and, for each delivered kind the switchlet
 // does not derive, the kind claim, so that a switchlet generation never
 // deletes configuration of a kind it cannot write.
-func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets map[string][]byte) (*agent.SwitchConfigDelivery, error) {
+func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretValues) (*agent.SwitchConfigDelivery, error) {
 	spec := &sc.Spec
 	if !SchemaSupported(spec.SchemaVersion) {
 		return nil, fmt.Errorf("spec.schemaVersion %d is not supported; supported: %v", spec.SchemaVersion, SupportedSchemaVersions)
@@ -128,6 +146,10 @@ func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets map[strin
 			Network: &agent.NetworkRequest{Kind: kind, OwnerID: OwnerID(kind, target), Spec: raw},
 		})
 		return nil
+	}
+	// The entries are in the order of the push delivery.
+	if err := addHostAndPorts(sc, common, secrets, add); err != nil {
+		return nil, err
 	}
 	for _, pc := range spec.PortChannels {
 		s := &api.SwitchPortChannelSpec{NetworkResourceSpec: common, Name: pc.Name, Members: append([]string(nil), pc.Members...), LACPMode: pc.LACPMode, AdminState: pc.AdminState}
@@ -220,6 +242,157 @@ func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets map[strin
 	}
 	d.Ownership = ownership(spec, d.Entries, confirmedOwnership)
 	return d, agent.ValidateSwitchConfigDelivery(d)
+}
+
+// addHostAndPorts adds the System, Management and Port entries of sc.
+func addHostAndPorts(sc *api.SwitchConfig, common api.NetworkResourceSpec, secrets *SecretValues, add func(kind, target string, spec any) error) error {
+	hosts, err := hostRequests(sc, secrets)
+	if err != nil {
+		return err
+	}
+	for _, q := range hosts {
+		if err := add(q.request.Kind, q.target, q.request); err != nil {
+			return err
+		}
+	}
+	for _, p := range sc.Spec.Ports {
+		r, err := newPortRequest(common, p)
+		if err != nil {
+			return err
+		}
+		if r == nil {
+			continue
+		}
+		if err := add("Port", p.Name, r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// portRequest is the spec of a Port network request, as the manager's push
+// delivery sends it for a SwitchInterface, without the fields the agent does
+// not write (handle, and adminState when it is not managed).
+type portRequest struct {
+	api.NetworkResourceSpec `json:",inline"`
+	NativeName              string `json:"nativeName"`
+	// ManagedAdminState is "up" or "down", and set only when the generation
+	// manages the admin state. The compiler puts adminState into a
+	// SwitchConfig only for a SwitchInterface with the annotation
+	// sonic.k8c.io/manage-admin-state, so its presence is that decision.
+	ManagedAdminState string  `json:"managedAdminState,omitempty"`
+	Speed             *uint32 `json:"speed,omitempty"`
+	MTU               *uint32 `json:"mtu,omitempty"`
+	FEC               string  `json:"fec,omitempty"`
+}
+
+// newPortRequest returns the Port request of p, or nil when p has no field
+// of the Port kind: a port that is listed for its VLANs only is not owned.
+func newPortRequest(common api.NetworkResourceSpec, p api.SwitchConfigPort) (*portRequest, error) {
+	if p.AdminState == "" && p.Speed == nil && p.MTU == nil && p.FEC == "" {
+		return nil, nil
+	}
+	r := &portRequest{NetworkResourceSpec: common, NativeName: p.Name, Speed: p.Speed, MTU: p.MTU, FEC: p.FEC}
+	switch p.AdminState {
+	case "":
+	case api.AdminStateUp:
+		r.ManagedAdminState = "up"
+	case api.AdminStateDown:
+		r.ManagedAdminState = "down"
+	default:
+		return nil, fmt.Errorf("%s: adminState must be Up or Down", p.Name)
+	}
+	return r, nil
+}
+
+// hostRequest is a host request and the target its owner is derived from.
+type hostRequest struct {
+	target  string
+	request host.Request
+}
+
+// hostRequests derives the System and Management requests of sc. Unlike push
+// delivery, whose requests carry the UIDs of the object and the Switch, the
+// owner and target depend only on what is configured and on the switch's
+// name, so the switch's host record stays valid across SwitchConfig objects.
+//
+// Errors are fixed strings: a request can hold SNMP credentials.
+func hostRequests(sc *api.SwitchConfig, secrets *SecretValues) ([]hostRequest, error) {
+	var out []hostRequest
+	add := func(target string, q host.Request) error {
+		q.Owner, q.Target = OwnerID(q.Kind, target), sc.Name
+		if err := host.ValidateRequest(q); err != nil {
+			if q.Kind == "System" {
+				return errors.New("invalid system configuration: check spec.system and the values of the Secret keys it names")
+			}
+			return errors.New("invalid management configuration: check spec.management")
+		}
+		out = append(out, hostRequest{target: target, request: q})
+		return nil
+	}
+	generation := strconv.FormatInt(sc.Generation, 10)
+	// frrMode alone writes nothing (see Switchlet.checkRoutingMode).
+	if s := sc.Spec.System; s != nil && (s.NTP != nil || s.SNMP != nil) {
+		q := host.Request{Kind: "System", Revision: generation, System: &host.System{}}
+		if n := s.NTP; n != nil {
+			q.System.NTP = &host.NTP{Servers: append([]string{}, n.Servers...), AdminState: n.AdminState, DHCP: n.DHCP, ServerRole: n.ServerRole, SourceInterface: n.SourceInterface}
+			if m := n.MakeStep; m != nil {
+				q.System.NTP.MakeStep = &host.NTPMakeStep{ThresholdSeconds: m.ThresholdSeconds, Limit: m.Limit}
+			}
+		}
+		if s.SNMP != nil {
+			snmp, err := hostSNMP(s.SNMP, secrets)
+			if err != nil {
+				return nil, err
+			}
+			q.System.SNMP = snmp
+			// The Secret's version, never a hash of a value, joins the
+			// public revision, as in push delivery.
+			if secrets != nil && secrets.Version != "" {
+				q.Revision += "-secret-rv-" + secrets.Version
+			}
+		}
+		if err := add("system", q); err != nil {
+			return nil, err
+		}
+	}
+	if m := sc.Spec.Management; m != nil {
+		q := host.Request{Kind: "Management", Revision: generation, RollbackSeconds: int(m.RollbackSeconds), Management: &host.Management{Interface: m.Interface, MAC: m.MAC}}
+		for _, a := range m.Addresses {
+			q.Management.Addresses = append(q.Management.Addresses, host.Address{Prefix: string(a.Prefix), Gateway: string(a.Gateway)})
+		}
+		if err := add(m.Interface, q); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// hostSNMP resolves the Secret keys of the SNMP settings.
+func hostSNMP(s *api.SwitchConfigSNMP, secrets *SecretValues) (*host.SNMP, error) {
+	out := &host.SNMP{Location: s.Location, Contact: s.Contact}
+	var err error
+	if s.CommunitySecretKey != "" {
+		if out.Community, err = secrets.value(s.CommunitySecretKey); err != nil {
+			return nil, fmt.Errorf("system.snmp: %w", err)
+		}
+	}
+	for _, u := range s.Users {
+		user := host.SNMPUser{Name: u.Name, SecurityLevel: u.SecurityLevel, AuthProtocol: u.AuthProtocol, PrivProtocol: u.PrivProtocol}
+		if user.AuthPassword, err = secrets.value(u.AuthPasswordSecretKey); err != nil {
+			return nil, fmt.Errorf("system.snmp user %q: %w", u.Name, err)
+		}
+		if u.SecurityLevel == host.SNMPAuthPriv {
+			if user.PrivProtocol == "" {
+				user.PrivProtocol = "AES"
+			}
+			if user.PrivPassword, err = secrets.value(u.PrivPasswordSecretKey); err != nil {
+				return nil, fmt.Errorf("system.snmp user %q: %w", u.Name, err)
+			}
+		}
+		out.Users = append(out.Users, user)
+	}
+	return out, nil
 }
 
 // vlanReconcilePolicy is the reconcile policy of every VLAN the switchlet
@@ -372,17 +545,12 @@ func unsupportedParts(spec *api.SwitchConfigSpec) []string {
 			parts = append(parts, name)
 		}
 	}
-	check(spec.System != nil, "system")
-	check(spec.Management != nil, "management")
+	// The compiler never sets the hostname: ZTP does.
+	check(spec.System != nil && spec.System.Hostname != "", "system.hostname")
 	check(len(spec.Breakouts) > 0, "breakouts")
 	for _, p := range spec.Ports {
-		// A port that is present only for its VLAN membership is
-		// supported; any other field of it is the Port kind.
-		rest := p
-		rest.Name, rest.VLANs = "", nil
-		if !reflect.DeepEqual(rest, api.SwitchConfigPort{}) {
-			parts = append(parts, "ports["+p.Name+"]")
-		}
+		check(p.QoS != nil, "ports["+p.Name+"].qos")
+		check(p.Buffers != nil, "ports["+p.Name+"].buffers")
 	}
 	for _, v := range spec.VLANs {
 		id := strconv.FormatUint(uint64(v.ID), 10)
