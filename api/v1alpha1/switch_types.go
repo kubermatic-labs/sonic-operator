@@ -160,6 +160,32 @@ type BaseConfiguration struct {
 	// +optional
 	// +kubebuilder:validation:Enum=Unified
 	FRRMode FRRMode `json:"frrMode,omitempty"`
+
+	// Breakouts sets the layout of parent ports at first boot. The switch
+	// refuses a mode its platform does not have, and a parent port that is
+	// already configured or not in this layout once its switchlet has run, and
+	// is left unchanged. A port that is not listed keeps its layout.
+	// +optional
+	// +listType=map
+	// +listMapKey=port
+	// +kubebuilder:validation:MaxItems=256
+	Breakouts []BaseBreakout `json:"breakouts,omitempty"`
+}
+
+// BaseBreakout is the layout of one parent port at first boot.
+type BaseBreakout struct {
+	// Port is the parent port, for example Ethernet0.
+	// +required
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:Pattern=`^Ethernet(0|[1-9][0-9]*)$`
+	Port string `json:"port"`
+
+	// Mode is a breakout mode exactly as the platform.json of the switch
+	// names it for the port, for example 4x25G or 1x100G[40G].
+	// +required
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[1-9][0-9]{0,5}x[1-9][0-9]{0,5}G?(\[[1-9][0-9]{0,5}G?(,[1-9][0-9]{0,5}G?)*\])?(\([1-9][0-9]{0,5}\))?(\+[1-9][0-9]{0,5}x[1-9][0-9]{0,5}G?(\[[1-9][0-9]{0,5}G?(,[1-9][0-9]{0,5}G?)*\])?(\([1-9][0-9]{0,5}\))?)*$`
+	Mode string `json:"mode"`
 }
 
 // EnrollmentApproval selects how an enrollment certificate request of a
