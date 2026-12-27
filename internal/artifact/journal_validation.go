@@ -29,7 +29,7 @@ func validPhase(phase string) bool {
 }
 func validReason(reason string) bool {
 	switch reason {
-	case "", "ForeignRecoveryDependency", "WaitingConsumers", "ConsumerMismatch", "PackageRepair", "SourceConflict", "CandidateInstall", "CandidateActivation", "HealthUnverified", "StorageReserve", "BootRecovery":
+	case "", "ForeignRecoveryDependency", "WaitingConsumers", "ConsumerMismatch", "PackageRepair", "SourceConflict", "CandidateInstall", "CandidateActivation", "HealthUnverified", "StorageReserve", "BootRecovery", reasonUnproven:
 		return true
 	}
 	return false

@@ -461,6 +461,65 @@ Lock order in the supervisor:
 
 Each journal parser validates checksums and pending recovery before artifact mutation. The qualified journal paths are `/host/sonic-operator-vlan-journal`, `/host/sonic-operator-breakout-journal` and `/host/sonic-operator-network-journal`. If the main agent is configured with different paths, adoption is blocked rather than creating a second writer namespace. Whenever `/host/sonic-operator-transaction-journal` (the transaction journal of `FleetHostV2`) exists, an artifact mutation also waits while a SwitchConfig transaction is in flight there, and a journal that cannot be read safely is a refusal.
 
+## Switchlet upgrade
+
+The supervisor can replace an installed switchlet and goes back to the
+previous version by itself when the new one does not work. **There is no way
+to request it yet:** a `SwitchArtifact` has no field for it, the agent refuses
+every artifact operation as switchlet, and ZTP installs neither the supervisor
+nor its baseline policy. Until that is decided
+([#167](https://github.com/kubermatic-labs/sonic-operator/issues/167)), a
+switchlet is upgraded by [running ZTP
+again](usage/provisioning.md#installing-the-switchlet). This section describes
+what the supervisor does with such a bundle.
+
+**The bundle.** `agent.switchlet.serialNumber` in the bundle's agent options
+makes the generated unit start the agent as switchlet, with the fixed paths
+that ZTP uses and no gRPC listener. It requires `hostGuard`,
+`switchConfigTransactions`, `switchConfigOwnership`, `sonicContainerAccess`
+and `writeCeiling`, and refuses the listener and the other write options. The
+only file is `AgentBinary`. The credentials of the enrollment, the rollback
+watchdog and every journal stay as they are.
+
+**The new version proves itself.** After the restart the new switchlet asks
+the supervisor over its root-only socket whether a proof is wanted. It then
+reads its `SwitchConfig` and the transaction journal, renews its Lease over a
+new connection to kube-apiserver, and reports that. The supervisor accepts the
+report only from the main process of `sonic-operator-agent.service` (the
+kernel names the caller), only if that process was started after the
+installation, and only if it runs the installed binary with the command line
+of the installed unit. So neither the replaced version nor a manager can
+confirm the upgrade.
+
+**No proof within five minutes** of the installation restores the previous
+binary and unit and restarts the agent. What follows depends on why:
+
+| Journal reason | Meaning | Installed again? |
+| --- | --- | --- |
+| `HealthUnverified` | The new version was not running at the deadline | No. Declare a new generation |
+| `SwitchletUnproven` | It ran but did not reach kube-apiserver, or the supervisor or the switch went down first | When the restored version has reached kube-apiserver, at most three installations in all |
+
+An outage of kube-apiserver therefore costs one attempt, however long it
+lasts. A restored version that is older than this mechanism does not report;
+the candidate then needs a new generation. The restored switchlet logs the
+phase and the reason (`switchlet upgrade: the last new version was not kept`).
+A version that was confirmed and fails later is not rolled back.
+
+**Transactions.** An upgrade waits while a SwitchConfig transaction is in
+flight, and no transaction starts from the installation until the upgrade is
+confirmed or rolled back. The wait does not shorten the time for the proof. A
+wait of more than five minutes ends the request with nothing installed; the
+same request may be made again and no attempt is counted.
+
+**Checks before anything runs.** The digest of the binary is checked when it
+is staged and again before it is installed, and it must be in the accepted
+releases of the local baseline policy, like the binary it replaces. A binary
+that cannot give the proof is refused. Signatures are not checked: the
+enrollment bootstrap can carry a public key, but nothing delivers a signature
+to the switch. An installed switchlet unit that is not the generated
+one (written by ZTP or by hand), a change between push and switchlet, and
+another serial number are refused.
+
 ## Transaction engine options
 
 A natively installed agent runs SwitchConfig generations through its

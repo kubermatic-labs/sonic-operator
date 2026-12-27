@@ -19,6 +19,7 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
 	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet"
 	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
@@ -164,7 +165,9 @@ type switchletOptions struct {
 	Device         func() (switchlet.Device, error)
 	Renewal        bool
 	// Commands serves SwitchCommand (--switchlet-commands).
-	Commands      bool
+	Commands bool
+	// Upgrade reports to the artifact supervisor; nil without one.
+	Upgrade       func(context.Context, artifact.SwitchletReport) (*artifact.SwitchletUpgrade, error)
 	CommandOutput int
 	// CommandRecordDir is switchlet.Config.CommandRecordDir.
 	CommandRecordDir string
@@ -184,7 +187,7 @@ func (o switchletOptions) now() time.Time {
 }
 
 func switchletOptionsFromFlags() switchletOptions {
-	return switchletOptions{
+	o := switchletOptions{
 		BootstrapFile:  *switchletBootstrapFile,
 		CredentialsDir: *switchletCredentialsDir,
 		Device: func() (switchlet.Device, error) {
@@ -196,6 +199,11 @@ func switchletOptionsFromFlags() switchletOptions {
 		CommandRecordDir: *switchletCommandRecord,
 		Logf:             log.Printf,
 	}
+	// Only the unit that the supervisor installs has this flag.
+	if *artifactReservationV1 {
+		o.Upgrade = artifact.ReportSwitchlet
+	}
+	return o
 }
 
 // switchletConfirmer is the engine's confirmation in switchlet mode. It is
@@ -306,6 +314,9 @@ func startSwitchlet(ctx context.Context, server *proxyServer, writes ceiling.Cei
 		return err
 	}
 	confirmer.bind(s)
+	if o.Upgrade != nil {
+		go switchletProver{Prove: s.Prove, Report: o.Upgrade, Logf: o.Logf}.run(ctx)
+	}
 	o.Logf("switchlet: watching SwitchConfig %s as %s at %s", b.Switch, b.Username, b.APIServer)
 	s.Run(ctx)
 	return ctx.Err()
