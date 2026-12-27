@@ -231,8 +231,8 @@ func (s *Switchlet) SyncUpgrade(ctx context.Context) time.Duration {
 	}
 	if cur := a.Status.Switchlet; cur != nil && cur.Generation == a.Generation && cur.Final {
 		// Decided before, by a switch that lost its journal since. A
-		// generation is carried out once.
-		return 0
+		// generation is carried out once, but what runs now is reported.
+		return s.reportUpgrade(ctx, a, *cur, 0)
 	}
 	return s.startUpgrade(ctx, a, st, attempt)
 }

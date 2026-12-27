@@ -182,6 +182,9 @@ func TestSwitchletRequestsItsReleaseOnce(t *testing.T) {
 	stop()
 	f.set(func(f *fakeSupervisor) { f.state, f.running = UpgradeState{Enabled: true, Settled: true}, sha("a") })
 	e.startUpgrades(f)
+	if r := e.waitReport("another version runs", func(s *api.ArtifactSwitchletStatus) bool { return s.RunningSHA256 == sha("a") }); r.Phase != "Confirmed" || !r.Final {
+		t.Fatalf("%+v", r)
+	}
 	wantInstalls(t, f, 1)
 	// The next generation runs; the running version is not installed.
 	e.declare(sha("a"))
