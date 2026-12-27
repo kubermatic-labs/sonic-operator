@@ -163,13 +163,15 @@ check-license: addlicense ## Check that every file has a license header present.
 .PHONY: proto
 proto: protoc-gen-go protoc-gen-go-grpc goimports
 	@echo "Generating protobuf files..."
+	protoc --plugin=protoc-gen-go=$(PROTOC_GEN_GO) --go_out=. --go_opt=paths=source_relative \
+		internal/agent/agentpb/messages.proto
 	protoc --plugin=protoc-gen-go=$(PROTOC_GEN_GO) --plugin=protoc-gen-go-grpc=$(PROTOC_GEN_GO_GRPC) --go_out=. --go_opt=paths=source_relative \
 		--go-grpc_out=. --go-grpc_opt=paths=source_relative \
 		$(PROTO_DIR)/switch_agent.proto $(PROTO_DIR)/artifact.proto
 	protoc --plugin=protoc-gen-go=$(PROTOC_GEN_GO) --plugin=protoc-gen-go-grpc=$(PROTOC_GEN_GO_GRPC) --go_out=. --go_opt=paths=source_relative \
 		--go-grpc_out=. --go-grpc_opt=paths=source_relative \
 		internal/agent/hostproto/host.proto
-	$(GOIMPORTS) -w $(PROTO_DIR) internal/agent/hostproto
+	$(GOIMPORTS) -w $(PROTO_DIR) internal/agent/agentpb internal/agent/hostproto
 
 
 ##@ Build
