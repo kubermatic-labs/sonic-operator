@@ -85,7 +85,7 @@ func TestTranslateVLANsMatchPushDelivery(t *testing.T) {
 	}
 	// VLAN is now derived, so its kind is not claimed as a whole any more;
 	// kinds the switchlet still does not write stay claimed.
-	if slices.Contains(d.Ownership.Claims, agent.KindClaim("VLAN")) || !slices.Contains(d.Ownership.Claims, agent.KindClaim("VLANVNI")) {
+	if slices.Contains(d.Ownership.Claims, agent.KindClaim("VLAN")) || !slices.Contains(d.Ownership.Claims, agent.KindClaim("MLAG")) {
 		t.Fatalf("claims %v", d.Ownership.Claims)
 	}
 	// The PortChannel entry comes first, as in the push delivery's order.
@@ -135,14 +135,12 @@ func TestTranslateVLANsAreAdditive(t *testing.T) {
 }
 
 func TestTranslateVLANRefusals(t *testing.T) {
-	vni := &api.SwitchConfigL2VNI{}
 	unsupported := []struct {
 		name string
 		mod  func(*api.SwitchConfigSpec)
 		part string
 	}{
-		{"l2vni", func(s *api.SwitchConfigSpec) { s.VLANs[0].L2VNI = vni }, "vlans[30].l2vni"},
-		{"dhcpRelay", func(s *api.SwitchConfigSpec) { s.VLANs[1].DHCPRelay = &api.SwitchConfigDHCPRelay{} }, "vlans[10].dhcpRelay"},
+		{"mlag", func(s *api.SwitchConfigSpec) { s.MLAG = &api.SwitchConfigMLAG{} }, "mlag"},
 		{"hostname", func(s *api.SwitchConfigSpec) { s.System = &api.SwitchConfigSystem{Hostname: "leaf1"} }, "system.hostname"},
 	}
 	for _, tc := range unsupported {
@@ -185,5 +183,20 @@ func TestPushDeliveryClaimsIncludeVLANs(t *testing.T) {
 	got := PushDeliveryClaims([]string{"VLAN/7b1d-uid", "VLAN/" + OwnerID("VLAN", "10"), "VLAN/*"})
 	if !slices.Equal(got, []string{"VLAN/7b1d-uid"}) {
 		t.Fatalf("%v", got)
+	}
+}
+
+// The agent's BGP backend cannot write a password. A peer with one is refused
+// with its name, and is never applied as a peer without a password.
+func TestTranslateRefusesABGPPassword(t *testing.T) {
+	sc := &api.SwitchConfig{Spec: api.SwitchConfigSpec{SchemaVersion: 1, BGPPeers: []api.SwitchConfigBGPPeer{
+		{Address: "192.0.2.2", RemoteASN: 65002, AdminState: api.AdminStateUp, PasswordSecretKey: "bgp-password"}}}}
+	d, err := Translate(sc, 0, &SecretValues{Values: map[string][]byte{"bgp-password": []byte("marker")}})
+	var unsupported *UnsupportedError
+	if d != nil || !errors.As(err, &unsupported) || !strings.Contains(err.Error(), "bgpPeers[default/192.0.2.2].passwordSecretKey") {
+		t.Fatalf("%v %v", d, err)
+	}
+	if strings.Contains(err.Error(), "marker") {
+		t.Fatal("the refusal carries the password")
 	}
 }

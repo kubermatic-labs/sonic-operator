@@ -485,21 +485,21 @@ Schema version 1, these sections only:
 - `management`
 - `ports`, with their `qos` and `buffers`
 - `portChannels`, with their `vlans`
-- `vlans` (without `l2vni` and `dhcpRelay`)
+- `vlans`, with their `l2vni` and `dhcpRelay`
 - `vrfs`
 - `l3Interfaces`
 - `staticRoutes`
 - `bgp`
-- `bgpPeers` (without `passwordSecretKey`)
+- `bgpPeers` (without `passwordSecretKey`, see [BGP passwords](#bgp-passwords))
+- `vxlan`
+- `evpnPeers`
 - `aclTables` with `stage: Ingress`
 - `qos`
 - `buffers`
 
-A generation with any other section (`breakouts`, `vxlan`, `evpnPeers`,
-`mlag`), with `system.hostname`, an ACL table with another stage
-(`aclTables[<name>].stage Egress`), or a VLAN
-with `l2vni` or `dhcpRelay` (`vlans[<id>].l2vni`, `vlans[<id>].dhcpRelay`)
-is refused as a whole with
+A generation with any other section (`breakouts`, `mlag`), with
+`system.hostname`, or an ACL table with another stage
+(`aclTables[<name>].stage Egress`) is refused as a whole with
 reason `NotSupportedBySwitchlet`, and nothing of it is applied. The message
 names each refused part. Records carry owner IDs derived from the kind and
 key (`switchlet-<hash>`). Every delivered kind the switchlet does not write
@@ -539,10 +539,9 @@ What differs from push delivery:
   over a new connection, so any change after which the switch still reaches
   kube-apiserver is kept, and any other is rolled back. An address change that
   is kept can still make the switch unreachable for you.
-- **A Secret value alone is no new generation.** The SwitchConfig names the
-  keys of the switch's Secret, not their values. After an SNMP community or
-  passphrase changes under the same key, the switchlet applies it with the
-  next generation of the SwitchConfig, not before.
+- **A changed Secret value is a new generation.** After an SNMP community or
+  passphrase changes under the same key, the switchlet applies it like any
+  other change; see [Changed Secret values](#changed-secret-values).
 - **Settings of push delivery are not taken over.** The switch's host record
   (`--host-journal-dir`) keeps the object that set `system` or `management`,
   also after that object is deleted. A generation that sets them on a switch
@@ -601,6 +600,14 @@ the rest of the generation: verified, confirmed by the status write, and
 rolled back otherwise. As with push delivery, observed `VLAN` keys in
 `spec.ownership.observed` are not sent, because delivered kinds own fields
 of VLAN keys.
+
+A VLAN that `spec.vlans` lists and `spec.ownership.observed` names gets no VLAN
+request: it is listed only for its `l2vni` or `dhcpRelay`. The compiler marks
+it so when the VLAN has an `Observe` `SwitchVLAN` or none that it manages. The
+VLAN must then exist on the switch.
+
+VLAN requests come before the VLAN interfaces, so that one generation can
+create both. Push delivery sends them later and needs several rounds.
 
 A member that names a VLAN ID not in `spec.vlans`, a port that lists a VLAN
 twice (also untagged and tagged), or an invalid range is refused with reason
@@ -677,6 +684,56 @@ This needs `--switchconfig-ownership` on the manager (and
 `--switchconfig-ownership-file` on the agent): without ownership a
 generation never drops a claim, and the records stay.
 
+#### VXLAN, EVPN and DHCP relay
+
+`vxlan`, `vlans[].l2vni`, `evpnPeers` and `vlans[].dhcpRelay` become the
+requests that push delivery sends for a `SwitchVXLANTunnel`, `SwitchVLANVNI`,
+`SwitchEVPN`, `SwitchEVPNPeer` and `SwitchDHCPRelay`. The agent needs
+`redundancy` in `--write-ceiling` for all but the relay. The checks and the
+order of [EVPN/VXLAN](/usage/evpn-vxlan#deployment-order) apply.
+
+**Bring an overlay up in several generations.** The agent enables a BGP or
+EVPN peer only after it was saved `Down`. A generation that creates peers as
+`Up` is rolled back and not tried again until the SwitchConfig changes. That
+also holds for a reprovisioned switch: set the peers to `Down` first, then to
+`Up` as the deployment order says.
+
+The SwitchConfig does not carry everything the device objects hold. The
+switchlet recovers it, or refuses the generation with reason `InvalidSpec` and
+the name of the part:
+
+- An EVPN peer takes its remote ASN from the entry of `bgpPeers` with the same
+  address in the default VRF. Without that entry, or with another
+  `localAddress` there, it is refused.
+- A `Leaf` peer lists route targets instead of L2VNIs. Each route target
+  belongs to one L2VNI of a switch, so they name the L2VNIs. Route targets of
+  no L2VNI, only some of an L2VNI's, or shared by two L2VNIs are refused.
+- A relay runs in the VRF of the VLAN interface in `l3Interfaces`, otherwise
+  in the default VRF.
+- `evpnAdminState: Down` with no L2VNI marked `advertise` sends no EVPN
+  request: a tunnel without a `SwitchEVPN` looks the same. To withdraw the
+  advertisement, set the `SwitchEVPN` to `Down` and keep its mappings.
+
+**Limits.** The switch has 45 seconds to apply and verify a generation, and it
+checks the tunnel, the EVPN advertisement and the EVPN peers one at a time.
+Push delivery sends at most 8 EVPN entries at once and the rest later; the
+switchlet sends the whole generation. It therefore refuses, with reason
+`NotSupportedBySwitchlet` and before anything is written:
+
+- more than 8 entries of tunnel, EVPN advertisement and EVPN peers together,
+  which is 6 EVPN peers on a switch that advertises L2VNIs and 7 on a spine
+  that does not;
+- more than 64 L2VNIs, which are checked together.
+
+The limits come from an estimate and were not measured on switch hardware. DHCP
+relays are checked one at a time too, but have no limit, as in push delivery. A
+generation that still runs out of time is rolled back.
+
+**Not removed.** An EVPN advertisement, an EVPN peer or a relay that a later
+generation no longer lists stays on the switch, as in push delivery. Set peers
+to `Down` before you remove them. Mappings added to an advertisement that is
+already applied are refused by the agent and the generation is rolled back.
+
 #### Push-delivery state
 
 A switch whose journals hold records written by the manager's push delivery
@@ -688,6 +745,45 @@ Referenced Secret keys are read from the switch's own Secret
 as `SecretMissing`. Any other error reading the Secret (kube-apiserver
 unavailable, a timeout, `403`) is retried with backoff and does not change
 the status.
+
+#### Changed Secret values
+
+The SwitchConfig names the keys of the switch's Secret, not their values. So
+that a changed value reaches the switch, the compiler counts the changes in
+`spec.secretRevision`:
+
+- The compiler polls the Secrets that the device objects refer to every 30
+  seconds and copies the values into `sonic-switches/<switch>`. When a
+  referenced value differs from the copy, or is missing there, it raises
+  `spec.secretRevision` by one. That is a new generation, which the switchlet
+  applies with the values its Secret holds then.
+- The generation is an ordinary one: it is confirmed over a new connection,
+  rolled back and latched like any other, and the staged rollout and
+  `spec.paused` hold it back. While it is held, the switch's Secret keeps the
+  old value, unless the manager stopped between writing the Secret and the
+  SwitchConfig. A value that is changed back before its release is no change.
+- The number is a count. It is not derived from a value, and no hash of a
+  value is published. The annotation `sonic.k8c.io/secret-revision` on the
+  switch's Secret holds the count of the values in it; do not change it.
+- If the value changes again while it is held, the count stays the same and
+  the newest value is written on release.
+- The switchlet does not watch its Secret. Editing `sonic-switches/<switch>`
+  by hand applies nothing by itself: the compiler puts the referenced value
+  back, with a new generation. Deleting that Secret also produces one.
+- A value that changed before the manager was upgraded to a version with
+  `spec.secretRevision` is not noticed. It is applied with the next
+  generation. Apply the CRDs before the manager, or the count is dropped.
+
+Push delivery does not use the count and leaves `spec.secretRevision` as it
+is.
+
+#### BGP passwords
+
+`bgpPeers[].passwordSecretKey` is refused as `NotSupportedBySwitchlet`, and
+nothing of the generation is applied. The field is reserved: `SwitchBGPPeer`
+has no password field, so the compiler never sets it, and the agent's BGP
+backend cannot write a password, with push delivery either. A password that is
+set on the switch by hand is not owned by the operator.
 
 ### Lost ownership record
 
@@ -704,6 +800,28 @@ stays reported as applied: `appliedGeneration` is unchanged,
 `Configured` keeps reason `OwnershipUnknown` and says that the confirmation
 was rolled back. The engine latches the generation number, so the switchlet
 does not send it again; confirm the claims of the next generation instead.
+
+### Kept configuration of dropped objects
+
+With `--switchconfig-ownership-file`, a generation that drops an object
+deletes its configuration, except where the switch does not or cannot (see
+[Ownership and deletes](agent.md#ownership-and-deletes)). The generation is
+then applied, with `Running` and `Persisted` `True`, but `Configured` is
+`False`, reason `DeleteBlocked`. The message names the claims, their first
+CONFIG_DB keys and the reason, for example a removed BGP instance. A staged
+rollout counts the switch as unhealthy meanwhile.
+
+The switchlet reads this from the switch's records on every pass, so the
+report survives a restart and covers every claim that the generation does not
+want: also those of kinds the switchlet does not write (MLAG)
+and those dropped while the ownership record was lost. Ports are left out: a
+port is never deleted, so nothing was blocked. A delete that was
+blocked for a reason that passes, such as a reference, is tried again with
+the next generation. For the rest, release the claims (see
+[Releasing kept configuration](switchcommand.md#releasing-kept-configuration)).
+
+Without the ownership record, the agent never deletes and does not report
+what it kept; `kubectl sonic diff` still lists it as `Extra`.
 
 ### Re-enrollment after expiry
 

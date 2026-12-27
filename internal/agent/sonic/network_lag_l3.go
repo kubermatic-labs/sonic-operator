@@ -392,6 +392,10 @@ func lagL3PortFree(db vlanChangeDB, name, ownLAG string) error {
 			if err := lagL3BufferGrammar(db, key, fields); err != nil {
 				return malformed(err)
 			}
+		case "VXLAN_TUNNEL", "VXLAN_EVPN_NVO", "VXLAN_TUNNEL_MAP", "BGP_GLOBALS_EVPN_VNI", "BGP_GLOBALS_EVPN_VNI_RT", "ROUTE_MAP", "EXTENDED_COMMUNITY_SET", "MCLAG_DOMAIN", "MCLAG_INTERFACE":
+			if err := lagL3OverlayGrammar(key, fields); err != nil {
+				return malformed(err)
+			}
 		case "ACL_TABLE", "ACL_RULE", "DSCP_TO_TC_MAP", "DOT1P_TO_TC_MAP", "TC_TO_QUEUE_MAP", "TC_TO_PRIORITY_GROUP_MAP", "SCHEDULER", "PORT_QOS_MAP", "QUEUE", "BUFFER_PORT_INGRESS_PROFILE_LIST", "BUFFER_PORT_EGRESS_PROFILE_LIST":
 			if err := lagL3TrafficGrammar(db, key, fields); err != nil {
 				return malformed(err)

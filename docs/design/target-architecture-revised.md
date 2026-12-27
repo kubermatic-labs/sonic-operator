@@ -351,7 +351,7 @@ Each step ships on its own and leaves the fork working. No step delivers a crede
 
 The goal is to run every switch by its switchlet as soon as possible and then delete push delivery. Whatever does not serve that comes later. Until push is gone it gets bug fixes only, no new features. The issues for each milestone are listed in #64.
 
-The manager's push delivery already sends ports, management, system, VXLAN, EVPN, MLAG, DHCP relay, ACL, QoS and buffer entries to the handler and transaction engine that the switchlet uses. For these sections the switchlet mainly lacks the translation from `SwitchConfig` to those entries (`internal/switchlet/translate.go`), not a new way to write to the switch. Two exceptions: the manager splits EVPN entries into small deliveries to stay within the apply time, which the switchlet does not do, and MLAG needs a check of both peers.
+The manager's push delivery already sends ports, management, system, VXLAN, EVPN, MLAG, DHCP relay, ACL, QoS and buffer entries to the handler and transaction engine that the switchlet uses. For these sections the switchlet mainly lacks the translation from `SwitchConfig` to those entries (`internal/switchlet/translate.go`), not a new way to write to the switch. Two exceptions: the manager splits EVPN entries into small deliveries to stay within the apply time, while the switchlet refuses a generation with more of them than fit, and MLAG needs a check of both peers.
 
 **M0. Prove it on one bench switch.** Nothing has to be built.
 - Check that the cluster meets the required points of [Cluster requirements](#enrollment-and-switch-identity). Done for the bench cluster on December 26, 2026.
@@ -367,7 +367,7 @@ The manager's push delivery already sends ports, management, system, VXLAN, EVPN
 - Exit: every bench switch was moved by reprovisioning and runs without push, and the VLAB does the same move.
 
 **M2. Remove push.** Push is the only way to configure what the switchlet refuses and to upgrade an agent through `SwitchArtifact`, so these come first:
-- The remaining sections: VXLAN, EVPN, DHCP relay, ACLs, QoS, buffers and BGP passwords. MLAG needs a decision first (see Open questions).
+- The remaining sections: ACLs, QoS, buffers and BGP passwords; VXLAN, EVPN and DHCP relay are translated, but not yet proven in the lab. MLAG needs a decision first (see Open questions).
 - Device facts, ports, interfaces and LLDP neighbours reported by the switchlet.
 - Install and upgrade of the switchlet as a signed artifact, with a confirmation that does not need the manager to reach the switch.
 - Then delete the push client, the agent's gRPC server, the authoritative VLAN and breakout RPCs, the FRR migration kind and the controller-side recovery with its finalizers.

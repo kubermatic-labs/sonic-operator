@@ -1368,6 +1368,14 @@ func (c *compiler) assemble(schemaVersion int32) api.SwitchConfigSpec {
 	spec.Ports = sortedValues(c.ports)
 	spec.PortChannels = sortedValues(c.portChannels)
 	spec.VLANs = sortedValues(c.vlans)
+	for id := range c.vlans {
+		// A VLAN without a managed SwitchVLAN is listed only for its L2VNI
+		// or DHCP relay. It is foreign: say so, or the switchlet, which sees
+		// only the SwitchConfig, would write it.
+		if key := strconv.FormatUint(uint64(id), 10); c.claims["VLAN|"+key] == "" {
+			c.observe("VLAN", "Vlan"+key)
+		}
+	}
 	vrfs := make([]string, 0, len(c.vrfs))
 	for name := range c.vrfs {
 		vrfs = append(vrfs, name)

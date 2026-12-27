@@ -32,7 +32,8 @@ import (
 const compiledReasonRolloutPending = "RolloutPending"
 
 // compileInputs is a digest of what the compiled SwitchConfig of a switch
-// depends on, other than the content of referenced Secrets: the schema
+// depends on, other than the content of referenced Secrets (a change of it is
+// noticed when the compiler polls them, see secretRevisions): the schema
 // version and, for each source object, its identity, generation, whether it
 // is being deleted, the annotations the compiler reads and, for an
 // FRRMigration, the published evidence its approval gate reads. For a
