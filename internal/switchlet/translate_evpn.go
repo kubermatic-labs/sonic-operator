@@ -22,7 +22,11 @@ import (
 // for the kinds the agent checks one at a time, with the estimate it is
 // based on (about 16 container commands per entry). L2VNIs are checked
 // together, so they have their own limit, the number of mappings one
-// SwitchEVPN can advertise. Raise them only with a measurement on a switch,
+// SwitchEVPN can advertise. Enabling new peers at the end of the generation
+// (internal/agent/peerstaging) adds about 12 commands whatever the number of
+// peers: a first generation with one L2VNI and 6 BGP and EVPN peers runs 159
+// commands in TestFirstGenerationCommandBudget, about 40 s at the 0.25 s per
+// command of the estimate. Raise them only with a measurement on a switch,
 // or once the agent checks EVPN peers together too.
 const (
 	maxEVPNSingleEntries = 8
