@@ -32,8 +32,9 @@ func TestPushSendsTheRecordedRequests(t *testing.T) {
 	_, traffic := trafficParityFixture()
 	_, host := hostParityFixture()
 	_, vlan := vlanParityFixture()
+	_, network := networkParityFixture()
 	for fixture, objects := range map[string][]parityObject{
-		"overlay": overlay, "traffic": traffic, "host": host, "vlan": vlan, "mlag": {mlagParityObject()},
+		"overlay": overlay, "traffic": traffic, "host": host, "vlan": vlan, "network": network, "mlag": {mlagParityObject()},
 	} {
 		t.Run(fixture, func(t *testing.T) {
 			requests := make([]pushRequest, 0, len(objects))

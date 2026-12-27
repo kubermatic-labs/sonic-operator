@@ -5,6 +5,8 @@ package types
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -35,6 +37,12 @@ func HostKind(kind string) bool { return kind == "Management" || kind == "System
 // SwitchConfigDeliveredKind reports whether kind is written through
 // SwitchConfig delivery.
 func SwitchConfigDeliveredKind(kind string) bool { return switchConfigDeliveredKinds[kind] }
+
+// SwitchConfigDeliveredKinds returns the kinds SwitchConfigDeliveredKind
+// accepts, sorted.
+func SwitchConfigDeliveredKinds() []string {
+	return slices.Sorted(maps.Keys(switchConfigDeliveredKinds))
+}
 
 // SwitchConfigDelivery is one SwitchConfig generation sent to the agent. Each
 // entry is a request the per-kind Ensure RPC accepts, so the agent dispatches
