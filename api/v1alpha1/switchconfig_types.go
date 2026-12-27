@@ -84,6 +84,14 @@ type SwitchConfigSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	SchemaVersion int32 `json:"schemaVersion"`
 
+	// SecretRevision counts the changes of the values in the switch's own
+	// Secret, so that a changed value under an unchanged key is a new
+	// generation. It is set by the compiler for a switch in switchlet delivery
+	// and is not derived from a value.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	SecretRevision int64 `json:"secretRevision,omitempty"`
+
 	// System holds host-level settings.
 	// +optional
 	System *SwitchConfigSystem `json:"system,omitempty"`

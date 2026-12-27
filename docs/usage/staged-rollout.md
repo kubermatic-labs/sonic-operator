@@ -108,7 +108,7 @@ So no two members of a pair, and no two spines, change at the same time; a membe
 
 ## Limits
 
-- The compiled-inputs check covers the device objects and the schema version, not the content of referenced `Secret`s: the compiler polls those every 30 seconds, and a change that only rotates a `Secret` value is not held back by an earlier stage that has not been polled yet.
+- The compiled-inputs check covers the device objects and the schema version, not the content of referenced `Secret`s: the compiler polls those every 30 seconds, and a change that only rotates a `Secret` value is not held back by an earlier stage that has not been polled yet. For a switch in switchlet delivery such a change is a revision of its own (`spec.secretRevision`), held and released in batches like any other.
 - The settle period cannot tell one change applied slowly from two changes. Objects of one change applied more than `settleSeconds` apart may update a later stage before an earlier one; apply a change in one go, or raise `settleSeconds`.
 - MLAG peers and spines outside the fabric are not checked.
 - Each rollout step lists the switches' device objects from the manager's cache to compute their digests.

@@ -490,7 +490,7 @@ Schema version 1, these sections only:
 - `l3Interfaces`
 - `staticRoutes`
 - `bgp`
-- `bgpPeers` (without `passwordSecretKey`)
+- `bgpPeers` (without `passwordSecretKey`, see [BGP passwords](#bgp-passwords))
 
 A generation with any other section (`breakouts`, `vxlan`, `evpnPeers`,
 `mlag`, `aclTables`, `qos`, `buffers`), with `system.hostname`, a port with
@@ -536,10 +536,9 @@ What differs from push delivery:
   over a new connection, so any change after which the switch still reaches
   kube-apiserver is kept, and any other is rolled back. An address change that
   is kept can still make the switch unreachable for you.
-- **A Secret value alone is no new generation.** The SwitchConfig names the
-  keys of the switch's Secret, not their values. After an SNMP community or
-  passphrase changes under the same key, the switchlet applies it with the
-  next generation of the SwitchConfig, not before.
+- **A changed Secret value is a new generation.** After an SNMP community or
+  passphrase changes under the same key, the switchlet applies it like any
+  other change; see [Changed Secret values](#changed-secret-values).
 - **Settings of push delivery are not taken over.** The switch's host record
   (`--host-journal-dir`) keeps the object that set `system` or `management`,
   also after that object is deleted. A generation that sets them on a switch
@@ -658,6 +657,45 @@ Referenced Secret keys are read from the switch's own Secret
 as `SecretMissing`. Any other error reading the Secret (kube-apiserver
 unavailable, a timeout, `403`) is retried with backoff and does not change
 the status.
+
+#### Changed Secret values
+
+The SwitchConfig names the keys of the switch's Secret, not their values. So
+that a changed value reaches the switch, the compiler counts the changes in
+`spec.secretRevision`:
+
+- The compiler polls the Secrets that the device objects refer to every 30
+  seconds and copies the values into `sonic-switches/<switch>`. When a
+  referenced value differs from the copy, or is missing there, it raises
+  `spec.secretRevision` by one. That is a new generation, which the switchlet
+  applies with the values its Secret holds then.
+- The generation is an ordinary one: it is confirmed over a new connection,
+  rolled back and latched like any other, and the staged rollout and
+  `spec.paused` hold it back. While it is held, the switch's Secret keeps the
+  old value, unless the manager stopped between writing the Secret and the
+  SwitchConfig. A value that is changed back before its release is no change.
+- The number is a count. It is not derived from a value, and no hash of a
+  value is published. The annotation `sonic.k8c.io/secret-revision` on the
+  switch's Secret holds the count of the values in it; do not change it.
+- If the value changes again while it is held, the count stays the same and
+  the newest value is written on release.
+- The switchlet does not watch its Secret. Editing `sonic-switches/<switch>`
+  by hand applies nothing by itself: the compiler puts the referenced value
+  back, with a new generation. Deleting that Secret also produces one.
+- A value that changed before the manager was upgraded to a version with
+  `spec.secretRevision` is not noticed. It is applied with the next
+  generation. Apply the CRDs before the manager, or the count is dropped.
+
+Push delivery does not use the count and leaves `spec.secretRevision` as it
+is.
+
+#### BGP passwords
+
+`bgpPeers[].passwordSecretKey` is refused as `NotSupportedBySwitchlet`, and
+nothing of the generation is applied. The field is reserved: `SwitchBGPPeer`
+has no password field, so the compiler never sets it, and the agent's BGP
+backend cannot write a password, with push delivery either. A password that is
+set on the switch by hand is not owned by the operator.
 
 ### Lost ownership record
 
