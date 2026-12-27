@@ -200,7 +200,7 @@ func TestNetworkL3MalformedBufferRows(t *testing.T) {
 			}
 		})
 	}
-	for _, table := range []string{"BUFFER_PORT_INGRESS_PROFILE_LIST", "BUFFER_PORT_EGRESS_PROFILE_LIST", "BUFFER_FUTURE"} {
+	for _, table := range []string{"BUFFER_FUTURE"} {
 		t.Run(table, func(t *testing.T) {
 			db := lagL3BufferDB()
 			db[table+"|Ethernet11"] = map[string]string{"profile_list": "EXAMPLE_PROFILE"}

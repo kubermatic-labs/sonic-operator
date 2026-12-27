@@ -50,6 +50,7 @@ Ownership and activation:
 - The policy owns the table and rule fields. The binding owns only the table's `ports@` field. Policy staging never writes an empty `ports@` field.
 - Binding requires consumer support for unbound tables and complete applied table, rule and counter evidence. Missing or unsupported evidence blocks activation.
 - Binding `interfaces` are unique `EthernetN` or `PortChannel0..9999` names, up to 256.
+- Do not bind an ACL to an interface that has an address: the agent refuses the address while the binding exists. ACLs and QoS bindings of other ports do not matter. See [Coexistence with other configuration](./lag-l3-mappings.md#coexistence-with-other-configuration).
 
 ```yaml
 apiVersion: sonic.k8c.io/v1alpha1
