@@ -180,6 +180,10 @@ not reboot the switch immediately; the next reboot enters ONIE install mode.
 This boot-lifecycle setup is rendered before hostname and bootstrap-container
 steps, and remains strict: a failure to configure it stops the script.
 
+Every later reboot then installs SONiC again. Leave the field out for a switch
+that is to be reinstalled once, for example to [move it to the
+switchlet](switchlet-migration.md).
+
 ### Global control kubeconfig
 
 `injectControlKubeconfig: true` is an explicit opt-in to the operator's global

@@ -161,8 +161,8 @@ func (r *SwitchVLANReconciler) reconcileVLANAuthority(ctx context.Context, req c
 		message = fmt.Sprintf("The finalizer %s holds the VLAN authority the manager took on Switch %s while it delivered the switch by push. "+
 			"The switch is now delivered by its switchlet (spec.configDelivery: Switchlet), which the manager never dials, so it can neither confirm nor release that ownership, and the finalizer stays. "+
 			"To release it, set spec.configDelivery of Switch %s back to Push: the manager then releases the authority (or deletes the VLAN with deletionPolicy Delete) and removes the finalizer. "+
-			"Or reprovision the switch, which clears its journals (the switchlet refuses a switch holding push-delivery state with reason PushDeliveryState), and then remove the finalizer by hand",
-			vlanAuthorityFinalizer, s.Name, s.Name)
+			"Or reprovision the switch, which clears its journals (the switchlet refuses a switch holding push-delivery state with reason PushDeliveryState), and then remove the finalizer with kubectl sonic reprovision finalizers %s",
+			vlanAuthorityFinalizer, s.Name, s.Name, s.Name)
 		return result, nil
 	}
 	port, portErr := strconv.Atoi(s.Spec.Management.Port)

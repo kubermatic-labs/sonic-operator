@@ -17,6 +17,7 @@ This directory contains the documentation for sonic-operator.
 - `usage/provisioning.md`: ZTP scripts and ONIE installer delivery.
 - `usage/agent.md`: the switch agent and its gRPC API.
 - `usage/switchlet.md`: switchlet mode, where the switch watches its SwitchConfig in kube-apiserver.
+- `usage/switchlet-migration.md`: moving a push-managed switch to the switchlet by reinstalling it.
 - `usage/switchcommand.md`: operator commands through SwitchCommand, and the kubectl sonic plugin.
 - `usage/vlans.md`: Layer-2 VLANs (additive management).
 - `usage/vlan-authoritative.md`: authoritative VLAN membership management.

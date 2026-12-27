@@ -162,7 +162,7 @@ enrolls.`,
 	root.PersistentFlags().BoolVar(&o.RawOutput, "raw-output", o.RawOutput,
 		"Print a command's output as the switch reported it, control characters included, when standard output is not a terminal (by default it is escaped like everything else)")
 	root.SetOut(o.out())
-	root.AddCommand(statusCommand(o), diffCommand(o), runCommand(o), showCommand(o), rebootCommand(o), releaseCommand(o), resultCommand(o), cancelCommand(o), preflightCommand(o))
+	root.AddCommand(statusCommand(o), diffCommand(o), runCommand(o), showCommand(o), rebootCommand(o), releaseCommand(o), resultCommand(o), cancelCommand(o), preflightCommand(o), reprovisionCommand(o))
 	// Every error a command returns embeds what it read from the cluster;
 	// it is escaped in one place (see escape.go).
 	for _, c := range root.Commands() {
