@@ -9,7 +9,6 @@ SPDX-PackageDownloadLocation = "https://github.com/ironcore-dev/sonic-operator"
 	    ".gitignore",
 	    ".dockerignore",
 	    ".golangci.yml",
-	    "CODEOWNERS",
 	    "Dockerfile",
 	    "Makefile",
 	    "OWNERS",
