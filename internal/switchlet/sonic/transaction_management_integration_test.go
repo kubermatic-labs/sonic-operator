@@ -251,3 +251,61 @@ func TestManagementTransactionRefusesSnapshotWithoutRuntime(t *testing.T) {
 		t.Fatalf("the refused generation saved %d times", k.saves)
 	}
 }
+
+// A management rollback in which any single command fails is repeated until
+// the kernel and systemd are back too: the rows and files are restored before
+// them, and a repeated restore that only compared those would report the
+// rollback done while eth0 keeps the candidate address.
+func TestManagementTransactionRollbackFinishesAfterAFailedCommand(t *testing.T) {
+	k := newManagementTransaction(t)
+	q := hostChangeRequest()
+	before := k.state(t)
+	dropIn := k.f.file("/etc/systemd/system/interfaces-config.service.d/90-sonic-operator-management.conf")
+	unit := func() string { b, _ := os.ReadFile(dropIn); return string(b) }
+	loaded, left := unit(), -1
+	failed := ""
+	run := k.f.native.Run
+	k.f.native.Run = func(ctx context.Context, args []string, input []byte) ([]byte, error) {
+		if left == 0 {
+			failed = strings.Join(args, " ")
+		}
+		if left--; left == -1 {
+			return nil, errors.New("injected")
+		}
+		if strings.Join(args, " ") == "systemctl daemon-reload" {
+			loaded = unit()
+		}
+		return run(ctx, args, input)
+	}
+	for n := 0; ; n++ {
+		if n == 200 {
+			t.Fatal("the rollback never finishes")
+		}
+		left = -1
+		if r := k.apply(t, int64(n+1), q, "c1"); r.Outcome != txn.OutcomeAwaitingConfirmation {
+			t.Fatalf("%+v", r)
+		}
+		k.clock.seconds += host.ManagementDeadline.Seconds()
+		failed, left = "", n
+		done, err := k.engine.Expire(t.Context())
+		if failed == "" {
+			if !done || err != nil {
+				t.Fatalf("expire: %v %v", done, err)
+			}
+			if n == 0 {
+				t.Fatal("the rollback ran no command")
+			}
+			return
+		}
+		left = -1
+		if !done {
+			if done, err = k.engine.Expire(t.Context()); !done || err != nil {
+				t.Fatalf("%q failed once, and the rollback did not finish: %v %v", failed, done, err)
+			}
+		}
+		if after := k.state(t); !reflect.DeepEqual(before, after) || loaded != unit() {
+			t.Errorf("%q failed once, and the rollback was reported done (systemd reloaded: %v):\n%+v\n%+v", failed, loaded == unit(), before.kernel, after.kernel)
+			return
+		}
+	}
+}

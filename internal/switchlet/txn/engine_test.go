@@ -1317,3 +1317,46 @@ func TestWhileIdle(t *testing.T) {
 		t.Fatalf("idle: %v, ran %d", err, ran)
 	}
 }
+
+// A group that is restored but owes a daemon restart does not hold up the
+// groups restored after it; the rollback stays incomplete until it is done.
+func TestRestartOwedDoesNotHoldUpOtherGroups(t *testing.T) {
+	first, last := &memGroup{name: "first", dev: newDevice()}, &memGroup{name: "last", dev: newDevice()}
+	clock := newClock()
+	e, err := Open(privateDir(t), []Group{first, last}, Options{Clock: clock, ConfirmSettle: -1, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	plan := Plan{Generation: Generation{UID: "sc", Number: 1, Digest: strings.Repeat("0", 64)}, Groups: []string{"first", "last"},
+		Apply:  func(context.Context) error { first.dev.set("NEW", "1"); return nil },
+		Verify: func(context.Context) error { return nil }}
+	if _, err := e.Apply(t.Context(), plan, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(DefaultDeadline)
+	last.restoreErr = fmt.Errorf("%w: ntp", ErrRestartOwed)
+	for range 2 {
+		if done, err := e.Expire(t.Context()); done || !errors.Is(err, ErrRestartOwed) {
+			t.Fatalf("%v %v", done, err)
+		}
+		if _, ok := first.dev.get("NEW"); ok {
+			t.Fatal("the other group was not restored")
+		}
+		if e.Guard(t.Context()) == nil {
+			t.Fatal("writes are allowed while the rollback is incomplete")
+		}
+	}
+	// Any other failure still stops the rollback there.
+	restores := first.restores
+	last.restoreErr = errors.New("redis down")
+	if done, err := e.Expire(t.Context()); done || err == nil || first.restores != restores {
+		t.Fatalf("%v %v", done, err)
+	}
+	last.restoreErr = nil
+	if done, err := e.Expire(t.Context()); !done || err != nil {
+		t.Fatalf("%v %v", done, err)
+	}
+}
