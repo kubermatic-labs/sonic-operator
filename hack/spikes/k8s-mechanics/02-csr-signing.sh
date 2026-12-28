@@ -10,6 +10,7 @@
 
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+require_own_cluster
 
 section "Q2 setup: provisioning-server SA (create CSRs) and approver SA (approve only)"
 k create namespace sonic-operator-system --dry-run=client -o yaml | k apply -f - >/dev/null
@@ -96,7 +97,7 @@ note "subject with group system:masters"
 request enroll-masters 3600 "/CN=evil/O=system:masters"
 sleep 3
 run k get csr enroll-masters -o 'jsonpath={range .status.conditions[*]}{.type}={.status} reason={.reason} msg={.message}{"\n"}{end}'
-if k get csr enroll-masters -o jsonpath='{.status.certificate}' | grep -q .; then
+if [[ -n "$(k get csr enroll-masters -o jsonpath='{.status.certificate}')" ]]; then
   k get csr enroll-masters -o jsonpath='{.status.certificate}' | base64 -d >"${WORK}/masters.crt"
   cp "${WORK}/enroll-masters.key" "${WORK}/masters.key"
   write_kubeconfig masters

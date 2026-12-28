@@ -4,17 +4,21 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # run-all.sh: create the kind cluster "switchlet-spike", run every experiment,
-# write one log per experiment to .work/, and delete the cluster again (also
+# write one log per experiment to .work/<cluster>/, and delete the cluster again (also
 # on failure). KEEP_CLUSTER=1 keeps it for poking around afterwards.
 #
 # 04-watch-revocation.sh restarts kube-apiserver twice, so it runs last.
+# 07-apf-scale.sh and 08-rbac-propagation.sh need clusters of their own (see
+# README.md) and are not part of it.
+#
 # Total runtime is about 20 minutes, most of it in 04.
 
 set -uo pipefail
 DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
-WORK="${DIR}/.work"
+WORK="${DIR}/.work/${CLUSTER_NAME:-switchlet-spike}"
 mkdir -p "${WORK}"
 
+# shellcheck disable=SC2329 # called by the trap
 cleanup() {
   if [[ "${KEEP_CLUSTER:-0}" != "1" ]]; then
     "${DIR}/cluster.sh" down

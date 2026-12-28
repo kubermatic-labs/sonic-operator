@@ -8,6 +8,7 @@
 
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+require_own_cluster
 
 section "Q5 setup"
 ensure_base
@@ -19,6 +20,7 @@ run as revoked auth whoami
 
 section "Q5 bindings that name system:authenticated, system:unauthenticated or system:anonymous"
 authn_bindings() {
+  # shellcheck disable=SC2016 # a Go template, not shell variables
   k get clusterrolebindings,rolebindings -A -o \
     'go-template={{range .items}}{{$b := .}}{{range .subjects}}{{if or (eq .name "system:authenticated") (eq .name "system:unauthenticated") (eq .name "system:anonymous")}}{{$b.kind}} {{if $b.metadata.namespace}}{{$b.metadata.namespace}}/{{end}}{{$b.metadata.name}} -> {{$b.roleRef.kind}}/{{$b.roleRef.name}} ({{.name}}){{"\n"}}{{end}}{{end}}{{end}}'
 }

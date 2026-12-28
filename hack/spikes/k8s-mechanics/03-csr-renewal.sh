@@ -8,6 +8,7 @@
 
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+require_own_cluster
 
 section "Q3 setup: sw1 enrolled, design's group-wide CSR create grant"
 ensure_base

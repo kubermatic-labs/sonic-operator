@@ -8,6 +8,7 @@
 
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+require_own_cluster
 
 section "Q1 setup"
 ensure_base
@@ -15,9 +16,13 @@ issue_cert sw1 "/CN=switch:sw1:1/O=sonic-operator:switches"
 grant_switch sw1 "switch:sw1:1"
 run as sw1 auth whoami
 
+# The loop below reads these three by name.
+# shellcheck disable=SC2034
+{
 CR="/apis/${CRD_GROUP}/v1alpha1/namespaces/${NS}/switchconfigs"
 SEC="/api/v1/namespaces/${NS}/secrets"
 LEASE="/apis/coordination.k8s.io/v1/namespaces/${NS}/leases"
+}
 
 for kind in CR SEC LEASE; do
   base="${!kind}"

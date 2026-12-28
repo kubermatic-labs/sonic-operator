@@ -6,19 +6,38 @@
 # Shared helpers for the switchlet Kubernetes-mechanics spike (issue #52).
 # Sourced by the numbered experiment scripts; not meant to be run directly.
 #
-# Everything is written below .work/ next to this file. The admin kubeconfig
-# for the throwaway kind cluster lives there too, so the scripts never touch
-# ~/.kube/config or any other cluster.
+# Everything is written below .work/<cluster>/ next to this file. The admin
+# kubeconfig for the throwaway kind cluster lives there too, so the scripts
+# never touch ~/.kube/config or any other cluster.
 
 SPIKE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
-WORK="${SPIKE_DIR}/.work"
-CLUSTER_NAME="switchlet-spike"
+CLUSTER_NAME="${CLUSTER_NAME:-switchlet-spike}"
+WORK="${SPIKE_DIR}/.work/${CLUSTER_NAME}"
 NS="sonic-switches"
-CRD_GROUP="sonic.networking.metal.ironcore.dev"
+CRD_GROUP="sonic.k8c.io"
 mkdir -p "${WORK}"
 
 # Every kubectl call in the scripts goes through an explicit kubeconfig.
 export KUBECONFIG="${WORK}/admin.kubeconfig"
+
+# created_by_us: did cluster.sh of this directory create the kind cluster
+# CLUSTER_NAME, and does the kubeconfig still reach that same cluster?
+# cluster.sh writes .work/<cluster>/cluster-uid (the UID of kube-system).
+created_by_us() {
+  [[ -s "${WORK}/cluster-uid" && -s "${KUBECONFIG}" ]] &&
+    [[ "$(kubectl --kubeconfig "${KUBECONFIG}" config current-context 2>/dev/null)" == "kind-${CLUSTER_NAME}" ]] &&
+    [[ "$(kubectl --kubeconfig "${KUBECONFIG}" get namespace kube-system -o jsonpath='{.metadata.uid}' 2>/dev/null)" == "$(cat "${WORK}/cluster-uid")" ]]
+}
+
+# require_own_cluster: the experiments delete flow schemas and RBAC and
+# restart kube-apiserver, so they refuse any cluster that cluster.sh did not
+# create.
+require_own_cluster() {
+  if ! created_by_us; then
+    echo "refusing to run: ${KUBECONFIG} does not reach a kind cluster \"${CLUSTER_NAME}\" that ${SPIKE_DIR}/cluster.sh created. Run cluster.sh up first" >&2
+    exit 1
+  fi
+}
 
 API=""
 if [[ -f "${KUBECONFIG}" ]]; then
@@ -121,8 +140,8 @@ EOF
 # wait_cert CSRNAME OUTFILE [KUBECTL_ID]: wait for status.certificate and write it.
 wait_cert() {
   local name="$1" out="$2" id="${3:-}"
-  local i cert
-  for i in $(seq 1 30); do
+  local cert
+  for _ in $(seq 1 30); do
     if [[ -n "${id}" ]]; then
       cert="$(as "${id}" get csr "${name}" -o jsonpath='{.status.certificate}' 2>/dev/null || true)"
     else
