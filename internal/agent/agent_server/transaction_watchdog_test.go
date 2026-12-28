@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
 
 // The installed watchdog must pass over the agent's transaction journal.

@@ -11,6 +11,7 @@ import (
 	sync "sync"
 	unsafe "unsafe"
 
+	agentpb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 )
@@ -22,373 +23,32 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-type Status struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Code          uint32                 `protobuf:"varint,1,opt,name=code,proto3" json:"code,omitempty"`
-	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
+// Symbols defined in public import of internal/agent/agentpb/messages.proto.
 
-func (x *Status) Reset() {
-	*x = Status{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[0]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Status) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Status) ProtoMessage() {}
-
-func (x *Status) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[0]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Status.ProtoReflect.Descriptor instead.
-func (*Status) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{0}
-}
-
-func (x *Status) GetCode() uint32 {
-	if x != nil {
-		return x.Code
-	}
-	return 0
-}
-
-func (x *Status) GetMessage() string {
-	if x != nil {
-		return x.Message
-	}
-	return ""
-}
-
-type GetDeviceInfoRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetDeviceInfoRequest) Reset() {
-	*x = GetDeviceInfoRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetDeviceInfoRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetDeviceInfoRequest) ProtoMessage() {}
-
-func (x *GetDeviceInfoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetDeviceInfoRequest.ProtoReflect.Descriptor instead.
-func (*GetDeviceInfoRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{1}
-}
-
-type GetDeviceInfoResponse struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	Status          *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
-	Hwsku           string                 `protobuf:"bytes,2,opt,name=hwsku,proto3" json:"hwsku,omitempty"`
-	LocalMacAddress string                 `protobuf:"bytes,3,opt,name=local_mac_address,json=localMacAddress,proto3" json:"local_mac_address,omitempty"`
-	SonicOsVersion  string                 `protobuf:"bytes,4,opt,name=sonic_os_version,json=sonicOsVersion,proto3" json:"sonic_os_version,omitempty"`
-	AsicType        string                 `protobuf:"bytes,5,opt,name=asic_type,json=asicType,proto3" json:"asic_type,omitempty"`
-	Readiness       uint32                 `protobuf:"varint,6,opt,name=readiness,proto3" json:"readiness,omitempty"`
-	// push_delivery is set by an agent that serves push delivery: it runs
-	// without --switchlet and applies nothing on its own. An agent that runs
-	// as switchlet, or one that predates the field, leaves it unset, so the
-	// manager never takes an unset field as evidence of a push agent.
-	PushDelivery  bool `protobuf:"varint,7,opt,name=push_delivery,json=pushDelivery,proto3" json:"push_delivery,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetDeviceInfoResponse) Reset() {
-	*x = GetDeviceInfoResponse{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[2]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetDeviceInfoResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetDeviceInfoResponse) ProtoMessage() {}
-
-func (x *GetDeviceInfoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[2]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetDeviceInfoResponse.ProtoReflect.Descriptor instead.
-func (*GetDeviceInfoResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{2}
-}
-
-func (x *GetDeviceInfoResponse) GetStatus() *Status {
-	if x != nil {
-		return x.Status
-	}
-	return nil
-}
-
-func (x *GetDeviceInfoResponse) GetHwsku() string {
-	if x != nil {
-		return x.Hwsku
-	}
-	return ""
-}
-
-func (x *GetDeviceInfoResponse) GetLocalMacAddress() string {
-	if x != nil {
-		return x.LocalMacAddress
-	}
-	return ""
-}
-
-func (x *GetDeviceInfoResponse) GetSonicOsVersion() string {
-	if x != nil {
-		return x.SonicOsVersion
-	}
-	return ""
-}
-
-func (x *GetDeviceInfoResponse) GetAsicType() string {
-	if x != nil {
-		return x.AsicType
-	}
-	return ""
-}
-
-func (x *GetDeviceInfoResponse) GetReadiness() uint32 {
-	if x != nil {
-		return x.Readiness
-	}
-	return 0
-}
-
-func (x *GetDeviceInfoResponse) GetPushDelivery() bool {
-	if x != nil {
-		return x.PushDelivery
-	}
-	return false
-}
-
-// The interface message containing details about a single interface.
-type Interface struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	Name              string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	NativeName        string                 `protobuf:"bytes,2,opt,name=native_name,json=nativeName,proto3" json:"native_name,omitempty"`
-	AliasName         string                 `protobuf:"bytes,3,opt,name=alias_name,json=aliasName,proto3" json:"alias_name,omitempty"`
-	OperationalStatus string                 `protobuf:"bytes,4,opt,name=operational_status,json=operationalStatus,proto3" json:"operational_status,omitempty"`
-	AdminStatus       string                 `protobuf:"bytes,5,opt,name=admin_status,json=adminStatus,proto3" json:"admin_status,omitempty"`
-	MacAddress        string                 `protobuf:"bytes,6,opt,name=mac_address,json=macAddress,proto3" json:"mac_address,omitempty"`
-	// Independent saved PORT evidence returned by the admin setter.
-	AdminPersistenceVerified bool `protobuf:"varint,20,opt,name=admin_persistence_verified,json=adminPersistenceVerified,proto3" json:"admin_persistence_verified,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
-}
-
-func (x *Interface) Reset() {
-	*x = Interface{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[3]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Interface) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Interface) ProtoMessage() {}
-
-func (x *Interface) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[3]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Interface.ProtoReflect.Descriptor instead.
-func (*Interface) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{3}
-}
-
-func (x *Interface) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *Interface) GetNativeName() string {
-	if x != nil {
-		return x.NativeName
-	}
-	return ""
-}
-
-func (x *Interface) GetAliasName() string {
-	if x != nil {
-		return x.AliasName
-	}
-	return ""
-}
-
-func (x *Interface) GetOperationalStatus() string {
-	if x != nil {
-		return x.OperationalStatus
-	}
-	return ""
-}
-
-func (x *Interface) GetAdminStatus() string {
-	if x != nil {
-		return x.AdminStatus
-	}
-	return ""
-}
-
-func (x *Interface) GetMacAddress() string {
-	if x != nil {
-		return x.MacAddress
-	}
-	return ""
-}
-
-func (x *Interface) GetAdminPersistenceVerified() bool {
-	if x != nil {
-		return x.AdminPersistenceVerified
-	}
-	return false
-}
-
-// The request message containing the parameters for the request.
-type ListInterfacesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListInterfacesRequest) Reset() {
-	*x = ListInterfacesRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[4]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListInterfacesRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListInterfacesRequest) ProtoMessage() {}
-
-func (x *ListInterfacesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[4]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListInterfacesRequest.ProtoReflect.Descriptor instead.
-func (*ListInterfacesRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{4}
-}
-
-// The response message containing the list of interfaces.
-type ListInterfacesResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
-	Interfaces    []*Interface           `protobuf:"bytes,2,rep,name=interfaces,proto3" json:"interfaces,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListInterfacesResponse) Reset() {
-	*x = ListInterfacesResponse{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[5]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListInterfacesResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListInterfacesResponse) ProtoMessage() {}
-
-func (x *ListInterfacesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[5]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListInterfacesResponse.ProtoReflect.Descriptor instead.
-func (*ListInterfacesResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{5}
-}
-
-func (x *ListInterfacesResponse) GetStatus() *Status {
-	if x != nil {
-		return x.Status
-	}
-	return nil
-}
-
-func (x *ListInterfacesResponse) GetInterfaces() []*Interface {
-	if x != nil {
-		return x.Interfaces
-	}
-	return nil
-}
+type Status = agentpb.Status
+type GetDeviceInfoRequest = agentpb.GetDeviceInfoRequest
+type GetDeviceInfoResponse = agentpb.GetDeviceInfoResponse
+type Interface = agentpb.Interface
+type ListInterfacesRequest = agentpb.ListInterfacesRequest
+type ListInterfacesResponse = agentpb.ListInterfacesResponse
+type ListPortsRequest = agentpb.ListPortsRequest
+type ListPortsResponse = agentpb.ListPortsResponse
+type Port = agentpb.Port
+type GetInterfaceNeighborRequest = agentpb.GetInterfaceNeighborRequest
+type InterfaceNeighbor = agentpb.InterfaceNeighbor
+type GetInterfaceNeighborResponse = agentpb.GetInterfaceNeighborResponse
+type GetInterfaceRequest = agentpb.GetInterfaceRequest
+type GetInterfaceResponse = agentpb.GetInterfaceResponse
+type NetworkRequest = agentpb.NetworkRequest
+type NetworkResult = agentpb.NetworkResult
+type NetworkResponse = agentpb.NetworkResponse
+type SwitchConfigEntry = agentpb.SwitchConfigEntry
+type ApplySwitchConfigRequest = agentpb.ApplySwitchConfigRequest
+type SwitchConfigOwnership = agentpb.SwitchConfigOwnership
+type SwitchConfigObservedTable = agentpb.SwitchConfigObservedTable
+type SwitchConfigSharedKey = agentpb.SwitchConfigSharedKey
+type SwitchConfigEntryResult = agentpb.SwitchConfigEntryResult
+type ApplySwitchConfigResponse = agentpb.ApplySwitchConfigResponse
 
 type SetInterfaceAdminStatusRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -400,7 +60,7 @@ type SetInterfaceAdminStatusRequest struct {
 
 func (x *SetInterfaceAdminStatusRequest) Reset() {
 	*x = SetInterfaceAdminStatusRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[6]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -412,7 +72,7 @@ func (x *SetInterfaceAdminStatusRequest) String() string {
 func (*SetInterfaceAdminStatusRequest) ProtoMessage() {}
 
 func (x *SetInterfaceAdminStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[6]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -425,7 +85,7 @@ func (x *SetInterfaceAdminStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetInterfaceAdminStatusRequest.ProtoReflect.Descriptor instead.
 func (*SetInterfaceAdminStatusRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{6}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *SetInterfaceAdminStatusRequest) GetInterfaceName() string {
@@ -444,15 +104,15 @@ func (x *SetInterfaceAdminStatusRequest) GetAdminStatus() string {
 
 type SetInterfaceAdminStatusResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
-	Interface     *Interface             `protobuf:"bytes,2,opt,name=interface,proto3" json:"interface,omitempty"`
+	Status        *agentpb.Status        `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Interface     *agentpb.Interface     `protobuf:"bytes,2,opt,name=interface,proto3" json:"interface,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SetInterfaceAdminStatusResponse) Reset() {
 	*x = SetInterfaceAdminStatusResponse{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[7]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -464,7 +124,7 @@ func (x *SetInterfaceAdminStatusResponse) String() string {
 func (*SetInterfaceAdminStatusResponse) ProtoMessage() {}
 
 func (x *SetInterfaceAdminStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[7]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -477,417 +137,17 @@ func (x *SetInterfaceAdminStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetInterfaceAdminStatusResponse.ProtoReflect.Descriptor instead.
 func (*SetInterfaceAdminStatusResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{7}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *SetInterfaceAdminStatusResponse) GetStatus() *Status {
+func (x *SetInterfaceAdminStatusResponse) GetStatus() *agentpb.Status {
 	if x != nil {
 		return x.Status
 	}
 	return nil
 }
 
-func (x *SetInterfaceAdminStatusResponse) GetInterface() *Interface {
-	if x != nil {
-		return x.Interface
-	}
-	return nil
-}
-
-type ListPortsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListPortsRequest) Reset() {
-	*x = ListPortsRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[8]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListPortsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListPortsRequest) ProtoMessage() {}
-
-func (x *ListPortsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[8]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListPortsRequest.ProtoReflect.Descriptor instead.
-func (*ListPortsRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{8}
-}
-
-type ListPortsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
-	Ports         []*Port                `protobuf:"bytes,2,rep,name=ports,proto3" json:"ports,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListPortsResponse) Reset() {
-	*x = ListPortsResponse{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[9]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListPortsResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListPortsResponse) ProtoMessage() {}
-
-func (x *ListPortsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[9]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListPortsResponse.ProtoReflect.Descriptor instead.
-func (*ListPortsResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{9}
-}
-
-func (x *ListPortsResponse) GetStatus() *Status {
-	if x != nil {
-		return x.Status
-	}
-	return nil
-}
-
-func (x *ListPortsResponse) GetPorts() []*Port {
-	if x != nil {
-		return x.Ports
-	}
-	return nil
-}
-
-type Port struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Alias         string                 `protobuf:"bytes,2,opt,name=alias,proto3" json:"alias,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *Port) Reset() {
-	*x = Port{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[10]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Port) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Port) ProtoMessage() {}
-
-func (x *Port) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[10]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Port.ProtoReflect.Descriptor instead.
-func (*Port) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{10}
-}
-
-func (x *Port) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *Port) GetAlias() string {
-	if x != nil {
-		return x.Alias
-	}
-	return ""
-}
-
-type GetInterfaceNeighborRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	InterfaceName string                 `protobuf:"bytes,1,opt,name=interface_name,json=interfaceName,proto3" json:"interface_name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetInterfaceNeighborRequest) Reset() {
-	*x = GetInterfaceNeighborRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[11]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetInterfaceNeighborRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetInterfaceNeighborRequest) ProtoMessage() {}
-
-func (x *GetInterfaceNeighborRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[11]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetInterfaceNeighborRequest.ProtoReflect.Descriptor instead.
-func (*GetInterfaceNeighborRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{11}
-}
-
-func (x *GetInterfaceNeighborRequest) GetInterfaceName() string {
-	if x != nil {
-		return x.InterfaceName
-	}
-	return ""
-}
-
-type InterfaceNeighbor struct {
-	state                 protoimpl.MessageState `protogen:"open.v1"`
-	NeighborInterfaceName string                 `protobuf:"bytes,1,opt,name=neighbor_interface_name,json=neighborInterfaceName,proto3" json:"neighbor_interface_name,omitempty"`
-	MacAddress            string                 `protobuf:"bytes,2,opt,name=mac_address,json=macAddress,proto3" json:"mac_address,omitempty"`
-	SystemName            string                 `protobuf:"bytes,3,opt,name=system_name,json=systemName,proto3" json:"system_name,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
-}
-
-func (x *InterfaceNeighbor) Reset() {
-	*x = InterfaceNeighbor{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[12]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *InterfaceNeighbor) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*InterfaceNeighbor) ProtoMessage() {}
-
-func (x *InterfaceNeighbor) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[12]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use InterfaceNeighbor.ProtoReflect.Descriptor instead.
-func (*InterfaceNeighbor) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{12}
-}
-
-func (x *InterfaceNeighbor) GetNeighborInterfaceName() string {
-	if x != nil {
-		return x.NeighborInterfaceName
-	}
-	return ""
-}
-
-func (x *InterfaceNeighbor) GetMacAddress() string {
-	if x != nil {
-		return x.MacAddress
-	}
-	return ""
-}
-
-func (x *InterfaceNeighbor) GetSystemName() string {
-	if x != nil {
-		return x.SystemName
-	}
-	return ""
-}
-
-type GetInterfaceNeighborResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
-	Interface     string                 `protobuf:"bytes,2,opt,name=interface,proto3" json:"interface,omitempty"`
-	Neighbor      *InterfaceNeighbor     `protobuf:"bytes,3,opt,name=neighbor,proto3" json:"neighbor,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetInterfaceNeighborResponse) Reset() {
-	*x = GetInterfaceNeighborResponse{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[13]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetInterfaceNeighborResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetInterfaceNeighborResponse) ProtoMessage() {}
-
-func (x *GetInterfaceNeighborResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[13]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetInterfaceNeighborResponse.ProtoReflect.Descriptor instead.
-func (*GetInterfaceNeighborResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{13}
-}
-
-func (x *GetInterfaceNeighborResponse) GetStatus() *Status {
-	if x != nil {
-		return x.Status
-	}
-	return nil
-}
-
-func (x *GetInterfaceNeighborResponse) GetInterface() string {
-	if x != nil {
-		return x.Interface
-	}
-	return ""
-}
-
-func (x *GetInterfaceNeighborResponse) GetNeighbor() *InterfaceNeighbor {
-	if x != nil {
-		return x.Neighbor
-	}
-	return nil
-}
-
-type GetInterfaceRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	InterfaceName string                 `protobuf:"bytes,1,opt,name=interface_name,json=interfaceName,proto3" json:"interface_name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetInterfaceRequest) Reset() {
-	*x = GetInterfaceRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[14]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetInterfaceRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetInterfaceRequest) ProtoMessage() {}
-
-func (x *GetInterfaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[14]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetInterfaceRequest.ProtoReflect.Descriptor instead.
-func (*GetInterfaceRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{14}
-}
-
-func (x *GetInterfaceRequest) GetInterfaceName() string {
-	if x != nil {
-		return x.InterfaceName
-	}
-	return ""
-}
-
-type GetInterfaceResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
-	Interface     *Interface             `protobuf:"bytes,2,opt,name=interface,proto3" json:"interface,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetInterfaceResponse) Reset() {
-	*x = GetInterfaceResponse{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[15]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetInterfaceResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetInterfaceResponse) ProtoMessage() {}
-
-func (x *GetInterfaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[15]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetInterfaceResponse.ProtoReflect.Descriptor instead.
-func (*GetInterfaceResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{15}
-}
-
-func (x *GetInterfaceResponse) GetStatus() *Status {
-	if x != nil {
-		return x.Status
-	}
-	return nil
-}
-
-func (x *GetInterfaceResponse) GetInterface() *Interface {
+func (x *SetInterfaceAdminStatusResponse) GetInterface() *agentpb.Interface {
 	if x != nil {
 		return x.Interface
 	}
@@ -904,7 +164,7 @@ type SetInterfaceAliasNameRequest struct {
 
 func (x *SetInterfaceAliasNameRequest) Reset() {
 	*x = SetInterfaceAliasNameRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[16]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -916,7 +176,7 @@ func (x *SetInterfaceAliasNameRequest) String() string {
 func (*SetInterfaceAliasNameRequest) ProtoMessage() {}
 
 func (x *SetInterfaceAliasNameRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[16]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -929,7 +189,7 @@ func (x *SetInterfaceAliasNameRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetInterfaceAliasNameRequest.ProtoReflect.Descriptor instead.
 func (*SetInterfaceAliasNameRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{16}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *SetInterfaceAliasNameRequest) GetInterfaceName() string {
@@ -948,15 +208,15 @@ func (x *SetInterfaceAliasNameRequest) GetAliasName() string {
 
 type SetInterfaceAliasNameResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
-	Interface     *Interface             `protobuf:"bytes,2,opt,name=interface,proto3" json:"interface,omitempty"`
+	Status        *agentpb.Status        `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Interface     *agentpb.Interface     `protobuf:"bytes,2,opt,name=interface,proto3" json:"interface,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SetInterfaceAliasNameResponse) Reset() {
 	*x = SetInterfaceAliasNameResponse{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[17]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -968,7 +228,7 @@ func (x *SetInterfaceAliasNameResponse) String() string {
 func (*SetInterfaceAliasNameResponse) ProtoMessage() {}
 
 func (x *SetInterfaceAliasNameResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[17]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -981,17 +241,17 @@ func (x *SetInterfaceAliasNameResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetInterfaceAliasNameResponse.ProtoReflect.Descriptor instead.
 func (*SetInterfaceAliasNameResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{17}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{3}
 }
 
-func (x *SetInterfaceAliasNameResponse) GetStatus() *Status {
+func (x *SetInterfaceAliasNameResponse) GetStatus() *agentpb.Status {
 	if x != nil {
 		return x.Status
 	}
 	return nil
 }
 
-func (x *SetInterfaceAliasNameResponse) GetInterface() *Interface {
+func (x *SetInterfaceAliasNameResponse) GetInterface() *agentpb.Interface {
 	if x != nil {
 		return x.Interface
 	}
@@ -1006,7 +266,7 @@ type SaveConfigRequest struct {
 
 func (x *SaveConfigRequest) Reset() {
 	*x = SaveConfigRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[18]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1018,7 +278,7 @@ func (x *SaveConfigRequest) String() string {
 func (*SaveConfigRequest) ProtoMessage() {}
 
 func (x *SaveConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[18]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1031,19 +291,19 @@ func (x *SaveConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveConfigRequest.ProtoReflect.Descriptor instead.
 func (*SaveConfigRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{18}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{4}
 }
 
 type SaveConfigResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Status        *agentpb.Status        `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SaveConfigResponse) Reset() {
 	*x = SaveConfigResponse{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[19]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1055,7 +315,7 @@ func (x *SaveConfigResponse) String() string {
 func (*SaveConfigResponse) ProtoMessage() {}
 
 func (x *SaveConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[19]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1068,10 +328,10 @@ func (x *SaveConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveConfigResponse.ProtoReflect.Descriptor instead.
 func (*SaveConfigResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{19}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{5}
 }
 
-func (x *SaveConfigResponse) GetStatus() *Status {
+func (x *SaveConfigResponse) GetStatus() *agentpb.Status {
 	if x != nil {
 		return x.Status
 	}
@@ -1088,7 +348,7 @@ type VLANMember struct {
 
 func (x *VLANMember) Reset() {
 	*x = VLANMember{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[20]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1100,7 +360,7 @@ func (x *VLANMember) String() string {
 func (*VLANMember) ProtoMessage() {}
 
 func (x *VLANMember) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[20]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1113,7 +373,7 @@ func (x *VLANMember) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VLANMember.ProtoReflect.Descriptor instead.
 func (*VLANMember) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{20}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *VLANMember) GetInterfaceName() string {
@@ -1140,7 +400,7 @@ type VLAN struct {
 
 func (x *VLAN) Reset() {
 	*x = VLAN{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[21]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1152,7 +412,7 @@ func (x *VLAN) String() string {
 func (*VLAN) ProtoMessage() {}
 
 func (x *VLAN) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[21]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1165,7 +425,7 @@ func (x *VLAN) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VLAN.ProtoReflect.Descriptor instead.
 func (*VLAN) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{21}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *VLAN) GetId() uint32 {
@@ -1191,7 +451,7 @@ type GetVLANRequest struct {
 
 func (x *GetVLANRequest) Reset() {
 	*x = GetVLANRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[22]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1203,7 +463,7 @@ func (x *GetVLANRequest) String() string {
 func (*GetVLANRequest) ProtoMessage() {}
 
 func (x *GetVLANRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[22]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1216,7 +476,7 @@ func (x *GetVLANRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetVLANRequest.ProtoReflect.Descriptor instead.
 func (*GetVLANRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{22}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *GetVLANRequest) GetVlanId() uint32 {
@@ -1228,7 +488,7 @@ func (x *GetVLANRequest) GetVlanId() uint32 {
 
 type GetVLANResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Status        *agentpb.Status        `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
 	Vlan          *VLAN                  `protobuf:"bytes,2,opt,name=vlan,proto3" json:"vlan,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1236,7 +496,7 @@ type GetVLANResponse struct {
 
 func (x *GetVLANResponse) Reset() {
 	*x = GetVLANResponse{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[23]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1248,7 +508,7 @@ func (x *GetVLANResponse) String() string {
 func (*GetVLANResponse) ProtoMessage() {}
 
 func (x *GetVLANResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[23]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1261,10 +521,10 @@ func (x *GetVLANResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetVLANResponse.ProtoReflect.Descriptor instead.
 func (*GetVLANResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{23}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{9}
 }
 
-func (x *GetVLANResponse) GetStatus() *Status {
+func (x *GetVLANResponse) GetStatus() *agentpb.Status {
 	if x != nil {
 		return x.Status
 	}
@@ -1287,7 +547,7 @@ type EnsureVLANRequest struct {
 
 func (x *EnsureVLANRequest) Reset() {
 	*x = EnsureVLANRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[24]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1299,7 +559,7 @@ func (x *EnsureVLANRequest) String() string {
 func (*EnsureVLANRequest) ProtoMessage() {}
 
 func (x *EnsureVLANRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[24]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1312,7 +572,7 @@ func (x *EnsureVLANRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnsureVLANRequest.ProtoReflect.Descriptor instead.
 func (*EnsureVLANRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{24}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *EnsureVLANRequest) GetVlan() *VLAN {
@@ -1324,7 +584,7 @@ func (x *EnsureVLANRequest) GetVlan() *VLAN {
 
 type EnsureVLANResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Status        *agentpb.Status        `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
 	Vlan          *VLAN                  `protobuf:"bytes,2,opt,name=vlan,proto3" json:"vlan,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1332,7 +592,7 @@ type EnsureVLANResponse struct {
 
 func (x *EnsureVLANResponse) Reset() {
 	*x = EnsureVLANResponse{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[25]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1344,7 +604,7 @@ func (x *EnsureVLANResponse) String() string {
 func (*EnsureVLANResponse) ProtoMessage() {}
 
 func (x *EnsureVLANResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[25]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1357,10 +617,10 @@ func (x *EnsureVLANResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnsureVLANResponse.ProtoReflect.Descriptor instead.
 func (*EnsureVLANResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{25}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{11}
 }
 
-func (x *EnsureVLANResponse) GetStatus() *Status {
+func (x *EnsureVLANResponse) GetStatus() *agentpb.Status {
 	if x != nil {
 		return x.Status
 	}
@@ -1386,7 +646,7 @@ type VLANAuthorityRequest struct {
 
 func (x *VLANAuthorityRequest) Reset() {
 	*x = VLANAuthorityRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[26]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1398,7 +658,7 @@ func (x *VLANAuthorityRequest) String() string {
 func (*VLANAuthorityRequest) ProtoMessage() {}
 
 func (x *VLANAuthorityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[26]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1411,7 +671,7 @@ func (x *VLANAuthorityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VLANAuthorityRequest.ProtoReflect.Descriptor instead.
 func (*VLANAuthorityRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{26}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *VLANAuthorityRequest) GetOwnerId() string {
@@ -1459,7 +719,7 @@ type VLANAuthorityResult struct {
 
 func (x *VLANAuthorityResult) Reset() {
 	*x = VLANAuthorityResult{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[27]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1471,7 +731,7 @@ func (x *VLANAuthorityResult) String() string {
 func (*VLANAuthorityResult) ProtoMessage() {}
 
 func (x *VLANAuthorityResult) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[27]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1484,7 +744,7 @@ func (x *VLANAuthorityResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VLANAuthorityResult.ProtoReflect.Descriptor instead.
 func (*VLANAuthorityResult) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{27}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *VLANAuthorityResult) GetVlan() *VLAN {
@@ -1538,7 +798,7 @@ type GetVLANAuthorityRequest struct {
 
 func (x *GetVLANAuthorityRequest) Reset() {
 	*x = GetVLANAuthorityRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[28]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1550,7 +810,7 @@ func (x *GetVLANAuthorityRequest) String() string {
 func (*GetVLANAuthorityRequest) ProtoMessage() {}
 
 func (x *GetVLANAuthorityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[28]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1563,7 +823,7 @@ func (x *GetVLANAuthorityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetVLANAuthorityRequest.ProtoReflect.Descriptor instead.
 func (*GetVLANAuthorityRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{28}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GetVLANAuthorityRequest) GetVlanId() uint32 {
@@ -1575,7 +835,7 @@ func (x *GetVLANAuthorityRequest) GetVlanId() uint32 {
 
 type VLANAuthorityResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Status        *agentpb.Status        `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
 	Result        *VLANAuthorityResult   `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1583,7 +843,7 @@ type VLANAuthorityResponse struct {
 
 func (x *VLANAuthorityResponse) Reset() {
 	*x = VLANAuthorityResponse{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[29]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1595,7 +855,7 @@ func (x *VLANAuthorityResponse) String() string {
 func (*VLANAuthorityResponse) ProtoMessage() {}
 
 func (x *VLANAuthorityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[29]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1608,10 +868,10 @@ func (x *VLANAuthorityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VLANAuthorityResponse.ProtoReflect.Descriptor instead.
 func (*VLANAuthorityResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{29}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{15}
 }
 
-func (x *VLANAuthorityResponse) GetStatus() *Status {
+func (x *VLANAuthorityResponse) GetStatus() *agentpb.Status {
 	if x != nil {
 		return x.Status
 	}
@@ -1635,7 +895,7 @@ type ReleaseVLANAuthorityRequest struct {
 
 func (x *ReleaseVLANAuthorityRequest) Reset() {
 	*x = ReleaseVLANAuthorityRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[30]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1647,7 +907,7 @@ func (x *ReleaseVLANAuthorityRequest) String() string {
 func (*ReleaseVLANAuthorityRequest) ProtoMessage() {}
 
 func (x *ReleaseVLANAuthorityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[30]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1660,7 +920,7 @@ func (x *ReleaseVLANAuthorityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseVLANAuthorityRequest.ProtoReflect.Descriptor instead.
 func (*ReleaseVLANAuthorityRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{30}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ReleaseVLANAuthorityRequest) GetVlanId() uint32 {
@@ -1679,14 +939,14 @@ func (x *ReleaseVLANAuthorityRequest) GetOwnerId() string {
 
 type ReleaseVLANAuthorityResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Status        *agentpb.Status        `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReleaseVLANAuthorityResponse) Reset() {
 	*x = ReleaseVLANAuthorityResponse{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[31]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1698,7 +958,7 @@ func (x *ReleaseVLANAuthorityResponse) String() string {
 func (*ReleaseVLANAuthorityResponse) ProtoMessage() {}
 
 func (x *ReleaseVLANAuthorityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[31]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1711,10 +971,10 @@ func (x *ReleaseVLANAuthorityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseVLANAuthorityResponse.ProtoReflect.Descriptor instead.
 func (*ReleaseVLANAuthorityResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{31}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{17}
 }
 
-func (x *ReleaseVLANAuthorityResponse) GetStatus() *Status {
+func (x *ReleaseVLANAuthorityResponse) GetStatus() *agentpb.Status {
 	if x != nil {
 		return x.Status
 	}
@@ -1730,7 +990,7 @@ type GetPortBreakoutRequest struct {
 
 func (x *GetPortBreakoutRequest) Reset() {
 	*x = GetPortBreakoutRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[32]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1742,7 +1002,7 @@ func (x *GetPortBreakoutRequest) String() string {
 func (*GetPortBreakoutRequest) ProtoMessage() {}
 
 func (x *GetPortBreakoutRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[32]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1755,7 +1015,7 @@ func (x *GetPortBreakoutRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPortBreakoutRequest.ProtoReflect.Descriptor instead.
 func (*GetPortBreakoutRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{32}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetPortBreakoutRequest) GetPort() string {
@@ -1777,7 +1037,7 @@ type PortBreakoutRequest struct {
 
 func (x *PortBreakoutRequest) Reset() {
 	*x = PortBreakoutRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[33]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1789,7 +1049,7 @@ func (x *PortBreakoutRequest) String() string {
 func (*PortBreakoutRequest) ProtoMessage() {}
 
 func (x *PortBreakoutRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[33]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1802,7 +1062,7 @@ func (x *PortBreakoutRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortBreakoutRequest.ProtoReflect.Descriptor instead.
 func (*PortBreakoutRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{33}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *PortBreakoutRequest) GetPort() string {
@@ -1846,7 +1106,7 @@ type PortBreakoutChild struct {
 
 func (x *PortBreakoutChild) Reset() {
 	*x = PortBreakoutChild{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[34]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1858,7 +1118,7 @@ func (x *PortBreakoutChild) String() string {
 func (*PortBreakoutChild) ProtoMessage() {}
 
 func (x *PortBreakoutChild) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[34]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1871,7 +1131,7 @@ func (x *PortBreakoutChild) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortBreakoutChild.ProtoReflect.Descriptor instead.
 func (*PortBreakoutChild) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{34}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *PortBreakoutChild) GetName() string {
@@ -1927,7 +1187,7 @@ type PortBreakout struct {
 
 func (x *PortBreakout) Reset() {
 	*x = PortBreakout{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[35]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1939,7 +1199,7 @@ func (x *PortBreakout) String() string {
 func (*PortBreakout) ProtoMessage() {}
 
 func (x *PortBreakout) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[35]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1952,7 +1212,7 @@ func (x *PortBreakout) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortBreakout.ProtoReflect.Descriptor instead.
 func (*PortBreakout) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{35}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *PortBreakout) GetPort() string {
@@ -2027,7 +1287,7 @@ func (x *PortBreakout) GetAdoptionSupported() bool {
 
 type PortBreakoutResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Status        *agentpb.Status        `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
 	Result        *PortBreakout          `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2035,7 +1295,7 @@ type PortBreakoutResponse struct {
 
 func (x *PortBreakoutResponse) Reset() {
 	*x = PortBreakoutResponse{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[36]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2047,7 +1307,7 @@ func (x *PortBreakoutResponse) String() string {
 func (*PortBreakoutResponse) ProtoMessage() {}
 
 func (x *PortBreakoutResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[36]
+	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2060,10 +1320,10 @@ func (x *PortBreakoutResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortBreakoutResponse.ProtoReflect.Descriptor instead.
 func (*PortBreakoutResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{36}
+	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{22}
 }
 
-func (x *PortBreakoutResponse) GetStatus() *Status {
+func (x *PortBreakoutResponse) GetStatus() *agentpb.Status {
 	if x != nil {
 		return x.Status
 	}
@@ -2077,821 +1337,15 @@ func (x *PortBreakoutResponse) GetResult() *PortBreakout {
 	return nil
 }
 
-type NetworkRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	OwnerId       string                 `protobuf:"bytes,2,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
-	SpecJson      []byte                 `protobuf:"bytes,3,opt,name=spec_json,json=specJson,proto3" json:"spec_json,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *NetworkRequest) Reset() {
-	*x = NetworkRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[37]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *NetworkRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*NetworkRequest) ProtoMessage() {}
-
-func (x *NetworkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[37]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use NetworkRequest.ProtoReflect.Descriptor instead.
-func (*NetworkRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{37}
-}
-
-func (x *NetworkRequest) GetKind() string {
-	if x != nil {
-		return x.Kind
-	}
-	return ""
-}
-
-func (x *NetworkRequest) GetOwnerId() string {
-	if x != nil {
-		return x.OwnerId
-	}
-	return ""
-}
-
-func (x *NetworkRequest) GetSpecJson() []byte {
-	if x != nil {
-		return x.SpecJson
-	}
-	return nil
-}
-
-type NetworkResult struct {
-	state                 protoimpl.MessageState `protogen:"open.v1"`
-	Exists                bool                   `protobuf:"varint,1,opt,name=exists,proto3" json:"exists,omitempty"`
-	ConfigurationVerified bool                   `protobuf:"varint,2,opt,name=configuration_verified,json=configurationVerified,proto3" json:"configuration_verified,omitempty"`
-	RuntimeVerified       bool                   `protobuf:"varint,3,opt,name=runtime_verified,json=runtimeVerified,proto3" json:"runtime_verified,omitempty"`
-	PersistenceVerified   bool                   `protobuf:"varint,4,opt,name=persistence_verified,json=persistenceVerified,proto3" json:"persistence_verified,omitempty"`
-	ObservedJson          []byte                 `protobuf:"bytes,5,opt,name=observed_json,json=observedJson,proto3" json:"observed_json,omitempty"`
-	Message               string                 `protobuf:"bytes,6,opt,name=message,proto3" json:"message,omitempty"`
-	BufferRepairEligible  bool                   `protobuf:"varint,7,opt,name=buffer_repair_eligible,json=bufferRepairEligible,proto3" json:"buffer_repair_eligible,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
-}
-
-func (x *NetworkResult) Reset() {
-	*x = NetworkResult{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[38]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *NetworkResult) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*NetworkResult) ProtoMessage() {}
-
-func (x *NetworkResult) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[38]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use NetworkResult.ProtoReflect.Descriptor instead.
-func (*NetworkResult) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{38}
-}
-
-func (x *NetworkResult) GetExists() bool {
-	if x != nil {
-		return x.Exists
-	}
-	return false
-}
-
-func (x *NetworkResult) GetConfigurationVerified() bool {
-	if x != nil {
-		return x.ConfigurationVerified
-	}
-	return false
-}
-
-func (x *NetworkResult) GetRuntimeVerified() bool {
-	if x != nil {
-		return x.RuntimeVerified
-	}
-	return false
-}
-
-func (x *NetworkResult) GetPersistenceVerified() bool {
-	if x != nil {
-		return x.PersistenceVerified
-	}
-	return false
-}
-
-func (x *NetworkResult) GetObservedJson() []byte {
-	if x != nil {
-		return x.ObservedJson
-	}
-	return nil
-}
-
-func (x *NetworkResult) GetMessage() string {
-	if x != nil {
-		return x.Message
-	}
-	return ""
-}
-
-func (x *NetworkResult) GetBufferRepairEligible() bool {
-	if x != nil {
-		return x.BufferRepairEligible
-	}
-	return false
-}
-
-type NetworkResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
-	Result        *NetworkResult         `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *NetworkResponse) Reset() {
-	*x = NetworkResponse{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[39]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *NetworkResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*NetworkResponse) ProtoMessage() {}
-
-func (x *NetworkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[39]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use NetworkResponse.ProtoReflect.Descriptor instead.
-func (*NetworkResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{39}
-}
-
-func (x *NetworkResponse) GetStatus() *Status {
-	if x != nil {
-		return x.Status
-	}
-	return nil
-}
-
-func (x *NetworkResponse) GetResult() *NetworkResult {
-	if x != nil {
-		return x.Result
-	}
-	return nil
-}
-
-// One entry of a SwitchConfig generation. It carries exactly the request the
-// per-kind Ensure RPC accepts, so the agent dispatches it to the same backend,
-// gates and journal.
-type SwitchConfigEntry struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Source object of the entry, "<kind>/<name>", echoed in the result.
-	Source        string          `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
-	Network       *NetworkRequest `protobuf:"bytes,2,opt,name=network,proto3" json:"network,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SwitchConfigEntry) Reset() {
-	*x = SwitchConfigEntry{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[40]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SwitchConfigEntry) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SwitchConfigEntry) ProtoMessage() {}
-
-func (x *SwitchConfigEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[40]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SwitchConfigEntry.ProtoReflect.Descriptor instead.
-func (*SwitchConfigEntry) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{40}
-}
-
-func (x *SwitchConfigEntry) GetSource() string {
-	if x != nil {
-		return x.Source
-	}
-	return ""
-}
-
-func (x *SwitchConfigEntry) GetNetwork() *NetworkRequest {
-	if x != nil {
-		return x.Network
-	}
-	return nil
-}
-
-// A whole SwitchConfig generation. Entries are dispatched in order and each
-// is applied independently: a failing entry does not stop later ones. Only a
-// cancelled request leaves the remaining entries not attempted.
-type ApplySwitchConfigRequest struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	SwitchConfigUid string                 `protobuf:"bytes,1,opt,name=switch_config_uid,json=switchConfigUid,proto3" json:"switch_config_uid,omitempty"`
-	Generation      int64                  `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
-	Entries         []*SwitchConfigEntry   `protobuf:"bytes,3,rep,name=entries,proto3" json:"entries,omitempty"`
-	// Ownership carries the claims of the generation. Without it the agent
-	// neither deletes nor checks observed keys.
-	Ownership *SwitchConfigOwnership `protobuf:"bytes,4,opt,name=ownership,proto3" json:"ownership,omitempty"`
-	// RequireTransaction asks the agent to apply the generation only through
-	// its transaction engine. An agent without --switchconfig-transactions
-	// refuses the request and writes nothing. The manager sets it when it no
-	// longer drives recovery of the delivered kinds
-	// (--switchconfig-recovery-on-switch).
-	RequireTransaction bool `protobuf:"varint,5,opt,name=require_transaction,json=requireTransaction,proto3" json:"require_transaction,omitempty"`
-	// ConfirmOnly asks the agent only to confirm the transaction of this
-	// generation that is in flight and whose entries the request carries
-	// unchanged. The agent never starts a transaction for such a request and
-	// writes nothing else: when no such transaction is in flight, for example
-	// because it was rolled back after an agent restart, it answers
-	// NOT_IN_FLIGHT and nothing is written. The manager sets it when it sends
-	// again entries that it could not check again in this round, and only to
-	// an agent that reported confirm_only_supported.
-	ConfirmOnly   bool `protobuf:"varint,6,opt,name=confirm_only,json=confirmOnly,proto3" json:"confirm_only,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ApplySwitchConfigRequest) Reset() {
-	*x = ApplySwitchConfigRequest{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[41]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ApplySwitchConfigRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ApplySwitchConfigRequest) ProtoMessage() {}
-
-func (x *ApplySwitchConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[41]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ApplySwitchConfigRequest.ProtoReflect.Descriptor instead.
-func (*ApplySwitchConfigRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{41}
-}
-
-func (x *ApplySwitchConfigRequest) GetSwitchConfigUid() string {
-	if x != nil {
-		return x.SwitchConfigUid
-	}
-	return ""
-}
-
-func (x *ApplySwitchConfigRequest) GetGeneration() int64 {
-	if x != nil {
-		return x.Generation
-	}
-	return 0
-}
-
-func (x *ApplySwitchConfigRequest) GetEntries() []*SwitchConfigEntry {
-	if x != nil {
-		return x.Entries
-	}
-	return nil
-}
-
-func (x *ApplySwitchConfigRequest) GetOwnership() *SwitchConfigOwnership {
-	if x != nil {
-		return x.Ownership
-	}
-	return nil
-}
-
-func (x *ApplySwitchConfigRequest) GetRequireTransaction() bool {
-	if x != nil {
-		return x.RequireTransaction
-	}
-	return false
-}
-
-func (x *ApplySwitchConfigRequest) GetConfirmOnly() bool {
-	if x != nil {
-		return x.ConfirmOnly
-	}
-	return false
-}
-
-// The ownership claims of one SwitchConfig generation.
-type SwitchConfigOwnership struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Claims are "<kind>/<owner_id>" of every object the generation still
-	// owns, including those whose entry is not sent in this request. A claim
-	// of the last applied generation that is missing here is deleted.
-	Claims []string `protobuf:"bytes,1,rep,name=claims,proto3" json:"claims,omitempty"`
-	// Observed tables and keys are reported, never changed.
-	Observed []*SwitchConfigObservedTable `protobuf:"bytes,2,rep,name=observed,proto3" json:"observed,omitempty"`
-	// Shared keys are owned only in the listed fields.
-	Shared []*SwitchConfigSharedKey `protobuf:"bytes,3,rep,name=shared,proto3" json:"shared,omitempty"`
-	// An operator confirmed the claims of this generation after the switch
-	// reported OwnershipUnknown. Zero: not confirmed.
-	ConfirmedGeneration int64 `protobuf:"varint,4,opt,name=confirmed_generation,json=confirmedGeneration,proto3" json:"confirmed_generation,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
-}
-
-func (x *SwitchConfigOwnership) Reset() {
-	*x = SwitchConfigOwnership{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[42]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SwitchConfigOwnership) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SwitchConfigOwnership) ProtoMessage() {}
-
-func (x *SwitchConfigOwnership) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[42]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SwitchConfigOwnership.ProtoReflect.Descriptor instead.
-func (*SwitchConfigOwnership) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{42}
-}
-
-func (x *SwitchConfigOwnership) GetClaims() []string {
-	if x != nil {
-		return x.Claims
-	}
-	return nil
-}
-
-func (x *SwitchConfigOwnership) GetObserved() []*SwitchConfigObservedTable {
-	if x != nil {
-		return x.Observed
-	}
-	return nil
-}
-
-func (x *SwitchConfigOwnership) GetShared() []*SwitchConfigSharedKey {
-	if x != nil {
-		return x.Shared
-	}
-	return nil
-}
-
-func (x *SwitchConfigOwnership) GetConfirmedGeneration() int64 {
-	if x != nil {
-		return x.ConfirmedGeneration
-	}
-	return 0
-}
-
-type SwitchConfigObservedTable struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	Table string                 `protobuf:"bytes,1,opt,name=table,proto3" json:"table,omitempty"`
-	// Empty: the whole table.
-	Keys          []string `protobuf:"bytes,2,rep,name=keys,proto3" json:"keys,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SwitchConfigObservedTable) Reset() {
-	*x = SwitchConfigObservedTable{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[43]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SwitchConfigObservedTable) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SwitchConfigObservedTable) ProtoMessage() {}
-
-func (x *SwitchConfigObservedTable) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[43]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SwitchConfigObservedTable.ProtoReflect.Descriptor instead.
-func (*SwitchConfigObservedTable) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{43}
-}
-
-func (x *SwitchConfigObservedTable) GetTable() string {
-	if x != nil {
-		return x.Table
-	}
-	return ""
-}
-
-func (x *SwitchConfigObservedTable) GetKeys() []string {
-	if x != nil {
-		return x.Keys
-	}
-	return nil
-}
-
-type SwitchConfigSharedKey struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Table         string                 `protobuf:"bytes,1,opt,name=table,proto3" json:"table,omitempty"`
-	Key           string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
-	Fields        []string               `protobuf:"bytes,3,rep,name=fields,proto3" json:"fields,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SwitchConfigSharedKey) Reset() {
-	*x = SwitchConfigSharedKey{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[44]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SwitchConfigSharedKey) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SwitchConfigSharedKey) ProtoMessage() {}
-
-func (x *SwitchConfigSharedKey) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[44]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SwitchConfigSharedKey.ProtoReflect.Descriptor instead.
-func (*SwitchConfigSharedKey) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{44}
-}
-
-func (x *SwitchConfigSharedKey) GetTable() string {
-	if x != nil {
-		return x.Table
-	}
-	return ""
-}
-
-func (x *SwitchConfigSharedKey) GetKey() string {
-	if x != nil {
-		return x.Key
-	}
-	return ""
-}
-
-func (x *SwitchConfigSharedKey) GetFields() []string {
-	if x != nil {
-		return x.Fields
-	}
-	return nil
-}
-
-type SwitchConfigEntryResult struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Source  string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
-	Status  *Status                `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
-	Network *NetworkResult         `protobuf:"bytes,3,opt,name=network,proto3" json:"network,omitempty"`
-	// False when the request was cancelled before this entry was dispatched.
-	Attempted bool `protobuf:"varint,4,opt,name=attempted,proto3" json:"attempted,omitempty"`
-	// Reason classifies a refused entry: Observed, SharedField or
-	// ForeignConflict.
-	Reason        string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SwitchConfigEntryResult) Reset() {
-	*x = SwitchConfigEntryResult{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[45]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SwitchConfigEntryResult) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SwitchConfigEntryResult) ProtoMessage() {}
-
-func (x *SwitchConfigEntryResult) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[45]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SwitchConfigEntryResult.ProtoReflect.Descriptor instead.
-func (*SwitchConfigEntryResult) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{45}
-}
-
-func (x *SwitchConfigEntryResult) GetSource() string {
-	if x != nil {
-		return x.Source
-	}
-	return ""
-}
-
-func (x *SwitchConfigEntryResult) GetStatus() *Status {
-	if x != nil {
-		return x.Status
-	}
-	return nil
-}
-
-func (x *SwitchConfigEntryResult) GetNetwork() *NetworkResult {
-	if x != nil {
-		return x.Network
-	}
-	return nil
-}
-
-func (x *SwitchConfigEntryResult) GetAttempted() bool {
-	if x != nil {
-		return x.Attempted
-	}
-	return false
-}
-
-func (x *SwitchConfigEntryResult) GetReason() string {
-	if x != nil {
-		return x.Reason
-	}
-	return ""
-}
-
-type ApplySwitchConfigResponse struct {
-	state      protoimpl.MessageState     `protogen:"open.v1"`
-	Status     *Status                    `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
-	Generation int64                      `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
-	Results    []*SwitchConfigEntryResult `protobuf:"bytes,3,rep,name=results,proto3" json:"results,omitempty"`
-	// Ownership is the state of the switch's local ownership record: Known,
-	// OwnershipUnknown, or empty when the request carried no ownership.
-	Ownership string `protobuf:"bytes,4,opt,name=ownership,proto3" json:"ownership,omitempty"`
-	// Deleted lists the claims whose owned configuration was deleted.
-	Deleted []string `protobuf:"bytes,5,rep,name=deleted,proto3" json:"deleted,omitempty"`
-	// DeleteBlocked lists claims that were not deleted, with the reason; they
-	// stay claimed and are tried again with the next generation.
-	DeleteBlocked []string `protobuf:"bytes,6,rep,name=delete_blocked,json=deleteBlocked,proto3" json:"delete_blocked,omitempty"`
-	// Transactional is set when the generation went through the agent's
-	// transaction engine, which completes or rolls back its own journal.
-	Transactional bool `protobuf:"varint,7,opt,name=transactional,proto3" json:"transactional,omitempty"`
-	// ConfirmOnlySupported is set by an agent that honours confirm_only. An
-	// agent that does not set it ignores the field and would apply such a
-	// request as a new transaction.
-	ConfirmOnlySupported bool `protobuf:"varint,8,opt,name=confirm_only_supported,json=confirmOnlySupported,proto3" json:"confirm_only_supported,omitempty"`
-	// VlanvniBatchSupported is set by an agent that applies this generation
-	// through its transaction engine and checks and writes each run of
-	// consecutive VLANVNI entries together. An agent that does not set it
-	// handles them one at a time, and hundreds of them do not fit into the
-	// transaction's deadline: the manager sends them only a few per request.
-	VlanvniBatchSupported bool `protobuf:"varint,9,opt,name=vlanvni_batch_supported,json=vlanvniBatchSupported,proto3" json:"vlanvni_batch_supported,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
-}
-
-func (x *ApplySwitchConfigResponse) Reset() {
-	*x = ApplySwitchConfigResponse{}
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[46]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ApplySwitchConfigResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ApplySwitchConfigResponse) ProtoMessage() {}
-
-func (x *ApplySwitchConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_switch_agent_proto_msgTypes[46]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ApplySwitchConfigResponse.ProtoReflect.Descriptor instead.
-func (*ApplySwitchConfigResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_switch_agent_proto_rawDescGZIP(), []int{46}
-}
-
-func (x *ApplySwitchConfigResponse) GetStatus() *Status {
-	if x != nil {
-		return x.Status
-	}
-	return nil
-}
-
-func (x *ApplySwitchConfigResponse) GetGeneration() int64 {
-	if x != nil {
-		return x.Generation
-	}
-	return 0
-}
-
-func (x *ApplySwitchConfigResponse) GetResults() []*SwitchConfigEntryResult {
-	if x != nil {
-		return x.Results
-	}
-	return nil
-}
-
-func (x *ApplySwitchConfigResponse) GetOwnership() string {
-	if x != nil {
-		return x.Ownership
-	}
-	return ""
-}
-
-func (x *ApplySwitchConfigResponse) GetDeleted() []string {
-	if x != nil {
-		return x.Deleted
-	}
-	return nil
-}
-
-func (x *ApplySwitchConfigResponse) GetDeleteBlocked() []string {
-	if x != nil {
-		return x.DeleteBlocked
-	}
-	return nil
-}
-
-func (x *ApplySwitchConfigResponse) GetTransactional() bool {
-	if x != nil {
-		return x.Transactional
-	}
-	return false
-}
-
-func (x *ApplySwitchConfigResponse) GetConfirmOnlySupported() bool {
-	if x != nil {
-		return x.ConfirmOnlySupported
-	}
-	return false
-}
-
-func (x *ApplySwitchConfigResponse) GetVlanvniBatchSupported() bool {
-	if x != nil {
-		return x.VlanvniBatchSupported
-	}
-	return false
-}
-
 var File_pkg_agent_proto_switch_agent_proto protoreflect.FileDescriptor
 
 const file_pkg_agent_proto_switch_agent_proto_rawDesc = "" +
 	"\n" +
-	"\"pkg/agent/proto/switch_agent.proto\x12\x0eswitchagent.v1\"6\n" +
-	"\x06Status\x12\x12\n" +
-	"\x04code\x18\x01 \x01(\rR\x04code\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\x16\n" +
-	"\x14GetDeviceInfoRequest\"\x93\x02\n" +
-	"\x15GetDeviceInfoResponse\x12.\n" +
-	"\x06status\x18\x01 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x12\x14\n" +
-	"\x05hwsku\x18\x02 \x01(\tR\x05hwsku\x12*\n" +
-	"\x11local_mac_address\x18\x03 \x01(\tR\x0flocalMacAddress\x12(\n" +
-	"\x10sonic_os_version\x18\x04 \x01(\tR\x0esonicOsVersion\x12\x1b\n" +
-	"\tasic_type\x18\x05 \x01(\tR\basicType\x12\x1c\n" +
-	"\treadiness\x18\x06 \x01(\rR\treadiness\x12#\n" +
-	"\rpush_delivery\x18\a \x01(\bR\fpushDelivery\"\x90\x02\n" +
-	"\tInterface\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1f\n" +
-	"\vnative_name\x18\x02 \x01(\tR\n" +
-	"nativeName\x12\x1d\n" +
-	"\n" +
-	"alias_name\x18\x03 \x01(\tR\taliasName\x12-\n" +
-	"\x12operational_status\x18\x04 \x01(\tR\x11operationalStatus\x12!\n" +
-	"\fadmin_status\x18\x05 \x01(\tR\vadminStatus\x12\x1f\n" +
-	"\vmac_address\x18\x06 \x01(\tR\n" +
-	"macAddress\x12<\n" +
-	"\x1aadmin_persistence_verified\x18\x14 \x01(\bR\x18adminPersistenceVerified\"\x17\n" +
-	"\x15ListInterfacesRequest\"\x83\x01\n" +
-	"\x16ListInterfacesResponse\x12.\n" +
-	"\x06status\x18\x01 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x129\n" +
-	"\n" +
-	"interfaces\x18\x02 \x03(\v2\x19.switchagent.v1.InterfaceR\n" +
-	"interfaces\"j\n" +
+	"\"pkg/agent/proto/switch_agent.proto\x12\x0eswitchagent.v1\x1a%internal/agent/agentpb/messages.proto\"j\n" +
 	"\x1eSetInterfaceAdminStatusRequest\x12%\n" +
 	"\x0einterface_name\x18\x01 \x01(\tR\rinterfaceName\x12!\n" +
 	"\fadmin_status\x18\x02 \x01(\tR\vadminStatus\"\x8a\x01\n" +
 	"\x1fSetInterfaceAdminStatusResponse\x12.\n" +
-	"\x06status\x18\x01 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x127\n" +
-	"\tinterface\x18\x02 \x01(\v2\x19.switchagent.v1.InterfaceR\tinterface\"\x12\n" +
-	"\x10ListPortsRequest\"o\n" +
-	"\x11ListPortsResponse\x12.\n" +
-	"\x06status\x18\x01 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x12*\n" +
-	"\x05ports\x18\x02 \x03(\v2\x14.switchagent.v1.PortR\x05ports\"0\n" +
-	"\x04Port\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05alias\x18\x02 \x01(\tR\x05alias\"D\n" +
-	"\x1bGetInterfaceNeighborRequest\x12%\n" +
-	"\x0einterface_name\x18\x01 \x01(\tR\rinterfaceName\"\x8d\x01\n" +
-	"\x11InterfaceNeighbor\x126\n" +
-	"\x17neighbor_interface_name\x18\x01 \x01(\tR\x15neighborInterfaceName\x12\x1f\n" +
-	"\vmac_address\x18\x02 \x01(\tR\n" +
-	"macAddress\x12\x1f\n" +
-	"\vsystem_name\x18\x03 \x01(\tR\n" +
-	"systemName\"\xab\x01\n" +
-	"\x1cGetInterfaceNeighborResponse\x12.\n" +
-	"\x06status\x18\x01 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x12\x1c\n" +
-	"\tinterface\x18\x02 \x01(\tR\tinterface\x12=\n" +
-	"\bneighbor\x18\x03 \x01(\v2!.switchagent.v1.InterfaceNeighborR\bneighbor\"<\n" +
-	"\x13GetInterfaceRequest\x12%\n" +
-	"\x0einterface_name\x18\x01 \x01(\tR\rinterfaceName\"\x7f\n" +
-	"\x14GetInterfaceResponse\x12.\n" +
 	"\x06status\x18\x01 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x127\n" +
 	"\tinterface\x18\x02 \x01(\v2\x19.switchagent.v1.InterfaceR\tinterface\"d\n" +
 	"\x1cSetInterfaceAliasNameRequest\x12%\n" +
@@ -2972,64 +1426,7 @@ const file_pkg_agent_proto_switch_agent_proto_rawDesc = "" +
 	" \x01(\bR\x11adoptionSupported\"|\n" +
 	"\x14PortBreakoutResponse\x12.\n" +
 	"\x06status\x18\x01 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x124\n" +
-	"\x06result\x18\x02 \x01(\v2\x1c.switchagent.v1.PortBreakoutR\x06result\"\\\n" +
-	"\x0eNetworkRequest\x12\x12\n" +
-	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x19\n" +
-	"\bowner_id\x18\x02 \x01(\tR\aownerId\x12\x1b\n" +
-	"\tspec_json\x18\x03 \x01(\fR\bspecJson\"\xb1\x02\n" +
-	"\rNetworkResult\x12\x16\n" +
-	"\x06exists\x18\x01 \x01(\bR\x06exists\x125\n" +
-	"\x16configuration_verified\x18\x02 \x01(\bR\x15configurationVerified\x12)\n" +
-	"\x10runtime_verified\x18\x03 \x01(\bR\x0fruntimeVerified\x121\n" +
-	"\x14persistence_verified\x18\x04 \x01(\bR\x13persistenceVerified\x12#\n" +
-	"\robserved_json\x18\x05 \x01(\fR\fobservedJson\x12\x18\n" +
-	"\amessage\x18\x06 \x01(\tR\amessage\x124\n" +
-	"\x16buffer_repair_eligible\x18\a \x01(\bR\x14bufferRepairEligible\"x\n" +
-	"\x0fNetworkResponse\x12.\n" +
-	"\x06status\x18\x01 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x125\n" +
-	"\x06result\x18\x02 \x01(\v2\x1d.switchagent.v1.NetworkResultR\x06result\"e\n" +
-	"\x11SwitchConfigEntry\x12\x16\n" +
-	"\x06source\x18\x01 \x01(\tR\x06source\x128\n" +
-	"\anetwork\x18\x02 \x01(\v2\x1e.switchagent.v1.NetworkRequestR\anetwork\"\xbc\x02\n" +
-	"\x18ApplySwitchConfigRequest\x12*\n" +
-	"\x11switch_config_uid\x18\x01 \x01(\tR\x0fswitchConfigUid\x12\x1e\n" +
-	"\n" +
-	"generation\x18\x02 \x01(\x03R\n" +
-	"generation\x12;\n" +
-	"\aentries\x18\x03 \x03(\v2!.switchagent.v1.SwitchConfigEntryR\aentries\x12C\n" +
-	"\townership\x18\x04 \x01(\v2%.switchagent.v1.SwitchConfigOwnershipR\townership\x12/\n" +
-	"\x13require_transaction\x18\x05 \x01(\bR\x12requireTransaction\x12!\n" +
-	"\fconfirm_only\x18\x06 \x01(\bR\vconfirmOnly\"\xe8\x01\n" +
-	"\x15SwitchConfigOwnership\x12\x16\n" +
-	"\x06claims\x18\x01 \x03(\tR\x06claims\x12E\n" +
-	"\bobserved\x18\x02 \x03(\v2).switchagent.v1.SwitchConfigObservedTableR\bobserved\x12=\n" +
-	"\x06shared\x18\x03 \x03(\v2%.switchagent.v1.SwitchConfigSharedKeyR\x06shared\x121\n" +
-	"\x14confirmed_generation\x18\x04 \x01(\x03R\x13confirmedGeneration\"E\n" +
-	"\x19SwitchConfigObservedTable\x12\x14\n" +
-	"\x05table\x18\x01 \x01(\tR\x05table\x12\x12\n" +
-	"\x04keys\x18\x02 \x03(\tR\x04keys\"W\n" +
-	"\x15SwitchConfigSharedKey\x12\x14\n" +
-	"\x05table\x18\x01 \x01(\tR\x05table\x12\x10\n" +
-	"\x03key\x18\x02 \x01(\tR\x03key\x12\x16\n" +
-	"\x06fields\x18\x03 \x03(\tR\x06fields\"\xd0\x01\n" +
-	"\x17SwitchConfigEntryResult\x12\x16\n" +
-	"\x06source\x18\x01 \x01(\tR\x06source\x12.\n" +
-	"\x06status\x18\x02 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x127\n" +
-	"\anetwork\x18\x03 \x01(\v2\x1d.switchagent.v1.NetworkResultR\anetwork\x12\x1c\n" +
-	"\tattempted\x18\x04 \x01(\bR\tattempted\x12\x16\n" +
-	"\x06reason\x18\x05 \x01(\tR\x06reason\"\xa1\x03\n" +
-	"\x19ApplySwitchConfigResponse\x12.\n" +
-	"\x06status\x18\x01 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x12\x1e\n" +
-	"\n" +
-	"generation\x18\x02 \x01(\x03R\n" +
-	"generation\x12A\n" +
-	"\aresults\x18\x03 \x03(\v2'.switchagent.v1.SwitchConfigEntryResultR\aresults\x12\x1c\n" +
-	"\townership\x18\x04 \x01(\tR\townership\x12\x18\n" +
-	"\adeleted\x18\x05 \x03(\tR\adeleted\x12%\n" +
-	"\x0edelete_blocked\x18\x06 \x03(\tR\rdeleteBlocked\x12$\n" +
-	"\rtransactional\x18\a \x01(\bR\rtransactional\x124\n" +
-	"\x16confirm_only_supported\x18\b \x01(\bR\x14confirmOnlySupported\x126\n" +
-	"\x17vlanvni_batch_supported\x18\t \x01(\bR\x15vlanvniBatchSupported2\xd4\x0e\n" +
+	"\x06result\x18\x02 \x01(\v2\x1c.switchagent.v1.PortBreakoutR\x06result2\xd4\x0e\n" +
 	"\x12SwitchAgentService\x12\\\n" +
 	"\rGetDeviceInfo\x12$.switchagent.v1.GetDeviceInfoRequest\x1a%.switchagent.v1.GetDeviceInfoResponse\x12_\n" +
 	"\x0eListInterfaces\x12%.switchagent.v1.ListInterfacesRequest\x1a&.switchagent.v1.ListInterfacesResponse\x12z\n" +
@@ -3051,7 +1448,7 @@ const file_pkg_agent_proto_switch_agent_proto_rawDesc = "" +
 	"\x12GetNetworkResource\x12\x1e.switchagent.v1.NetworkRequest\x1a\x1f.switchagent.v1.NetworkResponse\x12X\n" +
 	"\x15EnsureNetworkResource\x12\x1e.switchagent.v1.NetworkRequest\x1a\x1f.switchagent.v1.NetworkResponse\x12Y\n" +
 	"\x16RecoverNetworkResource\x12\x1e.switchagent.v1.NetworkRequest\x1a\x1f.switchagent.v1.NetworkResponse\x12h\n" +
-	"\x11ApplySwitchConfig\x12(.switchagent.v1.ApplySwitchConfigRequest\x1a).switchagent.v1.ApplySwitchConfigResponseB\x14Z\x12./switchagentprotob\x06proto3"
+	"\x11ApplySwitchConfig\x12(.switchagent.v1.ApplySwitchConfigRequest\x1a).switchagent.v1.ApplySwitchConfigResponseBLZJgithub.com/kubermatic-labs/sonic-operator/pkg/agent/proto;switchagentprotoP\x00b\x06proto3"
 
 var (
 	file_pkg_agent_proto_switch_agent_proto_rawDescOnce sync.Once
@@ -3065,139 +1462,111 @@ func file_pkg_agent_proto_switch_agent_proto_rawDescGZIP() []byte {
 	return file_pkg_agent_proto_switch_agent_proto_rawDescData
 }
 
-var file_pkg_agent_proto_switch_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 47)
+var file_pkg_agent_proto_switch_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_pkg_agent_proto_switch_agent_proto_goTypes = []any{
-	(*Status)(nil),                          // 0: switchagent.v1.Status
-	(*GetDeviceInfoRequest)(nil),            // 1: switchagent.v1.GetDeviceInfoRequest
-	(*GetDeviceInfoResponse)(nil),           // 2: switchagent.v1.GetDeviceInfoResponse
-	(*Interface)(nil),                       // 3: switchagent.v1.Interface
-	(*ListInterfacesRequest)(nil),           // 4: switchagent.v1.ListInterfacesRequest
-	(*ListInterfacesResponse)(nil),          // 5: switchagent.v1.ListInterfacesResponse
-	(*SetInterfaceAdminStatusRequest)(nil),  // 6: switchagent.v1.SetInterfaceAdminStatusRequest
-	(*SetInterfaceAdminStatusResponse)(nil), // 7: switchagent.v1.SetInterfaceAdminStatusResponse
-	(*ListPortsRequest)(nil),                // 8: switchagent.v1.ListPortsRequest
-	(*ListPortsResponse)(nil),               // 9: switchagent.v1.ListPortsResponse
-	(*Port)(nil),                            // 10: switchagent.v1.Port
-	(*GetInterfaceNeighborRequest)(nil),     // 11: switchagent.v1.GetInterfaceNeighborRequest
-	(*InterfaceNeighbor)(nil),               // 12: switchagent.v1.InterfaceNeighbor
-	(*GetInterfaceNeighborResponse)(nil),    // 13: switchagent.v1.GetInterfaceNeighborResponse
-	(*GetInterfaceRequest)(nil),             // 14: switchagent.v1.GetInterfaceRequest
-	(*GetInterfaceResponse)(nil),            // 15: switchagent.v1.GetInterfaceResponse
-	(*SetInterfaceAliasNameRequest)(nil),    // 16: switchagent.v1.SetInterfaceAliasNameRequest
-	(*SetInterfaceAliasNameResponse)(nil),   // 17: switchagent.v1.SetInterfaceAliasNameResponse
-	(*SaveConfigRequest)(nil),               // 18: switchagent.v1.SaveConfigRequest
-	(*SaveConfigResponse)(nil),              // 19: switchagent.v1.SaveConfigResponse
-	(*VLANMember)(nil),                      // 20: switchagent.v1.VLANMember
-	(*VLAN)(nil),                            // 21: switchagent.v1.VLAN
-	(*GetVLANRequest)(nil),                  // 22: switchagent.v1.GetVLANRequest
-	(*GetVLANResponse)(nil),                 // 23: switchagent.v1.GetVLANResponse
-	(*EnsureVLANRequest)(nil),               // 24: switchagent.v1.EnsureVLANRequest
-	(*EnsureVLANResponse)(nil),              // 25: switchagent.v1.EnsureVLANResponse
-	(*VLANAuthorityRequest)(nil),            // 26: switchagent.v1.VLANAuthorityRequest
-	(*VLANAuthorityResult)(nil),             // 27: switchagent.v1.VLANAuthorityResult
-	(*GetVLANAuthorityRequest)(nil),         // 28: switchagent.v1.GetVLANAuthorityRequest
-	(*VLANAuthorityResponse)(nil),           // 29: switchagent.v1.VLANAuthorityResponse
-	(*ReleaseVLANAuthorityRequest)(nil),     // 30: switchagent.v1.ReleaseVLANAuthorityRequest
-	(*ReleaseVLANAuthorityResponse)(nil),    // 31: switchagent.v1.ReleaseVLANAuthorityResponse
-	(*GetPortBreakoutRequest)(nil),          // 32: switchagent.v1.GetPortBreakoutRequest
-	(*PortBreakoutRequest)(nil),             // 33: switchagent.v1.PortBreakoutRequest
-	(*PortBreakoutChild)(nil),               // 34: switchagent.v1.PortBreakoutChild
-	(*PortBreakout)(nil),                    // 35: switchagent.v1.PortBreakout
-	(*PortBreakoutResponse)(nil),            // 36: switchagent.v1.PortBreakoutResponse
-	(*NetworkRequest)(nil),                  // 37: switchagent.v1.NetworkRequest
-	(*NetworkResult)(nil),                   // 38: switchagent.v1.NetworkResult
-	(*NetworkResponse)(nil),                 // 39: switchagent.v1.NetworkResponse
-	(*SwitchConfigEntry)(nil),               // 40: switchagent.v1.SwitchConfigEntry
-	(*ApplySwitchConfigRequest)(nil),        // 41: switchagent.v1.ApplySwitchConfigRequest
-	(*SwitchConfigOwnership)(nil),           // 42: switchagent.v1.SwitchConfigOwnership
-	(*SwitchConfigObservedTable)(nil),       // 43: switchagent.v1.SwitchConfigObservedTable
-	(*SwitchConfigSharedKey)(nil),           // 44: switchagent.v1.SwitchConfigSharedKey
-	(*SwitchConfigEntryResult)(nil),         // 45: switchagent.v1.SwitchConfigEntryResult
-	(*ApplySwitchConfigResponse)(nil),       // 46: switchagent.v1.ApplySwitchConfigResponse
+	(*SetInterfaceAdminStatusRequest)(nil),       // 0: switchagent.v1.SetInterfaceAdminStatusRequest
+	(*SetInterfaceAdminStatusResponse)(nil),      // 1: switchagent.v1.SetInterfaceAdminStatusResponse
+	(*SetInterfaceAliasNameRequest)(nil),         // 2: switchagent.v1.SetInterfaceAliasNameRequest
+	(*SetInterfaceAliasNameResponse)(nil),        // 3: switchagent.v1.SetInterfaceAliasNameResponse
+	(*SaveConfigRequest)(nil),                    // 4: switchagent.v1.SaveConfigRequest
+	(*SaveConfigResponse)(nil),                   // 5: switchagent.v1.SaveConfigResponse
+	(*VLANMember)(nil),                           // 6: switchagent.v1.VLANMember
+	(*VLAN)(nil),                                 // 7: switchagent.v1.VLAN
+	(*GetVLANRequest)(nil),                       // 8: switchagent.v1.GetVLANRequest
+	(*GetVLANResponse)(nil),                      // 9: switchagent.v1.GetVLANResponse
+	(*EnsureVLANRequest)(nil),                    // 10: switchagent.v1.EnsureVLANRequest
+	(*EnsureVLANResponse)(nil),                   // 11: switchagent.v1.EnsureVLANResponse
+	(*VLANAuthorityRequest)(nil),                 // 12: switchagent.v1.VLANAuthorityRequest
+	(*VLANAuthorityResult)(nil),                  // 13: switchagent.v1.VLANAuthorityResult
+	(*GetVLANAuthorityRequest)(nil),              // 14: switchagent.v1.GetVLANAuthorityRequest
+	(*VLANAuthorityResponse)(nil),                // 15: switchagent.v1.VLANAuthorityResponse
+	(*ReleaseVLANAuthorityRequest)(nil),          // 16: switchagent.v1.ReleaseVLANAuthorityRequest
+	(*ReleaseVLANAuthorityResponse)(nil),         // 17: switchagent.v1.ReleaseVLANAuthorityResponse
+	(*GetPortBreakoutRequest)(nil),               // 18: switchagent.v1.GetPortBreakoutRequest
+	(*PortBreakoutRequest)(nil),                  // 19: switchagent.v1.PortBreakoutRequest
+	(*PortBreakoutChild)(nil),                    // 20: switchagent.v1.PortBreakoutChild
+	(*PortBreakout)(nil),                         // 21: switchagent.v1.PortBreakout
+	(*PortBreakoutResponse)(nil),                 // 22: switchagent.v1.PortBreakoutResponse
+	(*agentpb.Status)(nil),                       // 23: switchagent.v1.Status
+	(*agentpb.Interface)(nil),                    // 24: switchagent.v1.Interface
+	(*agentpb.GetDeviceInfoRequest)(nil),         // 25: switchagent.v1.GetDeviceInfoRequest
+	(*agentpb.ListInterfacesRequest)(nil),        // 26: switchagent.v1.ListInterfacesRequest
+	(*agentpb.GetInterfaceRequest)(nil),          // 27: switchagent.v1.GetInterfaceRequest
+	(*agentpb.GetInterfaceNeighborRequest)(nil),  // 28: switchagent.v1.GetInterfaceNeighborRequest
+	(*agentpb.ListPortsRequest)(nil),             // 29: switchagent.v1.ListPortsRequest
+	(*agentpb.NetworkRequest)(nil),               // 30: switchagent.v1.NetworkRequest
+	(*agentpb.ApplySwitchConfigRequest)(nil),     // 31: switchagent.v1.ApplySwitchConfigRequest
+	(*agentpb.GetDeviceInfoResponse)(nil),        // 32: switchagent.v1.GetDeviceInfoResponse
+	(*agentpb.ListInterfacesResponse)(nil),       // 33: switchagent.v1.ListInterfacesResponse
+	(*agentpb.GetInterfaceResponse)(nil),         // 34: switchagent.v1.GetInterfaceResponse
+	(*agentpb.GetInterfaceNeighborResponse)(nil), // 35: switchagent.v1.GetInterfaceNeighborResponse
+	(*agentpb.ListPortsResponse)(nil),            // 36: switchagent.v1.ListPortsResponse
+	(*agentpb.NetworkResponse)(nil),              // 37: switchagent.v1.NetworkResponse
+	(*agentpb.ApplySwitchConfigResponse)(nil),    // 38: switchagent.v1.ApplySwitchConfigResponse
 }
 var file_pkg_agent_proto_switch_agent_proto_depIdxs = []int32{
-	0,  // 0: switchagent.v1.GetDeviceInfoResponse.status:type_name -> switchagent.v1.Status
-	0,  // 1: switchagent.v1.ListInterfacesResponse.status:type_name -> switchagent.v1.Status
-	3,  // 2: switchagent.v1.ListInterfacesResponse.interfaces:type_name -> switchagent.v1.Interface
-	0,  // 3: switchagent.v1.SetInterfaceAdminStatusResponse.status:type_name -> switchagent.v1.Status
-	3,  // 4: switchagent.v1.SetInterfaceAdminStatusResponse.interface:type_name -> switchagent.v1.Interface
-	0,  // 5: switchagent.v1.ListPortsResponse.status:type_name -> switchagent.v1.Status
-	10, // 6: switchagent.v1.ListPortsResponse.ports:type_name -> switchagent.v1.Port
-	0,  // 7: switchagent.v1.GetInterfaceNeighborResponse.status:type_name -> switchagent.v1.Status
-	12, // 8: switchagent.v1.GetInterfaceNeighborResponse.neighbor:type_name -> switchagent.v1.InterfaceNeighbor
-	0,  // 9: switchagent.v1.GetInterfaceResponse.status:type_name -> switchagent.v1.Status
-	3,  // 10: switchagent.v1.GetInterfaceResponse.interface:type_name -> switchagent.v1.Interface
-	0,  // 11: switchagent.v1.SetInterfaceAliasNameResponse.status:type_name -> switchagent.v1.Status
-	3,  // 12: switchagent.v1.SetInterfaceAliasNameResponse.interface:type_name -> switchagent.v1.Interface
-	0,  // 13: switchagent.v1.SaveConfigResponse.status:type_name -> switchagent.v1.Status
-	20, // 14: switchagent.v1.VLAN.members:type_name -> switchagent.v1.VLANMember
-	0,  // 15: switchagent.v1.GetVLANResponse.status:type_name -> switchagent.v1.Status
-	21, // 16: switchagent.v1.GetVLANResponse.vlan:type_name -> switchagent.v1.VLAN
-	21, // 17: switchagent.v1.EnsureVLANRequest.vlan:type_name -> switchagent.v1.VLAN
-	0,  // 18: switchagent.v1.EnsureVLANResponse.status:type_name -> switchagent.v1.Status
-	21, // 19: switchagent.v1.EnsureVLANResponse.vlan:type_name -> switchagent.v1.VLAN
-	21, // 20: switchagent.v1.VLANAuthorityRequest.vlan:type_name -> switchagent.v1.VLAN
-	21, // 21: switchagent.v1.VLANAuthorityResult.vlan:type_name -> switchagent.v1.VLAN
-	0,  // 22: switchagent.v1.VLANAuthorityResponse.status:type_name -> switchagent.v1.Status
-	27, // 23: switchagent.v1.VLANAuthorityResponse.result:type_name -> switchagent.v1.VLANAuthorityResult
-	0,  // 24: switchagent.v1.ReleaseVLANAuthorityResponse.status:type_name -> switchagent.v1.Status
-	34, // 25: switchagent.v1.PortBreakout.children:type_name -> switchagent.v1.PortBreakoutChild
-	0,  // 26: switchagent.v1.PortBreakoutResponse.status:type_name -> switchagent.v1.Status
-	35, // 27: switchagent.v1.PortBreakoutResponse.result:type_name -> switchagent.v1.PortBreakout
-	0,  // 28: switchagent.v1.NetworkResponse.status:type_name -> switchagent.v1.Status
-	38, // 29: switchagent.v1.NetworkResponse.result:type_name -> switchagent.v1.NetworkResult
-	37, // 30: switchagent.v1.SwitchConfigEntry.network:type_name -> switchagent.v1.NetworkRequest
-	40, // 31: switchagent.v1.ApplySwitchConfigRequest.entries:type_name -> switchagent.v1.SwitchConfigEntry
-	42, // 32: switchagent.v1.ApplySwitchConfigRequest.ownership:type_name -> switchagent.v1.SwitchConfigOwnership
-	43, // 33: switchagent.v1.SwitchConfigOwnership.observed:type_name -> switchagent.v1.SwitchConfigObservedTable
-	44, // 34: switchagent.v1.SwitchConfigOwnership.shared:type_name -> switchagent.v1.SwitchConfigSharedKey
-	0,  // 35: switchagent.v1.SwitchConfigEntryResult.status:type_name -> switchagent.v1.Status
-	38, // 36: switchagent.v1.SwitchConfigEntryResult.network:type_name -> switchagent.v1.NetworkResult
-	0,  // 37: switchagent.v1.ApplySwitchConfigResponse.status:type_name -> switchagent.v1.Status
-	45, // 38: switchagent.v1.ApplySwitchConfigResponse.results:type_name -> switchagent.v1.SwitchConfigEntryResult
-	1,  // 39: switchagent.v1.SwitchAgentService.GetDeviceInfo:input_type -> switchagent.v1.GetDeviceInfoRequest
-	4,  // 40: switchagent.v1.SwitchAgentService.ListInterfaces:input_type -> switchagent.v1.ListInterfacesRequest
-	6,  // 41: switchagent.v1.SwitchAgentService.SetInterfaceAdminStatus:input_type -> switchagent.v1.SetInterfaceAdminStatusRequest
-	16, // 42: switchagent.v1.SwitchAgentService.SetInterfaceAliasName:input_type -> switchagent.v1.SetInterfaceAliasNameRequest
-	14, // 43: switchagent.v1.SwitchAgentService.GetInterface:input_type -> switchagent.v1.GetInterfaceRequest
-	11, // 44: switchagent.v1.SwitchAgentService.GetInterfaceNeighbor:input_type -> switchagent.v1.GetInterfaceNeighborRequest
-	8,  // 45: switchagent.v1.SwitchAgentService.ListPorts:input_type -> switchagent.v1.ListPortsRequest
-	18, // 46: switchagent.v1.SwitchAgentService.SaveConfig:input_type -> switchagent.v1.SaveConfigRequest
-	22, // 47: switchagent.v1.SwitchAgentService.GetVLAN:input_type -> switchagent.v1.GetVLANRequest
-	24, // 48: switchagent.v1.SwitchAgentService.EnsureVLAN:input_type -> switchagent.v1.EnsureVLANRequest
-	28, // 49: switchagent.v1.SwitchAgentService.GetVLANAuthority:input_type -> switchagent.v1.GetVLANAuthorityRequest
-	26, // 50: switchagent.v1.SwitchAgentService.ReconcileVLANAuthority:input_type -> switchagent.v1.VLANAuthorityRequest
-	30, // 51: switchagent.v1.SwitchAgentService.ReleaseVLANAuthority:input_type -> switchagent.v1.ReleaseVLANAuthorityRequest
-	32, // 52: switchagent.v1.SwitchAgentService.GetPortBreakout:input_type -> switchagent.v1.GetPortBreakoutRequest
-	33, // 53: switchagent.v1.SwitchAgentService.ReconcilePortBreakout:input_type -> switchagent.v1.PortBreakoutRequest
-	37, // 54: switchagent.v1.SwitchAgentService.GetNetworkResource:input_type -> switchagent.v1.NetworkRequest
-	37, // 55: switchagent.v1.SwitchAgentService.EnsureNetworkResource:input_type -> switchagent.v1.NetworkRequest
-	37, // 56: switchagent.v1.SwitchAgentService.RecoverNetworkResource:input_type -> switchagent.v1.NetworkRequest
-	41, // 57: switchagent.v1.SwitchAgentService.ApplySwitchConfig:input_type -> switchagent.v1.ApplySwitchConfigRequest
-	2,  // 58: switchagent.v1.SwitchAgentService.GetDeviceInfo:output_type -> switchagent.v1.GetDeviceInfoResponse
-	5,  // 59: switchagent.v1.SwitchAgentService.ListInterfaces:output_type -> switchagent.v1.ListInterfacesResponse
-	7,  // 60: switchagent.v1.SwitchAgentService.SetInterfaceAdminStatus:output_type -> switchagent.v1.SetInterfaceAdminStatusResponse
-	17, // 61: switchagent.v1.SwitchAgentService.SetInterfaceAliasName:output_type -> switchagent.v1.SetInterfaceAliasNameResponse
-	15, // 62: switchagent.v1.SwitchAgentService.GetInterface:output_type -> switchagent.v1.GetInterfaceResponse
-	13, // 63: switchagent.v1.SwitchAgentService.GetInterfaceNeighbor:output_type -> switchagent.v1.GetInterfaceNeighborResponse
-	9,  // 64: switchagent.v1.SwitchAgentService.ListPorts:output_type -> switchagent.v1.ListPortsResponse
-	19, // 65: switchagent.v1.SwitchAgentService.SaveConfig:output_type -> switchagent.v1.SaveConfigResponse
-	23, // 66: switchagent.v1.SwitchAgentService.GetVLAN:output_type -> switchagent.v1.GetVLANResponse
-	25, // 67: switchagent.v1.SwitchAgentService.EnsureVLAN:output_type -> switchagent.v1.EnsureVLANResponse
-	29, // 68: switchagent.v1.SwitchAgentService.GetVLANAuthority:output_type -> switchagent.v1.VLANAuthorityResponse
-	29, // 69: switchagent.v1.SwitchAgentService.ReconcileVLANAuthority:output_type -> switchagent.v1.VLANAuthorityResponse
-	31, // 70: switchagent.v1.SwitchAgentService.ReleaseVLANAuthority:output_type -> switchagent.v1.ReleaseVLANAuthorityResponse
-	36, // 71: switchagent.v1.SwitchAgentService.GetPortBreakout:output_type -> switchagent.v1.PortBreakoutResponse
-	36, // 72: switchagent.v1.SwitchAgentService.ReconcilePortBreakout:output_type -> switchagent.v1.PortBreakoutResponse
-	39, // 73: switchagent.v1.SwitchAgentService.GetNetworkResource:output_type -> switchagent.v1.NetworkResponse
-	39, // 74: switchagent.v1.SwitchAgentService.EnsureNetworkResource:output_type -> switchagent.v1.NetworkResponse
-	39, // 75: switchagent.v1.SwitchAgentService.RecoverNetworkResource:output_type -> switchagent.v1.NetworkResponse
-	46, // 76: switchagent.v1.SwitchAgentService.ApplySwitchConfig:output_type -> switchagent.v1.ApplySwitchConfigResponse
-	58, // [58:77] is the sub-list for method output_type
-	39, // [39:58] is the sub-list for method input_type
-	39, // [39:39] is the sub-list for extension type_name
-	39, // [39:39] is the sub-list for extension extendee
-	0,  // [0:39] is the sub-list for field type_name
+	23, // 0: switchagent.v1.SetInterfaceAdminStatusResponse.status:type_name -> switchagent.v1.Status
+	24, // 1: switchagent.v1.SetInterfaceAdminStatusResponse.interface:type_name -> switchagent.v1.Interface
+	23, // 2: switchagent.v1.SetInterfaceAliasNameResponse.status:type_name -> switchagent.v1.Status
+	24, // 3: switchagent.v1.SetInterfaceAliasNameResponse.interface:type_name -> switchagent.v1.Interface
+	23, // 4: switchagent.v1.SaveConfigResponse.status:type_name -> switchagent.v1.Status
+	6,  // 5: switchagent.v1.VLAN.members:type_name -> switchagent.v1.VLANMember
+	23, // 6: switchagent.v1.GetVLANResponse.status:type_name -> switchagent.v1.Status
+	7,  // 7: switchagent.v1.GetVLANResponse.vlan:type_name -> switchagent.v1.VLAN
+	7,  // 8: switchagent.v1.EnsureVLANRequest.vlan:type_name -> switchagent.v1.VLAN
+	23, // 9: switchagent.v1.EnsureVLANResponse.status:type_name -> switchagent.v1.Status
+	7,  // 10: switchagent.v1.EnsureVLANResponse.vlan:type_name -> switchagent.v1.VLAN
+	7,  // 11: switchagent.v1.VLANAuthorityRequest.vlan:type_name -> switchagent.v1.VLAN
+	7,  // 12: switchagent.v1.VLANAuthorityResult.vlan:type_name -> switchagent.v1.VLAN
+	23, // 13: switchagent.v1.VLANAuthorityResponse.status:type_name -> switchagent.v1.Status
+	13, // 14: switchagent.v1.VLANAuthorityResponse.result:type_name -> switchagent.v1.VLANAuthorityResult
+	23, // 15: switchagent.v1.ReleaseVLANAuthorityResponse.status:type_name -> switchagent.v1.Status
+	20, // 16: switchagent.v1.PortBreakout.children:type_name -> switchagent.v1.PortBreakoutChild
+	23, // 17: switchagent.v1.PortBreakoutResponse.status:type_name -> switchagent.v1.Status
+	21, // 18: switchagent.v1.PortBreakoutResponse.result:type_name -> switchagent.v1.PortBreakout
+	25, // 19: switchagent.v1.SwitchAgentService.GetDeviceInfo:input_type -> switchagent.v1.GetDeviceInfoRequest
+	26, // 20: switchagent.v1.SwitchAgentService.ListInterfaces:input_type -> switchagent.v1.ListInterfacesRequest
+	0,  // 21: switchagent.v1.SwitchAgentService.SetInterfaceAdminStatus:input_type -> switchagent.v1.SetInterfaceAdminStatusRequest
+	2,  // 22: switchagent.v1.SwitchAgentService.SetInterfaceAliasName:input_type -> switchagent.v1.SetInterfaceAliasNameRequest
+	27, // 23: switchagent.v1.SwitchAgentService.GetInterface:input_type -> switchagent.v1.GetInterfaceRequest
+	28, // 24: switchagent.v1.SwitchAgentService.GetInterfaceNeighbor:input_type -> switchagent.v1.GetInterfaceNeighborRequest
+	29, // 25: switchagent.v1.SwitchAgentService.ListPorts:input_type -> switchagent.v1.ListPortsRequest
+	4,  // 26: switchagent.v1.SwitchAgentService.SaveConfig:input_type -> switchagent.v1.SaveConfigRequest
+	8,  // 27: switchagent.v1.SwitchAgentService.GetVLAN:input_type -> switchagent.v1.GetVLANRequest
+	10, // 28: switchagent.v1.SwitchAgentService.EnsureVLAN:input_type -> switchagent.v1.EnsureVLANRequest
+	14, // 29: switchagent.v1.SwitchAgentService.GetVLANAuthority:input_type -> switchagent.v1.GetVLANAuthorityRequest
+	12, // 30: switchagent.v1.SwitchAgentService.ReconcileVLANAuthority:input_type -> switchagent.v1.VLANAuthorityRequest
+	16, // 31: switchagent.v1.SwitchAgentService.ReleaseVLANAuthority:input_type -> switchagent.v1.ReleaseVLANAuthorityRequest
+	18, // 32: switchagent.v1.SwitchAgentService.GetPortBreakout:input_type -> switchagent.v1.GetPortBreakoutRequest
+	19, // 33: switchagent.v1.SwitchAgentService.ReconcilePortBreakout:input_type -> switchagent.v1.PortBreakoutRequest
+	30, // 34: switchagent.v1.SwitchAgentService.GetNetworkResource:input_type -> switchagent.v1.NetworkRequest
+	30, // 35: switchagent.v1.SwitchAgentService.EnsureNetworkResource:input_type -> switchagent.v1.NetworkRequest
+	30, // 36: switchagent.v1.SwitchAgentService.RecoverNetworkResource:input_type -> switchagent.v1.NetworkRequest
+	31, // 37: switchagent.v1.SwitchAgentService.ApplySwitchConfig:input_type -> switchagent.v1.ApplySwitchConfigRequest
+	32, // 38: switchagent.v1.SwitchAgentService.GetDeviceInfo:output_type -> switchagent.v1.GetDeviceInfoResponse
+	33, // 39: switchagent.v1.SwitchAgentService.ListInterfaces:output_type -> switchagent.v1.ListInterfacesResponse
+	1,  // 40: switchagent.v1.SwitchAgentService.SetInterfaceAdminStatus:output_type -> switchagent.v1.SetInterfaceAdminStatusResponse
+	3,  // 41: switchagent.v1.SwitchAgentService.SetInterfaceAliasName:output_type -> switchagent.v1.SetInterfaceAliasNameResponse
+	34, // 42: switchagent.v1.SwitchAgentService.GetInterface:output_type -> switchagent.v1.GetInterfaceResponse
+	35, // 43: switchagent.v1.SwitchAgentService.GetInterfaceNeighbor:output_type -> switchagent.v1.GetInterfaceNeighborResponse
+	36, // 44: switchagent.v1.SwitchAgentService.ListPorts:output_type -> switchagent.v1.ListPortsResponse
+	5,  // 45: switchagent.v1.SwitchAgentService.SaveConfig:output_type -> switchagent.v1.SaveConfigResponse
+	9,  // 46: switchagent.v1.SwitchAgentService.GetVLAN:output_type -> switchagent.v1.GetVLANResponse
+	11, // 47: switchagent.v1.SwitchAgentService.EnsureVLAN:output_type -> switchagent.v1.EnsureVLANResponse
+	15, // 48: switchagent.v1.SwitchAgentService.GetVLANAuthority:output_type -> switchagent.v1.VLANAuthorityResponse
+	15, // 49: switchagent.v1.SwitchAgentService.ReconcileVLANAuthority:output_type -> switchagent.v1.VLANAuthorityResponse
+	17, // 50: switchagent.v1.SwitchAgentService.ReleaseVLANAuthority:output_type -> switchagent.v1.ReleaseVLANAuthorityResponse
+	22, // 51: switchagent.v1.SwitchAgentService.GetPortBreakout:output_type -> switchagent.v1.PortBreakoutResponse
+	22, // 52: switchagent.v1.SwitchAgentService.ReconcilePortBreakout:output_type -> switchagent.v1.PortBreakoutResponse
+	37, // 53: switchagent.v1.SwitchAgentService.GetNetworkResource:output_type -> switchagent.v1.NetworkResponse
+	37, // 54: switchagent.v1.SwitchAgentService.EnsureNetworkResource:output_type -> switchagent.v1.NetworkResponse
+	37, // 55: switchagent.v1.SwitchAgentService.RecoverNetworkResource:output_type -> switchagent.v1.NetworkResponse
+	38, // 56: switchagent.v1.SwitchAgentService.ApplySwitchConfig:output_type -> switchagent.v1.ApplySwitchConfigResponse
+	38, // [38:57] is the sub-list for method output_type
+	19, // [19:38] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_pkg_agent_proto_switch_agent_proto_init() }
@@ -3211,7 +1580,7 @@ func file_pkg_agent_proto_switch_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pkg_agent_proto_switch_agent_proto_rawDesc), len(file_pkg_agent_proto_switch_agent_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   47,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
 
 // ownBackend adds the ownership operations to txBackend: every applied

@@ -32,36 +32,6 @@ type SwitchConfigReportClient interface {
 var _ SwitchConfigClient = (*defaultSwitchAgentClient)(nil)
 var _ SwitchConfigReportClient = (*defaultSwitchAgentClient)(nil)
 
-// SwitchConfigOwnershipToProto converts the ownership section of a delivery.
-func SwitchConfigOwnershipToProto(o *agent.SwitchConfigOwnership) *pb.SwitchConfigOwnership {
-	if o == nil {
-		return nil
-	}
-	out := &pb.SwitchConfigOwnership{Claims: append([]string(nil), o.Claims...), ConfirmedGeneration: o.ConfirmedGeneration}
-	for _, t := range o.Observed {
-		out.Observed = append(out.Observed, &pb.SwitchConfigObservedTable{Table: t.Table, Keys: append([]string(nil), t.Keys...)})
-	}
-	for _, k := range o.Shared {
-		out.Shared = append(out.Shared, &pb.SwitchConfigSharedKey{Table: k.Table, Key: k.Key, Fields: append([]string(nil), k.Fields...)})
-	}
-	return out
-}
-
-// SwitchConfigOwnershipFromProto converts the wire ownership section.
-func SwitchConfigOwnershipFromProto(o *pb.SwitchConfigOwnership) *agent.SwitchConfigOwnership {
-	if o == nil {
-		return nil
-	}
-	out := &agent.SwitchConfigOwnership{Claims: append([]string(nil), o.GetClaims()...), ConfirmedGeneration: o.GetConfirmedGeneration()}
-	for _, t := range o.GetObserved() {
-		out.Observed = append(out.Observed, agent.SwitchConfigObservedTable{Table: t.GetTable(), Keys: append([]string(nil), t.GetKeys()...)})
-	}
-	for _, k := range o.GetShared() {
-		out.Shared = append(out.Shared, agent.SwitchConfigSharedKey{Table: k.GetTable(), Key: k.GetKey(), Fields: append([]string(nil), k.GetFields()...)})
-	}
-	return out
-}
-
 // switchConfigTimeout bounds one delivery: the per-entry Ensure budget for
 // every entry, capped. It is at least long enough for the longest transaction
 // of the agent: a management or system entry has 90 s to apply and verify,
@@ -92,7 +62,7 @@ func (c *defaultSwitchAgentClient) ApplySwitchConfigReport(ctx context.Context, 
 	if err := agent.ValidateSwitchConfigDelivery(d); err != nil {
 		return nil, nil, err
 	}
-	wire := &pb.ApplySwitchConfigRequest{SwitchConfigUid: d.SwitchConfigUID, Generation: d.Generation, Ownership: SwitchConfigOwnershipToProto(d.Ownership), RequireTransaction: d.RequireTransaction, ConfirmOnly: d.ConfirmOnly}
+	wire := &pb.ApplySwitchConfigRequest{SwitchConfigUid: d.SwitchConfigUID, Generation: d.Generation, Ownership: agent.SwitchConfigOwnershipToProto(d.Ownership), RequireTransaction: d.RequireTransaction, ConfirmOnly: d.ConfirmOnly}
 	for _, e := range d.Entries {
 		wire.Entries = append(wire.Entries, &pb.SwitchConfigEntry{Source: e.Source, Network: &pb.NetworkRequest{Kind: e.Network.Kind, OwnerId: e.Network.OwnerID, SpecJson: e.Network.Spec}})
 	}

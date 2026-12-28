@@ -20,16 +20,16 @@ func TestSwitchletRefusalStaysRecognizable(t *testing.T) {
 	refusal := status.Error(codes.FailedPrecondition, agenterrors.SwitchletRefusalMessage+" (--switchlet) and takes its configuration only from kube-apiserver")
 	other := status.Error(codes.FailedPrecondition, "typed host operation could not be verified")
 
-	if _, err := hostResult(nil, refusal); !agenterrors.IsSwitchletRefusal(err) || !errors.Is(err, host.ErrNative) {
+	if _, err := hostResult(nil, refusal); !IsSwitchletRefusal(err) || !errors.Is(err, host.ErrNative) {
 		t.Fatalf("host: %v", err)
 	}
 	if _, err := hostResult(nil, other); err != host.ErrNative {
 		t.Fatalf("host, other error: %v", err)
 	}
-	if err := artifactRPCError("stage", refusal); !agenterrors.IsSwitchletRefusal(err) {
+	if err := artifactRPCError("stage", refusal); !IsSwitchletRefusal(err) {
 		t.Fatalf("artifact: %v", err)
 	}
-	if err := artifactRPCError("stage", other); agenterrors.IsSwitchletRefusal(err) {
+	if err := artifactRPCError("stage", other); IsSwitchletRefusal(err) {
 		t.Fatalf("artifact, other error: %v", err)
 	}
 }

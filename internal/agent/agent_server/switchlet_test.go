@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"google.golang.org/grpc/codes"
-	grpcstatus "google.golang.org/grpc/status"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -410,7 +408,7 @@ func TestSwitchletRefusesGRPCDelivery(t *testing.T) {
 	s, _, _ := txServer(t)
 	s.switchlet = true
 	_, err := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), switchConfigRequest([2]string{"VRF", "a"}))
-	if grpcstatus.Code(err) != codes.FailedPrecondition {
+	if callErrorCode(err) != CodeFailedPrecondition {
 		t.Fatalf("gRPC delivery to a switchlet: %v", err)
 	}
 }
@@ -429,7 +427,7 @@ func TestSwitchletApplierEnforcesTheWriteCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newSwitchletApplier(s, observe).ApplySwitchConfig(t.Context(), d); grpcstatus.Code(err) != codes.PermissionDenied {
+	if _, err := newSwitchletApplier(s, observe).ApplySwitchConfig(t.Context(), d); callErrorCode(err) != CodePermissionDenied {
 		t.Fatalf("observe-only ceiling: %v", err)
 	}
 	if len(b.ensured) != 0 {

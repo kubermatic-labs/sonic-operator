@@ -6,19 +6,16 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 // switchConfigDeliveryFromProto converts the wire request. It does not
 // validate; ValidateSwitchConfigDelivery does.
 func switchConfigDeliveryFromProto(request *pb.ApplySwitchConfigRequest) *agent.SwitchConfigDelivery {
-	d := &agent.SwitchConfigDelivery{SwitchConfigUID: request.GetSwitchConfigUid(), Generation: request.GetGeneration(), Ownership: client.SwitchConfigOwnershipFromProto(request.GetOwnership()), RequireTransaction: request.GetRequireTransaction(), ConfirmOnly: request.GetConfirmOnly()}
+	d := &agent.SwitchConfigDelivery{SwitchConfigUID: request.GetSwitchConfigUid(), Generation: request.GetGeneration(), Ownership: agent.SwitchConfigOwnershipFromProto(request.GetOwnership()), RequireTransaction: request.GetRequireTransaction(), ConfirmOnly: request.GetConfirmOnly()}
 	for _, e := range request.GetEntries() {
 		entry := agent.SwitchConfigEntry{Source: e.GetSource()}
 		if n := e.GetNetwork(); n != nil {
@@ -40,13 +37,13 @@ func switchConfigDeliveryFromProto(request *pb.ApplySwitchConfigRequest) *agent.
 // reported as not attempted. The response status names the first failure.
 func (s *proxyServer) ApplySwitchConfig(ctx context.Context, request *pb.ApplySwitchConfigRequest) (*pb.ApplySwitchConfigResponse, error) {
 	if s.switchlet && !isLocalApply(ctx) {
-		return nil, status.Error(codes.FailedPrecondition, errSwitchletDelivery.Error())
+		return nil, callError(CodeFailedPrecondition, errSwitchletDelivery.Error())
 	}
 	if request == nil {
-		return nil, status.Error(codes.InvalidArgument, "switch config request required")
+		return nil, callError(CodeInvalidArgument, "switch config request required")
 	}
 	if err := agent.ValidateSwitchConfigDelivery(switchConfigDeliveryFromProto(request)); err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, callError(CodeInvalidArgument, err.Error())
 	}
 	if s.transactions != nil {
 		// A latched generation is answered ROLLED_BACK by the engine before

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
 
 func hostEntry(t *testing.T, q host.Request) *pb.SwitchConfigEntry {
