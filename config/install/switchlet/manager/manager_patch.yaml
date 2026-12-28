@@ -1,0 +1,76 @@
+# The manager of the switchlet profile. See ../kustomization.yaml.
+#
+# Resources are not measured yet. The manager watches more than thirty kinds
+# cluster-wide and keeps them in its cache, so memory grows with the number
+# of objects; the scaffold's 128Mi limit leaves little room for that. The
+# requests are a starting point, not a measurement; the memory limit only
+# guards the node. CPU has no limit, so a reconcile burst is not throttled.
+# Measure on your own installation (kubectl top pod) and adjust.
+#
+# $(NAME) is replaced by the kubelet from env below. A key missing in the
+# ConfigMap keeps the pod from starting, and its events name the key.
+- op: replace
+  path: /spec/template/spec/containers/0/args
+  value:
+  - --leader-elect
+  - --health-probe-bind-address=:8081
+  - --metrics-bind-address=:8443
+  - --observe-only=false
+  - --enable-switchconfig-compiler
+  - --enable-enrollment
+  - --enrollment-apiserver-url=$(ENROLLMENT_APISERVER_URL)
+  - --enrollment-server-url=$(ENROLLMENT_SERVER_URL)
+  - --switchlet-artifact-url=$(SWITCHLET_ARTIFACT_URL)
+  - --switchlet-artifact-digest=$(SWITCHLET_ARTIFACT_DIGEST)
+  - --watchdog-artifact-url=$(WATCHDOG_ARTIFACT_URL)
+  - --watchdog-artifact-digest=$(WATCHDOG_ARTIFACT_DIGEST)
+- op: add
+  path: /spec/template/spec/containers/0/env
+  value:
+  - name: ENROLLMENT_APISERVER_URL
+    valueFrom:
+      configMapKeyRef:
+        name: sonic-operator-switchlet-install
+        key: enrollment-apiserver-url
+  - name: ENROLLMENT_SERVER_URL
+    valueFrom:
+      configMapKeyRef:
+        name: sonic-operator-switchlet-install
+        key: enrollment-server-url
+  - name: SWITCHLET_ARTIFACT_URL
+    valueFrom:
+      configMapKeyRef:
+        name: sonic-operator-switchlet-install
+        key: switchlet-artifact-url
+  - name: SWITCHLET_ARTIFACT_DIGEST
+    valueFrom:
+      configMapKeyRef:
+        name: sonic-operator-switchlet-install
+        key: switchlet-artifact-digest
+  - name: WATCHDOG_ARTIFACT_URL
+    valueFrom:
+      configMapKeyRef:
+        name: sonic-operator-switchlet-install
+        key: watchdog-artifact-url
+  - name: WATCHDOG_ARTIFACT_DIGEST
+    valueFrom:
+      configMapKeyRef:
+        name: sonic-operator-switchlet-install
+        key: watchdog-artifact-digest
+- op: replace
+  path: /spec/template/spec/containers/0/volumeMounts
+  value: []
+- op: replace
+  path: /spec/template/spec/volumes
+  value: []
+- op: add
+  path: /spec/template/spec/securityContext/fsGroup
+  value: 65532
+- op: replace
+  path: /spec/template/spec/containers/0/resources
+  value:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi

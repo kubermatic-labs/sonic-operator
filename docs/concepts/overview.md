@@ -3,19 +3,20 @@
 sonic-operator is a Kubernetes-native, declarative operator for onboarding and managing the lifecycle of bare-metal network switches running SONiC.
 
 ## Components
-- **Controller manager** runs in the cluster, reconciles the custom resources and maintains their status.
-- **Switch agent** runs on the switch and exposes device, port, interface and configuration operations over mTLS-secured gRPC.
-- **Provisioning server** serves ZTP scripts and ONIE installer artifacts over HTTP.
+- **Controller manager** runs in the cluster, compiles the custom resources of each switch into its `SwitchConfig` and maintains their status.
+- **Switch agent** runs on the switch as [switchlet](/usage/switchlet): it fetches the `SwitchConfig` from kube-apiserver and applies it in a transaction.
+- **Provisioning server** serves ZTP scripts, enrollment and ONIE installer artifacts.
+- **CSR approver** gives each enrolled switch access to its own objects only.
 
 ## Reconciliation flow
-1. You create a `Switch` resource that represents a physical switch and its management endpoint.
-2. The controller connects to the switch agent and observes device state.
-3. The controller creates or updates `SwitchInterface` resources for the discovered interfaces.
-4. Status fields on `Switch` and `SwitchInterface` are updated from the observed state.
-5. When writes are enabled, desired state is applied to the device. For example, interface admin state from `SwitchInterface.spec` is enforced for interfaces annotated with `sonic.k8c.io/manage-admin-state=true`.
+1. You create a `Switch` resource that represents a physical switch. The switch installs itself with the ZTP script made from it, and enrolls.
+2. The switchlet reports the device, its ports and neighbors. The manager copies them to the `Switch` and creates `SwitchInterface` resources for the ports.
+3. You create resources such as `SwitchVRF` with `managementPolicy: Manage`. The manager compiles them into the `SwitchConfig`.
+4. The switchlet applies each generation, verifies it, and saves it once kube-apiserver has its confirmation; otherwise it is rolled back.
+5. The manager reports the result on the resources.
 
 ## Safe defaults
-The controller starts in observe-only mode (`--observe-only=true`) and the agent in read-only mode (`--read-only=true`). In this mode nothing is written to the device and no ZTP/ONIE provisioning is served. Writing configuration requires explicit opt-ins on the controller, the agent and, for most features, on each resource (`managementPolicy: Manage`). See the usage pages for the gates each feature needs.
+Resources default to `managementPolicy: Observe`, which leaves the configuration of the switch alone. The local write ceiling of the switchlet limits what the cluster can change. The manager starts with `--observe-only=true`, without its provisioning server.
 
 ## Provisioning flow
 - ZTP scripts are generated from the matching `Switch` object and served at `GET /ztp`.

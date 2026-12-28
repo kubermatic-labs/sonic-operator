@@ -1,5 +1,9 @@
 # FRR migration (empty routing)
 
+> **Deprecated.** This works with push delivery only, which is removed in the next
+> release: the FRR mode is set when the switch is installed, see
+> [Base configuration](provisioning.md#base-configuration).
+
 `SwitchFRRMigration` switches a SONiC 202511 device between the traditional `bgpcfgd` routing framework and the unified `frrcfgd` framework. Use it to prepare a switch with **no routing configuration** for [BGP management](./bgp-relay.md), which requires Unified mode, or to return it to Traditional mode.
 
 ## Overview

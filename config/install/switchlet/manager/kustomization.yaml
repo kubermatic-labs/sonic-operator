@@ -1,0 +1,11 @@
+# The manager of the switchlet profile: its arguments, the values of your site
+# from the ConfigMap sonic-operator-switchlet-install, and its resources. Part
+# of config/install/switchlet, which adds the provisioning server after it;
+# not meant for use on its own.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+- path: manager_patch.yaml
+  target:
+    kind: Deployment
+    name: sonic-operator-controller-manager

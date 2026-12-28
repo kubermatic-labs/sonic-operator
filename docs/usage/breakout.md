@@ -1,5 +1,9 @@
 # Port breakout
 
+> **Deprecated.** This works with push delivery only, which is removed in the next
+> release: `SwitchPortBreakout` is replaced by
+> [`spec.baseConfiguration.breakouts`](provisioning.md#port-breakouts) of the Switch.
+
 Use `SwitchPortBreakout` to split a parent port into child ports, or merge
 them back, by setting a platform-supported breakout mode.
 

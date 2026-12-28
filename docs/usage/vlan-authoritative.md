@@ -1,5 +1,8 @@
 # Authoritative VLANs
 
+> **Deprecated.** This works with push delivery only, which is removed in the next
+> release: use `reconcilePolicy: Owned`, see [VLANs](vlans.md).
+
 Use the Authoritative policy when the operator should own the complete
 membership of a VLAN, including removing members and changing tagging modes.
 It requires explicit opt-ins on the controller, the agent and each resource.
