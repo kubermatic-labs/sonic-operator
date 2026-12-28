@@ -24,7 +24,7 @@ func TestSwitchVLANDowngradedOnASwitchletSwitch(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = api.AddToScheme(scheme)
-	sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf-7", UID: "leaf-7-uid", Generation: 1}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}}
+	sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf-7", UID: "leaf-7-uid", Generation: 1}}
 	vlan := &api.SwitchVLAN{ObjectMeta: metav1.ObjectMeta{Name: "v100", UID: "v100-uid", Generation: 1}, Spec: api.SwitchVLANSpec{
 		SwitchRef: api.SwitchVLANReference{Name: sw.Name}, VLANID: 100, ManagementPolicy: api.VLANManagementPolicyManage,
 		ReconcilePolicy: api.VLANReconcilePolicyOwned, DeletionPolicy: api.VLANDeletionPolicyDelete,
@@ -91,8 +91,6 @@ func TestSwitchVLANDowngradedOnASwitchletSwitch(t *testing.T) {
 	setVLAN(manage, api.VLANReconcilePolicyAdditive, api.VLANDeletionPolicyDelete)
 	expect(reconcile(r))
 	setVLAN(api.VLANManagementPolicyObserve, owned, api.VLANDeletionPolicyDelete)
-	expect(reconcile(r))
-	setVLAN(manage, "Authoritative", api.VLANDeletionPolicyDelete)
 	expect(reconcile(r))
 
 	setVLAN(manage, owned, api.VLANDeletionPolicyDelete)

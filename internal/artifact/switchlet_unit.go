@@ -16,7 +16,7 @@ import (
 
 // SwitchletOptions make the generated unit run the agent as switchlet: it
 // receives its generations from kube-apiserver with the certificate of its
-// enrollment, and serves no gRPC. A switchlet always runs with the
+// enrollment. A switchlet always runs with the
 // transaction engine, the ownership record, the container socket and the
 // FleetHostV2 watchdog, so AgentOptions must set HostGuard, Transactions,
 // Ownership, ContainerAccess and WriteCeiling, and none of the listener and
@@ -64,7 +64,7 @@ func switchletUnit(o AgentOptions) ([]byte, error) {
 		return nil, fmt.Errorf("invalid typed agent options: switchlet.serialNumber must be 1 to 128 letters, digits and . _ : / + - only")
 	}
 	if o.BindAddress != "" || o.Port != 0 || o.ReadOnly || o.VLANAuthority || o.Breakout || o.Network || o.FRRMigration || o.TrafficPolicy || o.Redundancy || o.HostConfig || o.Artifacts {
-		return nil, fmt.Errorf("invalid typed agent options: a switchlet serves no gRPC and takes its write groups from writeCeiling only; remove bindAddress, port, readOnly and the other write options")
+		return nil, fmt.Errorf("invalid typed agent options: a switchlet has no listener and takes its write groups from writeCeiling only; remove bindAddress, port, readOnly and the other write options")
 	}
 	if !o.HostGuard || !o.Transactions || !o.Ownership || !o.ContainerAccess {
 		return nil, fmt.Errorf("invalid typed agent options: a switchlet requires hostGuard, switchConfigTransactions, switchConfigOwnership and sonicContainerAccess")
@@ -167,7 +167,7 @@ var errForeignSwitchletUnit = fmt.Errorf("the installed switchlet unit is not th
 func validateSwitchletSet(policy Policy, agent map[string]stagedPlan) error {
 	binary, unit := agent["AgentBinary"], agent["AgentUnit"]
 	if !runsSwitchlet(unit.file.Data) || !runsSwitchlet(unit.previous) {
-		return fmt.Errorf("an agent is not changed between push and switchlet by an artifact; reprovision the switch")
+		return fmt.Errorf("the installed agent unit or the new one is not the unit of a switchlet; reprovision the switch")
 	}
 	if len(agent) != 2 || binary.file.Slot == "" {
 		return fmt.Errorf("the recovery set of a switchlet is AgentBinary and AgentUnit only")

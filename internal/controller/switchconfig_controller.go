@@ -262,24 +262,15 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		if apierrors.IsNotFound(err) {
 			// The SwitchConfig and Secret are garbage collected with the Switch.
 			switchConfigSizeBytes.DeleteLabelValues(req.Name)
-			// Objects of a deleted Switch can still wait for a finalizer.
-			sources, err := r.listSources(ctx, req.Name)
-			if err != nil {
-				return ctrl.Result{}, err
-			}
-			return ctrl.Result{}, r.reportPushFinalizers(ctx, req.Name, false, sources)
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if !sw.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, nil
 	}
 	sources, err := r.listSources(ctx, sw.Name)
 	if err != nil {
 		return ctrl.Result{}, err
-	}
-	if err := r.reportPushFinalizers(ctx, sw.Name, true, sources); err != nil {
-		return ctrl.Result{}, err
-	}
-	if !sw.DeletionTimestamp.IsZero() {
-		return ctrl.Result{}, nil
 	}
 	if err := r.clearRollout(ctx, sw); err != nil {
 		return ctrl.Result{}, err
@@ -295,11 +286,6 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		version = 1
 	}
 	result := compileSwitchConfig(version, sources, r.resolveSecret(ctx))
-	if !sw.UsesSwitchlet() {
-		// Nothing of the switch is touched, neither its SwitchConfig nor its
-		// Secret, and no other switch is held up.
-		return r.reject(ctx, sw, sources, result, current, reasonPushRemoved, pushRemovedMessage(sw))
-	}
 	secretRevision, err := r.secretRevisions(ctx, sw, current, result.Secret)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -667,9 +653,7 @@ func (r *SwitchConfigReconciler) setSourceConditions(ctx context.Context, sw *ap
 	original := obj.DeepCopyObject().(client.Object)
 	conditions := compileSourceConditions(obj)
 	applied := objects.applied(s, outcome)
-	if !holdsPushFinalizer(obj) {
-		objects.setStatus(s, outcome, applied)
-	}
+	objects.setStatus(s, outcome, applied)
 	compiled.ObservedGeneration = obj.GetGeneration()
 	meta.SetStatusCondition(conditions, compiled)
 	if applied != nil {
@@ -748,7 +732,7 @@ func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		}
 		return nil
 	})
-	sourceChangedPredicate := predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}, pushFinalizerChanged, predicate.Funcs{
+	sourceChangedPredicate := predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}, predicate.Funcs{
 		UpdateFunc: func(e event.UpdateEvent) bool {
 			return !e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp())
 		},

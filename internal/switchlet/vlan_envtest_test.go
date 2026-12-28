@@ -83,12 +83,12 @@ func TestSwitchletAppliesAGenerationWithVLANs(t *testing.T) {
 			vlans[entry.Source] = string(entry.Network.Spec)
 		}
 	}
-	for id, want := range pushVLANSpecs {
+	for id, want := range wantVLANSpecs {
 		if vlans["VLAN/"+id] != want {
 			t.Errorf("VLAN %s: got %s want %s", id, vlans["VLAN/"+id], want)
 		}
 	}
-	if len(vlans) != len(pushVLANSpecs) {
+	if len(vlans) != len(wantVLANSpecs) {
 		t.Fatalf("VLAN entries %v", vlans)
 	}
 }

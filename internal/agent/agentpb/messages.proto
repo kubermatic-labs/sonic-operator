@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The messages of the agent's apply and read path: a SwitchConfig generation
-// with its result, and the device reads. They are used without gRPC by the
-// switchlet. The gRPC service in pkg/agent/proto imports them.
+// with its result, and the device reads. The switchlet uses them in its own
+// process; no service is defined on them.
 //
 // The transaction journal on a switch stores the SHA-256 of the
 // deterministic encoding of ApplySwitchConfigRequest, and SwitchCommand
@@ -29,11 +29,9 @@ message GetDeviceInfoResponse {
   string sonic_os_version = 4;
   string asic_type = 5;
   uint32 readiness = 6;
-  // push_delivery is set by an agent that serves push delivery: it runs
-  // without --switchlet and applies nothing on its own. An agent that runs
-  // as switchlet, or one that predates the field, leaves it unset, so the
-  // manager never takes an unset field as evidence of a push agent.
-  bool push_delivery = 7;
+  // Was push_delivery.
+  reserved 7;
+  reserved "push_delivery";
 }
 
 // The interface message containing details about a single interface.

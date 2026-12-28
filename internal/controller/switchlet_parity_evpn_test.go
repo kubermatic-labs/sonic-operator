@@ -17,10 +17,10 @@ import (
 )
 
 // The switchlet derives from a compiled SwitchConfig the VXLAN, EVPN and
-// DHCP relay requests that push delivery sends for the same device objects.
+// DHCP relay requests recorded for the same device objects.
 // Only the identity of the mappings (name, UID, generation) differs: the
 // SwitchConfig does not carry the SwitchVLANVNI objects.
-func TestSwitchletSendsTheOverlayPushDeliverySends(t *testing.T) {
+func TestSwitchletSendsTheRecordedOverlay(t *testing.T) {
 	f, _ := overlayParityFixture()
 	compiled := compileSwitchConfig(1, f.sources, fixtureResolver)
 	d, err := switchlet.Translate(&api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Name: "leaf1", UID: "sc", Generation: 1}, Spec: compiled.Spec}, 0, nil)
@@ -34,12 +34,12 @@ func TestSwitchletSendsTheOverlayPushDeliverySends(t *testing.T) {
 			vlans = append(vlans, e.Source)
 		}
 	}
-	// Push delivery writes no VLAN for an Observe SwitchVLAN (20), nor for a
+	// No VLAN is recorded for an Observe SwitchVLAN (20), nor for a
 	// mapping without a SwitchVLAN (30).
 	if !slices.Equal(vlans, []string{"VLAN/10", "VLAN/100"}) {
 		t.Errorf("VLAN entries %v", vlans)
 	}
-	for _, want := range recordedPushRequests(t, "overlay") {
+	for _, want := range recordedRequests(t, "overlay") {
 		got := sent[want.Source]
 		if got == nil {
 			t.Errorf("%s is not sent", want.Source)

@@ -24,8 +24,8 @@ import (
 )
 
 const (
-	// switchletBinary and switchletUnit are where a SwitchArtifact installs
-	// the push agent too: only one agent can run on a switch, and the script
+	// switchletBinary and switchletUnit are where a release of the
+	// switchlet is installed too: only one agent can run on a switch, and the script
 	// refuses files at these paths that it did not write.
 	switchletBinary = "/usr/local/sbin/sonic-operator-agent"
 	switchletUnit   = "sonic-operator-agent.service"
@@ -86,7 +86,7 @@ func (i *SwitchletInstall) Validate() error {
 	}
 	for _, g := range []ceiling.Group{ceiling.FRRMigration, ceiling.AuthoritativeVLANs, ceiling.Breakout, ceiling.Artifacts} {
 		if c.Allows(g) {
-			return fmt.Errorf("switchlet write ceiling group %s is used by push delivery only; remove it", g)
+			return fmt.Errorf("switchlet write ceiling group %s has no use for a switchlet; remove it", g)
 		}
 	}
 	return nil
@@ -152,7 +152,7 @@ type generatedProfile struct {
 // sw; nil when it does not install one. skipped says why a switch that is
 // delivered by its switchlet gets none.
 func switchletInstallData(sw *networkingv1alpha1.Switch, install *SwitchletInstall) (data *generatedInstallData, skipped string, err error) {
-	if install == nil || !sw.UsesSwitchlet() || sw.Spec.ProvisioningGeneration <= 0 {
+	if install == nil || sw.Spec.ProvisioningGeneration <= 0 {
 		return nil, "", nil
 	}
 	for _, c := range sw.Spec.Containers {
@@ -275,7 +275,7 @@ func hostProfiles() ([]generatedProfile, error) {
 
 // switchletServiceUnit is the systemd unit of the switchlet. Its journals
 // are exactly those of the FleetHostV2 watchdog: the agent refuses to start
-// next to a watchdog that watches others. It serves no gRPC.
+// next to a watchdog that watches others.
 func switchletServiceUnit(cfg host.RecoveryConfig, serial, writeCeiling string) []byte {
 	args := []string{
 		switchletBinary,

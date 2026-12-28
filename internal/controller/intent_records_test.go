@@ -26,6 +26,8 @@ import (
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
 
+const keepFinalizer = "example.com/keep"
+
 var _ = Describe("Intent records", func() {
 	BeforeEach(ensureSwitchConfigNamespace)
 
@@ -201,8 +203,8 @@ var _ = Describe("Intent records", func() {
 		name := subnetProductName("rec3-a1", sw)
 		old := &api.SwitchVLANVNI{}
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, old)).To(Succeed())
-		By("the per-kind reconciler wrote the mapping to the switch: it keeps the object until the mapping is removed there")
-		controllerutil.AddFinalizer(old, networkRecoveryFinalizer)
+		By("somebody's finalizer keeps the mapping while it is deleted")
+		controllerutil.AddFinalizer(old, keepFinalizer)
 		Expect(k8sClient.Update(ctx, old)).To(Succeed())
 
 		By("the administrator replaces the switch's tunnel by one of another name: the mapping's target changes")
@@ -216,7 +218,7 @@ var _ = Describe("Intent records", func() {
 		s := getSubnet("rec3-a1")
 		Expect(uids(&s.Status.IntentStatus)).To(ContainElement(old.UID), "the old object stays recorded until it is gone")
 		Expect(compiledOf(s.Status.Conditions).Message).To(ContainSubstring("is being replaced"))
-		controllerutil.RemoveFinalizer(old, networkRecoveryFinalizer)
+		controllerutil.RemoveFinalizer(old, keepFinalizer)
 		Expect(k8sClient.Update(ctx, old)).To(Succeed())
 		Expect(reconcileSubnet(c, "rec3-a1")).To(Succeed())
 		mapping := &api.SwitchVLANVNI{}
@@ -230,7 +232,7 @@ var _ = Describe("Intent records", func() {
 		Expect(reconcileExternal(c, "rec3-e")).To(Succeed())
 		l3 := &api.SwitchL3Interface{}
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: externalProductName("rec3-e")}, l3)).To(Succeed())
-		controllerutil.AddFinalizer(l3, networkRecoveryFinalizer)
+		controllerutil.AddFinalizer(l3, keepFinalizer)
 		Expect(k8sClient.Update(ctx, l3)).To(Succeed())
 		e := getExternal("rec3-e")
 		owner := intentOwner{kind: intentKindExternal, obj: e, status: e.Status.DeepCopy()}
@@ -259,7 +261,7 @@ var _ = Describe("Intent records", func() {
 			Expect(reconcileSubnet(c, "rec3-b1")).To(Succeed())
 		}
 		Expect(recordedVLANMembers(getSubnet("rec3-b1"))[sw]).To(BeEmpty())
-		controllerutil.RemoveFinalizer(got, networkRecoveryFinalizer)
+		controllerutil.RemoveFinalizer(got, keepFinalizer)
 		Expect(k8sClient.Update(ctx, got)).To(Succeed())
 	})
 

@@ -14,7 +14,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
@@ -27,8 +26,7 @@ import (
 // Synced and their sub-conditions follow from what the switchlet reports for
 // the SwitchConfig generation that includes the object. The SwitchConfig
 // compiler (SwitchConfigReconciler) writes them, in the same write as Compiled
-// and Applied. An object that still carries a finalizer of push delivery
-// (holdsPushFinalizer) reports that instead (reportPushFinalizers).
+// and Applied.
 
 // Reasons of Ready and its sub-conditions, besides those of Compiled and
 // Applied, of the switchlet (SwitchConfig condition Configured) and of the
@@ -50,26 +48,6 @@ const (
 	conditionPersistenceReady   = "PersistenceReady"
 	conditionRecoveryReady      = "RecoveryReady"
 )
-
-// holdsPushFinalizer reports whether push delivery left a finalizer on obj
-// that only the switch, or an operator, can release.
-func holdsPushFinalizer(obj client.Object) bool {
-	if _, ok := obj.(*api.SwitchVLAN); ok {
-		return controllerutil.ContainsFinalizer(obj, vlanAuthorityFinalizer)
-	}
-	return controllerutil.ContainsFinalizer(obj, networkRecoveryFinalizer)
-}
-
-// pushFinalizerChanged passes updates that hand the status of an object of a
-// switch from reportPushFinalizers to the report of its switchlet.
-var pushFinalizerChanged = predicate.Funcs{
-	UpdateFunc: func(e event.UpdateEvent) bool {
-		return holdsPushFinalizer(e.ObjectOld) != holdsPushFinalizer(e.ObjectNew)
-	},
-	CreateFunc:  func(event.CreateEvent) bool { return false },
-	DeleteFunc:  func(event.DeleteEvent) bool { return false },
-	GenericFunc: func(event.GenericEvent) bool { return false },
-}
 
 // switchletConnectionChanged passes updates of a Switch whose switchlet
 // connected or stopped: Ready of its objects depends on it.
@@ -144,12 +122,8 @@ func newSwitchletObjects(sw *api.Switch, config *api.SwitchConfig, desired *api.
 // compiler wrote this generation of the object before, which it recorded in
 // Applied, and nothing else that the object's part depends on changed since.
 func (p *switchletObjects) contains(s compileSource) bool {
-	switch p.heldReason {
-	case "":
+	if p.heldReason == "" {
 		return true
-	case reasonPushRemoved:
-		// Push applied it, and nothing keeps it applied.
-		return false
 	}
 	c := meta.FindStatusCondition(*compileSourceConditions(s.Obj), ConditionApplied)
 	return p.config.Generation > 0 && c != nil && c.ObservedGeneration == s.Obj.GetGeneration() && c.Reason != appliedReasonNotCompiled &&
@@ -203,8 +177,7 @@ func (p *switchletObjects) applied(s compileSource, o compileOutcome) *metav1.Co
 	case c.Reason == appliedReasonRolledBack:
 		c.Message = p.rollbackMessage(sourceID(s.Kind, s.Obj.GetName()))
 	case p.refusal != nil && c.Reason != appliedReasonNotCompiled:
-		// The applied generation can be one of push delivery, which the
-		// switchlet does not take over.
+		// The switchlet refused the generation, whatever it applied before.
 		c.Status, c.Reason = metav1.ConditionUnknown, appliedReasonPending
 		c.Message = fmt.Sprintf("The switchlet does not apply the SwitchConfig generation that includes this object: %s: %s", p.refusal.Reason, p.refusal.Message)
 	}
@@ -273,8 +246,8 @@ func readyConditions(obj client.Object) *[]metav1.Condition {
 }
 
 // setStatus writes Ready, its sub-conditions and the fields that go with
-// them into the status of s. What push delivery observed is cleared: nobody
-// reads the switch for the object any more.
+// them into the status of s. Fields that nobody observes on the switch are
+// cleared.
 func (p *switchletObjects) setStatus(s compileSource, o compileOutcome, applied *metav1.Condition) {
 	ready := p.ready(s, o, applied)
 	ready.Message = truncateMessage(ready.Message)
@@ -315,7 +288,7 @@ func (p *switchletObjects) setStatus(s compileSource, o compileOutcome, applied 
 // configuration that it no longer declares.
 func (r *SwitchConfigReconciler) clearPortConfiguration(ctx context.Context, obj client.Object) error {
 	i, ok := obj.(*api.SwitchInterface)
-	if !ok || !i.DeletionTimestamp.IsZero() || holdsPushFinalizer(i) || equality.Semantic.DeepEqual(i.Status.PortConfiguration, api.NetworkResourceStatus{}) {
+	if !ok || !i.DeletionTimestamp.IsZero() || equality.Semantic.DeepEqual(i.Status.PortConfiguration, api.NetworkResourceStatus{}) {
 		return nil
 	}
 	original := i.DeepCopy()
@@ -327,8 +300,7 @@ func (r *SwitchConfigReconciler) clearPortConfiguration(ctx context.Context, obj
 }
 
 // setVLANStatus sets the members from the switchlet's report of the applied
-// generation, or clears them. status.ownerID and status.targetIdentity belong
-// to the authority that push delivery took.
+// generation, or clears them.
 func (p *switchletObjects) setVLANStatus(v *api.SwitchVLAN, verified bool) {
 	st := &v.Status
 	st.ObservedGeneration = v.Generation

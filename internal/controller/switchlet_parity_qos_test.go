@@ -20,10 +20,10 @@ import (
 )
 
 // The switchlet derives from a compiled SwitchConfig the ACL, QoS and buffer
-// requests push delivery sends for the same device objects, in the same
+// requests recorded for the same device objects, in the same
 // order of kinds. Only the owner and the order inside lists differ: the
 // compiler sorts them, and the agent reads each of them as a set.
-func TestSwitchletSendsTheTrafficPushDeliverySends(t *testing.T) {
+func TestSwitchletSendsTheRecordedTraffic(t *testing.T) {
 	f, _ := trafficParityFixture()
 	compiled := compileSwitchConfig(1, f.sources, fixtureResolver)
 	for id, o := range compiled.Outcomes {
@@ -35,22 +35,22 @@ func TestSwitchletSendsTheTrafficPushDeliverySends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, order := map[string]pushRequest{}, []string{}
-	for _, push := range recordedPushRequests(t, "traffic") {
-		want[push.Source] = push
-		kind, _, _ := strings.Cut(push.Source, "/")
+	want, order := map[string]recordedRequest{}, []string{}
+	for _, rec := range recordedRequests(t, "traffic") {
+		want[rec.Source] = rec
+		kind, _, _ := strings.Cut(rec.Source, "/")
 		order = append(order, kind)
 	}
 	kinds := []string{}
 	for _, e := range d.Entries {
 		kinds = append(kinds, e.Network.Kind)
-		push, ok := want[e.Source]
+		rec, ok := want[e.Source]
 		if !ok {
-			t.Errorf("%s: push delivery sends no such request", e.Source)
+			t.Errorf("%s: no such request is recorded", e.Source)
 			continue
 		}
 		delete(want, e.Source)
-		if got, want := requestAsSets(t, e.Network.Spec), requestAsSets(t, push.Spec); !reflect.DeepEqual(got, want) {
+		if got, want := requestAsSets(t, e.Network.Spec), requestAsSets(t, rec.Spec); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s:\n got %v\nwant %v", e.Source, got, want)
 		}
 	}
@@ -63,7 +63,7 @@ func TestSwitchletSendsTheTrafficPushDeliverySends(t *testing.T) {
 }
 
 // trafficParityFixture returns the traffic policy objects of a switch, in
-// push delivery's order of kinds.
+// the recorded order of kinds.
 func trafficParityFixture() (*compileFixture, []parityObject) {
 	f := &compileFixture{switchName: "leaf1"}
 	manage := f.common(api.NetworkManagementPolicyManage)

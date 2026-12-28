@@ -23,8 +23,7 @@ import (
 )
 
 // FactsReader reads the device facts. The agent's backend implements it with
-// the functions that serve GetDeviceInfo, ListInterfaces, ListPorts and
-// GetInterfaceNeighbor under push delivery.
+// the functions that also serve the read commands.
 type FactsReader interface {
 	GetDeviceInfo(ctx context.Context) (*agent.SwitchDevice, *agent.Status)
 	ListInterfaces(ctx context.Context) (*agent.InterfaceList, *agent.Status)
@@ -36,8 +35,7 @@ const (
 	// DefaultFactsInterval is how often the facts are read. It is also the
 	// least time between two status writes for them, so that a flapping port
 	// or neighbor costs at most one write per interval, and the time within
-	// which a changed fact is reported. The manager polls a push switch at
-	// the same interval.
+	// which a changed fact is reported.
 	DefaultFactsInterval = time.Minute
 	// factsRetry is the first wait after facts that could not be read or
 	// written; it doubles up to the interval.

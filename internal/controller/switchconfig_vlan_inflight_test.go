@@ -19,7 +19,7 @@ var _ = Describe("A port removed while its addition is in flight", func() {
 	BeforeEach(ensureSwitchConfigNamespace)
 	It("stays held until a later generation took it off the switch", func() {
 		const sw = "inflight-leaf"
-		Expect(k8sClient.Create(ctx, &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: sw, Labels: map[string]string{"inflight-a": "y", "inflight-b": "y"}}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}})).To(Succeed())
+		Expect(k8sClient.Create(ctx, &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: sw, Labels: map[string]string{"inflight-a": "y", "inflight-b": "y"}}})).To(Succeed())
 		Expect(k8sClient.Create(ctx, &api.SwitchVXLANTunnel{ObjectMeta: metav1.ObjectMeta{Name: sw + "-vtep"},
 			Spec: api.SwitchVXLANTunnelSpec{NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: sw}, ManagementPolicy: api.NetworkManagementPolicyManage},
 				Name: "vtep", SourceAddress: "10.255.252.1", EVPNNVO: "nvo"}})).To(Succeed())

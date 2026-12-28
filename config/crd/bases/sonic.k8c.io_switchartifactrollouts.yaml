@@ -329,10 +329,9 @@ spec:
                     - sha256
                     - url
                     type: object
+                required:
+                - switchlet
                 type: object
-                x-kubernetes-validations:
-                - message: 'declare switchlet: files for push delivery were removed'
-                  rule: has(self.switchlet)
             required:
             - selector
             - spineSelector

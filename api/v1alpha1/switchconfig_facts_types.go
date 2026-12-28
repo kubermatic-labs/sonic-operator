@@ -7,15 +7,13 @@ package v1alpha1
 const SwitchConfigMaxInterfaces = 1024
 
 // SwitchConditionDeviceReported tells whether the device facts in the status
-// of a Switch in ConfigDelivery Switchlet (MAC address, SKU, firmware and
-// ports) are those its switchlet reports now. It is Unknown while there is no
+// of a Switch (MAC address, SKU, firmware and ports) are those its switchlet reports now. It is Unknown while there is no
 // report or the switchlet is not connected; the facts are then the last ones
 // it reported. It is False when a part of the report was not taken over.
 const SwitchConditionDeviceReported = "DeviceReported"
 
 // SwitchInterfaceConditionObserved tells whether the observed states of a
-// SwitchInterface of a switch in ConfigDelivery Switchlet are those its
-// switchlet reports now. It is Unknown while there is no report or the
+// SwitchInterface are those its switchlet reports now. It is Unknown while there is no report or the
 // switchlet is not connected; the states are then the last ones it reported.
 // It is False when the report does not list the port.
 const SwitchInterfaceConditionObserved = "Observed"

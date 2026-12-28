@@ -7,7 +7,6 @@ This directory contains the documentation for sonic-operator.
 - `installation/kustomize.md`: installation with the kustomize install profile (`installation/helm.md`: there is no chart).
 - `installation/first-switch.md`: bringing the first switch under the operator.
 - `installation/existing-switch.md`: installing the switchlet over SSH on a switch that runs SONiC already.
-- `installation/remove-push.md`: upgrading from a release with push delivery.
 - `architecture.md`: components and high-level flow.
 
 ## Concepts
@@ -19,7 +18,6 @@ This directory contains the documentation for sonic-operator.
 - `usage/provisioning.md`: ZTP scripts and ONIE installer delivery.
 - `usage/agent.md`: the flags, files and engine of the agent on the switch.
 - `usage/switchlet.md`: the switchlet, which fetches the SwitchConfig of its switch and applies it.
-- `usage/switchlet-migration.md`: moving a push-managed switch of an older release to the switchlet by reinstalling it.
 - `usage/switchcommand.md`: operator commands through SwitchCommand, and the kubectl sonic plugin.
 - `usage/vlans.md`: Layer-2 VLANs.
 - `usage/network-resources.md`: system, management, VRF, port channel, Layer-3 and static route resources.

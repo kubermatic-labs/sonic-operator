@@ -5,7 +5,7 @@ package agent_server
 import "fmt"
 
 // CallCode classifies a CallError. Names and values are the canonical ones of
-// gRPC, which earlier releases served.
+// gRPC.
 type CallCode uint32
 
 const (
@@ -39,7 +39,7 @@ type CallError struct {
 	Message string
 }
 
-// Error has the text of the gRPC status it replaced: the switchlet writes it
+// Error has the form of a gRPC status: the switchlet writes it
 // into the SwitchConfig's Configured condition.
 func (e *CallError) Error() string {
 	return fmt.Sprintf("rpc error: code = %s desc = %s", e.Code, e.Message)

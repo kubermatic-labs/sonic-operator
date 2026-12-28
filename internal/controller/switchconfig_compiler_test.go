@@ -10,7 +10,6 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -76,7 +75,7 @@ func leafFixture() *compileFixture {
 	i32 := func(v int32) *int32 { return &v }
 	swRef := &corev1.LocalObjectReference{Name: f.switchName}
 
-	f.sources = append(f.sources, baseConfigurationSource(baseSwitch(api.ConfigDeliverySwitchlet, api.FRRModeUnified))...)
+	f.sources = append(f.sources, baseConfigurationSource(baseSwitch(api.FRRModeUnified))...)
 	f.add(compileKindSystem, &api.SwitchSystem{ObjectMeta: om("leaf1-system"), Spec: api.SwitchSystemSpec{
 		NetworkResourceSpec: manage,
 		NTP: &api.SystemNTP{AdminState: "enabled", DHCP: "disabled", ServerRole: "disabled", SourceInterface: "eth0",
@@ -416,34 +415,6 @@ func TestSwitchConfigCompileManagementRollback(t *testing.T) {
 				t.Fatalf("management = %+v, want rollbackSeconds %d", r.Spec.Management, tc.want)
 			}
 		})
-	}
-}
-
-func TestSwitchConfigCompileAuthoritativeVLANNotRepresentable(t *testing.T) {
-	f := &compileFixture{switchName: "leaf1"}
-	vlan := func(name string, id uint32, policy api.VLANReconcilePolicy) {
-		f.add(compileKindVLAN, &api.SwitchVLAN{ObjectMeta: om(name), Spec: api.SwitchVLANSpec{
-			SwitchRef: api.SwitchVLANReference{Name: "leaf1"}, VLANID: id, ManagementPolicy: api.VLANManagementPolicyManage, ReconcilePolicy: policy,
-			Members: []api.SwitchVLANMember{{InterfaceName: "Ethernet0", TaggingMode: "tagged"}},
-		}})
-	}
-	vlan("leaf1-vlan10", 10, "Authoritative")
-	vlan("leaf1-vlan20", 20, api.VLANReconcilePolicyAdditive)
-	r := compileSwitchConfig(1, f.sources, nil)
-	if o := r.Outcomes["VLAN/leaf1-vlan10"]; o.Compiled || o.Reason != compiledReasonNotRepresentable {
-		t.Fatalf("authoritative VLAN: got %+v, want NotRepresentable", o)
-	}
-	if o := r.Outcomes["VLAN/leaf1-vlan20"]; !o.Compiled {
-		t.Fatalf("additive VLAN must still compile: %+v", o)
-	}
-	// The authoritative VLAN is only listed as observed.
-	if o := r.Spec.Ownership; len(r.Spec.VLANs) != 2 || o == nil || !slices.ContainsFunc(o.Observed, func(t api.SwitchConfigObservedTable) bool {
-		return t.Table == compileKindVLAN && fmt.Sprint(t.Keys) == "[Vlan10]"
-	}) {
-		t.Fatalf("only the additive VLAN may be managed: %+v, %+v", r.Spec.VLANs, o)
-	}
-	if len(r.Spec.Ports) != 1 || fmt.Sprint(r.Spec.Ports[0].VLANs.Tagged) != "[20]" {
-		t.Fatalf("the authoritative VLAN must not add membership: %+v", r.Spec.Ports)
 	}
 }
 

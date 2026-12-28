@@ -93,10 +93,8 @@ out="$(sonic status)"
 vlab::log "kubectl sonic status:"$'\n'"${out}"
 row="$(awk -v sw="${SL_SW}" '$1 == sw' <<<"${out}")"
 want_gen="$(sl::sc_generation "${SL_SW}")"
-read -r -a cols <<<"${row}"
-# SWITCH STATE DELIVERY CONNECTED...: the first three never hold spaces.
-[[ "${cols[2]:-}" == "Switchlet" ]] || vlab::die "${SL_SW}: kubectl sonic status shows delivery '${cols[2]:-}', want Switchlet"
-grep -Eq "^${SL_SW}[[:space:]]+[^[:space:]]+[[:space:]]+Switchlet[[:space:]]+True[[:space:]]" <<<"${row}" ||
+# SWITCH STATE CONNECTED...: the first two never hold spaces.
+grep -Eq "^${SL_SW}[[:space:]]+[^[:space:]]+[[:space:]]+True[[:space:]]" <<<"${row}" ||
   vlab::die "${SL_SW}: kubectl sonic status does not show the switchlet connected: ${row}"
 grep -Eq "^  SwitchletConnected[[:space:]]+True[[:space:]]+LeaseRenewed" <<<"$(sonic status "${SL_SW}")" ||
   vlab::log "${SL_SW}: note: kubectl sonic status ${SL_SW} shows no SwitchletConnected True LeaseRenewed line"

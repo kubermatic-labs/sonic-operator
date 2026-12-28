@@ -231,10 +231,11 @@ func TestSwitchletLatchesAGenerationThatCutsThePath(t *testing.T) {
 	}
 }
 
-// Push delivery has no check: a missed confirmation is always latched.
+// Without a switchlet confirmer there is no check: a missed confirmation is
+// always latched.
 func TestNoReachabilityCheckOutsideSwitchletMode(t *testing.T) {
 	if c, _ := newSwitchletConfirmerFor(false); c.reachability() != nil {
-		t.Fatal("push delivery must keep its latch")
+		t.Fatal("without the check a missed confirmation must stay latched")
 	}
 	if c, _ := newSwitchletConfirmerFor(true); c.reachability() == nil {
 		t.Fatal("the switchlet needs the check")

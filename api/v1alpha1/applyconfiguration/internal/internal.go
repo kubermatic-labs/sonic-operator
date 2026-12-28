@@ -2174,9 +2174,6 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: mlag
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigMLAGStatus
-    - name: ownershipAcceptedGeneration
-      type:
-        scalar: numeric
     - name: supportedSchemaVersions
       type:
         list:

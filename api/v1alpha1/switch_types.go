@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"slices"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -28,13 +27,6 @@ type PortSpec struct {
 type Management struct {
 	// Host is the address of the management interface.
 	Host string `json:"host"`
-	// Port is not used any more. It was the port of the agent that push
-	// delivery connected to.
-	// +optional
-	Port string `json:"port,omitempty"`
-	// Credentials is not used any more.
-	// +optional
-	Credentials v1.ObjectReference `json:"credentials,omitempty"`
 }
 
 // ZTP defines how a switch is identified while it is requesting its initial
@@ -269,55 +261,10 @@ func SwitchIdentityUsername(switchName string, uid types.UID, provisioningGenera
 	return fmt.Sprintf("switch:%s:%s:%d", switchName, SwitchIdentityTag(uid), provisioningGeneration)
 }
 
-// ConfigDelivery selects how a switch receives its configuration. Push, the
-// only other value of earlier releases, is refused on a new or changed field;
-// a stored one is kept and reported (see ManagedByPush).
-// +kubebuilder:validation:Enum=Switchlet
-type ConfigDelivery string
-
-const (
-	// ConfigDeliverySwitchlet: the switch's agent watches its own
-	// SwitchConfig in kube-apiserver; the manager never dials the switch.
-	ConfigDeliverySwitchlet ConfigDelivery = "Switchlet"
-	// configDeliveryPush: the manager of an earlier release dialed the
-	// switch's agent. Only stored objects have it.
-	configDeliveryPush ConfigDelivery = "Push"
-)
-
-// ManagedByPush reports whether a manager of an earlier release delivered to
-// the switch by push, and nobody declared the switchlet since. The manager
-// then does nothing for the switch but say so: its agent does not read its
-// SwitchConfig.
-//
-// Push was the default, and it was not stored. A Switch without the field is
-// told from a new one by what every release leaves on a Switch in its first
-// reconcile: its finalizer and status.state. Both are checked, because a
-// replace of the object drops the finalizer but not the status. A new Switch
-// gets the finalizer and the field in one write.
-func (s *Switch) ManagedByPush() bool {
-	for _, declared := range []ConfigDelivery{s.Spec.ConfigDelivery, s.Status.ConfigDelivery} {
-		if declared != "" {
-			return declared == configDeliveryPush
-		}
-	}
-	return s.Status.State != "" || slices.Contains(s.Finalizers, SwitchFinalizer)
-}
-
-// UsesSwitchlet reports whether the switch receives its configuration through
-// its switchlet: every Switch that is not ManagedByPush.
-func (s *Switch) UsesSwitchlet() bool {
-	return s != nil && !s.ManagedByPush()
-}
-
 // SwitchConditionSwitchletConnected is True while the switchlet of a Switch
-// in ConfigDelivery Switchlet renews its Lease. It is False with a reason
+// renews its Lease. It is False with a reason
 // when the Lease lapsed or the switch's client certificate expired.
 const SwitchConditionSwitchletConnected = "SwitchletConnected"
-
-// SwitchConditionDeliverySupported is False with reason PushRemoved on a
-// Switch that is still set to push delivery (see ManagedByPush), which the
-// manager does not configure. Other Switches do not have it.
-const SwitchConditionDeliverySupported = "DeliverySupported"
 
 // SwitchConditionPaused is True while spec.paused is set: the manager starts
 // no new write to the switch.
@@ -424,17 +371,6 @@ type SwitchSpec struct {
 	// Enrollment configures how the switch enrolls.
 	// +optional
 	Enrollment *SwitchEnrollment `json:"enrollment,omitempty"`
-
-	// ConfigDelivery selects how the switch receives its configuration.
-	// Switchlet, the only value, means that the switch's agent watches its own
-	// SwitchConfig in kube-apiserver with its enrolled client certificate: the
-	// manager opens no connection to the switch. The manager sets the field on
-	// a new Switch. It does not on a Switch that an earlier release configured
-	// by push, and it configures neither that one nor one with the value Push:
-	// the condition DeliverySupported says so. Set the field when the switch is
-	// reinstalled for its switchlet.
-	// +optional
-	ConfigDelivery ConfigDelivery `json:"configDelivery,omitempty"`
 
 	// Paused stops the manager from starting any new write to this switch:
 	// no new SwitchConfig generation is written or sent, and no per-kind
@@ -556,11 +492,6 @@ type SwitchStatus struct {
 	// State represents the high-level state of the Switch.
 	// +optional
 	State SwitchState `json:"state,omitempty"`
-
-	// ConfigDelivery is the last delivery the manager used for the switch. The
-	// manager restores spec.configDelivery from it if the field is removed.
-	// +optional
-	ConfigDelivery ConfigDelivery `json:"configDelivery,omitempty"`
 
 	// Ports represents the status of each port on the Switch.
 	// +optional

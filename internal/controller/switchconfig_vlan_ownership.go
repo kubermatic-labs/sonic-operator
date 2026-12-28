@@ -59,13 +59,12 @@ func switchletCapable(sc *api.SwitchConfig, capability string) bool {
 // removes it when the switch honours the requested policy (#222). A
 // switchlet that does not report the capability applies every VLAN as
 // Additive with deletionPolicy Orphan, whatever the SwitchConfig says.
-// Additive asks for nothing more, also with deletionPolicy Delete, and an
-// Authoritative VLAN is not delivered at all (Compiled is False), so only
+// Additive asks for nothing more, also with deletionPolicy Delete, so only
 // Owned is downgraded. sc is the switch's SwitchConfig, or nil.
 func setVLANDowngraded(v *api.SwitchVLAN, sw *api.Switch, sc *api.SwitchConfig) {
 	members := !switchletCapable(sc, api.SwitchConfigCapabilityVLANOwnership)
 	deletion := vlanDeletesThroughOwnership(v) && (members || !switchletCapable(sc, api.SwitchConfigCapabilityVLANDeletion))
-	if !sw.UsesSwitchlet() || v.Spec.ManagementPolicy != api.VLANManagementPolicyManage || v.Spec.ReconcilePolicy != api.VLANReconcilePolicyOwned ||
+	if v.Spec.ManagementPolicy != api.VLANManagementPolicyManage || v.Spec.ReconcilePolicy != api.VLANReconcilePolicyOwned ||
 		(!members && !deletion) {
 		meta.RemoveStatusCondition(&v.Status.Conditions, api.SwitchVLANConditionDowngraded)
 		return

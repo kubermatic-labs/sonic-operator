@@ -79,8 +79,8 @@ func (b *releaseBackend) ReleaseNetworkClaims(ctx context.Context, claims []stri
 }
 
 // A dropped port is not reported as kept configuration: a port is never
-// deleted, so nothing was blocked. The record of one that push delivery
-// adopted stays under the kind claim while the switchlet writes no ports.
+// deleted, so nothing was blocked. The record of one that an earlier
+// agent adopted stays under the kind claim while the switchlet writes no ports.
 func TestDroppedClaimsLeavesOutPorts(t *testing.T) {
 	s, own, _, _ := ownServer(t)
 	s.SwitchAgent = &releaseBackend{ownBackend: own, extra: map[string][]string{"Port/p": {"PORT|Ethernet124"}, "MLAG/m": {"MCLAG_DOMAIN|1"}}}

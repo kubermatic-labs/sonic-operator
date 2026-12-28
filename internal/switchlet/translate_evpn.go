@@ -13,12 +13,10 @@ import (
 )
 
 // The switchlet sends a generation as one transaction, which has 45 s to
-// apply and verify. Push delivery instead splits a generation's EVPN entries
-// over several deliveries (switchConfigMaxEVPNEntries in
-// internal/controller). A generation above these limits is refused before
+// apply and verify. A generation above these limits is refused before
 // anything is written, rather than applied and rolled back for lack of time.
 //
-// NOT MEASURED ON HARDWARE. maxEVPNSingleEntries is push delivery's limit
+// NOT MEASURED ON HARDWARE. maxEVPNSingleEntries is the limit
 // for the kinds the agent checks one at a time, with the estimate it is
 // based on (about 16 container commands per entry). L2VNIs are checked
 // together, so they have their own limit, the number of mappings one
@@ -60,8 +58,8 @@ func evpnUnsupported(spec *api.SwitchConfigSpec) []string {
 // evpnDeclared reports whether spec holds an EVPN advertisement policy (a
 // SwitchEVPN). The compiler writes evpnAdminState Down and no advertised
 // L2VNI for a tunnel without one, which cannot be told from a Down
-// SwitchEVPN without mappings. No entry is derived for either: push delivery
-// writes nothing without a SwitchEVPN, and the second one advertises nothing.
+// SwitchEVPN without mappings. No entry is derived for either: there is
+// nothing to write without a SwitchEVPN, and the second one advertises nothing.
 func evpnDeclared(spec *api.SwitchConfigSpec) bool {
 	if spec.VXLAN == nil {
 		return false
@@ -70,7 +68,7 @@ func evpnDeclared(spec *api.SwitchConfigSpec) bool {
 }
 
 // evpnRequest and evpnPeerRequest are the specs of an EVPN and an EVPNPeer
-// request: as in push delivery, the mappings the references name go with
+// request: the mappings the references name go with
 // them, in the same order.
 type evpnRequest struct {
 	api.SwitchEVPNSpec `json:",inline"`
@@ -93,8 +91,8 @@ func addVXLANTunnel(spec *api.SwitchConfigSpec, common api.NetworkResourceSpec, 
 	return add("VXLANTunnel", string(v.TunnelName), &api.SwitchVXLANTunnelSpec{NetworkResourceSpec: common, Name: v.TunnelName, SourceAddress: v.SourceAddress, EVPNNVO: v.EVPNNVO})
 }
 
-// addOverlay adds the VLANVNI, EVPN, EVPNPeer and DHCPRelay entries of spec,
-// in the order of push delivery. They follow the VLANs and the tunnel.
+// addOverlay adds the VLANVNI, EVPN, EVPNPeer and DHCPRelay entries of spec.
+// They follow the VLANs and the tunnel.
 func addOverlay(spec *api.SwitchConfigSpec, common api.NetworkResourceSpec, add addEntry) error {
 	mappings, err := evpnMappings(spec)
 	if err != nil {
@@ -326,7 +324,7 @@ func vlansByID(spec *api.SwitchConfigSpec) []api.SwitchConfigVLAN {
 // vlanObserved reports whether spec.ownership says that the generation does
 // not manage the VLAN itself. Such a VLAN is in spec.vlans only for its
 // L2VNI or DHCP relay: it gets no VLAN entry, like the VLAN of an Observe
-// SwitchVLAN, or without one, in push delivery.
+// SwitchVLAN, or without one.
 func vlanObserved(spec *api.SwitchConfigSpec, id uint32) bool {
 	if spec.Ownership == nil {
 		return false

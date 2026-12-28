@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The messages of the agent's apply and read path: a SwitchConfig generation
-// with its result, and the device reads. They are used without gRPC by the
-// switchlet. The gRPC service in pkg/agent/proto imports them.
+// with its result, and the device reads. The switchlet uses them in its own
+// process; no service is defined on them.
 //
 // The transaction journal on a switch stores the SHA-256 of the
 // deterministic encoding of ApplySwitchConfigRequest, and SwitchCommand
@@ -130,13 +130,8 @@ type GetDeviceInfoResponse struct {
 	SonicOsVersion  string                 `protobuf:"bytes,4,opt,name=sonic_os_version,json=sonicOsVersion,proto3" json:"sonic_os_version,omitempty"`
 	AsicType        string                 `protobuf:"bytes,5,opt,name=asic_type,json=asicType,proto3" json:"asic_type,omitempty"`
 	Readiness       uint32                 `protobuf:"varint,6,opt,name=readiness,proto3" json:"readiness,omitempty"`
-	// push_delivery is set by an agent that serves push delivery: it runs
-	// without --switchlet and applies nothing on its own. An agent that runs
-	// as switchlet, or one that predates the field, leaves it unset, so the
-	// manager never takes an unset field as evidence of a push agent.
-	PushDelivery  bool `protobuf:"varint,7,opt,name=push_delivery,json=pushDelivery,proto3" json:"push_delivery,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *GetDeviceInfoResponse) Reset() {
@@ -209,13 +204,6 @@ func (x *GetDeviceInfoResponse) GetReadiness() uint32 {
 		return x.Readiness
 	}
 	return 0
-}
-
-func (x *GetDeviceInfoResponse) GetPushDelivery() bool {
-	if x != nil {
-		return x.PushDelivery
-	}
-	return false
 }
 
 // The interface message containing details about a single interface.
@@ -1563,15 +1551,14 @@ const file_internal_agent_agentpb_messages_proto_rawDesc = "" +
 	"\x06Status\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\rR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\"\x16\n" +
-	"\x14GetDeviceInfoRequest\"\x93\x02\n" +
+	"\x14GetDeviceInfoRequest\"\x83\x02\n" +
 	"\x15GetDeviceInfoResponse\x12.\n" +
 	"\x06status\x18\x01 \x01(\v2\x16.switchagent.v1.StatusR\x06status\x12\x14\n" +
 	"\x05hwsku\x18\x02 \x01(\tR\x05hwsku\x12*\n" +
 	"\x11local_mac_address\x18\x03 \x01(\tR\x0flocalMacAddress\x12(\n" +
 	"\x10sonic_os_version\x18\x04 \x01(\tR\x0esonicOsVersion\x12\x1b\n" +
 	"\tasic_type\x18\x05 \x01(\tR\basicType\x12\x1c\n" +
-	"\treadiness\x18\x06 \x01(\rR\treadiness\x12#\n" +
-	"\rpush_delivery\x18\a \x01(\bR\fpushDelivery\"\x90\x02\n" +
+	"\treadiness\x18\x06 \x01(\rR\treadinessJ\x04\b\a\x10\bR\rpush_delivery\"\x90\x02\n" +
 	"\tInterface\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1f\n" +
 	"\vnative_name\x18\x02 \x01(\tR\n" +

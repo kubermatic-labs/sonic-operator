@@ -387,7 +387,7 @@ func (e *accessEnv) enrolledSwitch(name string) *api.Switch {
 	e.t.Helper()
 	ctx := e.t.Context()
 	sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchSpec{
-		MacAddress: "aa:bb:cc:00:00:02", SerialNumber: "SN-" + name, ProvisioningGeneration: 1, ConfigDelivery: api.ConfigDeliverySwitchlet,
+		MacAddress: "aa:bb:cc:00:00:02", SerialNumber: "SN-" + name, ProvisioningGeneration: 1,
 	}}
 	if err := e.admin.Create(ctx, sw); err != nil {
 		e.t.Fatal(err)

@@ -461,8 +461,8 @@ func TestTranslate(t *testing.T) {
 	}
 }
 
-func TestPushDeliveryClaims(t *testing.T) {
-	got := PushDeliveryClaims([]string{"VRF/" + OwnerID("VRF", "a"), "VRF/7b1d-uid", "ACLPolicy/7b1d-uid", "MLAG/7b1d-uid", "VRF/*"})
+func TestForeignClaims(t *testing.T) {
+	got := ForeignClaims([]string{"VRF/" + OwnerID("VRF", "a"), "VRF/7b1d-uid", "ACLPolicy/7b1d-uid", "MLAG/7b1d-uid", "VRF/*"})
 	if !slices.Equal(got, []string{"ACLPolicy/7b1d-uid", "MLAG/7b1d-uid", "VRF/7b1d-uid"}) {
 		t.Fatalf("%v", got)
 	}

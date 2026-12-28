@@ -8,15 +8,13 @@ import (
 	"sync"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
-	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 // ArtifactReconciler releases the switchlet versions declared in
@@ -94,7 +92,7 @@ func (r *ArtifactReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if obj.Spec.Switchlet == nil {
-		return ctrl.Result{}, r.refusePushArtifact(ctx, obj)
+		return ctrl.Result{}, reconcile.TerminalError(errArtifactNoSwitchlet)
 	}
 	result, err := r.reconcileSwitchlet(ctx, obj)
 	if errors.Is(err, errArtifactChanged) {
@@ -103,23 +101,9 @@ func (r *ArtifactReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	return result, err
 }
 
-// refusePushArtifact reports a SwitchArtifact that an earlier release stored
-// with files for push delivery. Nothing acts on it, and it holds back no other
-// switch.
-func (r *ArtifactReconciler) refusePushArtifact(ctx context.Context, obj *api.SwitchArtifact) error {
-	original := obj.DeepCopy()
-	obj.Status.ObservedGeneration = obj.Generation
-	obj.Status.ConfigurationVerified, obj.Status.RuntimeVerified, obj.Status.PersistenceVerified = false, false, false
-	message := "This SwitchArtifact declares files for push delivery, which was removed: it has no effect any more. The files stay on the switch as they are; they change only with a new installation of the switch. Delete this object"
-	for _, t := range []string{"Ready", "ConfigurationReady", "RuntimeReady", "PersistenceReady", "RecoveryReady"} {
-		meta.SetStatusCondition(&obj.Status.Conditions, metav1.Condition{Type: t, Status: metav1.ConditionFalse, Reason: reasonPushRemoved, Message: message, ObservedGeneration: obj.Generation})
-	}
-	if equality.Semantic.DeepEqual(original, obj) {
-		return nil
-	}
-	log.FromContext(ctx).Error(nil, message, "switchArtifact", client.ObjectKeyFromObject(obj), "switch", obj.Spec.SwitchName)
-	return client.IgnoreNotFound(r.Status().Patch(ctx, obj, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})))
-}
+// errArtifactNoSwitchlet: the CRD requires the field, so only an object that was
+// stored under an older schema is without it. Nothing acts on it.
+var errArtifactNoSwitchlet = errors.New("spec.switchlet is not set: declare a switchlet release, or delete the SwitchArtifact")
 
 func (r *ArtifactReconciler) checkArtifactClaims(ctx context.Context, obj *api.SwitchArtifact) error {
 	claims := &api.SwitchArtifactList{}

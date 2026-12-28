@@ -20,6 +20,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
+func schemaVLAN() *api.SwitchVLAN {
+	return &api.SwitchVLAN{Spec: api.SwitchVLANSpec{
+		SwitchRef: api.SwitchVLANReference{Name: "leaf"}, VLANID: 100,
+		ManagementPolicy: api.VLANManagementPolicyManage,
+		Members:          []api.SwitchVLANMember{{InterfaceName: "Ethernet0", TaggingMode: "untagged"}},
+	}}
+}
+
 func TestSwitchVLANSchema(t *testing.T) {
 	env := &envtest.Environment{
 		BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir(),
@@ -134,7 +142,7 @@ func TestSwitchVLANSchema(t *testing.T) {
 		if !reflect.DeepEqual(confirmed.Status, got.Status) || confirmed.Generation != 2 {
 			t.Fatalf("ownership status not preserved: %#v", confirmed)
 		}
-		confirmed.Finalizers = []string{vlanAuthorityFinalizer}
+		confirmed.Finalizers = []string{"example.com/keep"}
 		if err := c.Update(t.Context(), confirmed); err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +153,7 @@ func TestSwitchVLANSchema(t *testing.T) {
 			t.Fatal(err)
 		}
 		if confirmed.DeletionTimestamp.IsZero() || len(confirmed.Finalizers) != 1 {
-			t.Fatal("API deletion did not retain authority finalizer")
+			t.Fatal("API deletion did not retain the finalizer")
 		}
 	})
 }

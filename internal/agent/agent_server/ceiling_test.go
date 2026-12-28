@@ -118,20 +118,11 @@ func TestSafeFlagDefaults(t *testing.T) {
 	t.Parallel()
 	for name, want := range map[string]string{
 		"read-only": "true", "allow-network-config": "false", "allow-host-config": "false", "allow-breakout": "false",
-		"allow-authoritative-vlans": "false", "allow-artifacts": "false", "switchlet": "false",
+		"allow-authoritative-vlans": "false", "allow-artifacts": "false", "switchlet": "true",
 		"vlan-authority-journal-dir": "", "network-journal-dir": "", "breakout-journal-dir": "", "host-journal-dir": "",
 	} {
 		if f := flag.Lookup(name); f == nil || f.DefValue != want {
 			t.Errorf("--%s: %+v, want default %q", name, f, want)
-		}
-	}
-}
-
-func TestRemovedFlagsAreGone(t *testing.T) {
-	t.Parallel()
-	for name := range removedFlags {
-		if flag.Lookup(name) != nil {
-			t.Errorf("--%s is both a flag and a removed flag", name)
 		}
 	}
 }

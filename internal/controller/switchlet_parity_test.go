@@ -19,9 +19,9 @@ import (
 )
 
 // The switchlet derives from a compiled SwitchConfig the port, management
-// and system requests that push delivery sends for the same device objects.
+// and system requests recorded for the same device objects.
 // Only the identity differs: owner, target and revision.
-func TestSwitchletSendsWhatPushDeliverySends(t *testing.T) {
+func TestSwitchletSendsTheRecordedHostRequests(t *testing.T) {
 	f, _ := hostParityFixture()
 	compiled := compileSwitchConfig(1, f.sources, fixtureResolver)
 	d, err := switchlet.Translate(&api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Name: "leaf1", UID: "sc", Generation: 1}, Spec: compiled.Spec}, 0,
@@ -33,9 +33,9 @@ func TestSwitchletSendsWhatPushDeliverySends(t *testing.T) {
 	for _, e := range d.Entries {
 		sent[e.Source] = e.Network
 	}
-	recorded := recordedPushRequests(t, "host")
+	recorded := recordedRequests(t, "host")
 	if len(sent) != len(recorded) {
-		t.Fatalf("%d entries, push delivery sends %d", len(sent), len(recorded))
+		t.Fatalf("%d entries, %d are recorded", len(sent), len(recorded))
 	}
 	for _, want := range recorded {
 		got := sent[want.Source]
@@ -59,7 +59,7 @@ func TestSwitchletSendsWhatPushDeliverySends(t *testing.T) {
 		}
 		g.Owner, g.Target, g.Revision = "", "", ""
 		if !reflect.DeepEqual(g, w) {
-			t.Errorf("%s: the request differs from push delivery's", want.Source)
+			t.Errorf("%s: the request differs from the recorded one", want.Source)
 		}
 	}
 }
@@ -101,7 +101,7 @@ func hostParityFixture() (*compileFixture, []parityObject) {
 }
 
 // portFieldsSent returns the fields of a Port request, without those the
-// agent accepts from push delivery but does not write.
+// agent accepts but does not write.
 func portFieldsSent(t *testing.T, raw []byte) map[string]any {
 	t.Helper()
 	out := map[string]any{}

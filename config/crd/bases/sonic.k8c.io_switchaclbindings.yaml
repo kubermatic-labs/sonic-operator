@@ -78,8 +78,8 @@ spec:
                 x-kubernetes-list-type: set
               managementPolicy:
                 default: Observe
-                description: NetworkManagementPolicy permits writes only with the
-                  manager and agent gates.
+                description: NetworkManagementPolicy permits writes only within the
+                  write ceiling of the agent.
                 enum:
                 - Observe
                 - Manage

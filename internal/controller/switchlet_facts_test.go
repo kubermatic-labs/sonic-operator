@@ -51,7 +51,7 @@ func newFactsFixture(t *testing.T, objs ...client.Object) *factsFixture {
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = api.AddToScheme(scheme)
 	f := &factsFixture{t: t, now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
-	s := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf", UID: "leaf-uid", Finalizers: []string{api.SwitchFinalizer}}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}}
+	s := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf", UID: "leaf-uid", Finalizers: []string{api.SwitchFinalizer}}}
 	lease := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: "leaf"},
 		Spec: coordinationv1.LeaseSpec{RenewTime: ptr.To(metav1.NewMicroTime(f.now)), LeaseDurationSeconds: ptr.To(int32(40))}}
 	sc := (&SwitchConfigReconciler{}).desiredSwitchConfig(s, api.SwitchConfigSpec{SchemaVersion: 1})
@@ -273,7 +273,7 @@ func TestSwitchletReportDeletesNothing(t *testing.T) {
 
 // The report is input: it reaches only objects of its own switch.
 func TestSwitchletReportIsConfinedToItsSwitch(t *testing.T) {
-	other := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "other", UID: "other-uid"}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}}
+	other := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "other", UID: "other-uid"}}
 	// An object of the other switch under a name of leaf's.
 	foreign := &api.SwitchInterface{ObjectMeta: metav1.ObjectMeta{Name: "leaf-eth1-0", OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(other, api.GroupVersion.WithKind("Switch"))}},
 		Spec: api.SwitchInterfaceSpec{Handle: "eth1-0", NativeName: "Ethernet4", SwitchRef: &corev1.LocalObjectReference{Name: "other"}}}

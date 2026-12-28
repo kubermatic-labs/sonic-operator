@@ -1255,8 +1255,7 @@ spec:
                 description: |-
                   SecretRevision counts the changes of the values in the switch's own
                   Secret, so that a changed value under an unchanged key is a new
-                  generation. It is set by the compiler for a switch in switchlet delivery
-                  and is not derived from a value.
+                  generation. It is set by the compiler and is not derived from a value.
                 format: int64
                 minimum: 1
                 type: integer
@@ -1907,14 +1906,6 @@ spec:
                 - eligible
                 - reason
                 type: object
-              ownershipAcceptedGeneration:
-                description: |-
-                  OwnershipAcceptedGeneration was written by the push delivery of earlier
-                  releases and is never written any more. It is kept because it tells
-                  "kubectl sonic reprovision finalizers" that the status comes from push
-                  delivery, not from the switchlet of a reinstalled switch.
-                format: int64
-                type: integer
               supportedSchemaVersions:
                 description: |-
                   SupportedSchemaVersions lists the spec.schemaVersion values the switch

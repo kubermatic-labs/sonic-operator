@@ -48,9 +48,8 @@ const (
 	FabricRolloutReasonAborted          = "Aborted"
 	FabricRolloutReasonBatchReleased    = "BatchReleased"
 	FabricRolloutReasonComplete         = "Complete"
-	// FabricRolloutReasonSuperseded is not set any more. A rollout that a
-	// manager with push delivery paused with it stays paused until an
-	// operator resumes.
+	// FabricRolloutReasonSuperseded is not set any more. A rollout that is
+	// paused with it stays paused until an operator resumes.
 	FabricRolloutReasonSuperseded = "Superseded"
 	// FabricRolloutReasonUnconverged is the reason of phase Degraded.
 	FabricRolloutReasonUnconverged = "Unconverged"

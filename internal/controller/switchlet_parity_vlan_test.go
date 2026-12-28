@@ -13,10 +13,10 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet"
 )
 
-// The switchlet derives from a compiled SwitchConfig the VLAN requests push
-// delivery sends for the same SwitchVLANs, with every policy that both know.
+// The switchlet derives from a compiled SwitchConfig the VLAN requests
+// recorded for the same SwitchVLANs, with every policy that both know.
 // Only the owner and the order of the members differ.
-func TestSwitchletSendsTheVLANsPushDeliverySends(t *testing.T) {
+func TestSwitchletSendsTheRecordedVLANs(t *testing.T) {
 	f, _ := vlanParityFixture()
 	compiled := compileSwitchConfig(1, f.sources, fixtureResolver)
 	for id, o := range compiled.Outcomes {
@@ -32,9 +32,9 @@ func TestSwitchletSendsTheVLANsPushDeliverySends(t *testing.T) {
 	for _, e := range d.Entries {
 		sent[e.Source] = e.Network
 	}
-	recorded := recordedPushRequests(t, "vlan")
+	recorded := recordedRequests(t, "vlan")
 	if len(sent) != len(recorded) {
-		t.Errorf("%d entries, push delivery sends %d", len(sent), len(recorded))
+		t.Errorf("%d entries, %d are recorded", len(sent), len(recorded))
 	}
 	for _, want := range recorded {
 		got := sent[want.Source]

@@ -27,17 +27,6 @@ const (
 	VLANReconcilePolicyOwned    VLANReconcilePolicy = "Owned"
 )
 
-// vlanReconcilePolicyAuthoritative owned the whole membership of a VLAN under
-// push delivery. New objects cannot say it, but earlier releases stored it.
-const vlanReconcilePolicyAuthoritative VLANReconcilePolicy = "Authoritative"
-
-// Authoritative reports whether the SwitchVLAN still has the reconcile policy
-// Authoritative of an earlier release. Nothing applies it any more, and it
-// must not be taken for another policy.
-func (v *SwitchVLAN) Authoritative() bool {
-	return v.Spec.ReconcilePolicy == vlanReconcilePolicyAuthoritative
-}
-
 // VLANDeletionPolicy selects release-only or guarded deletion for owned VLANs.
 // +kubebuilder:validation:Enum=Orphan;Delete
 type VLANDeletionPolicy string

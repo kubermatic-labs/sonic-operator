@@ -35,9 +35,9 @@ const (
 	defaultVRF = "default"
 )
 
-// OwnerPrefix starts every owner ID the switchlet derives. The manager's push
-// delivery uses source object UIDs instead; a switch whose journals hold
-// those is not taken over by the switchlet (see PushDeliveryClaims).
+// OwnerPrefix starts every owner ID the switchlet derives. A
+// switch whose journals hold other owners is not taken over by the switchlet
+// (see ForeignClaims).
 const OwnerPrefix = agent.SwitchletOwnerPrefix
 
 // OwnerID is the owner of the object of kind with target in the network
@@ -124,8 +124,7 @@ func (s *SecretValues) value(key api.SwitchSecretKey) (host.Credential, error) {
 }
 
 // Translate derives the delivery of one SwitchConfig generation: one request
-// per object of a supported kind, with the same spec the manager's push
-// delivery sends for an equivalent device object, and the ownership section.
+// per object of a supported kind, and the ownership section.
 // secrets holds the values of ReferencedSecretKeys; it may be nil when there
 // are none. The entries hold those values: never log or report them.
 //
@@ -145,7 +144,7 @@ func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretVa
 	add := func(kind, target string, s any) error {
 		return appendEntry(d, kind, target, OwnerID(kind, target), s)
 	}
-	// The entries are in the order of the push delivery, except for the VLANs.
+	// The order of the entries matters: an object follows those it refers to.
 	if err := addHostAndPorts(sc, common, secrets, add); err != nil {
 		return nil, err
 	}
@@ -164,9 +163,7 @@ func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretVa
 			return nil, err
 		}
 	}
-	// Unlike push delivery, which stages the entries of a new VLAN over
-	// several rounds, the switchlet sends one generation: a VLAN comes before
-	// its VLAN interface, which the agent refuses without the VLAN.
+	// A VLAN comes before its VLAN interface, which the agent refuses without the VLAN.
 	if err := addVLANs(d, spec); err != nil {
 		return nil, err
 	}
@@ -275,9 +272,8 @@ func addHostAndPorts(sc *api.SwitchConfig, common api.NetworkResourceSpec, secre
 	return nil
 }
 
-// portRequest is the spec of a Port network request, as the manager's push
-// delivery sends it for a SwitchInterface, without the fields the agent does
-// not write (handle, and adminState when it is not managed).
+// portRequest is the spec of a Port network request, without the fields the agent
+// does not write (handle, and adminState when it is not managed).
 type portRequest struct {
 	api.NetworkResourceSpec `json:",inline"`
 	NativeName              string `json:"nativeName"`
@@ -316,8 +312,7 @@ type hostRequest struct {
 	request host.Request
 }
 
-// hostRequests derives the System and Management requests of sc. Unlike push
-// delivery, whose requests carry the UIDs of the object and the Switch, the
+// hostRequests derives the System and Management requests of sc. Their
 // owner and target depend only on what is configured and on the switch's
 // name, so the switch's host record stays valid across SwitchConfig objects.
 //
@@ -352,7 +347,7 @@ func hostRequests(sc *api.SwitchConfig, secrets *SecretValues) ([]hostRequest, e
 			}
 			q.System.SNMP = snmp
 			// The Secret's version, never a hash of a value, joins the
-			// public revision, as in push delivery.
+			// public revision.
 			if secrets != nil && secrets.Version != "" {
 				q.Revision += "-secret-rv-" + secrets.Version
 			}
@@ -400,9 +395,7 @@ func hostSNMP(s *api.SwitchConfigSNMP, secrets *SecretValues) (*host.SNMP, error
 	return out, nil
 }
 
-// vlanRequest is the spec of a VLAN network request, field for field the
-// one the manager's push delivery sends for a SwitchVLAN
-// (controller.vlanNetworkRequest).
+// vlanRequest is the spec of a VLAN network request.
 type vlanRequest struct {
 	VLANID          uint32                  `json:"vlanID"`
 	ReconcilePolicy api.VLANReconcilePolicy `json:"reconcilePolicy"`
@@ -616,12 +609,11 @@ func deliveredKinds() []string {
 	return out
 }
 
-// PushDeliveryClaims returns the claims of supported kinds among claims that
-// were not written by a switchlet: their owner is a Kubernetes object UID
-// from the manager's push delivery. The switchlet does not take such a
-// switch over: its generations would conflict with those records, and its
+// ForeignClaims returns the claims of supported kinds among claims whose
+// owner no switchlet derived. The switchlet does not take over a switch that
+// has some: its generations would conflict with those records, and its
 // deletes would remove them.
-func PushDeliveryClaims(claims []string) []string {
+func ForeignClaims(claims []string) []string {
 	var out []string
 	for _, c := range claims {
 		kind, owner, ok := strings.Cut(c, "/")

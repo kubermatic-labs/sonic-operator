@@ -86,7 +86,7 @@ const (
 	ReasonNotSupportedBySwitchlet = "NotSupportedBySwitchlet"
 	ReasonInvalidSpec             = "InvalidSpec"
 	ReasonSecretMissing           = "SecretMissing"
-	ReasonPushDeliveryState       = "PushDeliveryState"
+	ReasonForeignJournalRecords   = "ForeignJournalRecords"
 	ReasonRoutingModeMismatch     = "RoutingModeMismatch"
 	ReasonNotApplied              = "NotApplied"
 	ReasonOperationPending        = "NetworkOperationPending"
@@ -495,8 +495,8 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 		s.cfg.Logf("reading the switch's claims: %v", err)
 		return retryBackoff
 	}
-	if push := PushDeliveryClaims(claims); len(push) > 0 {
-		notApplied(ReasonPushDeliveryState, fmt.Sprintf("the switch holds configuration written by the manager's push delivery (%s); the switchlet does not take it over. Reprovision the switch, or deliver this switch by push", truncate(fmt.Sprint(push), 512)))
+	if foreign := ForeignClaims(claims); len(foreign) > 0 {
+		notApplied(ReasonForeignJournalRecords, fmt.Sprintf("the journals of the switch hold records that no switchlet wrote (%s); the switchlet does not take their configuration over. Install SONiC on the switch again through ONIE, which clears the journals", truncate(fmt.Sprint(foreign), 512)))
 		return s.write(ctx, sc, st, 5*time.Minute)
 	}
 	var secrets *SecretValues

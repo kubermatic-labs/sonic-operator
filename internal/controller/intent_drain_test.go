@@ -101,7 +101,7 @@ var _ = Describe("A deleted Subnet whose ports the switchlet removes", func() {
 		e := env{sw: fmt.Sprintf("drain-leaf-%d", n), subnet: fmt.Sprintf("drain-a%d", n)}
 		vpc := fmt.Sprintf("drain-vpc-%d", n)
 		Expect(k8sClient.Create(ctx, &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: e.sw, Labels: map[string]string{vpc: "y"}},
-			Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}})).To(Succeed())
+			Spec: api.SwitchSpec{}})).To(Succeed())
 		Expect(k8sClient.Create(ctx, &api.SwitchVXLANTunnel{ObjectMeta: metav1.ObjectMeta{Name: e.sw + "-vtep"},
 			Spec: api.SwitchVXLANTunnelSpec{NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: e.sw}, ManagementPolicy: api.NetworkManagementPolicyManage},
 				Name: "vtep", SourceAddress: api.RedundancyIPv4(fmt.Sprintf("10.255.249.%d", n)), EVPNNVO: "nvo"}})).To(Succeed())
@@ -196,7 +196,7 @@ var _ = Describe("A deleted Subnet whose ports the switchlet removes", func() {
 	It("gives a port up on the switchlet's report, and only on that of the applied generation", func() {
 		const name, vpc, net = "drain-leaf-4", "drain-vpc-4", "drain-a4"
 		Expect(k8sClient.Create(ctx, &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{vpc: "y"}},
-			Spec: api.SwitchSpec{MacAddress: "aa:bb:cc:00:04:04", SerialNumber: "SN-drain-4", ProvisioningGeneration: 1, ConfigDelivery: api.ConfigDeliverySwitchlet}})).To(Succeed())
+			Spec: api.SwitchSpec{MacAddress: "aa:bb:cc:00:04:04", SerialNumber: "SN-drain-4", ProvisioningGeneration: 1}})).To(Succeed())
 		Expect(k8sClient.Create(ctx, &api.SwitchVXLANTunnel{ObjectMeta: metav1.ObjectMeta{Name: name + "-vtep"},
 			Spec: api.SwitchVXLANTunnelSpec{NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: name}, ManagementPolicy: api.NetworkManagementPolicyManage},
 				Name: "vtep", SourceAddress: "10.255.249.4", EVPNNVO: "nvo"}})).To(Succeed())
