@@ -41,7 +41,7 @@ func main() {
 	}
 	var policy artifact.Policy
 	if artifact.Decode(data, &policy) != nil {
-		log.Fatal("invalid baseline policy")
+		log.Fatal("invalid baseline policy: only the policy that ZTP installs is accepted; run ZTP again")
 	}
 	fence, err := sonic.NewArtifactWriterFence()
 	if err != nil {
@@ -49,7 +49,7 @@ func main() {
 	}
 	engine, native, err := artifact.NewNativeEngine("/", artifact.StateDir, policy, fence)
 	if err != nil {
-		log.Fatal("cannot open exclusive artifact recovery state")
+		log.Fatalf("cannot open exclusive artifact recovery state: %s", artifact.SafeReason(err))
 	}
 	defer engine.Close()
 	if native.BootID() == "" || native.Baseline() != nil {

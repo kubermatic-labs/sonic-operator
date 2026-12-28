@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// RestoreBoot restores confirmed generating inputs before native platform
-// services. It only runs across boot identities, never as blind drift repair.
+// RestoreBoot restores the confirmed switchlet before its service starts. It
+// only runs across boot identities, never as blind drift repair.
 func (e *Engine) RestoreBoot() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -45,8 +45,6 @@ func (e *Engine) restoreBootLocked() error {
 		return err
 	}
 	if j.BootPriorPhase == "" || changedBoot {
-		j.BootRuntimeApplied = false
-		j.BootRuntimeIdentity = ""
 		j.BootID = e.BootID()
 		if err := e.armDeadline(j, time.Now()); err != nil {
 			return err
@@ -60,9 +58,6 @@ func (e *Engine) restoreBootLocked() error {
 		return err
 	}
 	for i, f := range j.Active.Files {
-		if packageGeneratedSlot(&active, f.Slot) {
-			continue
-		}
 		data, _, err := e.read(e.storage(&active, "new", i))
 		if err != nil || Digest(data) != f.Hash {
 			return fmt.Errorf("confirmed boot content unavailable")

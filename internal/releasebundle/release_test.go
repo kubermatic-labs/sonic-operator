@@ -11,7 +11,6 @@ import (
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
-	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
 )
 
 func TestNoHookProfilesRemainReadable(t *testing.T) {
@@ -31,7 +30,7 @@ func TestReleaseRejectsUnknownCapabilityAndWrongAcceptedFallback(t *testing.T) {
 	i := releaseinfo.Current()
 	i.SourceCommit = strings.Repeat("a", 40)
 	b := Binary{Info: i, SHA256: strings.Repeat("b", 64), Size: 1, GoVersion: "go1.26.0"}
-	r := Release{Format: Format, ReviewRequired: true, Builds: map[string]Binary{}, Fallbacks: []Binary{b}, AgentBuilds: map[string]artifact.ReleaseBuild{b.SHA256: i}, SourceFloors: []string{i.SourceCommit, strings.Repeat("b", 40)}}
+	r := Release{Format: Format, ReviewRequired: true, Builds: map[string]Binary{}, Fallbacks: []Binary{b}, AgentBuilds: map[string]releaseinfo.Info{b.SHA256: i}, SourceFloors: []string{i.SourceCommit, strings.Repeat("b", 40)}}
 	for _, role := range []string{"agent", "supervisor", "watchdog", "controller"} {
 		r.Builds[role] = b
 	}

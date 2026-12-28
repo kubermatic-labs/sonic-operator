@@ -86,14 +86,13 @@ func validAccepted(hashes []string) bool {
 	return len(hashes) <= maxAccepted && !slices.ContainsFunc(hashes, func(h string) bool { return !shaPattern.MatchString(h) })
 }
 
-// policyFor is the policy that applies to j: the installed one, and for a
-// switchlet that a switchlet requested the binaries j accepted.
-func (e *Engine) policyFor(j *journal) Policy {
-	p := e.Policy
-	if j != nil && j.Provisioned && p.SwitchletUpgrades.validate() == nil {
-		p.accepted = append(slices.Clone(p.SwitchletUpgrades.Accepted), j.Accepted...)
+// accepted are the binaries that may be installed or restored for j: those ZTP
+// installed, and those j accepted. Without a valid policy there are none.
+func (e *Engine) accepted(j *journal) []string {
+	if e.Policy.SwitchletUpgrades.validate() != nil {
+		return nil
 	}
-	return p
+	return append(slices.Clone(e.Policy.SwitchletUpgrades.Accepted), j.Accepted...)
 }
 
 // verifyProvisioned checks the supervisor of a switch that ZTP installed.
@@ -124,12 +123,6 @@ func (e *Engine) verifyProvisioned() error {
 // another SwitchArtifact, for example a deleted one, is history: a switch has
 // one SwitchArtifact, and its switchlet reads no other.
 func (old *journal) supersedable(b Bundle) error {
-	if old.Provisioned != b.Provisioned {
-		return fmt.Errorf("artifact ownership conflict")
-	}
-	if !b.Provisioned {
-		return nil
-	}
 	if !old.settled() && (old.Owner != b.Owner || old.Generation != b.Generation) {
 		return fmt.Errorf("another switchlet release is in flight")
 	}
@@ -144,21 +137,21 @@ func (j *journal) settled() bool {
 // may install and restore: the declared one, the running one if it was
 // installed by ZTP or confirmed, and the last confirmed one.
 func (e *Engine) acceptRelease(j *journal, plans []stagedPlan) error {
-	if !j.Provisioned {
-		return nil
+	if err := e.Policy.SwitchletUpgrades.validate(); err != nil {
+		return err
 	}
 	known := slices.Clone(e.Policy.SwitchletUpgrades.Accepted)
 	var active []string
 	if j.Active != nil {
 		for _, f := range j.Active.Files {
-			if f.Slot == "AgentBinary" {
+			if f.Slot == slotBinary {
 				active = append(active, f.Hash)
 			}
 		}
 	}
 	known = append(known, active...)
 	for _, p := range plans {
-		if p.file.Slot != "AgentBinary" {
+		if p.file.Slot != slotBinary {
 			continue
 		}
 		if !slices.Contains(known, Digest(p.previous)) {
@@ -202,12 +195,9 @@ func (e *Engine) switchletState(j *journal) *SwitchletState {
 		return s
 	}
 	s.Phase, s.Reason, s.Settled = j.Phase, j.Reason, j.settled()
-	if !j.Provisioned {
-		return s
-	}
 	s.Owner, s.Generation, s.Attempt = j.Owner, j.Generation, j.Attempt
 	for _, f := range j.Files {
-		if f.Slot == "AgentBinary" {
+		if f.Slot == slotBinary {
 			s.SHA256 = f.Hash
 		}
 	}
@@ -269,7 +259,7 @@ func (e *Engine) switchletBundle(ctx context.Context, r SwitchletRequest) (Bundl
 		return b, fmt.Errorf("the declared switchlet cannot request upgrades itself; it is older than this feature and could not be replaced from the cluster again")
 	}
 	return Bundle{Provisioned: true, Owner: r.Owner, Target: r.Target, Generation: r.Generation, Baseline: e.Policy.Baseline, Agent: &options,
-		Files: []File{{Slot: "AgentBinary", SHA256: r.SHA256, Data: data}}}, nil
+		Files: []File{{Slot: slotBinary, SHA256: r.SHA256, Data: data}}}, nil
 }
 
 func readContent(ctx context.Context, root, digest string) ([]byte, error) {

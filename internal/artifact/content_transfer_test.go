@@ -3,8 +3,6 @@ package artifact
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"runtime"
 	"sync/atomic"
 	"testing"
@@ -15,12 +13,12 @@ func TestCanceledEngineQueueNeverRunsNativeWork(t *testing.T) {
 	e, _ := testEngine(t)
 	called := false
 	e.Health = func() error { called = true; return nil }
-	b := testBundle()
+	e.ProcessID = func() string { called = true; return "1" }
 	e.mu.Lock()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { _, err := e.ObserveContext(ctx, b); done <- err }()
+	go func() { _, err := e.EnsureContext(ctx, recordedRelease(), time.Now()); done <- err }()
 	if err := <-done; err == nil {
 		t.Fatal("canceled queued request succeeded")
 	}
@@ -34,17 +32,12 @@ func TestMaximumAdmittedStageMemoryBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("maximum stage characterization")
 	}
-	seed := bootstrapFixture(t)
-	header := seed.Bootstrap.Supervisor
-	e, root := testEngine(t)
-	p := filepath.Join(root, "usr/local/sbin/sonic-operator-agent")
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR, 0755)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = f.Write(header)
-	_ = f.Truncate(96 << 20)
-	_ = f.Close()
+	f := newFakeSwitch(t)
+	old := make([]byte, MaxSwitchletBytes)
+	copy(old, f.oldBin)
+	f.write(agentBinaryPath, old, 0755)
+	f.e.Policy.SwitchletUpgrades.Accepted = []string{Digest(old)}
+	old = nil
 	runtime.GC()
 	var initial runtime.MemStats
 	runtime.ReadMemStats(&initial)
@@ -63,12 +56,10 @@ func TestMaximumAdmittedStageMemoryBudget(t *testing.T) {
 			}
 		}
 	}()
-	data := make([]byte, 96<<20)
-	copy(data, header)
-	b := testBundle()
-	b.Files = []File{{Slot: "AgentBinary", Data: data, SHA256: Digest(data)}}
-	completeAgentFixture(t, e, &b)
-	_, err = e.Ensure(b, time.Now())
+	data := make([]byte, MaxSwitchletBytes)
+	copy(data, release(f, "v2"))
+	f.b.Files = []File{{Slot: slotBinary, Data: data, SHA256: Digest(data)}}
+	_, err := f.e.Ensure(f.b, time.Now())
 	close(done)
 	if err != nil {
 		t.Fatal(err)

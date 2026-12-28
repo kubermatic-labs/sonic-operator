@@ -43,12 +43,11 @@ const switchletUnitFile = "etc/systemd/system/sonic-operator-agent.service"
 func newFakeSwitch(t *testing.T) *fakeSwitch {
 	t.Helper()
 	e, root := testEngine(t)
-	seed := hostBootstrapV2Fixture(t)
-	elf := seed.Bootstrap.Supervisor
+	elf := testELF()
 	oldBin := append(bytes.Clone(elf), []byte("old "+SwitchletProofProtocol)...)
 	newBin := append(bytes.Clone(elf), []byte("new "+SwitchletProofProtocol)...)
 	f := &fakeSwitch{t: t, root: root, oldBin: oldBin, pid: 100, boot: "boot-1", uptime: time.Hour, running: oldBin}
-	f.b = Bundle{Owner: "switch-uid", Target: "leaf1", Generation: 1, Baseline: "test-baseline", Bootstrap: seed.Bootstrap, Agent: switchletOptions("ABC123"),
+	f.b = Bundle{Provisioned: true, Owner: "switch-uid", Target: "leaf1", Generation: 1, Baseline: SwitchletBaseline, Agent: switchletOptions("ABC123"),
 		Files: []File{{Slot: "AgentBinary", Data: newBin, SHA256: Digest(newBin)}}}
 	unit, err := AgentUnit(*switchletOptions("ABC123"))
 	if err != nil {
@@ -56,7 +55,7 @@ func newFakeSwitch(t *testing.T) *fakeSwitch {
 	}
 	f.write("usr/local/sbin/sonic-operator-agent", oldBin, 0755)
 	f.write(switchletUnitFile, unit, 0644)
-	e.Policy.AgentBuilds = map[string]ReleaseBuild{Digest(oldBin): testReleaseBuild(), Digest(newBin): testReleaseBuild()}
+	e.Policy.SwitchletUpgrades = &SwitchletUpgradePolicy{Releases: SwitchletReleasesDeclared, Accepted: []string{Digest(oldBin)}}
 	f.attach(e)
 	return f
 }
@@ -147,6 +146,23 @@ func (f *fakeSwitch) tick(n int) {
 	}
 }
 
+// confirm installs f.b, which then proves itself.
+func (f *fakeSwitch) confirm() {
+	f.t.Helper()
+	f.stage()
+	f.tick(2)
+	if u, err := f.report(f.pid, true); err != nil || u.Phase != "Confirmed" {
+		f.t.Fatalf("not confirmed: %+v %v", u, err)
+	}
+}
+
+// next declares another release in f.b.
+func (f *fakeSwitch) next(name string) {
+	data := release(f, name)
+	f.b.Generation++
+	f.b.Files = []File{{Slot: slotBinary, Data: data, SHA256: Digest(data)}}
+}
+
 func (f *fakeSwitch) journal() *journal {
 	f.t.Helper()
 	j, err := f.e.load()
@@ -178,7 +194,7 @@ func (f *fakeSwitch) wantOld() {
 }
 
 // The new version confirms itself, and nobody else can: not the process that
-// is replaced, not another process, and not the request a manager sends.
+// is replaced, and not another process.
 func TestSwitchletUpgradeIsConfirmedByTheCandidateOnly(t *testing.T) {
 	f := newFakeSwitch(t)
 	old := f.pid
@@ -194,9 +210,6 @@ func TestSwitchletUpgradeIsConfirmedByTheCandidateOnly(t *testing.T) {
 	j := f.journal()
 	if j.Phase != "AwaitingConfirmation" || f.pid == old {
 		t.Fatalf("not awaiting the proof: %s", j.Phase)
-	}
-	if _, err := f.e.Confirm(f.b, j.Token, time.Now()); err == nil {
-		t.Fatal("confirmed by a request that is not the switchlet's")
 	}
 	if _, err := f.report(old, true); !errors.Is(err, errNotTheSwitchlet) {
 		t.Fatalf("report of another process accepted: %v", err)
@@ -463,26 +476,23 @@ func TestSwitchletDigestIsCheckedBeforeAnythingRuns(t *testing.T) {
 
 func TestSwitchletUpgradeRefusals(t *testing.T) {
 	ztpUnit := []byte("[Service]\nExecStart=/usr/local/sbin/sonic-operator-agent --switchlet --switchlet-serial-number=ABC123 --write-ceiling=base\n")
-	pushUnit, _ := AgentUnit(AgentOptions{BindAddress: "192.0.2.1", Port: 50051, Artifacts: true, HostGuard: true})
+	pushUnit := []byte("[Service]\nExecStart=/usr/local/sbin/sonic-operator-agent --bind-address=192.0.2.1 --port=50051\n")
 	for name, tc := range map[string]struct {
 		change func(*fakeSwitch)
 		want   string
 	}{
-		"installed by ZTP":     {func(f *fakeSwitch) { f.write(switchletUnitFile, ztpUnit, 0644) }, "running ZTP again"},
-		"push agent installed": {func(f *fakeSwitch) { f.write(switchletUnitFile, pushUnit, 0644) }, "reprovision the switch"},
-		"push agent as next": {func(f *fakeSwitch) {
-			f.b.Agent = &AgentOptions{BindAddress: "192.0.2.1", Port: 50051, Artifacts: true, HostGuard: true}
-		}, "reprovision the switch"},
+		"installed by ZTP":      {func(f *fakeSwitch) { f.write(switchletUnitFile, ztpUnit, 0644) }, "running ZTP again"},
+		"push agent installed":  {func(f *fakeSwitch) { f.write(switchletUnitFile, pushUnit, 0644) }, "running ZTP again"},
+		"no switchlet as next":  {func(f *fakeSwitch) { f.b.Agent = &AgentOptions{HostGuard: true} }, "a release is a switchlet"},
 		"other serial":          {func(f *fakeSwitch) { f.b.Agent = switchletOptions("OTHER") }, "serial number"},
-		"no previous version":   {func(f *fakeSwitch) { _ = os.Remove(filepath.Join(f.root, "usr/local/sbin/sonic-operator-agent")) }, "protected old agent input"},
-		"binary not accepted":   {func(f *fakeSwitch) { delete(f.e.Policy.AgentBuilds, f.b.Files[0].SHA256) }, "accepted release floor"},
-		"previous not accepted": {func(f *fakeSwitch) { delete(f.e.Policy.AgentBuilds, Digest(f.oldBin)) }, "accepted release floor"},
+		"no previous version":   {func(f *fakeSwitch) { _ = os.Remove(filepath.Join(f.root, "usr/local/sbin/sonic-operator-agent")) }, "neither installed by ZTP"},
+		"no policy":             {func(f *fakeSwitch) { f.e.Policy.SwitchletUpgrades = nil }, "not enabled"},
+		"previous not accepted": {func(f *fakeSwitch) { f.e.Policy.SwitchletUpgrades.Accepted = []string{f.b.Files[0].SHA256} }, "neither installed by ZTP nor confirmed"},
 		"candidate has no proof": {func(f *fakeSwitch) {
-			data := f.b.Bootstrap.Supervisor
+			data := testELF()
 			f.b.Files = []File{{Slot: "AgentBinary", Data: data, SHA256: Digest(data)}}
-			f.e.Policy.AgentBuilds[Digest(data)] = testReleaseBuild()
 		}, "cannot prove itself"},
-		"another slot": {func(f *fakeSwitch) { f.b.Files = append(f.b.Files, testBundle().Files...) }, "exactly the slot AgentBinary"},
+		"another slot": {func(f *fakeSwitch) { f.b.Files = append(f.b.Files, File{Slot: "PlatformJSON"}) }, "exactly the slot AgentBinary"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeSwitch(t)
@@ -498,13 +508,6 @@ func TestSwitchletUpgradeRefusals(t *testing.T) {
 				t.Fatalf("staged: %+v %v", j, err)
 			}
 		})
-	}
-	if err := agentUnitTransition(switchletOptions("ABC123"), ztpUnit); !errors.Is(err, errForeignSwitchletUnit) {
-		t.Fatalf("preflight accepts the unit of ZTP: %v", err)
-	}
-	unit, _ := AgentUnit(*switchletOptions("ABC123"))
-	if err := agentUnitTransition(switchletOptions("ABC123"), unit); err != nil {
-		t.Fatal(err)
 	}
 }
 
