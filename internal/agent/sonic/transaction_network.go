@@ -461,14 +461,25 @@ func (g *networkGroup) Restore(ctx context.Context, data []byte) error {
 }
 
 // restoreNetworkFields writes the touched fields back to their values in to.
-// A port that moved between VLANs moves back in two steps, as it moved (see
-// casVLANChangeOrdered); current is the network journal before the restore.
+// BGP sessions the transaction started are shut down first
+// (stopRestoredPeers). A port that moved between VLANs moves back in two
+// steps, as it moved (see casVLANChangeOrdered); current is the network
+// journal before the restore.
 func (m *SonicAgent) restoreNetworkFields(ctx context.Context, db vlanChangeDB, raw string, touched networkFieldSet, to vlanChangeDB, current *networkJournalState) error {
 	covered := vlanChangeDB{}
 	for _, r := range current.Records {
 		maps.Copy(covered, r.Owned)
 	}
 	var written []string
+	stopped, err := m.stopRestoredPeers(ctx, raw, touched.restrict(db), to)
+	if err != nil {
+		return err
+	}
+	if stopped {
+		if db, raw, err = m.vlanChangeSnapshot(ctx); err != nil {
+			return err
+		}
+	}
 	for step := 0; ; step++ {
 		from := touched.restrict(db)
 		if reflect.DeepEqual(from, to) {

@@ -16,6 +16,7 @@ import (
 	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	"google.golang.org/protobuf/proto"
 )
@@ -69,6 +70,10 @@ func switchConfigDigest(request *pb.ApplySwitchConfigRequest) (string, error) {
 // verifySwitchConfig reads every entry back. It fails unless every entry's
 // configuration is verified in CONFIG_DB.
 func (s *proxyServer) verifySwitchConfig(ctx context.Context, request *pb.ApplySwitchConfigRequest) (*pb.ApplySwitchConfigResponse, error) {
+	if s.switchlet {
+		// One look reads FRR once for all entries, not once for each.
+		ctx = sonic.WithSharedReads(ctx)
+	}
 	out := &pb.ApplySwitchConfigResponse{Status: &pb.Status{}, Generation: request.GetGeneration()}
 	var failed error
 	resource, _ := s.generationResources(ctx, request, "get", generationGroups(request), nil)
@@ -163,7 +168,7 @@ func (s *proxyServer) switchConfigPlan(request *pb.ApplySwitchConfigRequest, dig
 					return err
 				}
 			}
-			*applied = s.dispatchSwitchConfig(ctx, request)
+			*applied = s.applyGeneration(ctx, request, s.baselines.get(digest))
 			generation := txn.Generation{UID: request.GetSwitchConfigUid(), Number: request.GetGeneration()}
 			if (*applied).GetStatus().GetCode() != 0 {
 				message := (*applied).GetStatus().GetMessage()

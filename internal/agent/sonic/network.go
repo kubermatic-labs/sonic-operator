@@ -979,6 +979,7 @@ func (m *SonicAgent) networkPreflight(ctx context.Context, p *networkPlan) error
 			return err
 		}
 		m.txnPreflightWait -= networkPreflightRetry
+		forgetSharedReads(ctx)
 		// A dependency that is not ready yet is the switch being busy, not
 		// the generation's own work (txn.WaitMeter).
 		if txn.Backoff(ctx, networkPreflightRetry) != nil {

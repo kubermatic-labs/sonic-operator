@@ -6,7 +6,7 @@ place: the switchlet refuses a switch whose journals hold push records
 (`PushDeliveryState`).
 
 The reinstall erases the switch. It is out of service from step 3 until its
-peers are up again in step 6. Move one switch at a time, see
+switchlet applied the SwitchConfig in step 4. Move one switch at a time, see
 [Order in the fleet](#order-in-the-fleet).
 
 ## Before you start
@@ -41,7 +41,6 @@ push**: afterwards the manager no longer dials it.
 | `SwitchFRRMigration` | Delete it, wait until it is gone, and set `spec.baseConfiguration.frrMode: Unified` on the Switch. |
 | Egress ACLs, BGP passwords, more EVPN peers or L2VNIs than the [limits](switchlet.md#vxlan-evpn-and-dhcp-relay) | The switch cannot move while it needs them. |
 | An object that is not in the SwitchConfig | Solve the reason its `Compiled` condition gives, or the reinstalled switch does not get it. |
-| BGP or EVPN peers that are `Up` (warning) | See step 2. |
 | `SwitchMLAG` (warning) | The MLAG of the pair is down until both switches are moved. See [Order in the fleet](#order-in-the-fleet). |
 
 The check cannot see the switch. Configuration that is not in the cluster is
@@ -56,16 +55,19 @@ kubectl get switchconfig -n sonic-switches leaf-01 -o yaml > leaf-01-switchconfi
 
 The first file can hold passwords. Keep it private.
 
-## 2. Set the peers to Down
+## 2. Drain the switch (optional)
 
-The agent enables a BGP or EVPN peer only after it was saved `Down`. If the
-reinstalled switch receives a peer as `Up` in its first generation, it rolls the
-whole generation back and does not try it again until the SwitchConfig changes.
+The peers can stay `Up`: the reinstalled switch
+[enables them itself](switchlet.md#vxlan-evpn-and-dhcp-relay) once the rest of
+its first generation is in effect.
 
-Set every `SwitchEVPNPeer` and `SwitchBGPPeer` of the switch to
-`adminState: Down`, and wait until push delivery applied it. This also drains
-the switch. Keep the list of the peers you changed. Run the check again; it must
-have no blocker and list no peer.
+Without draining, the neighbors find out that the switch is gone when the link
+goes down or the BGP hold timer ends, and traffic is lost until then. To move the
+traffic away first, set every `SwitchBGPPeer` of the switch to
+`adminState: Down`, and wait until push delivery applied it and the neighbors
+use other paths. Set the peers back to `Up` after the reboot into ONIE in step 3
+and before the switch enrolls; the first generation then brings them up. If you
+set them later, that is one more generation.
 
 ## 3. Reinstall the switch
 
@@ -139,7 +141,7 @@ generation is the current one, and `Configured` is `True`.
 | `PushDeliveryState` | The journals were not cleared, see step 3. |
 | `NotSupportedBySwitchlet`, `InvalidSpec` | Something the check reports. Change the object. |
 | `RoutingModeMismatch` | The base configuration did not set the FRR mode, see [Base configuration](provisioning.md#base-configuration). |
-| a rolled back generation | It is not tried again until the SwitchConfig changes. If peers were `Up`, set them to `Down`: that is a new generation. |
+| a rolled back generation | The message names the entry and the reason. The generation is not tried again until the SwitchConfig changes. |
 
 ## 5. Create the SwitchConfig again
 
@@ -147,19 +149,18 @@ generation is the current one, and `Configured` is `True`.
 kubectl delete switchconfig -n sonic-switches leaf-01
 ```
 
-Do this at least a minute after the enrollment, while the peers are `Down`. The
-manager creates the SwitchConfig again from the objects, and the switch keeps its
-configuration meanwhile. The switchlet applies the new object, and before that
+Do this at least a minute after the enrollment. The manager creates the
+SwitchConfig again from the objects, and the switch keeps its configuration and
+its sessions meanwhile. The switchlet applies the new object, and before that
 always looks for push records in its network journal. For the old object it does
 not look if the switch says that push applied its generation already. Step 7
 needs this evidence. Wait until `kubectl sonic status leaf-01` shows the current
 generation as applied.
 
-## 6. Set the peers to Up
+## 6. Check the peers
 
-Follow the [deployment order](evpn-vxlan.md#deployment-order): the EVPN peers
-first, and once that generation is applied, the BGP peers. Never create a peer
-and set it to `Up` in one generation.
+If you drained the switch in step 2, check that every peer is `Up` again. Set
+all that are not at once: the EVPN and BGP peers can go into one generation.
 
 ## 7. Remove the finalizers of push delivery
 
@@ -251,12 +252,14 @@ Push and switchlet switches can run next to each other for as long as you need.
 ## Going back
 
 - **Before the reboot in step 3**: set `configDelivery` back to `Push`. The push
-  agent still runs and nothing on the switch changed. Set the peers to `Up`.
+  agent still runs and nothing on the switch changed. If you drained the switch,
+  set the peers to `Up`.
 - **After the reinstall**: set `configDelivery: Push` and raise
   `provisioningGeneration` by one, which revokes the switchlet's access (the
   generation cannot decrease). Set the peers to `Down`, install SONiC again
   through ONIE, and install the push agent as before. Set the peers to `Up` once
-  the generation with them `Down` is applied. Without the second reinstall the
+  the generation with them `Down` is applied: push delivery does not enable new
+  peers itself. Without the second reinstall the
   switch holds the records of the switchlet, which push delivery does not own.
 
 Objects that were replaced in step 1 stay replaced. An `Owned` SwitchVLAN works

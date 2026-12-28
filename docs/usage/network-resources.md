@@ -205,7 +205,8 @@ Peers are activated in two steps:
 
 Before activation, the backend verifies the staged policy and shutdown state in
 the running FRR configuration. Creating a peer directly as `Up`, or changing
-policy and activating in the same edit, is rejected. See
+policy and activating in the same edit, is rejected with push delivery; a
+switchlet does both steps itself in one generation. See
 [BGP and DHCP Relay](./bgp-relay.md) for details.
 
 ### DHCP relay
