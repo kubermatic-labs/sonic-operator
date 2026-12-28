@@ -143,7 +143,7 @@ syncsim() {
   SIM="${T}/s-$1"
   mkdir -p "${SIM}"
   : >"${SIM}/calls"
-  echo '{"VLAN":{"Vlan1":{"vlanid":"1"}},"SECRETS":{"k":{"password":"hunter2"}}}' >"${SIM}/running.json"
+  echo '{"VLAN":{"Vlan1":{"vlanid":"1"}},"SECRETS":{"k":{"password":"hunter2"}},"SNMP_COMMUNITY":{"hunter3":{"TYPE":"RO"}}}' >"${SIM}/running.json"
   echo '{"VLAN":{}}' >"${SIM}/saved.json"
   (($# > 1)) || return 0
   mkdir -p "${SIM}/txn"
@@ -166,6 +166,7 @@ expect "sync_saved_config: a switch without a transaction journal is saved" sync
 expect "sync_saved_config: ... once" test "$(saves)" = 1
 expect "sync_saved_config: ... naming the keys that differ" grep -q 'only running: VLAN|Vlan1' "${SIM}/out"
 expect "sync_saved_config: ... without their values" bash -c "! grep -q hunter2 '${SIM}/out'"
+expect "sync_saved_config: ... nor an SNMP community, which is a key" bash -c "grep -q 'only running: SNMP_COMMUNITY|(not shown)' '${SIM}/out' && ! grep -q hunter3 '${SIM}/out'"
 expect "sync_saved_config: ... and no journal directory is created" test ! -e "${SIM}/txn"
 expect "sync_saved_config: an equal configuration passes" sync_saved
 expect "sync_saved_config: ... and is not saved again" test "$(saves)" = 1
