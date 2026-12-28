@@ -46,7 +46,7 @@ const (
 	storedTransactionID      = "341240e976d52ea1270a5544b0c5f1cb"
 	storedTransactionJournal = `{"version":1,"checksum":"258af43d01ffda42808a0a5e5037561eca59a4dec06be21506cbddd7b2aae78d","entry":{"id":"341240e976d52ea1270a5544b0c5f1cb","generation":{"uid":"8d6f0d1e-0c5e-4f0e-9a51-0d5a8c1f7b11","number":7,"digest":"bf6fdffce774dc9aacddcf9b8e3b3be5f62f92cc8fba6b09d2fa1ab214b3733f"},"groups":["network"],"snapshots":[{"group":"network","file":"snapshot-341240e976d52ea1270a5544b0c5f1cb-network.json","sha256":"346d0d0f76ed5f699d6d7252dd4433a9d1a8665eebcb754ff23afd54e348bf82","size":30}],"phase":"Verified","connection":"c1","created":"2026-12-27T19:21:54.981212626Z","bootID":"boot","deadlineUptime":70,"verifiedUptime":10}}`
 	storedSnapshot           = `{"switchlet:VRF/Vrf-old":true}`
-	storedLatchedJournal     = `{"version":1,"checksum":"9ae36fac2dbc940df767c4f50af1d161f597b5222c209fca1bb28ea913a077e6","failed":{"generation":{"uid":"8d6f0d1e-0c5e-4f0e-9a51-0d5a8c1f7b11","number":7,"digest":"ae2360cf6dcbfe5b3d5d8a2d2339b69e09cda93de57b7ab64dea4f012cdc0bf7"},"reason":"apply failed: VRF/Vrf-red refused: the switchlet cannot check observed keys (and 1 more entries failed)"}}`
+	storedLatchedJournal     = `{"version":1,"checksum":"9ae36fac2dbc940df767c4f50af1d161f597b5222c209fca1bb28ea913a077e6","failed":{"generation":{"uid":"8d6f0d1e-0c5e-4f0e-9a51-0d5a8c1f7b11","number":7,"digest":"ae2360cf6dcbfe5b3d5d8a2d2339b69e09cda93de57b7ab64dea4f012cdc0bf7"},"reason":"apply failed: VRF/Vrf-red refused: the agent cannot check observed keys (and 1 more entries failed)"}}`
 	storedOwnershipRecord    = `{"version":1,"switchConfigUID":"8d6f0d1e-0c5e-4f0e-9a51-0d5a8c1f7b11","generation":7,"claims":["VLAN/switchlet:VLAN/10","VRF/switchlet:VRF/Vrf-red"]}`
 )
 
