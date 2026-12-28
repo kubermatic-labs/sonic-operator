@@ -61,6 +61,9 @@ func AgentUnit(o AgentOptions) ([]byte, error) {
 	if o.Switchlet == nil || !switchletSerial.MatchString(o.Switchlet.SerialNumber) {
 		return nil, fmt.Errorf("invalid typed agent options: switchlet.serialNumber must be 1 to 128 letters, digits and . _ : / + - only")
 	}
+	if o.noListener != (noListener{}) {
+		return nil, fmt.Errorf("invalid typed agent options: a switchlet has no listener; remove bindAddress and port")
+	}
 	if !o.HostGuard || !o.Transactions || !o.Ownership || !o.ContainerAccess {
 		return nil, fmt.Errorf("invalid typed agent options: a switchlet requires hostGuard, switchConfigTransactions, switchConfigOwnership and sonicContainerAccess")
 	}

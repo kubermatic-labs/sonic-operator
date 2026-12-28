@@ -147,3 +147,23 @@ func TestRecordedSwitchletJournalsAreRead(t *testing.T) {
 		}
 	}
 }
+
+// The listener fields are only there for the identity: a release that sets
+// them is refused, not taken for one without a listener.
+func TestReleaseWithAListenerIsRefused(t *testing.T) {
+	for name, set := range map[string]func(*AgentOptions){
+		"bindAddress": func(o *AgentOptions) { o.BindAddress = "127.0.0.1" },
+		"port":        func(o *AgentOptions) { o.Port = 50051 },
+	} {
+		b := recordedRelease()
+		if err := b.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		options := *b.Agent
+		set(&options)
+		b.Agent = &options
+		if err := b.Validate(); err == nil || !strings.Contains(err.Error(), "no listener") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
