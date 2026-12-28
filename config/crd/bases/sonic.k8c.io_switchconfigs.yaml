@@ -526,7 +526,7 @@ spec:
                             == 4 && int(self.split('':'')[1]) <= 65535) : (int(self.split('':'')[0])
                             <= 4294967295 && int(self.split('':'')[1]) <= (int(self.split('':'')[0])
                             <= 65535 ? 4294967295 : 65535)))'
-                      maxItems: 16
+                      maxItems: 64
                       type: array
                       x-kubernetes-list-type: set
                     importRouteTargets:
@@ -543,7 +543,7 @@ spec:
                             == 4 && int(self.split('':'')[1]) <= 65535) : (int(self.split('':'')[0])
                             <= 4294967295 && int(self.split('':'')[1]) <= (int(self.split('':'')[0])
                             <= 65535 ? 4294967295 : 65535)))'
-                      maxItems: 16
+                      maxItems: 64
                       type: array
                       x-kubernetes-list-type: set
                     localAddress:

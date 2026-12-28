@@ -598,11 +598,11 @@ type SwitchConfigEVPNPeer struct {
 	// +kubebuilder:validation:Enum=Up;Down
 	AdminState AdminState `json:"adminState"`
 	// +optional
-	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:MaxItems=64
 	// +listType=set
 	ImportRouteTargets []RouteIdentifier `json:"importRouteTargets,omitempty"`
 	// +optional
-	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:MaxItems=64
 	// +listType=set
 	ExportRouteTargets []RouteIdentifier `json:"exportRouteTargets,omitempty"`
 }

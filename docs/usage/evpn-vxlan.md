@@ -18,7 +18,9 @@ All resources use the common `switchRef` and `managementPolicy` fields. Start wi
 | `SwitchVXLANTunnel` | `name` | `name`, `sourceAddress` (IPv4), `evpnNVO` |
 | `SwitchVLANVNI` | `tunnel` / `vlanID` | `tunnel`, `vlanID` (1–4094), `vni` (1–16777215), `routeDistinguisher`, non-empty `importRouteTargets` and `exportRouteTargets` (max 64 each) |
 | `SwitchEVPN` | one per switch; `tunnel` is immutable | `tunnel`, `mappingRefs` (max 64), `adminState` (`Down` default) |
-| `SwitchEVPNPeer` | `vrf` / `address` | `role` (`Leaf` default, or `Transit`), `vrf` (`default` only), `address`, non-zero `remoteASN`, `localAddress`, `mappingRefs` or `importRouteTargets`/`exportRouteTargets`, `adminState` (`Down` default) |
+| `SwitchEVPNPeer` | `vrf` / `address` | `role` (`Leaf` default, or `Transit`), `vrf` (`default` only), `address`, non-zero `remoteASN`, `localAddress`, `mappingRefs` or `importRouteTargets`/`exportRouteTargets` (max 64 each), `adminState` (`Down` default) |
+
+A switch takes at most 64 `SwitchVLANVNI`s. The route targets of all mappings of a `Leaf` peer together are at most 64 import and 64 export; a peer above that reports `Compiled=False`, reason `NotRepresentable`. With one import and one export route target per mapping, that is 64 mappings per leaf, or 63 [Subnets](intent.md) next to one mapping of the platform. These limits were not measured on switch hardware.
 
 ### Naming and encoding rules
 
