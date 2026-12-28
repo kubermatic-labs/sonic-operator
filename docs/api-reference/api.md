@@ -223,27 +223,6 @@ _Appears in:_
 
 
 
-#### ConfigDelivery
-
-_Underlying type:_ _string_
-
-ConfigDelivery selects how a switch receives its configuration. Push, the
-only other value of earlier releases, is refused on a new or changed field;
-a stored one is kept and reported (see ManagedByPush).
-
-_Validation:_
-- Enum: [Switchlet]
-
-_Appears in:_
-- [SwitchSpec](#switchspec)
-- [SwitchStatus](#switchstatus)
-
-| Field | Description |
-| --- | --- |
-| `Switchlet` | ConfigDeliverySwitchlet: the switch's agent watches its own<br />SwitchConfig in kube-apiserver; the manager never dials the switch.<br /> |
-| `Push` | configDeliveryPush: the manager of an earlier release dialed the<br />switch's agent. Only stored objects have it.<br /> |
-
-
 #### Container
 
 
@@ -710,8 +689,6 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `host` _string_ | Host is the address of the management interface. |  |  |
-| `port` _string_ | Port is not used any more. It was the port of the agent that push<br />delivery connected to. |  |  |
-| `credentials` _[ObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectreference-v1-core)_ | Credentials is not used any more. |  |  |
 
 
 #### ManagementAddress
@@ -810,7 +787,7 @@ _Appears in:_
 
 _Underlying type:_ _string_
 
-NetworkManagementPolicy permits writes only with the manager and agent gates.
+NetworkManagementPolicy permits writes only within the write ceiling of the agent.
 
 _Validation:_
 - Enum: [Observe Manage]
@@ -1662,7 +1639,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `switchlet` _[ArtifactSwitchletRelease](#artifactswitchletrelease)_ | Switchlet declares the switchlet release of the switch. The switch<br />reads this object itself, so it must be named after the switch and live<br />in the sonic-switches namespace. It is required; only an object that an<br />earlier release stored for push delivery is without it. |  |  |
+| `switchlet` _[ArtifactSwitchletRelease](#artifactswitchletrelease)_ | Switchlet declares the switchlet release of the switch. The switch<br />reads this object itself, so it must be named after the switch and live<br />in the sonic-switches namespace. |  |  |
 | `switchName` _string_ |  |  | MinLength: 1 <br /> |
 | `managementPolicy` _string_ |  | Observe | Enum: [Observe Manage] <br /> |
 
@@ -2780,7 +2757,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `schemaVersion` _integer_ | SchemaVersion is the version of this spec's schema, set by the compiler. |  | Minimum: 1 <br /> |
-| `secretRevision` _integer_ | SecretRevision counts the changes of the values in the switch's own<br />Secret, so that a changed value under an unchanged key is a new<br />generation. It is set by the compiler for a switch in switchlet delivery<br />and is not derived from a value. |  | Minimum: 1 <br /> |
+| `secretRevision` _integer_ | SecretRevision counts the changes of the values in the switch's own<br />Secret, so that a changed value under an unchanged key is a new<br />generation. It is set by the compiler and is not derived from a value. |  | Minimum: 1 <br /> |
 | `system` _[SwitchConfigSystem](#switchconfigsystem)_ | System holds host-level settings. |  |  |
 | `management` _[SwitchConfigManagement](#switchconfigmanagement)_ | Management configures the out-of-band management interface. |  |  |
 | `breakouts` _[SwitchConfigBreakout](#switchconfigbreakout) array_ | Breakouts set the layout of parent ports. They are applied before Ports. |  | MaxItems: 256 <br /> |
@@ -2836,7 +2813,6 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `appliedGeneration` _integer_ | AppliedGeneration is the last generation that was applied, verified,<br />confirmed and persisted. The switch has converged when it equals<br />metadata.generation. |  |  |
 | `attemptedGeneration` _integer_ | AttemptedGeneration is the generation the switch is applying or last<br />tried to apply. Writing it over a fresh connection confirms the apply. |  |  |
-| `ownershipAcceptedGeneration` _integer_ | OwnershipAcceptedGeneration was written by the push delivery of earlier<br />releases and is never written any more. It is kept because it tells<br />"kubectl sonic reprovision finalizers" that the status comes from push<br />delivery, not from the switchlet of a reinstalled switch. |  |  |
 | `failedGeneration` _integer_ | FailedGeneration is the last generation that was rolled back or crashed<br />the switch twice. It is not retried until the generation changes. |  |  |
 | `supportedSchemaVersions` _integer array_ | SupportedSchemaVersions lists the spec.schemaVersion values the switch<br />can apply. |  |  |
 | `driver` _[SwitchConfigDriverStatus](#switchconfigdriverstatus)_ | Driver describes the driver and its capabilities. |  |  |
@@ -3240,7 +3216,7 @@ _Appears in:_
 | `adminState` _[AdminState](#adminstate)_ | AdminState represents the desired administrative state of the interface. |  |  |
 | `operationalState` _[OperationState](#operationstate)_ | OperationalState represents the actual operational state of the interface. |  |  |
 | `state` _[SwitchInterfaceState](#switchinterfacestate)_ | State represents the high-level state of the SwitchInterface. |  |  |
-| `adminStateManaged` _boolean_ | AdminStateManaged reports whether the explicit admin opt-in and the manager<br />write gate were enabled for this reconciliation. It does not prove success;<br />require AdminPersistenceReady=True for the current request and generation.<br />False or absent means observed/read-only, not managed ownership. |  |  |
+| `adminStateManaged` _boolean_ | AdminStateManaged reports whether the explicit admin opt-in was set<br />for this reconciliation. It does not prove success;<br />require AdminPersistenceReady=True for the current request and generation.<br />False or absent means observed/read-only, not managed ownership. |  |  |
 | `adminStateRequest` _string_ | AdminStateRequest is the observed admin-state-request annotation. Use a new<br />unique token for each annotation-only adoption and wait for this exact echo<br />together with AdminPersistenceReady=True. The echo alone is not success. |  |  |
 | `adminStateDigest` _string_ | AdminStateDigest is the SHA-256 fingerprint of the reconciled admin intent,<br />including CR UID, generation, target, desired state, request and write gates.<br />It is not a digest of the complete native configuration or forwarding state. |  |  |
 | `neighbor` _[Neighbor](#neighbor)_ | Neighbor is a reference to the connected neighbor device, if any. |  |  |
@@ -3585,7 +3561,6 @@ _Appears in:_
 | `serialNumber` _string_ | SerialNumber is the hardware serial number of the switch. Enrollment<br />binds the join token to it and to MacAddress, so both are required<br />once provisioningGeneration is set. |  | MaxLength: 128 <br /> |
 | `provisioningGeneration` _integer_ | ProvisioningGeneration identifies the switch's current enrolled<br />identity. Setting it to a positive value, or increasing it, opens a<br />provisioning window in which the switch can redeem a single-use join<br />token for a client certificate named switch:<name>:<tag>:<generation>,<br />where tag is derived from the Switch's UID (see SwitchIdentityTag), so<br />an identity never outlives the Switch object it was issued for. Zero,<br />the default, leaves the switch out of enrollment. It must not decrease.<br />Enrollment is active only when the manager runs with --enable-enrollment. |  | Minimum: 0 <br /> |
 | `enrollment` _[SwitchEnrollment](#switchenrollment)_ | Enrollment configures how the switch enrolls. |  |  |
-| `configDelivery` _[ConfigDelivery](#configdelivery)_ | ConfigDelivery selects how the switch receives its configuration.<br />Switchlet, the only value, means that the switch's agent watches its own<br />SwitchConfig in kube-apiserver with its enrolled client certificate: the<br />manager opens no connection to the switch. The manager sets the field on<br />a new Switch. It does not on a Switch that an earlier release configured<br />by push, and it configures neither that one nor one with the value Push:<br />the condition DeliverySupported says so. Set the field when the switch is<br />reinstalled for its switchlet. |  | Enum: [Switchlet] <br /> |
 | `paused` _boolean_ | Paused stops the manager from starting any new write to this switch:<br />no new SwitchConfig generation is written or sent, and no per-kind<br />write, recovery, VLAN authority change, breakout, host configuration<br />or artifact stage reaches the switch. Reads continue. A SwitchConfig<br />generation, host transaction or artifact candidate the switch already<br />applied is still confirmed, or rolled back by the switch at its<br />deadline. Deletions of the switch's objects are held: their<br />finalizers stay until the switch is resumed. The Switch reports the<br />pause in its Paused condition, and every held object in its<br />conditions with reason SwitchPaused. Set it to false to resume. |  |  |
 | `pauseReason` _string_ | PauseReason is a free-text note on why the switch is paused, for<br />example a change ticket. It is shown in the Paused condition and in<br />the message of every hold. It has no effect on its own. |  | MaxLength: 256 <br /> |
 | `ports` _[PortSpec](#portspec) array_ | Ports the physical ports available on the Switch. |  |  |
@@ -3662,7 +3637,6 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `state` _[SwitchState](#switchstate)_ | State represents the high-level state of the Switch. |  |  |
-| `configDelivery` _[ConfigDelivery](#configdelivery)_ | ConfigDelivery is the last delivery the manager used for the switch. The<br />manager restores spec.configDelivery from it if the field is removed. |  | Enum: [Switchlet] <br /> |
 | `ports` _[PortStatus](#portstatus) array_ | Ports represents the status of each port on the Switch. |  |  |
 | `macAddress` _string_ | MACAddress is the MAC address assigned to this switch. |  |  |
 | `firmwareVersion` _string_ | FirmwareVersion is the firmware version running on this switch. |  |  |
@@ -4099,7 +4073,6 @@ _Appears in:_
 | --- | --- |
 | `Additive` |  |
 | `Owned` |  |
-| `Authoritative` |  |
 
 
 #### VPC

@@ -136,19 +136,6 @@ spec:
                     - Unified
                     type: string
                 type: object
-              configDelivery:
-                description: |-
-                  ConfigDelivery selects how the switch receives its configuration.
-                  Switchlet, the only value, means that the switch's agent watches its own
-                  SwitchConfig in kube-apiserver with its enrolled client certificate: the
-                  manager opens no connection to the switch. The manager sets the field on
-                  a new Switch. It does not on a Switch that an earlier release configured
-                  by push, and it configures neither that one nor one with the value Push:
-                  the condition DeliverySupported says so. Set the field when the switch is
-                  reinstalled for its switchlet.
-                enum:
-                - Switchlet
-                type: string
               containers:
                 description: |-
                   Containers are started with host networking and Docker's unless-stopped
@@ -279,56 +266,8 @@ spec:
                   Management is the management address of a switch. The operator does not
                   connect to it.
                 properties:
-                  credentials:
-                    description: Credentials is not used any more.
-                    properties:
-                      apiVersion:
-                        description: API version of the referent.
-                        type: string
-                      fieldPath:
-                        description: |-
-                          If referring to a piece of an object instead of an entire object, this string
-                          should contain a valid JSON/Go field access statement, such as desiredState.manifest.containers[2].
-                          For example, if the object reference is to a container within a pod, this would take on a value like:
-                          "spec.containers{name}" (where "name" refers to the name of the container that triggered
-                          the event) or if no container name is specified "spec.containers[2]" (container with
-                          index 2 in this pod). This syntax is chosen only to have some well-defined way of
-                          referencing a part of an object.
-                        type: string
-                      kind:
-                        description: |-
-                          Kind of the referent.
-                          More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-                        type: string
-                      name:
-                        description: |-
-                          Name of the referent.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-                        type: string
-                      namespace:
-                        description: |-
-                          Namespace of the referent.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
-                        type: string
-                      resourceVersion:
-                        description: |-
-                          Specific resourceVersion to which this reference is made, if any.
-                          More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
-                        type: string
-                      uid:
-                        description: |-
-                          UID of the referent.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids
-                        type: string
-                    type: object
-                    x-kubernetes-map-type: atomic
                   host:
                     description: Host is the address of the management interface.
-                    type: string
-                  port:
-                    description: |-
-                      Port is not used any more. It was the port of the agent that push
-                      delivery connected to.
                     type: string
                 required:
                 - host
@@ -516,13 +455,6 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
-              configDelivery:
-                description: |-
-                  ConfigDelivery is the last delivery the manager used for the switch. The
-                  manager restores spec.configDelivery from it if the field is removed.
-                enum:
-                - Switchlet
-                type: string
               enrolledProvisioningGeneration:
                 description: |-
                   EnrolledProvisioningGeneration is the provisioning generation whose

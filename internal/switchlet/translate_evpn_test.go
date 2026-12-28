@@ -157,7 +157,7 @@ func TestTranslateOverlayRefusals(t *testing.T) {
 	}
 }
 
-// A generation with more entries than push delivery would send at once is
+// A generation with more entries than the limits allow is
 // refused before anything is written, with the reason for it.
 func TestTranslateOverlayLimits(t *testing.T) {
 	peers := func(n int) *api.SwitchConfig {

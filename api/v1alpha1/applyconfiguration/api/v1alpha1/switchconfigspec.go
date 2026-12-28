@@ -19,8 +19,7 @@ type SwitchConfigSpecApplyConfiguration struct {
 	SchemaVersion *int32 `json:"schemaVersion,omitempty"`
 	// SecretRevision counts the changes of the values in the switch's own
 	// Secret, so that a changed value under an unchanged key is a new
-	// generation. It is set by the compiler for a switch in switchlet delivery
-	// and is not derived from a value.
+	// generation. It is set by the compiler and is not derived from a value.
 	SecretRevision *int64 `json:"secretRevision,omitempty"`
 	// System holds host-level settings.
 	System *SwitchConfigSystemApplyConfiguration `json:"system,omitempty"`

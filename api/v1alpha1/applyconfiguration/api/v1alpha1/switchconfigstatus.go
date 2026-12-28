@@ -23,11 +23,6 @@ type SwitchConfigStatusApplyConfiguration struct {
 	// AttemptedGeneration is the generation the switch is applying or last
 	// tried to apply. Writing it over a fresh connection confirms the apply.
 	AttemptedGeneration *int64 `json:"attemptedGeneration,omitempty"`
-	// OwnershipAcceptedGeneration was written by the push delivery of earlier
-	// releases and is never written any more. It is kept because it tells
-	// "kubectl sonic reprovision finalizers" that the status comes from push
-	// delivery, not from the switchlet of a reinstalled switch.
-	OwnershipAcceptedGeneration *int64 `json:"ownershipAcceptedGeneration,omitempty"`
 	// FailedGeneration is the last generation that was rolled back or crashed
 	// the switch twice. It is not retried until the generation changes.
 	FailedGeneration *int64 `json:"failedGeneration,omitempty"`
@@ -73,14 +68,6 @@ func (b *SwitchConfigStatusApplyConfiguration) WithAppliedGeneration(value int64
 // If called multiple times, the AttemptedGeneration field is set to the value of the last call.
 func (b *SwitchConfigStatusApplyConfiguration) WithAttemptedGeneration(value int64) *SwitchConfigStatusApplyConfiguration {
 	b.AttemptedGeneration = &value
-	return b
-}
-
-// WithOwnershipAcceptedGeneration sets the OwnershipAcceptedGeneration field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the OwnershipAcceptedGeneration field is set to the value of the last call.
-func (b *SwitchConfigStatusApplyConfiguration) WithOwnershipAcceptedGeneration(value int64) *SwitchConfigStatusApplyConfiguration {
-	b.OwnershipAcceptedGeneration = &value
 	return b
 }
 

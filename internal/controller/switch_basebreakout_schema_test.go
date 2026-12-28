@@ -47,7 +47,7 @@ func TestSwitchBaseBreakoutSchema(t *testing.T) {
 		"duplicate":    {[]api.BaseBreakout{{Port: "Ethernet0", Mode: "4x25G"}, {Port: "Ethernet0", Mode: "2x50G"}}, false},
 	} {
 		sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchSpec{
-			Management: api.Management{Host: "192.0.2.1", Port: "57400"}, MacAddress: "aa:bb:cc:00:00:01",
+			Management: api.Management{Host: "192.0.2.1"}, MacAddress: "aa:bb:cc:00:00:01",
 			BaseConfiguration: &api.BaseConfiguration{Breakouts: tc.breakouts}}}
 		if err := c.Create(t.Context(), sw); (err == nil) != tc.valid || err != nil && !apierrors.IsInvalid(err) {
 			t.Errorf("%s: %v", name, err)

@@ -595,7 +595,7 @@ cp bin/kubectl-sonic /usr/local/bin/
 
 | Command | What it does |
 | --- | --- |
-| `kubectl sonic status` | One line per switch: state, delivery, `SwitchletConnected`, SwitchConfig generation, applied and failed generation, `Configured`, last command. |
+| `kubectl sonic status` | One line per switch: state, `SwitchletConnected`, SwitchConfig generation, applied and failed generation, `Configured`, last command. |
 | `kubectl sonic status SWITCH` | The same for one switch, with the conditions of `Switch` and `SwitchConfig`. |
 | `kubectl sonic diff SWITCH` | Runs `Diff` and prints each entry that is `Drifted`, `Missing` or `Error`, the differing values (`-` running, `+` desired), configuration the switch owns that the generation does not contain (`Extra`), and the count of entries in sync. A report cut at the output limit is shown as a partial diff. Exits with 1 when anything differs or the report is partial, and with 2 when an entry is `Error` or the switch cannot translate the SwitchConfig (and on any other error). `--raw` prints the switch's report as indented JSON, with the same exit codes. |
 | `kubectl sonic show SWITCH version\|interfaces\|interface NAME\|ports\|bgp-summary\|ip-route [--vrf VRF]` | Runs a show command and prints its output. |
@@ -606,8 +606,6 @@ cp bin/kubectl-sonic /usr/local/bin/
 | `kubectl sonic cancel SWITCH` | Removes the pending request if the switch has not reported starting it (the switch does not start it after that), or if the switch finished it, and says which. A request the switch is running cannot be cancelled: `cancel` leaves it in place and exits with 2. |
 | `kubectl sonic cancel SWITCH --abandon` | Also removes a started request that the switch has not reported by its timeout plus 15 minutes after kube-apiserver recorded its start, without stopping it, and records that in an annotation (see [A request that is never reported](#a-request-that-is-never-reported)). |
 | `kubectl sonic preflight` | Checks the cluster requirements before the first switch enrolls. Exits with 1 when a required one is not met, and with 2 when one was not checked. See [Cluster requirements](provisioning.md#cluster-requirements). |
-| `kubectl sonic reprovision check SWITCH` | Lists what has to change before a push-managed switch of an earlier release is reinstalled for its switchlet, checked with the switchlet's own translation. Only reads. Exits with 2 when there is a blocker (see [Moving a switch to the switchlet](switchlet-migration.md)). |
-| `kubectl sonic reprovision finalizers SWITCH --yes` | Removes the finalizers that push delivery of an earlier release left on the objects of a reinstalled switch. Without `--yes` it prints them. It refuses while the cluster does not show that the switch enrolled again and holds no push records; `--journals-checked` confirms the journals the switchlet does not check. |
 
 Common flags: `--kubeconfig`, `--context`, `-n` (default `sonic-switches`),
 `--raw-output`, `--timeout` (run time on the switch), `--wait` (how long to
@@ -650,10 +648,8 @@ valid JSON in which the encoder escapes every control character in strings
 as `\uXXXX`, C1 and bidi controls included.
 
 The plugin reads `Switch`, `SwitchConfig` and `SwitchCommand` objects and
-writes only `SwitchCommand`, with two exceptions. `preflight` reads other objects
+writes only `SwitchCommand`, with one exception: `preflight` reads other objects
 of the cluster and, with `--sign-test-certificate`, creates, approves and
-deletes one CertificateSigningRequest. Both commands of `reprovision` list every
-kind that has a `spec.switchRef`, and `reprovision finalizers` patches their
-metadata. The plugin never connects to a switch.
+deletes one CertificateSigningRequest. The plugin never connects to a switch.
 `diff`, `show`, `run` and `reboot` need a switchlet with `--switchlet-commands`,
 which the ZTP installation sets.

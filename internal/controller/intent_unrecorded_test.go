@@ -33,7 +33,6 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
@@ -143,27 +142,6 @@ var _ = Describe("Intent: an unrecorded product of the compiler itself", func() 
 		Expect(v.Spec.Members).To(ContainElement(HaveField("InterfaceName", "Ethernet2")), "the new attachment never reaches the switch")
 	}
 
-	It("is taken back although push delivery of an earlier release bound it (finalizer sonic.k8c.io/network-recovery)", func() {
-		const sw = "zzf1-leaf"
-		c, name := setup("zzf1", sw, "10.255.231.1", 3610)
-		By("the manager of an earlier release bound the SwitchVLANVNI before its first write")
-		vni := &api.SwitchVLANVNI{}
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, vni)).To(Succeed())
-		if vni.Annotations == nil {
-			vni.Annotations = map[string]string{}
-		}
-		vni.Annotations["sonic.k8c.io/network-target"] = "bound"
-		vni.Annotations["sonic.k8c.io/network-request"] = "{}"
-		controllerutil.AddFinalizer(vni, networkRecoveryFinalizer)
-		Expect(k8sClient.Update(ctx, vni)).To(Succeed())
-		DeferCleanup(func() {
-			Expect(client.IgnoreNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: name}, vni))).To(Succeed())
-			controllerutil.RemoveFinalizer(vni, networkRecoveryFinalizer)
-			_ = k8sClient.Update(ctx, vni)
-		})
-		expectRecovered(c, "zzf1-a1", sw, name)
-	})
-
 	It("is taken back after the switch's VTEP address changed (route distinguisher)", func() {
 		const sw = "zzf2-leaf"
 		c, name := setup("zzf2", sw, "10.255.232.1", 3620)
@@ -243,10 +221,6 @@ var _ = Describe("Intent: an unrecorded product with the shipped policy", Ordere
 		name := subnetProductName("zzp1-a1", sw)
 		vni := &api.SwitchVLANVNI{}
 		Expect(manager.Get(ctx, client.ObjectKey{Name: name}, vni)).To(Succeed())
-		By("the manager of an earlier release bound it")
-		vni.Annotations = map[string]string{"sonic.k8c.io/network-target": "bound", "sonic.k8c.io/network-request": "{}"}
-		controllerutil.AddFinalizer(vni, networkRecoveryFinalizer)
-		Expect(manager.Update(ctx, vni)).To(Succeed())
 		for range 3 {
 			_, err := (&SubnetReconciler{good}).Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: "zzp1-a1"}})
 			Expect(err).NotTo(HaveOccurred())

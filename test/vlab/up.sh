@@ -57,8 +57,8 @@ for sw in "${switches[@]}"; do
   switch_ips["${sw}"]="${ip}"
 done
 
-# A lab of an older checkout runs the agent container of push delivery, whose
-# journals a switchlet does not take over.
+# A lab of an older checkout runs the agent in a container, whose journals a
+# switchlet does not take over.
 for sw in "${switches[@]}"; do
   container="$(vlab::ssh "${switch_ips[${sw}]}" "docker ps -aq -f name='^switch-operator-agent\$'")" ||
     vlab::die "${sw}: cannot tell which agent it runs"

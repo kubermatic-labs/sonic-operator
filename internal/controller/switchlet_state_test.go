@@ -19,9 +19,9 @@ import (
 )
 
 // A switch delivered by its switchlet takes its state from what the
-// manager knows about the switchlet, its Lease, not from the state it had
-// under push: a switch that failed under push is Ready once the manager saw
-// its switchlet renew its Lease. The state is stable across passes.
+// manager knows about the switchlet, its Lease, not from the state it had: a
+// switch that failed is Ready once the manager saw its switchlet renew its
+// Lease. The state is stable across passes.
 func TestSwitchletSwitchState(t *testing.T) {
 	start := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -34,11 +34,11 @@ func TestSwitchletSwitchState(t *testing.T) {
 		// switch settles in.
 		first, want api.SwitchState
 	}{
-		{name: "renewed after push failed", before: api.SwitchStateFailed, renews: true, first: api.SwitchStatePending, want: api.SwitchStateReady,
+		{name: "renewed after a failure", before: api.SwitchStateFailed, renews: true, first: api.SwitchStatePending, want: api.SwitchStateReady,
 			lease: &coordinationv1.Lease{Spec: coordinationv1.LeaseSpec{RenewTime: ptr.To(metav1.NewMicroTime(start.Add(-10 * time.Second))), LeaseDurationSeconds: ptr.To(int32(40))}}},
 		{name: "lapsed", before: api.SwitchStateReady, first: api.SwitchStatePending, want: api.SwitchStateFailed,
 			lease: &coordinationv1.Lease{Spec: coordinationv1.LeaseSpec{RenewTime: ptr.To(metav1.NewMicroTime(start.Add(-time.Hour))), LeaseDurationSeconds: ptr.To(int32(40))}}},
-		{name: "not enrolled after push failed", before: api.SwitchStateFailed, first: api.SwitchStatePending, want: api.SwitchStatePending},
+		{name: "not enrolled after a failure", before: api.SwitchStateFailed, first: api.SwitchStatePending, want: api.SwitchStatePending},
 		{name: "new switch not enrolled", before: "", first: api.SwitchStatePending, want: api.SwitchStatePending},
 		{name: "never renewed", before: api.SwitchStateReady, first: api.SwitchStatePending, want: api.SwitchStatePending, lease: &coordinationv1.Lease{}},
 	} {
@@ -47,7 +47,7 @@ func TestSwitchletSwitchState(t *testing.T) {
 			_ = clientgoscheme.AddToScheme(scheme)
 			_ = api.AddToScheme(scheme)
 			s := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf", UID: "switch-uid", Finalizers: []string{api.SwitchFinalizer}},
-				Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}, Status: api.SwitchStatus{State: tc.before}}
+				Status: api.SwitchStatus{State: tc.before}}
 			objs := []client.Object{s}
 			if tc.lease != nil {
 				tc.lease.Namespace, tc.lease.Name = api.SwitchConfigNamespace, "leaf"
@@ -95,7 +95,7 @@ func TestSwitchletLeaseRecordIsDroppedWithTheSwitch(t *testing.T) {
 	_ = api.AddToScheme(scheme)
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	s := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf", UID: "switch-uid", Finalizers: []string{api.SwitchFinalizer}},
-		Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}}
+		Spec: api.SwitchSpec{}}
 	lease := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: "leaf"},
 		Spec: coordinationv1.LeaseSpec{RenewTime: ptr.To(metav1.NewMicroTime(now)), LeaseDurationSeconds: ptr.To(int32(40))}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(s).WithObjects(s, lease).Build()

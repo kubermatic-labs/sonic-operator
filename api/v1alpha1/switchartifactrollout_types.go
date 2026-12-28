@@ -65,13 +65,12 @@ const (
 // SwitchArtifactTemplateSpec is a SwitchArtifact spec without the switch.
 // The rollout writes it, with spec.switchName set, to the SwitchArtifact of
 // each switch it releases.
-// +kubebuilder:validation:XValidation:rule="has(self.switchlet)",message="declare switchlet: files for push delivery were removed"
 type SwitchArtifactTemplateSpec struct {
 	// Switchlet declares a switchlet release. The rollout must then live in
 	// the sonic-switches namespace; it names each SwitchArtifact after its
 	// switch.
-	// +optional
-	Switchlet *ArtifactSwitchletRelease `json:"switchlet,omitempty"`
+	// +required
+	Switchlet *ArtifactSwitchletRelease `json:"switchlet"`
 	// +kubebuilder:default=Observe
 	// +kubebuilder:validation:Enum=Observe;Manage
 	ManagementPolicy string `json:"managementPolicy,omitempty"`

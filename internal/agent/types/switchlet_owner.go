@@ -9,8 +9,7 @@ import (
 	"strings"
 )
 
-// SwitchletOwnerPrefix starts every owner ID the switchlet derives. The
-// manager's push delivery uses the UIDs of the source objects instead.
+// SwitchletOwnerPrefix starts every owner ID the switchlet derives.
 const SwitchletOwnerPrefix = "switchlet-"
 
 // SwitchletOwnerID is the owner of the object of kind with target that the

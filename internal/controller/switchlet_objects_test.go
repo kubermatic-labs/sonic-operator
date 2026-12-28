@@ -18,7 +18,6 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/config"
-	"sigs.k8s.io/controller-runtime/pkg/event"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
@@ -148,7 +147,7 @@ var _ = Describe("Objects of a switchlet switch", func() {
 
 	BeforeEach(func() {
 		ensureSwitchConfigNamespace()
-		sw = &api.Switch{ObjectMeta: metav1.ObjectMeta{GenerateName: "swlobj-"}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}}
+		sw = &api.Switch{ObjectMeta: metav1.ObjectMeta{GenerateName: "swlobj-"}}
 		Expect(k8sClient.Create(ctx, sw)).To(Succeed())
 		name, sc = sw.Name, &api.SwitchConfig{}
 		compiler = &SwitchConfigReconciler{Client: k8sClient, APIReader: k8sClient}
@@ -162,7 +161,7 @@ var _ = Describe("Objects of a switchlet switch", func() {
 	})
 
 	It("are Ready once applied", func() {
-		By("reporting pending until the switchlet applied the generation, and dropping what push delivery observed")
+		By("reporting pending until the switchlet applied the generation, and dropping what is not observed")
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(vrf), vrf)).To(Succeed())
 		vrf.Status = api.NetworkResourceStatus{ObservedGeneration: vrf.Generation, Exists: true, ConfigurationVerified: true, RuntimeVerified: true, PersistenceVerified: true}
 		meta.SetStatusCondition(&vrf.Status.Conditions, metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Verified", ObservedGeneration: vrf.Generation})
@@ -433,31 +432,6 @@ var _ = Describe("Objects of a switchlet switch", func() {
 		compile()
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(port), port)).To(Succeed())
 		Expect(port.Status.PortConfiguration.Conditions).To(BeEmpty())
-	})
-
-	It("deliver an object with a finalizer of push delivery, and report the finalizer as Ready", func() {
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(vrf), vrf)).To(Succeed())
-		vrf.Finalizers = []string{networkRecoveryFinalizer}
-		vrf.Annotations = map[string]string{"sonic.k8c.io/network-target": "of-push-delivery"}
-		Expect(k8sClient.Update(ctx, vrf)).To(Succeed())
-		compile()
-		report(applied)
-		compile()
-		Expect(condition(vrf, "Ready")).To(be(metav1.ConditionUnknown, networkReasonSwitchletRecoveryPending, networkRecoveryFinalizer))
-		Expect(condition(vrf, ConditionApplied).Status).To(Equal(metav1.ConditionTrue))
-		version := vrf.ResourceVersion
-		compile()
-		Expect(condition(vrf, "Ready").Reason).To(Equal(networkReasonSwitchletRecoveryPending))
-		Expect(vrf.ResourceVersion).To(Equal(version), "one writer per condition")
-
-		By("reporting it like the others once the finalizer is released; the binding of push delivery does not matter")
-		old := vrf.DeepCopy()
-		vrf.Finalizers = nil
-		Expect(k8sClient.Update(ctx, vrf)).To(Succeed())
-		Expect(pushFinalizerChanged.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: vrf})).To(BeTrue(), "the compiler takes over")
-		compile()
-		Expect(condition(vrf, "Ready")).To(be(metav1.ConditionTrue, appliedReasonApplied, ""))
-		Expect(vrf.Annotations).To(HaveKey("sonic.k8c.io/network-target"))
 	})
 
 	It("converge under a running manager", func() {

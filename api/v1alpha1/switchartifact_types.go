@@ -6,14 +6,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// +kubebuilder:validation:XValidation:rule="has(self.switchlet)",message="declare switchlet: files for push delivery were removed"
 type SwitchArtifactSpec struct {
 	// Switchlet declares the switchlet release of the switch. The switch
 	// reads this object itself, so it must be named after the switch and live
-	// in the sonic-switches namespace. It is required; only an object that an
-	// earlier release stored for push delivery is without it.
-	// +optional
-	Switchlet *ArtifactSwitchletRelease `json:"switchlet,omitempty"`
+	// in the sonic-switches namespace.
+	// +required
+	Switchlet *ArtifactSwitchletRelease `json:"switchlet"`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="switchName is immutable"
 	SwitchName string `json:"switchName"`
@@ -137,7 +135,7 @@ type SwitchArtifactStatus struct {
 // +kubebuilder:printcolumn:name="Generation",type=integer,JSONPath=`.metadata.generation`,priority=1
 // +kubebuilder:printcolumn:name="Confirmed",type=integer,JSONPath=`.status.confirmedGeneration`,priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
-// +kubebuilder:validation:XValidation:rule="!has(self.spec.switchlet) || self.metadata.name == self.spec.switchName",message="a SwitchArtifact with switchlet must be named after its switch: the switch may read only the object of its own name"
+// +kubebuilder:validation:XValidation:rule="self.metadata.name == self.spec.switchName",message="a SwitchArtifact must be named after its switch: the switch may read only the object of its own name"
 type SwitchArtifact struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

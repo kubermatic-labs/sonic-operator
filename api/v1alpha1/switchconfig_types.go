@@ -86,8 +86,7 @@ type SwitchConfigSpec struct {
 
 	// SecretRevision counts the changes of the values in the switch's own
 	// Secret, so that a changed value under an unchanged key is a new
-	// generation. It is set by the compiler for a switch in switchlet delivery
-	// and is not derived from a value.
+	// generation. It is set by the compiler and is not derived from a value.
 	// +optional
 	// +kubebuilder:validation:Minimum=1
 	SecretRevision int64 `json:"secretRevision,omitempty"`
@@ -969,12 +968,6 @@ type SwitchConfigStatus struct {
 	// tried to apply. Writing it over a fresh connection confirms the apply.
 	// +optional
 	AttemptedGeneration int64 `json:"attemptedGeneration,omitempty"`
-	// OwnershipAcceptedGeneration was written by the push delivery of earlier
-	// releases and is never written any more. It is kept because it tells
-	// "kubectl sonic reprovision finalizers" that the status comes from push
-	// delivery, not from the switchlet of a reinstalled switch.
-	// +optional
-	OwnershipAcceptedGeneration int64 `json:"ownershipAcceptedGeneration,omitempty"`
 	// FailedGeneration is the last generation that was rolled back or crashed
 	// the switch twice. It is not retried until the generation changes.
 	// +optional

@@ -113,8 +113,7 @@ func setMLAGAnnotation(sc *api.SwitchConfig, value string) {
 	sc.Annotations[switchConfigMLAGAnnotation] = value
 }
 
-// mlagSection is the section of a normalized SwitchMLAG spec, as push
-// delivery has it: without peerSwitch, mode and checkID.
+// mlagSection is the section of a normalized SwitchMLAG spec, without peerSwitch, mode and checkID.
 func mlagSection(s *api.SwitchMLAGSpec) *api.SwitchConfigMLAG {
 	return &api.SwitchConfigMLAG{
 		DomainID: s.DomainID, LocalAddress: s.LocalAddress, PeerAddress: s.PeerAddress, PeerLink: s.PeerLink,
@@ -299,10 +298,8 @@ func (r *SwitchConfigReconciler) mlagPair(ctx context.Context, sw *api.Switch, o
 		return no("the peer Switch %s is being deleted", name)
 	case peerSwitch.UID == "" || peerSwitch.UID == sw.UID:
 		return no("the peer Switch %s is not another switch", name)
-	case sw.Spec.Management.Host != "" && peerSwitch.Spec.Management.Host != "" && networkEndpoint(peerSwitch) == networkEndpoint(sw):
-		return no("the peer Switch %s has the same management endpoint", name)
-	case !peerSwitch.UsesSwitchlet():
-		return no("the peer Switch %s is still set to push delivery, which was removed; see its condition %s", name, api.SwitchConditionDeliverySupported)
+	case sw.Spec.Management.Host != "" && peerSwitch.Spec.Management.Host != "" && managementHost(peerSwitch) == managementHost(sw):
+		return no("the peer Switch %s has the same management address", name)
 	}
 	list := &api.SwitchMLAGList{}
 	if err := r.reader().List(ctx, list); err != nil {

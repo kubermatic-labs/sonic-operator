@@ -35,7 +35,7 @@ func TestSwitchletSwitchIsConnectedByItsLease(t *testing.T) {
 	_ = api.AddToScheme(scheme)
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	s := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf", UID: "switch-uid", Finalizers: []string{api.SwitchFinalizer}},
-		Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}, Status: api.SwitchStatus{State: api.SwitchStateReady}}
+		Status: api.SwitchStatus{State: api.SwitchStateReady}}
 	lease := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: "leaf"},
 		Spec: coordinationv1.LeaseSpec{RenewTime: ptr.To(metav1.NewMicroTime(now.Add(-10 * time.Second))), LeaseDurationSeconds: ptr.To(int32(40))}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(s).WithObjects(s, lease).Build()
@@ -555,7 +555,7 @@ func TestSwitchletLeaseFailedReadsWriteStatusOnce(t *testing.T) {
 			_ = api.AddToScheme(scheme)
 			now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 			s := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf", UID: "switch-uid", Finalizers: []string{api.SwitchFinalizer}},
-				Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}, Status: api.SwitchStatus{State: api.SwitchStateReady}}
+				Status: api.SwitchStatus{State: api.SwitchStateReady}}
 			lease := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: "leaf"},
 				Spec: coordinationv1.LeaseSpec{RenewTime: ptr.To(metav1.NewMicroTime(now)), LeaseDurationSeconds: ptr.To(int32(40))}}
 			writes := 0

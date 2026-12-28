@@ -10,8 +10,7 @@ package v1alpha1
 type SwitchArtifactSpecApplyConfiguration struct {
 	// Switchlet declares the switchlet release of the switch. The switch
 	// reads this object itself, so it must be named after the switch and live
-	// in the sonic-switches namespace. It is required; only an object that an
-	// earlier release stored for push delivery is without it.
+	// in the sonic-switches namespace.
 	Switchlet        *ArtifactSwitchletReleaseApplyConfiguration `json:"switchlet,omitempty"`
 	SwitchName       *string                                     `json:"switchName,omitempty"`
 	ManagementPolicy *string                                     `json:"managementPolicy,omitempty"`

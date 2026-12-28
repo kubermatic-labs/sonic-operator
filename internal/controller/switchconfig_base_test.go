@@ -15,9 +15,9 @@ import (
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
 
-func baseSwitch(delivery api.ConfigDelivery, mode api.FRRMode) *api.Switch {
+func baseSwitch(mode api.FRRMode) *api.Switch {
 	return &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf1", UID: "switch-uid", Generation: 1},
-		Spec: api.SwitchSpec{ConfigDelivery: delivery, BaseConfiguration: &api.BaseConfiguration{FRRMode: mode}}}
+		Spec: api.SwitchSpec{BaseConfiguration: &api.BaseConfiguration{FRRMode: mode}}}
 }
 
 func TestSwitchConfigCompileBaseFRRMode(t *testing.T) {
@@ -36,16 +36,15 @@ func TestSwitchConfigCompileBaseFRRMode(t *testing.T) {
 		objects func(f *compileFixture)
 		want    string
 	}{
-		{name: "BGP", sw: baseSwitch(api.ConfigDeliverySwitchlet, unified), objects: func(f *compileFixture) { bgp(f, manage, "") }, want: "Unified"},
-		{name: "push delivery", sw: baseSwitch("Push", unified), objects: func(f *compileFixture) { bgp(f, manage, "") }},
-		{name: "no mode in the base configuration", sw: baseSwitch(api.ConfigDeliverySwitchlet, ""), objects: func(f *compileFixture) { bgp(f, manage, "") }},
-		{name: "no BGP", sw: baseSwitch(api.ConfigDeliverySwitchlet, unified), objects: func(f *compileFixture) {
+		{name: "BGP", sw: baseSwitch(unified), objects: func(f *compileFixture) { bgp(f, manage, "") }, want: "Unified"},
+		{name: "no mode in the base configuration", sw: baseSwitch(""), objects: func(f *compileFixture) { bgp(f, manage, "") }},
+		{name: "no BGP", sw: baseSwitch(unified), objects: func(f *compileFixture) {
 			f.add("VRF", &api.SwitchVRF{ObjectMeta: om("blue"), Spec: api.SwitchVRFSpec{NetworkResourceSpec: f.common(manage), Name: "VrfBlue"}})
 		}},
-		{name: "observed BGP", sw: baseSwitch(api.ConfigDeliverySwitchlet, unified), objects: func(f *compileFixture) { bgp(f, observe, "") }},
+		{name: "observed BGP", sw: baseSwitch(unified), objects: func(f *compileFixture) { bgp(f, observe, "") }},
 		// The base configuration never takes an object out of the generation:
 		// that would remove its BGP from the switch.
-		{name: "Traditional BGP stays compiled", sw: baseSwitch(api.ConfigDeliverySwitchlet, unified), objects: func(f *compileFixture) { bgp(f, manage, "Traditional") }, want: "Unified"},
+		{name: "Traditional BGP stays compiled", sw: baseSwitch(unified), objects: func(f *compileFixture) { bgp(f, manage, "Traditional") }, want: "Unified"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &compileFixture{switchName: "leaf1"}
@@ -78,15 +77,15 @@ func TestSwitchConfigCompileBaseFRRMode(t *testing.T) {
 
 func TestCompileInputsCoverTheBaseFRRMode(t *testing.T) {
 	inputs := func(sw *api.Switch) string { return compileInputs(1, baseConfigurationSource(sw)) }
-	none, unified := compileInputs(1, nil), inputs(baseSwitch(api.ConfigDeliverySwitchlet, api.FRRModeUnified))
+	none, unified := compileInputs(1, nil), inputs(baseSwitch(api.FRRModeUnified))
 	if unified == none {
 		t.Error("the mode does not change the digest")
 	}
-	if inputs(baseSwitch(api.ConfigDeliverySwitchlet, "")) != none || inputs(baseSwitch("Push", api.FRRModeUnified)) != none {
+	if inputs(baseSwitch("")) != none {
 		t.Error("a mode the compiler does not read changes the digest")
 	}
 	// Other changes of the Switch do not make the rollout wait for the compiler.
-	other := baseSwitch(api.ConfigDeliverySwitchlet, api.FRRModeUnified)
+	other := baseSwitch(api.FRRModeUnified)
 	other.Generation, other.Spec.Paused = 7, true
 	if inputs(other) != unified {
 		t.Error("another change of the Switch changes the digest")
@@ -101,7 +100,7 @@ var _ = Describe("FRR mode of the base configuration", func() {
 	It("reaches the SwitchConfig, stable and through a staged rollout", func() {
 		const name, fabric = "base-frr-leaf", "base-frr"
 		Expect(k8sClient.Create(ctx, &api.Fabric{ObjectMeta: metav1.ObjectMeta{Name: fabric}, Spec: api.FabricSpec{Rollout: &api.FabricRollout{}}})).To(Succeed())
-		sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{api.FabricLabel: fabric}}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}}
+		sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{api.FabricLabel: fabric}}}
 		Expect(k8sClient.Create(ctx, sw)).To(Succeed())
 		Expect(k8sClient.Create(ctx, &api.SwitchBGP{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchBGPSpec{
 			NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: name}, ManagementPolicy: api.NetworkManagementPolicyManage},

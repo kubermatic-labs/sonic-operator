@@ -61,7 +61,7 @@ func mlagModeUnknown(spec *api.SwitchConfigSpec) bool {
 	return true
 }
 
-// mlagTarget identifies the MLAG object of a switch, as in push delivery.
+// mlagTarget identifies the MLAG object of a switch.
 func mlagTarget(m *api.SwitchConfigMLAG) string { return strconv.FormatUint(uint64(m.DomainID), 10) }
 
 // checkedMLAGClaim returns the claim that the MLAG section would have if it

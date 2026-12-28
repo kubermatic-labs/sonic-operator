@@ -480,7 +480,7 @@ func (c *compiler) compileVLAN(v *api.SwitchVLAN) (compileOutcome, error) {
 	if policy != api.VLANManagementPolicyObserve && policy != api.VLANManagementPolicyManage {
 		return compileOutcome{}, fmt.Errorf("invalid management policy %q", policy)
 	}
-	if p := v.Spec.ReconcilePolicy; p != "" && p != api.VLANReconcilePolicyAdditive && p != api.VLANReconcilePolicyOwned && !v.Authoritative() {
+	if p := v.Spec.ReconcilePolicy; p != "" && p != api.VLANReconcilePolicyAdditive && p != api.VLANReconcilePolicyOwned {
 		return compileOutcome{}, fmt.Errorf("invalid reconcile policy %q", p)
 	}
 	seen := map[string]bool{}
@@ -502,12 +502,6 @@ func (c *compiler) compileVLAN(v *api.SwitchVLAN) (compileOutcome, error) {
 		c.commitClaim(key, id)
 		c.observe("VLAN", vlanName)
 		return observedOutcome(), nil
-	}
-	if v.Authoritative() {
-		// Compiling the VLAN under another policy would change who may remove
-		// its members, which nobody asked for.
-		return compileOutcome{}, excluded(compiledReasonNotRepresentable,
-			"reconcilePolicy Authoritative was removed with push delivery: delete this SwitchVLAN and create an Owned one")
 	}
 	for _, m := range v.Spec.Members {
 		if strings.HasPrefix(m.InterfaceName, "PortChannel") && c.portChannels[m.InterfaceName] == nil {

@@ -8,6 +8,8 @@ This guide points you to the steps needed to install sonic-operator and manage y
   `switchlet`, the values of your site, upgrade and uninstall. There is no Helm chart.
 - [First switch](/installation/first-switch): let one switch install itself, check
   what it reports, and let it apply one object.
+- [Install the switchlet over SSH](/installation/existing-switch): for a switch
+  that runs SONiC already and keeps its configuration.
 
 ## Usage
 

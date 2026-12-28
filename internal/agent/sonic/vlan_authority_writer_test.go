@@ -13,7 +13,7 @@ import (
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
-// Authoritative VLANs were removed together with push delivery. These are the
+// No agent writes authoritative VLANs any more. These are the
 // functions that wrote their journal, as the last release had them: the tests
 // create the records with them that recoverVLANAuthority, and the checks of
 // every other writer, still have to handle on a switch that has such records.

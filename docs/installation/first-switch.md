@@ -1,7 +1,9 @@
 # First switch
 
 This walkthrough brings one switch under the operator: declare it, let it
-install itself, and give it one object to configure. It erases the switch.
+install itself, and give it one object to configure. It erases the switch. If the
+switch runs SONiC already and is to keep its configuration, see [Install the
+switchlet over SSH](/installation/existing-switch).
 
 This sequence runs in the virtual lab (scenarios `095-ztp-install` and
 `096-first-boot` in `test/vlab`). The installation through ONIE and SONiC's own
@@ -32,7 +34,6 @@ metadata:
 spec:
   macAddress: "aa:bb:cc:00:00:01"    # system MAC address, on the label or from ONIE
   serialNumber: "ABC1234567"         # as decode-syseeprom -s prints it
-  configDelivery: Switchlet          # the default for a new Switch
   provisioningGeneration: 1
   ztp:
     sourceAddress: "2001:db8:100::11" # the address of step 2

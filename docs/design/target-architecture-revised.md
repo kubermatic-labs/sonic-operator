@@ -12,7 +12,7 @@ The main new piece is enrollment. Today every option, ours included, delivers a 
 
 We build this in the fork, for community SONiC first, sized for 500 switches per cluster.
 
-**Where it stands:** the switchlet, enrollment, per-switch RBAC and the staged rollout are on `main`, and push delivery is removed ([upgrading](/installation/remove-push)). The rest of this document is the record of the design and of the plan that led there; where it speaks of push as existing, it describes the time before the removal. See [Implementation status](#implementation-status) for what was missing then. Parts of this design that are not built are marked *Not implemented yet*.
+**Where it stands:** the switchlet, enrollment, per-switch RBAC and the staged rollout are on `main`, and the switchlet is the only delivery. The rest of this document is the record of the design and of the plan that led there; where it speaks of push, it describes an earlier delivery that does not exist any more. See [Implementation status](#implementation-status) for what was missing then. Parts of this design that are not built are marked *Not implemented yet*.
 
 ## Context
 

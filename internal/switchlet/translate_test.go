@@ -44,21 +44,19 @@ func vlanSwitchConfig() *api.SwitchConfig {
 	}}
 }
 
-// pushVLANSpecs are the request specs the manager's push delivery sends for
-// the SwitchVLANs of vlanSwitchConfig (controller.vlanNetworkRequest: a
+// wantVLANSpecs are the request specs expected for the SwitchVLANs of vlanSwitchConfig (a
 // SwitchVLAN without reconcilePolicy is sent as Additive, without
 // deletionPolicy, with its members in the order of the SwitchVLAN).
-var pushVLANSpecs = map[string]string{
+var wantVLANSpecs = map[string]string{
 	"10": `{"vlanID":10,"reconcilePolicy":"Additive","members":[{"interfaceName":"Ethernet8","taggingMode":"untagged"}]}`,
 	"20": `{"vlanID":20,"reconcilePolicy":"Additive","members":[{"interfaceName":"Ethernet0","taggingMode":"tagged"},{"interfaceName":"PortChannel1","taggingMode":"tagged"}]}`,
 	"21": `{"vlanID":21,"reconcilePolicy":"Additive","members":[{"interfaceName":"Ethernet0","taggingMode":"tagged"},{"interfaceName":"PortChannel1","taggingMode":"untagged"}]}`,
 	"30": `{"vlanID":30,"reconcilePolicy":"Additive","members":[]}`,
 }
 
-// For the same spec, each VLAN request is byte for byte the one the push
-// delivery sends; only the owner differs (derived instead of the SwitchVLAN
-// UID).
-func TestTranslateVLANsMatchPushDelivery(t *testing.T) {
+// Each VLAN request is byte for byte the expected one, and its owner is
+// derived.
+func TestTranslateVLANs(t *testing.T) {
 	d, err := Translate(vlanSwitchConfig(), 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +68,7 @@ func TestTranslateVLANsMatchPushDelivery(t *testing.T) {
 		}
 		id := strings.TrimPrefix(e.Source, "VLAN/")
 		got = append(got, id)
-		if want := pushVLANSpecs[id]; string(e.Network.Spec) != want {
+		if want := wantVLANSpecs[id]; string(e.Network.Spec) != want {
 			t.Errorf("VLAN %s:\n got %s\nwant %s", id, e.Network.Spec, want)
 		}
 		if e.Network.OwnerID != OwnerID("VLAN", id) {
@@ -87,7 +85,7 @@ func TestTranslateVLANsMatchPushDelivery(t *testing.T) {
 	if slices.Contains(d.Ownership.Claims, agent.KindClaim("VLAN")) {
 		t.Fatalf("claims %v", d.Ownership.Claims)
 	}
-	// The PortChannel entry comes first, as in the push delivery's order.
+	// The PortChannel entry comes first.
 	if d.Entries[0].Network.Kind != "PortChannel" {
 		t.Fatalf("first entry %s", d.Entries[0].Source)
 	}
@@ -176,11 +174,10 @@ func TestTranslateVLANRefusals(t *testing.T) {
 	}
 }
 
-// A switch whose network journal holds VLAN records of the push delivery
-// (owned by SwitchVLAN UIDs) is not taken over now that the switchlet
-// writes VLANs.
-func TestPushDeliveryClaimsIncludeVLANs(t *testing.T) {
-	got := PushDeliveryClaims([]string{"VLAN/7b1d-uid", "VLAN/" + OwnerID("VLAN", "10"), "VLAN/*"})
+// A switch whose network journal holds VLAN records that no switchlet wrote is
+// not taken over.
+func TestForeignClaimsIncludeVLANs(t *testing.T) {
+	got := ForeignClaims([]string{"VLAN/7b1d-uid", "VLAN/" + OwnerID("VLAN", "10"), "VLAN/*"})
 	if !slices.Equal(got, []string{"VLAN/7b1d-uid"}) {
 		t.Fatalf("%v", got)
 	}

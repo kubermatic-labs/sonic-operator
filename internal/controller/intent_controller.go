@@ -814,14 +814,13 @@ type writeResult struct {
 }
 
 // ownFinalizersOnly reports whether obj carries no finalizer but those the
-// manager's own controllers set on a product: intentVLANFinalizer, and
-// networkRecoveryFinalizer, which earlier releases added before they first
-// wrote the object to the switch by push. Neither says anything about what
-// the object configures, and taking the object keeps both: writeProducts
-// changes only the spec, the intent labels and the controller reference.
+// manager's own controllers set on a product: intentVLANFinalizer. It says
+// nothing about what the object configures, and taking the object keeps
+// it: writeProducts changes only the spec, the intent labels and the
+// controller reference.
 func ownFinalizersOnly(obj client.Object) bool {
 	for _, f := range obj.GetFinalizers() {
-		if f != intentVLANFinalizer && f != networkRecoveryFinalizer {
+		if f != intentVLANFinalizer {
 			return false
 		}
 	}
