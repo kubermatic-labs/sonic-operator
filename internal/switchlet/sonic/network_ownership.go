@@ -123,6 +123,13 @@ func (m *SonicBackend) NetworkPlannedKeys(ctx context.Context, r *swtypes.Networ
 	}
 	p, err := planner(bufferPlanningDB(db, state.Records[identity]), r)
 	if err != nil {
+		// An entry that only waits for one that was not ready is still
+		// refused for the keys it would write.
+		if after, missing := m.withNotReady(ctx, db, state); len(missing) > 0 {
+			if planned, e := planner(bufferPlanningDB(after, state.Records[identity]), r); e == nil && planned != nil {
+				return plannedKeys(planned.Desired), nil
+			}
+		}
 		return nil, err
 	}
 	if p == nil {

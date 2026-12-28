@@ -91,6 +91,9 @@ func (m *SonicBackend) NetworkVLANVNIs(ctx context.Context, requests []*swtypes.
 				statuses[i] = swerrors.NewErrorStatus(code, err.Error())
 			}
 		}
+		if write {
+			m.noteNotReady(ctx, requests, statuses)
+		}
 		return make([]*swtypes.NetworkResult, len(requests)), statuses
 	}
 	if write && !txn.IsWithin(ctx) {
@@ -351,13 +354,19 @@ func (m *SonicBackend) writeNetworkVLANVNIs(ctx context.Context, j *vlanAuthorit
 			return nil, fmt.Errorf("network operation %s is pending", id)
 		}
 	}
-	for range networkVLANWriteAttempts {
+	for attempt := range networkVLANWriteAttempts {
 		db, raw, err := m.vlanChangeSnapshot(ctx)
 		if err != nil {
 			return nil, err
 		}
 		writes, after, err := planVLANVNIBatch(db, state, requests)
 		if err != nil {
+			// Only before the journal has the records of the batch.
+			if with, missing := m.withNotReady(ctx, db, state); attempt == 0 && len(missing) > 0 {
+				if _, _, e := planVLANVNIBatch(with, state, requests); e == nil {
+					return nil, dependsNotReady(missing, err)
+				}
+			}
 			return nil, err
 		}
 		// Read-only checks, repeated within the transaction's shared budget
