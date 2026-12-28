@@ -48,11 +48,9 @@ const (
 	FabricRolloutReasonAborted          = "Aborted"
 	FabricRolloutReasonBatchReleased    = "BatchReleased"
 	FabricRolloutReasonComplete         = "Complete"
-	// FabricRolloutReasonSuperseded pauses a rollout whose batch has a
-	// switch that was sent its released revision without applying it, and
-	// whose newer revision is now held: the compiler does not send the
-	// current generation again while a newer one is held, so that switch
-	// cannot converge.
+	// FabricRolloutReasonSuperseded is not set any more. A rollout that a
+	// manager with push delivery paused with it stays paused until an
+	// operator resumes.
 	FabricRolloutReasonSuperseded = "Superseded"
 	// FabricRolloutReasonUnconverged is the reason of phase Degraded.
 	FabricRolloutReasonUnconverged = "Unconverged"
@@ -74,9 +72,8 @@ const (
 	FabricRolloutReasonBlocked = "Blocked"
 	// FabricRolloutReasonOutOfOrderApply pauses a rollout when the switchlet
 	// of a switch applies a written generation the rollout did not release
-	// (for example after the switch's spec.configDelivery changed to
-	// Switchlet while its SwitchConfig carried a generation that was never
-	// sent), while another member of its MLAG pair or another spine has not
+	// (for example one written before the staged rollout was turned on),
+	// while another member of its MLAG pair or another spine has not
 	// converged, or while it takes the batch past batchSize. Resume
 	// continues.
 	FabricRolloutReasonOutOfOrderApply = "OutOfOrderApply"
@@ -213,30 +210,12 @@ type FabricRolloutRelease struct {
 	// +required
 	// +kubebuilder:validation:MaxLength=64
 	Revision string `json:"revision"`
-	// Switchlet is set, in the batch, when the Switch's spec.configDelivery
-	// was Switchlet when the revision was released, or at any rollout step
-	// since. A switchlet applies whatever its SwitchConfig carries, so the
-	// manager can tell that a revision was never applied only for a switch
-	// whose spec.configDelivery was Push throughout.
-	// +optional
-	Switchlet bool `json:"switchlet,omitempty"`
 	// Joined is set when the rollout did not release the revision but
 	// tracks the switch in the batch because it may be applying its written
-	// generation on its own, outside the order of the rollout (a switchlet,
-	// or an agent that refused a push as switchlet). The compiler does not
-	// take such an entry as a release: it neither writes nor sends anything
-	// for it.
+	// generation outside the order of the rollout. The compiler does not
+	// take such an entry as a release: it writes nothing for it.
 	// +optional
 	Joined bool `json:"joined,omitempty"`
-	// SwitchGeneration is the Switch's metadata.generation at the release,
-	// as an earlier build recorded it in the batch. It is kept in the schema
-	// only so that the first rollout step of this build can read it (the
-	// API server drops fields its schema does not know, also on read): a
-	// release whose Switch changed since is converted to switchlet, as the
-	// earlier build kept such a release in its batch, and the field is
-	// cleared. This build never sets it.
-	// +optional
-	SwitchGeneration int64 `json:"switchGeneration,omitempty"`
 }
 
 // FabricRolloutStatus is the state of a Fabric's staged rollout. It is all

@@ -158,7 +158,7 @@ func newSwitchletEnv(t *testing.T, name string, opts ...switchletEnvOptions) *sw
 		t.Fatal(err)
 	}
 	e.backend.guard = engine.Guard
-	e.server = &proxyServer{SwitchAgent: e.backend, transactions: engine, switchlet: true}
+	e.server = &proxyServer{SwitchAgent: e.backend, transactions: engine}
 	writes, err := ceiling.Parse("base,network")
 	if err != nil {
 		t.Fatal(err)
@@ -402,22 +402,10 @@ func TestSwitchletConvergesThroughTheTransactionEngine(t *testing.T) {
 	}
 }
 
-// While the agent runs as switchlet, a generation pushed over gRPC is
-// refused: the switch takes SwitchConfig only from kube-apiserver.
-func TestSwitchletRefusesGRPCDelivery(t *testing.T) {
-	s, _, _ := txServer(t)
-	s.switchlet = true
-	_, err := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), switchConfigRequest([2]string{"VRF", "a"}))
-	if callErrorCode(err) != CodeFailedPrecondition {
-		t.Fatalf("gRPC delivery to a switchlet: %v", err)
-	}
-}
-
-// The switchlet's applier enforces the same local write ceiling as the gRPC
-// interceptors: an observe-only switch applies nothing.
+// The switchlet's applier enforces the local write ceiling: an observe-only
+// switch applies nothing.
 func TestSwitchletApplierEnforcesTheWriteCeiling(t *testing.T) {
 	s, b, _ := txServer(t)
-	s.switchlet = true
 	observe, err := ceiling.Parse(ceiling.ObserveOnly)
 	if err != nil {
 		t.Fatal(err)

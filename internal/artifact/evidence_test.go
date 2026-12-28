@@ -101,3 +101,20 @@ func TestPublishedSupervisorUnitMatchesGeneratedBaseline(t *testing.T) {
 		t.Fatal("published supervisor unit differs from immutable protocol generator")
 	}
 }
+
+func coreDestination(slot string) string {
+	if name, ok := platformModules[slot]; ok {
+		return "/usr/local/lib/python3.13/dist-packages/sonic_platform/" + name
+	}
+	switch slot {
+	case "PlatformJSON":
+		return corePlatformDir + "/platform.json"
+	case "PlatformWheel":
+		return coreWheel
+	}
+	names := map[string]string{"HWSKUJSON": "hwsku.json", "PortConfig": "port_config.ini", "SAIProfile": "sai.profile", "BroadcomConfig": "dc-flex-with-sfp.config.bcm"}
+	if name, ok := names[slot]; ok {
+		return corePlatformDir + "/Force10-Z9100-C32/" + name
+	}
+	return ""
+}

@@ -3,16 +3,12 @@
 package controller
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
-	"time"
+	"slices"
+	"strconv"
 
-	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -20,19 +16,84 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 )
+
+// fakeSwitchlet plays the switchlet of one switch as far as VLANs go: it
+// applies the current generation of the SwitchConfig to a model of the switch
+// and reports the membership it read back.
+type fakeSwitchlet struct {
+	name string
+	// vlans are the members the switchlet added, foreign the ones that
+	// somebody else did, which it never removes.
+	vlans, foreign map[uint32][]string
+	// before runs once between the read of a generation and its report.
+	before func()
+}
+
+// compile runs the SwitchConfig compiler and returns what it wrote.
+func (f *fakeSwitchlet) compile() *api.SwitchConfig {
+	GinkgoHelper()
+	for range 2 {
+		_, err := (&SwitchConfigReconciler{Client: k8sClient, APIReader: k8sClient}).Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: f.name}})
+		Expect(err).NotTo(HaveOccurred())
+	}
+	sc := &api.SwitchConfig{}
+	Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: f.name}, sc)).To(Succeed())
+	return sc
+}
+
+// apply compiles, applies the generation that was written, reports it, and
+// lets the compiler copy the report to the objects.
+func (f *fakeSwitchlet) apply() {
+	GinkgoHelper()
+	read := f.compile()
+	if hook := f.before; hook != nil {
+		f.before = nil
+		hook()
+	}
+	f.vlans = map[uint32][]string{}
+	for _, i := range read.Spec.Ports {
+		if i.VLANs == nil {
+			continue
+		}
+		if i.VLANs.Untagged != nil {
+			f.vlans[*i.VLANs.Untagged] = append(f.vlans[*i.VLANs.Untagged], i.Name)
+		}
+		for _, r := range i.VLANs.Tagged {
+			id, err := strconv.ParseUint(string(r), 10, 32)
+			Expect(err).NotTo(HaveOccurred(), "the specs use single VLANs")
+			f.vlans[uint32(id)] = append(f.vlans[uint32(id)], i.Name)
+		}
+	}
+	sc := &api.SwitchConfig{}
+	Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(read), sc)).To(Succeed())
+	g := read.Generation
+	sc.Status = api.SwitchConfigStatus{AttemptedGeneration: g, AppliedGeneration: g,
+		Driver: &api.SwitchConfigDriverStatus{Name: "sonic", Version: "test", Capabilities: []string{api.SwitchConfigCapabilityVLANOwnership}},
+		VLANs:  &api.SwitchConfigVLANsStatus{Generation: g}}
+	for _, t := range []string{api.SwitchConfigConditionConfigured, api.SwitchConfigConditionRunning, api.SwitchConfigConditionPersisted} {
+		meta.SetStatusCondition(&sc.Status.Conditions, metav1.Condition{Type: t, Status: metav1.ConditionTrue, ObservedGeneration: g, Reason: "Test"})
+	}
+	for _, v := range read.Spec.VLANs {
+		item := api.SwitchConfigVLANStatus{ID: v.ID}
+		for _, port := range slices.Concat(f.vlans[v.ID], f.foreign[v.ID]) {
+			item.Members = append(item.Members, api.SwitchVLANObservedMember{InterfaceName: port, TaggingMode: "untagged"})
+		}
+		sc.Status.VLANs.Items = append(sc.Status.VLANs.Items, item)
+	}
+	Expect(k8sClient.Status().Update(ctx, sc)).To(Succeed())
+	f.compile()
+}
 
 // A deleted Subnet takes its ports off the switch through the delivery
 // before it gives them up (#138).
-var _ = Describe("A deleted Subnet with SwitchConfig delivery", func() {
+var _ = Describe("A deleted Subnet whose ports the switchlet removes", func() {
 	BeforeEach(ensureSwitchConfigNamespace)
 
 	type env struct {
 		sw, subnet, vlan string
-		agent            *inflightVLANAgent
+		switchlet        *fakeSwitchlet
 		reconcile        func() ctrl.Result
-		deliver          func()
 		get              func() *api.SwitchVLAN
 	}
 	setup := func(n int) env {
@@ -40,11 +101,11 @@ var _ = Describe("A deleted Subnet with SwitchConfig delivery", func() {
 		e := env{sw: fmt.Sprintf("drain-leaf-%d", n), subnet: fmt.Sprintf("drain-a%d", n)}
 		vpc := fmt.Sprintf("drain-vpc-%d", n)
 		Expect(k8sClient.Create(ctx, &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: e.sw, Labels: map[string]string{vpc: "y"}},
-			Spec: api.SwitchSpec{Management: api.Management{Host: fmt.Sprintf("198.51.100.%d", 60+n), Port: "50051"}}})).To(Succeed())
+			Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}})).To(Succeed())
 		Expect(k8sClient.Create(ctx, &api.SwitchVXLANTunnel{ObjectMeta: metav1.ObjectMeta{Name: e.sw + "-vtep"},
 			Spec: api.SwitchVXLANTunnelSpec{NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: e.sw}, ManagementPolicy: api.NetworkManagementPolicyManage},
 				Name: "vtep", SourceAddress: api.RedundancyIPv4(fmt.Sprintf("10.255.249.%d", n)), EVPNNVO: "nvo"}})).To(Succeed())
-		c := &IntentCompiler{Client: k8sClient, APIReader: k8sClient, VLANMin: 3950, VLANMax: 3959, VNIMin: 7903950, VNIMax: 7903959, RouteTargetASN: 65000, DeliverThroughSwitchConfig: true}
+		c := &IntentCompiler{Client: k8sClient, APIReader: k8sClient, VLANMin: 3950, VLANMax: 3959, VNIMin: 7903950, VNIMax: 7903959, RouteTargetASN: 65000}
 		Expect(c.Validate()).To(Succeed())
 		Expect(k8sClient.Create(ctx, &api.VPC{ObjectMeta: metav1.ObjectMeta{Name: vpc}, Spec: api.VPCSpec{SwitchSelector: metav1.LabelSelector{MatchLabels: map[string]string{vpc: "y"}}}})).To(Succeed())
 		_, err := (&VPCReconciler{c}).Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: vpc}})
@@ -57,6 +118,9 @@ var _ = Describe("A deleted Subnet with SwitchConfig delivery", func() {
 			Expect(err).NotTo(HaveOccurred())
 			return result
 		}
+		// The first apply reports what the switchlet can do.
+		e.switchlet = &fakeSwitchlet{name: e.sw}
+		e.switchlet.apply()
 		e.reconcile()
 		e.reconcile()
 		e.vlan = intentObjectName("subnet", e.subnet, e.sw)
@@ -66,25 +130,10 @@ var _ = Describe("A deleted Subnet with SwitchConfig delivery", func() {
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: e.vlan}, v)).To(Succeed())
 			return v
 		}
-		e.agent = &inflightVLANAgent{vlans: map[uint32]*agent.VLAN{}, switchConfigTestAgent: &switchConfigTestAgent{networkTestAgent: &networkTestAgent{current: &agent.NetworkResult{Observed: json.RawMessage(`{"present":false}`)}}}}
-		//nolint:unparam // The signature of NetworkReconciler.NewAgentClient.
-		newAgent := func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error) {
-			return e.agent, nil
-		}
-		r := &SwitchConfigReconciler{Client: k8sClient, APIReader: k8sClient, Delivery: &SwitchConfigDelivery{ConfirmInterval: time.Millisecond, Network: NetworkReconciler{Client: k8sClient, APIReader: k8sClient, AllowNetworkConfig: true, NewAgentClient: newAgent}}}
-		e.deliver = func() {
-			GinkgoHelper()
-			for range 3 {
-				_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: e.sw}})
-				Expect(err).NotTo(HaveOccurred())
-			}
-			_, err := (&SwitchVLANReconciler{Client: k8sClient, APIReader: k8sClient, DeliverThroughSwitchConfig: true, NewAgentClient: newAgent}).Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: e.vlan}})
-			Expect(err).NotTo(HaveOccurred())
-		}
-		e.deliver()
+		e.switchlet.apply()
 		v := e.get()
-		Expect(e.agent.vlans[v.Spec.VLANID].Members).To(HaveLen(1), "the port is on the switch")
-		Expect(meta.IsStatusConditionTrue(v.Status.Conditions, "Ready")).To(BeTrue())
+		Expect(e.switchlet.vlans[v.Spec.VLANID]).To(HaveLen(1), "the port is on the switch")
+		Expect(meta.IsStatusConditionTrue(v.Status.Conditions, ConditionApplied)).To(BeTrue())
 		return e
 	}
 	subnet := func(name string) *api.Subnet {
@@ -109,8 +158,8 @@ var _ = Describe("A deleted Subnet with SwitchConfig delivery", func() {
 		Expect(meta.FindStatusCondition(s.Status.Conditions, api.IntentConditionCompiled)).To(HaveField("Reason", intentReasonPending))
 
 		By("the switch confirms the removal and is read again")
-		e.deliver()
-		Expect(e.agent.vlans[v.Spec.VLANID].Members).To(BeEmpty())
+		e.switchlet.apply()
+		Expect(e.switchlet.vlans[v.Spec.VLANID]).To(BeEmpty())
 		e.reconcile()
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: e.vlan}, &api.SwitchVLAN{}))).To(BeTrue(), "nothing is left to hold")
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: e.subnet}, &api.Subnet{}))).To(BeTrue())
@@ -123,12 +172,8 @@ var _ = Describe("A deleted Subnet with SwitchConfig delivery", func() {
 		e.reconcile()
 		// The port was there before the operator managed the VLAN: Owned
 		// does not remove it.
-		e.deliver()
-		e.agent.vlans[id].Members = []agent.VLANMember{{InterfaceName: "Ethernet2", TaggingMode: "untagged"}}
-		_, err := (&SwitchVLANReconciler{Client: k8sClient, APIReader: k8sClient, DeliverThroughSwitchConfig: true, NewAgentClient: func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error) {
-			return e.agent, nil
-		}}).Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: e.vlan}})
-		Expect(err).NotTo(HaveOccurred())
+		e.switchlet.foreign = map[uint32][]string{id: {"Ethernet2"}}
+		e.switchlet.apply()
 		e.reconcile()
 		v := e.get()
 		Expect(metav1.GetControllerOf(v)).To(BeNil(), "released")
@@ -149,9 +194,6 @@ var _ = Describe("A deleted Subnet with SwitchConfig delivery", func() {
 	// A switch delivered by its switchlet (#140): the proof is the
 	// switchlet's report in the SwitchConfig.
 	It("gives a port up on the switchlet's report, and only on that of the applied generation", func() {
-		before := switchutil.SwitchletDeliveryEnabled()
-		switchutil.EnableSwitchletDelivery(true)
-		DeferCleanup(func() { switchutil.EnableSwitchletDelivery(before) })
 		const name, vpc, net = "drain-leaf-4", "drain-vpc-4", "drain-a4"
 		Expect(k8sClient.Create(ctx, &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{vpc: "y"}},
 			Spec: api.SwitchSpec{MacAddress: "aa:bb:cc:00:04:04", SerialNumber: "SN-drain-4", ProvisioningGeneration: 1, ConfigDelivery: api.ConfigDeliverySwitchlet}})).To(Succeed())

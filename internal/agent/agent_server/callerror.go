@@ -5,7 +5,7 @@ package agent_server
 import "fmt"
 
 // CallCode classifies a CallError. Names and values are the canonical ones of
-// gRPC, so that the gRPC server answers them unchanged.
+// gRPC, which earlier releases served.
 type CallCode uint32
 
 const (

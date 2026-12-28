@@ -25,16 +25,13 @@ type SwitchArtifactStatusApplyConfiguration struct {
 	RuntimeVerified       *bool                                      `json:"runtimeVerified,omitempty"`
 	PersistenceVerified   *bool                                      `json:"persistenceVerified,omitempty"`
 	RecoveryPhase         *string                                    `json:"recoveryPhase,omitempty"`
-	// Target binds UID, endpoint and credential reference across retries.
-	Target   *string `json:"target,omitempty"`
+	// Identity is the SHA256 of the declared switchlet.
 	Identity *string `json:"identity,omitempty"`
 	// ConfirmedGeneration is the generation whose declaration the switch last
-	// confirmed. A later generation with identical content (for example only a
-	// managementPolicy change) is converged without staging again.
+	// confirmed.
 	ConfirmedGeneration *int64 `json:"confirmedGeneration,omitempty"`
 	// RolledBackGeneration is the generation whose declaration the switch
-	// last rolled back: it reported phase RolledBack for exactly the
-	// identity of that generation. The controller does not stage it again.
+	// last rolled back. It is not installed again.
 	RolledBackGeneration *int64                           `json:"rolledBackGeneration,omitempty"`
 	Conditions           []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
@@ -106,14 +103,6 @@ func (b *SwitchArtifactStatusApplyConfiguration) WithPersistenceVerified(value b
 // If called multiple times, the RecoveryPhase field is set to the value of the last call.
 func (b *SwitchArtifactStatusApplyConfiguration) WithRecoveryPhase(value string) *SwitchArtifactStatusApplyConfiguration {
 	b.RecoveryPhase = &value
-	return b
-}
-
-// WithTarget sets the Target field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Target field is set to the value of the last call.
-func (b *SwitchArtifactStatusApplyConfiguration) WithTarget(value string) *SwitchArtifactStatusApplyConfiguration {
-	b.Target = &value
 	return b
 }
 

@@ -226,14 +226,10 @@ func (v *switchView) delivery() string {
 	if v.sw == nil {
 		return "-"
 	}
-	if v.sw.Spec.ConfigDelivery == "" {
-		if v.sw.Status.ConfigDelivery != "" {
-			return string(v.sw.Status.ConfigDelivery)
-		}
-		// Only a manager of an earlier release leaves both empty.
-		return string(api.ConfigDeliveryPush)
+	if v.sw.ManagedByPush() {
+		return "PushRemoved"
 	}
-	return string(v.sw.Spec.ConfigDelivery)
+	return string(api.ConfigDeliverySwitchlet)
 }
 
 func (v *switchView) connected() string {

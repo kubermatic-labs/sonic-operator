@@ -100,16 +100,6 @@ func TestRedundancySchema(t *testing.T) {
 					t.Fatalf("mutable target %s: %v", k, err)
 				}
 			}
-			obj.Object["status"] = map[string]any{"observed": map[string]any{"preflightEligible": true, "nested": map[string]any{"proof": "retained"}}}
-			if err := c.Status().Update(t.Context(), obj); err != nil {
-				t.Fatal(err)
-			}
-			if err := c.Get(t.Context(), client.ObjectKeyFromObject(obj), obj); err != nil {
-				t.Fatal(err)
-			}
-			if _, ok, _ := unstructured.NestedFieldNoCopy(obj.Object, "status", "observed", "nested"); !ok {
-				t.Fatal("observation pruned")
-			}
 		})
 	}
 	t.Run("samples", func(t *testing.T) {

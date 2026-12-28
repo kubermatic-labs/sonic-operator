@@ -10,8 +10,7 @@ For the design rationale, see the [operational L2 EVPN design](../operational-l2
 
 All resources use the common `switchRef` and `managementPolicy` fields. Start with `Observe`. Managing these resources requires:
 
-- the controller and agent `--allow-redundancy` gates,
-- the existing network-write gates, and
+- `network` and `redundancy` in the [write ceiling](agent.md#local-write-ceiling) of the switchlet, and
 - `managementPolicy: Manage`.
 
 | Resource | Immutable target identity | Spec fields |
@@ -113,7 +112,7 @@ Ownership between the BGP and EVPN resources is strict:
 
 ## Prerequisites
 
-1. **Unified FRR.** Migrate to unified FRR with the existing migration workflow. Configure `SwitchBGP` with an explicit router ID, default IPv4 unicast disabled and default neighbor shutdown. Stage each `SwitchBGPPeer` as `Down` before any overlay work. Its ASN, update source and shutdown must be durably owned by the operator.
+1. **Unified FRR.** Install the switch with `frrMode: Unified` in its [base configuration](provisioning.md#base-configuration). Configure `SwitchBGP` with an explicit router ID, default IPv4 unicast disabled and default neighbor shutdown.  Its ASN, update source and shutdown must be durably owned by the operator.
 2. **Source address.** Use an existing default-VRF Loopback, Ethernet or PortChannel IPv4 address that exists both in CONFIG_DB and on the local interface. Management sources, ambiguous addresses and addresses in another VRF are rejected.
 3. **Underlay path.** For the default-VRF BGP neighbors of the source's address family, `ip -j route get PEER from SOURCE` must select a configured, carrier-up data-plane Ethernet or PortChannel egress. An `eth0` default route, a lookup without the source, or a configured interface without carrier is not sufficient.
 4. **Supported stack.** Preflight checks the FRR version, the running daemons (`frrcfgd`, `bgpd`, `zebra`, `vxlanmgrd`, `orchagent`), the actual FRR configuration, and the hashes of the native consumer and schema files. Unknown builds fail closed. The hashes are compatibility checks, not SAI capability checks:
@@ -125,22 +124,20 @@ Ownership between the BGP and EVPN resources is strict:
 
 ## Deployment order
 
-Each step is journaled independently. There is no atomic transaction across switches. With `--deliver-switchconfig` the resources of one switch are written as one `SwitchConfig` generation, which is rolled back as a whole; keep the steps that change `adminState` apart all the same, because a later step needs the earlier one saved.
+One generation can hold all resources of a switch, with the peers `Up`. The switchlet [does the steps below itself](switchlet.md#vxlan-evpn-and-dhcp-relay), inside one transaction. That holds while its BGP peers are not enabled; the safeguards below still apply to running sessions. It refuses a generation with too many EVPN peers or mappings. There is no atomic transaction across switches.
 
-A switch with `configDelivery: Switchlet` needs no order: one generation can hold all of it, with the peers `Up`. The switch [does the steps itself](switchlet.md#vxlan-evpn-and-dhcp-relay) inside one transaction. That holds while its BGP peers are not enabled; the safeguards below still apply to running sessions. It refuses a generation with too many EVPN peers or mappings; see [the switchlet's limits](switchlet.md#vxlan-evpn-and-dhcp-relay).
-
-With push delivery:
+The order on the switch:
 
 1. Configure the underlay and stage BGP peers `Down`.
 2. Create the `SwitchVXLANTunnel` (tunnel and NVO).
 3. Create the `SwitchVLANVNI` resources.
 4. Set the `SwitchEVPN` to `Up`. This performs local-only initialization (`advertise-all-vni`) while every neighbor is shutdown and every EVPN AF is disabled.
-5. Let the mappings apply, and verify hardware maps and RD/RT configuration.
+5. Verify hardware maps and RD/RT configuration.
 6. Create `SwitchEVPNPeer` resources with `adminState: Down`.
 7. Set the EVPN peers to `Up` (enables the EVPN AF while the parent neighbor is still shut down).
 8. Set the parent `SwitchBGPPeer` resources to `Up`.
 
-Why initialization comes before mapping verification: FRR 10.4.1 ignores per-VNI RD/RT commands until `advertise-all-vni` is enabled. The `SwitchEVPN` can therefore be `ConfigurationReady` and `PersistenceReady` while it waits for mapping runtime.
+Why initialization comes before mapping verification: FRR 10.4.1 ignores per-VNI RD/RT commands until `advertise-all-vni` is enabled.
 
 Safeguards during this sequence:
 
@@ -151,7 +148,7 @@ Safeguards during this sequence:
 
 ## Readiness
 
-`ConfigurationReady`, `PersistenceReady` and `RuntimeReady` are reported independently.
+The switchlet checks the following while it applies a generation; it reports the result for the generation as a whole ([status](switchlet.md#status-of-the-network-and-host-objects)).
 
 - **Tunnel runtime** requires the chain `COUNTERS_TUNNEL_NAME_MAP` → exact VXLAN tunnel OID → underlay router interface → matching P2MP termination that points back to the tunnel. Tunnel, interface and termination each need `VIDTORID` evidence. A staged tunnel can be configuration- and persistence-ready while it waits for its first mapping, because SONiC may create the tunnel hardware only when a mapping is added.
 - **Mapping runtime** also requires the exact VNI, RD and import/export RTs in the correct FRR instance and VNI scope, plus a translated VLAN/VNI map entry linked through this tunnel's `SAI_TUNNEL_ATTR_DECAP_MAPPERS`. Entries on another tunnel, L3 mappers, the wrong VLAN or untranslatable OIDs do not count.
@@ -191,7 +188,7 @@ Notes:
 - Restart recovery verifies persisted configuration and re-established runtime; it does not blindly replay activation.
 - **L2-only invariant:** creating a mapping is rejected if the VLAN has an SVI, and creating an SVI is rejected if the VLAN has a VXLAN mapping, regardless of the mapping's name or owner. Both checks are repeated when pending requests are replanned, including recovery before CAS and between CAS and save.
 - Existing extra RD/RT fields, conflicting global EVPN advertisement settings and conflicting AF settings are rejected, not replaced.
-- **Many mappings in one generation.** Inside a `SwitchConfig` transaction, each run of consecutive `SwitchVLANVNI` entries is checked and written together, after the VLANs and tunnel before it: one set of locks, one CONFIG_DB snapshot, one run of the shared checks (native consumers, underlay, one FRR read), one CONFIG_DB compare-and-swap, and one observation. Either all mappings of the run are written or none. The journal records of every mapping are stored before that write, so a rollback of the generation removes every mapping of the run, also when the write stopped part way. Outside a transaction a mapping is still written on its own, with its own pending journal record. One at a time, each mapping runs about 16 container commands, so 200 mappings took 29 s against a local Redis, even though commands cost nothing there. Together, 300 mappings run a fixed handful of commands (see `TestNetworkVLANVNIBatchBudget`).
+- **Many mappings in one generation.** Inside a `SwitchConfig` transaction, each run of consecutive `SwitchVLANVNI` entries is checked and written together, after the VLANs and tunnel before it: one set of locks, one CONFIG_DB snapshot, one run of the shared checks (native consumers, underlay, one FRR read), one CONFIG_DB compare-and-swap, and one observation. Either all mappings of the run are written or none. The journal records of every mapping are stored before that write, so a rollback of the generation removes every mapping of the run, also when the write stopped part way.  One at a time, each mapping runs about 16 container commands, so 200 mappings took 29 s against a local Redis, even though commands cost nothing there. Together, 300 mappings run a fixed handful of commands (see `TestNetworkVLANVNIBatchBudget`).
 - Deleting a resource follows the existing orphan/manual-cleanup behavior: device configuration is left in place. Use `adminState: Down` to withdraw.
 
 ## Not supported

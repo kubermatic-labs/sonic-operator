@@ -34,8 +34,8 @@ ConfigMap with the addresses of your site and a certificate first:
 kubectl apply --server-side -k config/install/switchlet
 ```
 
-The profiles `observe-only` and `push-managed`, in which the manager connects to
-an agent on each switch, are deprecated and removed in the next release.
+If you come from a release that could push configuration to its switches, read
+[docs/installation/remove-push.md](docs/installation/remove-push.md) first.
 
 The full guide, with these values, the flags, optional components, upgrade and
 uninstall, is

@@ -57,170 +57,6 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: numeric
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
   scalar: string
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactAgentOptions
-  map:
-    fields:
-    - name: artifacts
-      type:
-        scalar: boolean
-    - name: bindAddress
-      type:
-        scalar: string
-    - name: breakout
-      type:
-        scalar: boolean
-    - name: frrMigration
-      type:
-        scalar: boolean
-    - name: hostConfig
-      type:
-        scalar: boolean
-    - name: hostGuard
-      type:
-        scalar: boolean
-    - name: network
-      type:
-        scalar: boolean
-    - name: port
-      type:
-        scalar: numeric
-    - name: readOnly
-      type:
-        scalar: boolean
-    - name: redundancy
-      type:
-        scalar: boolean
-    - name: sonicContainerAccess
-      type:
-        scalar: boolean
-    - name: switchConfigOwnership
-      type:
-        scalar: boolean
-    - name: switchConfigTransactions
-      type:
-        scalar: boolean
-    - name: trafficPolicy
-      type:
-        scalar: boolean
-    - name: vlanAuthority
-      type:
-        scalar: boolean
-    - name: writeCeiling
-      type:
-        list:
-          elementType:
-            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactWriteCeilingGroup
-          elementRelationship: associative
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactBootstrapSpec
-  map:
-    fields:
-    - name: hostRecovery
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactHostRecoverySpec
-    - name: policyRef
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
-    - name: policySHA256
-      type:
-        scalar: string
-    - name: supervisorChunks
-      type:
-        list:
-          elementType:
-            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
-          elementRelationship: atomic
-    - name: supervisorSHA256
-      type:
-        scalar: string
-    - name: unitSHA256
-      type:
-        scalar: string
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
-  map:
-    fields:
-    - name: key
-      type:
-        scalar: string
-    - name: kind
-      type:
-        scalar: string
-    - name: name
-      type:
-        scalar: string
-    - name: uid
-      type:
-        scalar: string
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactFile
-  map:
-    fields:
-    - name: chunks
-      type:
-        list:
-          elementType:
-            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
-          elementRelationship: atomic
-    - name: sha256
-      type:
-        scalar: string
-    - name: slot
-      type:
-        scalar: string
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactHostRecoverySpec
-  map:
-    fields:
-    - name: binaryChunks
-      type:
-        list:
-          elementType:
-            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
-          elementRelationship: atomic
-    - name: binarySHA256
-      type:
-        scalar: string
-    - name: configSHA256
-      type:
-        scalar: string
-    - name: journalLayout
-      type:
-        scalar: string
-    - name: macHooks
-      type:
-        list:
-          elementType:
-            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactMACHookSpec
-          elementRelationship: associative
-          keys:
-          - kind
-    - name: profileRef
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
-    - name: profileSHA256
-      type:
-        scalar: string
-    - name: serviceSHA256
-      type:
-        scalar: string
-    - name: timerSHA256
-      type:
-        scalar: string
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactMACHookSpec
-  map:
-    fields:
-    - name: helperRef
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
-    - name: helperSHA256
-      type:
-        scalar: string
-    - name: kind
-      type:
-        scalar: string
-    - name: sourceHookRef
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactContentRef
-    - name: sourceHookSHA256
-      type:
-        scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactSwitchletRelease
   map:
     fields:
@@ -257,10 +93,6 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: sha256
       type:
         scalar: string
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactWriteCeilingGroup
-  scalar: string
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BreakoutManagementPolicy
-  scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
   scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.External
@@ -383,12 +215,6 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: switch
       type:
         scalar: string
-    - name: switchGeneration
-      type:
-        scalar: numeric
-    - name: switchlet
-      type:
-        scalar: boolean
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.FabricRolloutStage
   map:
     fields:
@@ -481,18 +307,12 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: configurationVerified
       type:
         scalar: boolean
-    - name: gatewayVerified
-      type:
-        scalar: boolean
     - name: observedGeneration
       type:
         scalar: numeric
     - name: persistenceVerified
       type:
         scalar: boolean
-    - name: recovery
-      type:
-        scalar: string
     - name: runtimeVerified
       type:
         scalar: boolean
@@ -627,9 +447,6 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: exists
       type:
         scalar: boolean
-    - name: observed
-      type:
-        namedType: __untyped_atomic_
     - name: observedGeneration
       type:
         scalar: numeric
@@ -1005,12 +822,6 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: resume
       type:
         scalar: string
-    - name: retainSlots
-      type:
-        list:
-          elementType:
-            scalar: string
-          elementRelationship: associative
     - name: selector
       type:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.LabelSelector
@@ -1095,37 +906,10 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchArtifactSpec
   map:
     fields:
-    - name: activation
-      type:
-        scalar: string
-      default: AgentRestart
-    - name: agent
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactAgentOptions
-    - name: baseline
-      type:
-        scalar: string
-    - name: bootstrap
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactBootstrapSpec
-    - name: bootstrapMigrationFrom
-      type:
-        scalar: string
-    - name: files
-      type:
-        list:
-          elementType:
-            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactFile
-          elementRelationship: associative
-          keys:
-          - slot
     - name: managementPolicy
       type:
         scalar: string
       default: Observe
-    - name: retireLegacyHook
-      type:
-        scalar: boolean
     - name: switchName
       type:
         scalar: string
@@ -1176,43 +960,13 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: switchlet
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactSwitchletStatus
-    - name: target
-      type:
-        scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchArtifactTemplateSpec
   map:
     fields:
-    - name: activation
-      type:
-        scalar: string
-      default: AgentRestart
-    - name: agent
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactAgentOptions
-    - name: baseline
-      type:
-        scalar: string
-    - name: bootstrap
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactBootstrapSpec
-    - name: bootstrapMigrationFrom
-      type:
-        scalar: string
-    - name: files
-      type:
-        list:
-          elementType:
-            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactFile
-          elementRelationship: associative
-          keys:
-          - slot
     - name: managementPolicy
       type:
         scalar: string
       default: Observe
-    - name: retireLegacyHook
-      type:
-        scalar: boolean
     - name: switchlet
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactSwitchletRelease
@@ -2720,40 +2474,6 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: tunnel
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyName
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchFRRMigration
-  map:
-    fields:
-    - name: apiVersion
-      type:
-        scalar: string
-    - name: kind
-      type:
-        scalar: string
-    - name: metadata
-      type:
-        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
-    - name: spec
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchFRRMigrationSpec
-    - name: status
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkResourceStatus
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchFRRMigrationSpec
-  map:
-    fields:
-    - name: approvedDigest
-      type:
-        scalar: string
-    - name: managementPolicy
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
-      default: Observe
-    - name: mode
-      type:
-        scalar: string
-    - name: switchRef
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchInterface
   map:
     fields:
@@ -2988,125 +2708,6 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: switchRef
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakout
-  map:
-    fields:
-    - name: apiVersion
-      type:
-        scalar: string
-    - name: kind
-      type:
-        scalar: string
-    - name: metadata
-      type:
-        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
-    - name: spec
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutSpec
-    - name: status
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutStatus
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutChild
-  map:
-    fields:
-    - name: adminState
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
-    - name: lanes
-      type:
-        scalar: string
-    - name: mtu
-      type:
-        scalar: string
-    - name: name
-      type:
-        scalar: string
-    - name: speed
-      type:
-        scalar: string
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutReference
-  map:
-    fields:
-    - name: name
-      type:
-        scalar: string
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutSpec
-  map:
-    fields:
-    - name: childAdminState
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
-      default: Down
-    - name: managementPolicy
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BreakoutManagementPolicy
-      default: Observe
-    - name: mode
-      type:
-        scalar: string
-    - name: port
-      type:
-        scalar: string
-    - name: switchRef
-      type:
-        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutReference
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutStatus
-  map:
-    fields:
-    - name: children
-      type:
-        list:
-          elementType:
-            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutChild
-          elementRelationship: associative
-          keys:
-          - name
-    - name: conditions
-      type:
-        list:
-          elementType:
-            namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Condition
-          elementRelationship: associative
-          keys:
-          - type
-    - name: configurationVerified
-      type:
-        scalar: boolean
-    - name: message
-      type:
-        scalar: string
-    - name: mode
-      type:
-        scalar: string
-    - name: observedGeneration
-      type:
-        scalar: numeric
-    - name: pending
-      type:
-        scalar: boolean
-    - name: persistenceVerified
-      type:
-        scalar: boolean
-    - name: previousChildren
-      type:
-        list:
-          elementType:
-            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortBreakoutChild
-          elementRelationship: associative
-          keys:
-          - name
-    - name: runtimeVerified
-      type:
-        scalar: boolean
-    - name: supportedModes
-      type:
-        list:
-          elementType:
-            scalar: string
-          elementRelationship: associative
-    - name: targetIdentity
-      type:
-        scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchPortChannel
   map:
     fields:
@@ -3434,9 +3035,6 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANSpec
   map:
     fields:
-    - name: adoptionDigest
-      type:
-        scalar: string
     - name: deletionPolicy
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANDeletionPolicy
@@ -3466,9 +3064,6 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANStatus
   map:
     fields:
-    - name: adoptionDigest
-      type:
-        scalar: string
     - name: conditions
       type:
         list:
@@ -3491,18 +3086,12 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: observedGeneration
       type:
         scalar: numeric
-    - name: ownerID
-      type:
-        scalar: string
     - name: persistenceVerified
       type:
         scalar: boolean
     - name: runtimeVerified
       type:
         scalar: boolean
-    - name: targetIdentity
-      type:
-        scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLANVNI
   map:
     fields:
@@ -3980,18 +3569,6 @@ var schemaYAML = typed.YAMLObject(`types:
     elementRelationship: atomic
 - name: io.k8s.apimachinery.pkg.apis.meta.v1.Time
   scalar: untyped
-- name: io.k8s.apimachinery.pkg.runtime.RawExtension
-  map:
-    elementType:
-      scalar: untyped
-      list:
-        elementType:
-          namedType: __untyped_atomic_
-        elementRelationship: atomic
-      map:
-        elementType:
-          namedType: __untyped_deduced_
-        elementRelationship: separable
 - name: io.k8s.apimachinery.pkg.types.UID
   scalar: string
 - name: __untyped_atomic_

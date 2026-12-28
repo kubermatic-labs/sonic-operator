@@ -53,10 +53,6 @@ outcomes:
     compiled: true
     message: Included in the switch's SwitchConfig
     reason: Compiled
-  FRRMigration/leaf1-frr:
-    compiled: true
-    message: Included in the switch's SwitchConfig
-    reason: Compiled
   L3Interface/leaf1-ethernet0-l3:
     compiled: true
     message: Included in the switch's SwitchConfig
@@ -91,10 +87,6 @@ outcomes:
     message: Included in the switch's SwitchConfig as observed, never changed
     observed: true
     reason: Observed
-  PortBreakout/leaf1-ethernet12:
-    compiled: true
-    message: Included in the switch's SwitchConfig
-    reason: Compiled
   PortChannel/leaf1-portchannel1:
     compiled: true
     message: Included in the switch's SwitchConfig
@@ -209,10 +201,6 @@ spec:
     maxPrefixes: 1000
     remoteASN: 65000
     vrf: default
-  breakouts:
-  - childAdminState: Up
-    mode: 4x25G
-    port: Ethernet12
   buffers:
     pools:
     - mode: dynamic
@@ -272,10 +260,6 @@ spec:
       - Vlan999
       table: VLAN
     shared:
-    - fields:
-      - docker_routing_config_mode
-      key: localhost
-      table: DEVICE_METADATA
     - fields:
       - admin_status
       - mtu

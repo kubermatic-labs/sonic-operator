@@ -74,7 +74,7 @@ type File struct {
 type Bundle struct {
 	// Provisioned marks a release that the switchlet of a switch installed by
 	// ZTP requested (switchlet_request.go). It has no Bootstrap: ZTP installed
-	// the supervisor and the rollback watchdog. No remote request carries it.
+	// the supervisor and the rollback watchdog.
 	Provisioned      bool          `json:"provisioned,omitempty"`
 	Bootstrap        *Bootstrap    `json:"bootstrap,omitempty"`
 	RetireLegacyHook bool          `json:"retireLegacyHook,omitempty"`
@@ -85,12 +85,6 @@ type Bundle struct {
 	Baseline         string        `json:"baseline"`
 	Files            []File        `json:"files"`
 	Agent            *AgentOptions `json:"agent,omitempty"`
-}
-type Request struct {
-	ContentSession string `json:"contentSession,omitempty"`
-	Operation      string `json:"operation"`
-	Bundle         Bundle `json:"bundle"`
-	Token          string `json:"token,omitempty"`
 }
 type Result struct {
 	Reason        string `json:"reason,omitempty"`

@@ -57,7 +57,6 @@ var ContainerKinds = map[string]string{
 	"BufferProfile": "buffer consumer check (swss)",
 	"BufferPG":      "buffer consumer check (swss)",
 	"BufferQueue":   "buffer consumer check (swss)",
-	"FRRMigration":  "FRR configuration, daemons, routes and rendered startup files (vtysh, supervisorctl, python3 in bgp)",
 }
 
 // uncheckedWithoutContainer are the ContainerKinds whose preflight can pass

@@ -60,9 +60,9 @@ import (
 // asks untagged, a routed interface, a released VLAN, or the attachment of a
 // Subnet that precedes and can get the port).
 //
-// With delivery (DeliverThroughSwitchConfig) a model of the switches applies
-// the SwitchVLANs as the agent does, fails at random, and removes the members
-// it added itself. Then also a port that is in a tenant's VLAN on the
+// With delivery a model of the switches applies
+// the SwitchVLANs as a switchlet does, fails at random, removes the members it
+// added itself, and reports the membership in the SwitchConfig. Then also a port that is in a tenant's VLAN on the
 // modelled switch is recorded for no other tenant, and at the end no record
 // holds a port that the switch let go of.
 //
@@ -90,7 +90,7 @@ var _ = Describe("Intent trust rule under random interleavings", func() {
 		})
 	}
 	for _, seed := range deliver {
-		It(fmt.Sprintf("keeps tenants apart while the SwitchConfig delivery removes ports (seed %d)", seed), func() {
+		It(fmt.Sprintf("keeps tenants apart while the switchlet removes ports (seed %d)", seed), func() {
 			runIntentProperty(seed, 60, true, true)
 		})
 	}
@@ -112,7 +112,7 @@ func runIntentProperty(seed uint64, steps int, policy, deliver bool) {
 		state = NewProductPolicyState("")
 	}
 	compilerOn := func(cl client.Client) *IntentCompiler {
-		c := &IntentCompiler{Client: cl, APIReader: k8sClient, VLANMin: base, VLANMax: base + 5, VNIMin: 7700000 + base, VNIMax: 7700005 + base, RouteTargetASN: 65000, ProductPolicy: state, DeliverThroughSwitchConfig: deliver}
+		c := &IntentCompiler{Client: cl, APIReader: k8sClient, VLANMin: base, VLANMax: base + 5, VNIMin: 7700000 + base, VNIMax: 7700005 + base, RouteTargetASN: 65000, ProductPolicy: state}
 		Expect(c.Validate()).To(Succeed())
 		return c
 	}
@@ -376,8 +376,27 @@ func runIntentProperty(seed uint64, steps int, policy, deliver bool) {
 		v := o.(*api.SwitchVLAN)
 		delete(device[v.Spec.SwitchRef.Name], v.Spec.VLANID)
 	}
+	// reportVLANs plays the compiler and the switchlet: the SwitchConfig has
+	// these VLANs, is applied, and its status holds the membership.
+	reportVLANs := func(sw string, spec api.SwitchConfigSpec, report []api.SwitchConfigVLANStatus) {
+		GinkgoHelper()
+		sc := &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: sw}}
+		_, err := ctrl.CreateOrUpdate(ctx, k8sClient, sc, func() error { sc.Spec = spec; return nil })
+		Expect(err).NotTo(HaveOccurred())
+		sc.Status = api.SwitchConfigStatus{AttemptedGeneration: sc.Generation, AppliedGeneration: sc.Generation,
+			Driver: &api.SwitchConfigDriverStatus{Name: "sonic", Version: "test", Capabilities: []string{api.SwitchConfigCapabilityVLANOwnership}},
+			VLANs:  &api.SwitchConfigVLANsStatus{Generation: sc.Generation, Items: report}}
+		Expect(k8sClient.Status().Update(ctx, sc)).To(Succeed())
+	}
+	if deliver {
+		// The switchlets reported once, so the compiler knows what they do.
+		for _, sw := range switches {
+			reportVLANs(sw, api.SwitchConfigSpec{SchemaVersion: 1}, nil)
+		}
+	}
 	deliverTo := func(sw string, mayFail bool) {
 		GinkgoHelper()
+		spec, report := api.SwitchConfigSpec{SchemaVersion: 1}, []api.SwitchConfigVLANStatus{}
 		var claims []*api.SwitchVLAN
 		count := map[uint32]int{}
 		for _, o := range deviceObjects(compileKindVLAN) {
@@ -428,7 +447,10 @@ func runIntentProperty(seed uint64, steps int, policy, deliver bool) {
 			meta.SetStatusCondition(&v.Status.Conditions, metav1.Condition{Type: "Ready", Status: status, Reason: reason, ObservedGeneration: v.Generation})
 			step("  deliver %s to %s: %s, members %v", v.Name, sw, reason, v.Status.Members)
 			Expect(k8sClient.Status().Update(ctx, v)).To(Succeed())
+			spec.VLANs = append(spec.VLANs, api.SwitchConfigVLAN{ID: v.Spec.VLANID, OwnerID: string(v.UID)})
+			report = append(report, api.SwitchConfigVLANStatus{ID: v.Spec.VLANID, Members: v.Status.Members})
 		}
+		reportVLANs(sw, spec, report)
 	}
 
 	check := func() {

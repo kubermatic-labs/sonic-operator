@@ -32,7 +32,7 @@ kubectl get switches -o wide >"${out}/switches.txt" 2>&1
 kubectl get events -A --sort-by=.lastTimestamp >"${out}/cluster/events.txt" 2>&1
 kubectl get pods,svc -A -o wide >"${out}/cluster/pods-services.txt" 2>&1
 kubectl get topologies.clabernetes.containerlab.dev -n "${VLAB_NAMESPACE}" -o yaml >"${out}/cluster/topology.yaml" 2>&1
-# Switch enrollment and access (VLAB_ENROLLMENT=1). CertificateSigningRequests
+# Switch enrollment and access. CertificateSigningRequests
 # hold requests and issued certificates, which are public; the join token
 # Secrets in sonic-enrollment hold hashes, and are not collected anyway.
 kubectl get csr -o wide >"${out}/cluster/csr.txt" 2>&1
@@ -47,13 +47,8 @@ while read -r sw; do
   kubectl logs -n "${VLAB_NAMESPACE}" "deployment/${sw}" --all-containers --tail=2000 >"${dir}/launcher.log" 2>&1
   ip="$(vlab::switch_ip "${sw}")"
   [[ -n "${ip}" ]] || continue
-  # The agent container (VLAB_DELIVERY=push), or the switchlet and the rollback
-  # watchdog that the ZTP script installed.
-  if vlab::switchlet_lab; then
-    vlab::ssh "${ip}" "sudo journalctl --no-pager -n 5000 -u sonic-operator-agent.service" >"${dir}/agent.log" 2>&1
-  else
-    vlab::ssh "${ip}" "docker logs --tail 2000 ${VLAB_AGENT_CONTAINER}" >"${dir}/agent.log" 2>&1
-  fi
+  # The switchlet and the rollback watchdog that the ZTP script installed.
+  vlab::ssh "${ip}" "sudo journalctl --no-pager -n 5000 -u sonic-operator-agent.service" >"${dir}/agent.log" 2>&1
   vlab::ssh "${ip}" "sudo journalctl --no-pager -n 2000 -u sonic-operator-host-recovery.service" >"${dir}/watchdog.log" 2>&1
   if [[ "${VLAB_SWITCHLET_UPGRADE}" == 1 ]]; then
     vlab::ssh "${ip}" "sudo journalctl --no-pager -n 2000 -u sonic-operator-artifact-supervisor.service" >"${dir}/supervisor.log" 2>&1

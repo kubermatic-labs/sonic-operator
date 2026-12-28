@@ -23,7 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
-const rolloutNS = "fleet"
+const rolloutNS = api.SwitchConfigNamespace
 
 // rolloutLab is a fake API server with the generation bookkeeping of a real
 // one for SwitchArtifacts, and a clock.
@@ -83,7 +83,7 @@ func newRolloutLab(t *testing.T, objs ...client.Object) *rolloutLab {
 				return c.Update(ctx, obj, opts...)
 			},
 		}).Build()
-	l.r = &ArtifactRolloutReconciler{AllowArtifacts: true, Client: l.c, APIReader: l.c, Now: func() time.Time { return l.now }}
+	l.r = &ArtifactRolloutReconciler{AllowSwitchletUpgrades: true, Client: l.c, APIReader: l.c, Now: func() time.Time { return l.now }}
 	return l
 }
 
@@ -96,11 +96,7 @@ func rolloutSwitch(name string, labels map[string]string) *api.Switch {
 }
 
 func rolloutTemplate(binary string) api.SwitchArtifactTemplateSpec {
-	return api.SwitchArtifactTemplateSpec{
-		Baseline: "base", ManagementPolicy: "Manage", Activation: "AgentRestart",
-		Bootstrap: &api.ArtifactBootstrapSpec{SupervisorSHA256: strings.Repeat("1", 64), PolicySHA256: strings.Repeat("2", 64), UnitSHA256: strings.Repeat("3", 64)},
-		Files:     []api.ArtifactFile{{Slot: "AgentBinary", SHA256: binary, Chunks: []api.ArtifactContentRef{{Kind: "ConfigMap", Name: "agent", UID: "agent-uid", Key: "data"}}}},
-	}
+	return api.SwitchArtifactTemplateSpec{ManagementPolicy: "Manage", Switchlet: &api.ArtifactSwitchletRelease{URL: "https://releases.example/s", SHA256: binary}}
 }
 
 func newRollout(template api.SwitchArtifactTemplateSpec) *api.SwitchArtifactRollout {
@@ -169,12 +165,7 @@ func (l *rolloutLab) binaryOf(sw string) string {
 	if c == nil {
 		return ""
 	}
-	for _, f := range c.Spec.Files {
-		if f.Slot == "AgentBinary" {
-			return f.SHA256
-		}
-	}
-	return ""
+	return c.Spec.Switchlet.SHA256
 }
 
 // play sets the status the ArtifactReconciler would report for the switch's
@@ -240,7 +231,7 @@ func TestArtifactRolloutReleasesStagesInBatchesAndWaitsForConfirmation(t *testin
 		t.Fatalf("pending %d batch %d", got.Status.PendingSwitches, got.Status.BatchNumber)
 	}
 	c := l.children()["zcanary"]
-	if c == nil || c.Name != "agents-zcanary" || c.Labels[api.SwitchArtifactRolloutLabel] != "agents" || c.Annotations[api.SwitchArtifactRolloutRevisionAnnotation] != got.Status.Revision {
+	if c == nil || c.Name != "zcanary" || c.Labels[api.SwitchArtifactRolloutLabel] != "agents" || c.Annotations[api.SwitchArtifactRolloutRevisionAnnotation] != got.Status.Revision {
 		t.Fatalf("canary SwitchArtifact %+v", c)
 	}
 	if len(l.children()) != 1 {
@@ -432,44 +423,37 @@ func TestArtifactRolloutSpinesAndMLAGPairsOneAtATime(t *testing.T) {
 
 func TestArtifactRolloutAdoptsLabelledArtifactAndHoldsForeignOwner(t *testing.T) {
 	ro := newRollout(rolloutTemplate(binB))
-	ro.Spec.RetainSlots = []string{"AgentCertificate"}
-	cert := api.ArtifactFile{Slot: "AgentCertificate", SHA256: strings.Repeat("e", 64), Chunks: []api.ArtifactContentRef{{Kind: "Secret", Name: "tls", UID: "tls-uid", Key: "data"}}}
 	adopted := &api.SwitchArtifact{
-		ObjectMeta: metav1.ObjectMeta{Name: "hand-made", Namespace: rolloutNS, UID: "kept", Generation: 3, Labels: map[string]string{api.SwitchArtifactRolloutLabel: "agents"}},
-		Spec:       api.SwitchArtifactSpec{SwitchName: "sw-1", Baseline: "base", ManagementPolicy: "Manage", Files: []api.ArtifactFile{{Slot: "AgentBinary", SHA256: binA}, cert}},
+		ObjectMeta: metav1.ObjectMeta{Name: "sw-1", Namespace: rolloutNS, UID: "kept", Generation: 3, Labels: map[string]string{api.SwitchArtifactRolloutLabel: "agents"}},
+		Spec:       api.SwitchArtifactSpec{SwitchName: "sw-1", ManagementPolicy: "Manage", Switchlet: &api.ArtifactSwitchletRelease{URL: "https://releases.example/s", SHA256: binA}},
 	}
 	foreign := &api.SwitchArtifact{
 		ObjectMeta: metav1.ObjectMeta{Name: "other-owner", Namespace: "elsewhere", UID: "foreign", Generation: 1},
-		Spec:       api.SwitchArtifactSpec{SwitchName: "sw-2", Baseline: "base", ManagementPolicy: "Manage", Files: []api.ArtifactFile{{Slot: "AgentBinary", SHA256: binA}}},
+		Spec:       api.SwitchArtifactSpec{SwitchName: "sw-2", ManagementPolicy: "Manage", Switchlet: &api.ArtifactSwitchletRelease{URL: "https://releases.example/s", SHA256: binA}},
 	}
 	l := newRolloutLab(t, ro, adopted, foreign, rolloutSwitch("sw-1", nil), rolloutSwitch("sw-2", nil), rolloutSwitch("sw-3", nil))
 	got := l.step()
-	if b := batchSwitches(got); !reflect.DeepEqual(b, []string{"sw-1"}) || got.Status.Batch[0].Artifact != "hand-made" {
+	if b := batchSwitches(got); !reflect.DeepEqual(b, []string{"sw-1"}) || got.Status.Batch[0].Artifact != "sw-1" {
 		t.Fatalf("batch %+v", got.Status.Batch)
 	}
 	c := l.children()["sw-1"]
-	if c.UID != "kept" || c.Name != "hand-made" || l.binaryOf("sw-1") != binB {
+	if c.UID != "kept" || c.Name != "sw-1" || l.binaryOf("sw-1") != binB {
 		t.Fatalf("adopted SwitchArtifact %s/%s declares %s", c.Name, c.UID, l.binaryOf("sw-1"))
-	}
-	kept := false
-	for _, f := range c.Spec.Files {
-		kept = kept || reflect.DeepEqual(f, cert)
-	}
-	if !kept {
-		t.Fatalf("retained certificate lost: %+v", c.Spec.Files)
 	}
 	l.play("sw-1", "Confirmed")
 	got = l.step()
-	// sw-2 belongs to another owner, sw-3 has no certificate to retain.
+	// sw-2 belongs to another owner: the rollout goes on without it.
+	if b := batchSwitches(got); !reflect.DeepEqual(b, []string{"sw-3"}) {
+		t.Fatalf("batch %v", b)
+	}
+	l.play("sw-3", "Confirmed")
+	got = l.step()
 	expectPhase(t, got, api.ArtifactRolloutPaused, api.ArtifactRolloutReasonHeld)
-	if !strings.Contains(got.Status.Message, "elsewhere/other-owner") || !strings.Contains(got.Status.Message, "retained slot AgentCertificate") {
+	if !strings.Contains(got.Status.Message, "elsewhere/other-owner") {
 		t.Fatalf("message %q", got.Status.Message)
 	}
 	if l.children()["sw-2"].UID != "foreign" || l.binaryOf("sw-2") != binA {
 		t.Fatal("the rollout wrote another owner's SwitchArtifact")
-	}
-	if _, ok := l.children()["sw-3"]; ok {
-		t.Fatal("created a SwitchArtifact without the retained slot")
 	}
 }
 
@@ -508,7 +492,7 @@ func TestArtifactRolloutManualPauseKeepsBatch(t *testing.T) {
 func TestArtifactRolloutRecordsRefusedWrite(t *testing.T) {
 	ro := newRollout(rolloutTemplate(binA))
 	l := newRolloutLab(t, ro, rolloutSwitch("sw-1", nil), rolloutSwitch("sw-2", nil))
-	l.reject["agents-sw-1"] = true
+	l.reject["sw-1"] = true
 	got := l.step()
 	expectPhase(t, got, api.ArtifactRolloutPaused, api.ArtifactRolloutReasonFailed)
 	if len(got.Status.Failed) != 1 || got.Status.Failed[0].Reason != api.ArtifactRolloutFailureRejected || len(got.Status.Batch) != 0 {
@@ -530,7 +514,7 @@ func TestArtifactRolloutWritesRecordedReleaseAfterRestart(t *testing.T) {
 	ro := newRollout(rolloutTemplate(binA))
 	rev := artifactRolloutRevision(&ro.Spec.Template)
 	ro.Status = api.SwitchArtifactRolloutStatus{Revision: rev, Phase: api.ArtifactRolloutProgressing, BatchNumber: 1,
-		Batch: []api.SwitchArtifactRolloutRelease{{Switch: "sw-1", Artifact: "agents-sw-1", Revision: rev}}}
+		Batch: []api.SwitchArtifactRolloutRelease{{Switch: "sw-1", Artifact: "sw-1", Revision: rev}}}
 	start := metav1.NewTime(time.Date(2026, 12, 19, 3, 0, 0, 0, time.UTC))
 	ro.Status.BatchStartedAt = &start
 	l := newRolloutLab(t, ro, rolloutSwitch("sw-1", nil), rolloutSwitch("sw-2", nil))
@@ -579,7 +563,7 @@ func TestArtifactRolloutSwitchLeavingSelectionLeavesBatch(t *testing.T) {
 func TestArtifactRolloutDeadlineReportsUnwrittenRelease(t *testing.T) {
 	ro := newRollout(rolloutTemplate(binA))
 	l := newRolloutLab(t, ro, rolloutSwitch("sw-1", nil), rolloutSwitch("sw-2", nil))
-	l.broken["agents-sw-1"] = apierrors.NewInternalError(fmt.Errorf("etcd is sad"))
+	l.broken["sw-1"] = apierrors.NewInternalError(fmt.Errorf("etcd is sad"))
 	got := l.step()
 	if len(got.Status.Batch) != 1 || !strings.Contains(got.Status.Batch[0].Message, "etcd is sad") {
 		t.Fatalf("batch %+v", got.Status.Batch)
@@ -601,12 +585,12 @@ func TestArtifactRolloutDoesNotWriteRecordedReleaseAfterFailure(t *testing.T) {
 	ro := newRollout(rolloutTemplate(binA))
 	ro.Spec.BatchSize = 2
 	l := newRolloutLab(t, ro, rolloutSwitch("sw-a", nil), rolloutSwitch("sw-b", nil))
-	l.broken["agents-sw-b"] = apierrors.NewInternalError(fmt.Errorf("try again"))
+	l.broken["sw-b"] = apierrors.NewInternalError(fmt.Errorf("try again"))
 	got := l.step()
 	if b := batchSwitches(got); !reflect.DeepEqual(b, []string{"sw-a", "sw-b"}) || l.children()["sw-b"] != nil {
 		t.Fatalf("batch %v", b)
 	}
-	delete(l.broken, "agents-sw-b")
+	delete(l.broken, "sw-b")
 	l.play("sw-a", "RolledBack")
 	got = l.step()
 	expectPhase(t, got, api.ArtifactRolloutPaused, api.ArtifactRolloutReasonFailed)
@@ -620,7 +604,7 @@ func TestArtifactRolloutDoesNotWriteRecordedReleaseAfterFailure(t *testing.T) {
 func TestArtifactRolloutWaitsForSwitchArtifactWithoutSwitch(t *testing.T) {
 	ro := newRollout(rolloutTemplate(binA))
 	ghost := &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Name: "ghost", Namespace: "elsewhere", Generation: 2},
-		Spec: api.SwitchArtifactSpec{SwitchName: "gone", Baseline: "base", ManagementPolicy: "Manage", Files: []api.ArtifactFile{{Slot: "AgentBinary", SHA256: binA}}}}
+		Spec: api.SwitchArtifactSpec{SwitchName: "gone", ManagementPolicy: "Manage", Switchlet: &api.ArtifactSwitchletRelease{URL: "https://releases.example/s", SHA256: binA}}}
 	l := newRolloutLab(t, ro, ghost, rolloutSwitch("sw-1", nil))
 	got := l.step()
 	expectPhase(t, got, api.ArtifactRolloutPaused, api.ArtifactRolloutReasonBlocked)
@@ -638,11 +622,10 @@ func TestArtifactRolloutWaitsForSwitchArtifactWithoutSwitch(t *testing.T) {
 }
 
 // #211 item 9: the switch's refusal, not only the deadline, is in the status.
-// A shared agent TLS Secret is reported the same way.
 func TestArtifactRolloutReportsTheRefusalOfTheSwitch(t *testing.T) {
 	for _, tc := range []struct{ reason, message string }{
-		{"Blocked", "removing owned artifact slots is unsupported"},
-		{artifactReasonTLSSecretShared, "agent TLS Secret ns/tls is also declared for switch sw-2 by SwitchArtifact ns/other; each switch needs its own TLS pair"},
+		{"Blocked", "the switchlet is not connected"},
+		{artifactReasonWaitingForGroup, "waits for sw-2"},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
 			ro := newRollout(rolloutTemplate(binA))
@@ -728,7 +711,7 @@ func TestArtifactRolloutEmitsAnEventWhenTheStatusIsRejected(t *testing.T) {
 			return apierrors.NewInvalid(schema.GroupKind{Group: api.GroupVersion.Group, Kind: "SwitchArtifactRollout"}, obj.GetName(), nil)
 		}}).Build()
 	recorder := events.NewFakeRecorder(10)
-	r := &ArtifactRolloutReconciler{AllowArtifacts: true, Client: c, APIReader: c, Recorder: recorder}
+	r := &ArtifactRolloutReconciler{AllowSwitchletUpgrades: true, Client: c, APIReader: c, Recorder: recorder}
 	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(ro)}); err == nil {
 		t.Fatal("rejected status write not returned")
 	}
@@ -739,5 +722,26 @@ func TestArtifactRolloutEmitsAnEventWhenTheStatusIsRejected(t *testing.T) {
 		}
 	default:
 		t.Fatal("no Event for a rejected status write")
+	}
+}
+
+// A rollout that an earlier release stored with files is reported, and
+// releases nothing; the SwitchArtifact it wrote holds back no other switch.
+func TestArtifactRolloutOfPushDelivery(t *testing.T) {
+	ro := newRollout(rolloutTemplate(binA))
+	ro.Spec.Template.Switchlet = nil
+	l := newRolloutLab(t, ro, rolloutSwitch("sw-1", nil))
+	got := l.step()
+	expectPhase(t, got, api.ArtifactRolloutDegraded, api.ArtifactRolloutReasonInvalidSpec)
+	if !strings.Contains(got.Status.Message, "push delivery, which was removed") || len(l.children()) != 0 {
+		t.Fatalf("message %q children %d", got.Status.Message, len(l.children()))
+	}
+
+	stored := &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Name: "agents-sw-1", Namespace: "fleet", Generation: 1},
+		Spec: api.SwitchArtifactSpec{SwitchName: "sw-1", ManagementPolicy: "Manage"}, Status: api.SwitchArtifactStatus{ObservedGeneration: 1, RecoveryPhase: "Staged"}}
+	spine := map[string]string{"role": "spine"}
+	l = newRolloutLab(t, newRollout(rolloutTemplate(binA)), stored, rolloutSwitch("sw-1", spine), rolloutSwitch("sw-2", map[string]string{"role": "spine"}))
+	if b := batchSwitches(l.step()); !reflect.DeepEqual(b, []string{"sw-1"}) {
+		t.Fatalf("batch %v", b)
 	}
 }

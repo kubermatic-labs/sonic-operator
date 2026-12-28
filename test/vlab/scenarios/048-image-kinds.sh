@@ -5,33 +5,23 @@
 # Scenario: the kinds a generation rolls back when they are not in effect
 # work without SONiC container access.
 #
-# With VLAB_DELIVERY=switchlet the installed switchlet is restarted without
-# --sonic-container-socket for the scenario. It is a program on the switch, so
-# there is no image whose missing programs could matter. With push:
-#
-# The agent runs the image of the Dockerfile (stage sonic-agent): no shell,
-# no ip, no docker, no python3, and without SONiC container access. With
-# -host-unit-dir it runs the switch's own programs for the host kinds on the
-# host (046-management-system covers those); the kinds here need none. A
-# SwitchPortChannel and a SwitchL3Interface on a loopback go through a
-# SwitchConfig generation; PortChannel and L3Interface must be verified in
-# effect, or the generation is rolled back, so Applied proves that the agent
-# checked them with Redis and netlink alone. Deleting both objects deletes
-# what they created; the lab's interface configuration of the member port is
-# restored.
+# The installed switchlet is restarted without --sonic-container-socket for the
+# scenario, so it checks with Redis and netlink alone. A SwitchPortChannel and a
+# SwitchL3Interface on a loopback go through a SwitchConfig generation;
+# PortChannel and L3Interface must be verified in effect, or the generation is
+# rolled back. Deleting both objects deletes what they created; the lab's
+# interface configuration of the member port is restored.
 #
 # A SwitchStaticRoute, whose checks need the bgp container (FRR's route
 # state) but whose preflight does not, is refused before anything is written:
-# its generation fails (the manager's observation already needs the
-# container; the agent refuses the write itself as well, and so does the
-# switchlet, which nobody observes for), and STATIC_ROUTE
-# never gets the route (kubermatic-labs/sonic-operator#159).
+# its generation fails, and STATIC_ROUTE never gets the route
+# (kubermatic-labs/sonic-operator#159).
 #
 # MLAG needs two leaves and EVPN needs FRR in unified mode (frrcfgd) and
 # container access; the small topology has one leaf and the lab runs FRR in
 # separated mode, so neither is covered here.
 #
-# Needs what 040-brownfield-adoption needs.
+# Needs the manager with --enable-switchconfig-compiler; skipped otherwise.
 
 # A && B || vlab::die is meant: vlab::die exits.
 # shellcheck disable=SC2015
@@ -51,10 +41,8 @@ LO_ADDR="198.51.100.45/32"
 ROUTE="203.0.113.48/32"
 ROUTE_VIA="198.51.100.48"
 
-sl::require_delivery --switchconfig-ownership
+sl::require_leaf
 sw="${SL_SW}" ip="${SL_IP}"
-sl::has_flag switchconfig-ownership-file ||
-  vlab::skip "the agent on ${sw} runs without -switchconfig-ownership-file (set AGENT_ARGS for redeploy_agent.sh)"
 mapfile -t agent_args < <(sl::agent_args)
 
 cdb() { vlab::ssh "${ip}" "sonic-db-cli CONFIG_DB $*" | tr -d '\r'; }
@@ -113,7 +101,7 @@ cleanup() {
     vlab::sync_saved_config "${ip}"
   fi
   rm -rf "${work}"
-  if ((restarted)) && ! sl::restore_agent "${agent_args[@]}"; then
+  if ((restarted)) && ! sl::restore_agent; then
     vlab::log "ERROR: ${sw}: the switchlet did not come back with SONiC container access"
     exit 1
   fi
@@ -123,43 +111,18 @@ trap cleanup EXIT
 
 kubectl get namespace "${SC_NAMESPACE}" >/dev/null 2>&1 || kubectl create namespace "${SC_NAMESPACE}" >/dev/null
 
-# 1. The agent runs without container access, with push from the published
-# image.
-if vlab::switchlet_lab; then
-  no_socket=()
-  for a in "${agent_args[@]}"; do
-    [[ "${a}" == *sonic-container-socket=* ]] || no_socket+=("${a}")
-  done
-  since="$(vlab::ssh "${ip}" "date -u +%Y-%m-%dT%H:%M:%SZ" | tr -d '\r')"
-  restarted=1
-  sl::run_own "${no_socket[@]}" || vlab::die "${sw}: the switchlet did not come back without SONiC container access"
-  ! sl::has_flag sonic-container-socket || vlab::die "${sw}: the switchlet still runs with SONiC container access"
-  grep -q 'SONiC container access off' <<<"$(sl::agent_log "${since}")" ||
-    vlab::die "${sw}: the switchlet does not report which kinds need container access"
-  vlab::log "${sw} (${ip}): the switchlet runs without SONiC container access"
-else
-  image="$(vlab::ssh "${ip}" "docker inspect -f '{{.Config.Image}}' ${VLAB_AGENT_CONTAINER}" | tr -d '\r')"
-  # docker exec exits 126 or 127 when the program cannot be started.
-  for program in sh ip docker python3 systemctl; do
-    rc=0
-    vlab::ssh "${ip}" "docker exec ${VLAB_AGENT_CONTAINER} ${program}" >/dev/null 2>&1 || rc=$?
-    ((rc == 126 || rc == 127)) || vlab::die "${sw}: the agent image ${image} starts ${program} (exit ${rc}); this scenario needs the published image"
-  done
-  [[ " ${agent_args[*]}" != *-sonic-container-socket* ]] ||
-    vlab::skip "the agent on ${sw} runs with SONiC container access; this scenario proves the kinds without it"
-  # grep runs on the switch: a local `| grep -q` stops reading at the first
-  # match, and under pipefail the SIGPIPE ssh then gets fails a long agent log.
-  vlab::ssh "${ip}" "docker logs ${VLAB_AGENT_CONTAINER} 2>&1 | grep -q 'SONiC container access off'" ||
-    vlab::die "${sw}: the agent does not report which kinds need container access"
-  vlab::log "${sw} (${ip}): agent ${image} has no sh, ip, docker, python3 or systemctl, and no container access"
-  # With -host-unit-dir it runs the switch's programs on the host instead (see
-  # 046-management-system), and says so.
-  if [[ " ${agent_args[*]}" == *-host-unit-dir* ]]; then
-    vlab::ssh "${ip}" "docker logs ${VLAB_AGENT_CONTAINER} 2>&1 | grep -q 'host units on'" ||
-      vlab::die "${sw}: the agent runs with -host-unit-dir but does not report host units"
-    vlab::log "${sw}: the agent runs the switch's programs as host units"
-  fi
-fi
+# 1. The switchlet runs without container access.
+no_socket=()
+for a in "${agent_args[@]}"; do
+  [[ "${a}" == *sonic-container-socket=* ]] || no_socket+=("${a}")
+done
+since="$(vlab::ssh "${ip}" "date -u +%Y-%m-%dT%H:%M:%SZ" | tr -d '\r')"
+restarted=1
+sl::run_own "${no_socket[@]}" || vlab::die "${sw}: the switchlet did not come back without SONiC container access"
+! sl::has_flag sonic-container-socket || vlab::die "${sw}: the switchlet still runs with SONiC container access"
+grep -q 'SONiC container access off' <<<"$(sl::agent_log "${since}")" ||
+  vlab::die "${sw}: the switchlet does not report which kinds need container access"
+vlab::log "${sw} (${ip}): the switchlet runs without SONiC container access"
 
 # 2. A free member port: the last front-panel port has no lab link. The
 # lab's addresses on it make it a routed port, which cannot be a LAG member.
@@ -264,17 +227,11 @@ route_failed() {
   local g
   g="$(sc_field '{.metadata.generation}')"
   [[ -n "${g}" && "${g}" != "${generation}" ]] || return 1
-  # Refused before the transaction (Configured False), or rolled back. The
-  # switchlet writes attemptedGeneration only for a generation it applied or
-  # rolled back, and names the one it refused in the condition.
-  if vlab::switchlet_lab; then
-    [[ "$(sc_field '{.status.conditions[?(@.type=="Configured")].status}')" == "False" &&
-      "$(sc_field '{.status.conditions[?(@.type=="Configured")].observedGeneration}')" == "${g}" ]] || return 1
-    route_generation="${g}"
-    return 0
-  fi
-  [[ "$(sc_field '{.status.failedGeneration}')" == "${g}" ]] ||
-    [[ "$(sc_field '{.status.attemptedGeneration}')" == "${g}" && "$(sc_field '{.status.conditions[?(@.type=="Configured")].status}')" == "False" ]] || return 1
+  # Refused before the transaction. The switchlet writes attemptedGeneration only
+  # for a generation it applied or rolled back, and names the one it refused in
+  # the condition.
+  [[ "$(sc_field '{.status.conditions[?(@.type=="Configured")].status}')" == "False" &&
+    "$(sc_field '{.status.conditions[?(@.type=="Configured")].observedGeneration}')" == "${g}" ]] || return 1
   route_generation="${g}"
 }
 vlab::wait_for 300 5 "the static route's generation to fail" route_failed || { dump; vlab::die "${sw}: the generation with ${P}-route was not refused"; }

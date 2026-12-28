@@ -13,7 +13,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	switchUtil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 )
 
 func baseSwitch(delivery api.ConfigDelivery, mode api.FRRMode) *api.Switch {
@@ -22,7 +21,6 @@ func baseSwitch(delivery api.ConfigDelivery, mode api.FRRMode) *api.Switch {
 }
 
 func TestSwitchConfigCompileBaseFRRMode(t *testing.T) {
-	enableSwitchletDelivery(t, true)
 	const unified = api.FRRModeUnified
 	bgp := func(f *compileFixture, policy api.NetworkManagementPolicy, mode string) {
 		spec := api.SwitchBGPSpec{NetworkResourceSpec: f.common(policy), Mode: mode, VRF: "default", LocalASN: 65101, RouterID: "192.0.2.1"}
@@ -31,19 +29,15 @@ func TestSwitchConfigCompileBaseFRRMode(t *testing.T) {
 		}
 		f.add("BGP", &api.SwitchBGP{ObjectMeta: om("bgp"), Spec: spec})
 	}
-	migration := func(f *compileFixture, policy api.NetworkManagementPolicy, mode string) *api.SwitchFRRMigration {
-		return &api.SwitchFRRMigration{ObjectMeta: om("frr"), Spec: api.SwitchFRRMigrationSpec{NetworkResourceSpec: f.common(policy), Mode: mode}}
-	}
 	manage, observe := api.NetworkManagementPolicyManage, api.NetworkManagementPolicyObserve
 	for _, tc := range []struct {
 		name    string
 		sw      *api.Switch
 		objects func(f *compileFixture)
 		want    string
-		claimed bool
 	}{
 		{name: "BGP", sw: baseSwitch(api.ConfigDeliverySwitchlet, unified), objects: func(f *compileFixture) { bgp(f, manage, "") }, want: "Unified"},
-		{name: "push delivery", sw: baseSwitch(api.ConfigDeliveryPush, unified), objects: func(f *compileFixture) { bgp(f, manage, "") }},
+		{name: "push delivery", sw: baseSwitch("Push", unified), objects: func(f *compileFixture) { bgp(f, manage, "") }},
 		{name: "no mode in the base configuration", sw: baseSwitch(api.ConfigDeliverySwitchlet, ""), objects: func(f *compileFixture) { bgp(f, manage, "") }},
 		{name: "no BGP", sw: baseSwitch(api.ConfigDeliverySwitchlet, unified), objects: func(f *compileFixture) {
 			f.add("VRF", &api.SwitchVRF{ObjectMeta: om("blue"), Spec: api.SwitchVRFSpec{NetworkResourceSpec: f.common(manage), Name: "VrfBlue"}})
@@ -52,18 +46,6 @@ func TestSwitchConfigCompileBaseFRRMode(t *testing.T) {
 		// The base configuration never takes an object out of the generation:
 		// that would remove its BGP from the switch.
 		{name: "Traditional BGP stays compiled", sw: baseSwitch(api.ConfigDeliverySwitchlet, unified), objects: func(f *compileFixture) { bgp(f, manage, "Traditional") }, want: "Unified"},
-		{name: "an approved migration decides", sw: baseSwitch(api.ConfigDeliverySwitchlet, unified), objects: func(f *compileFixture) {
-			f.add("FRRMigration", approvedFRRMigration(migration(f, manage, "Traditional")))
-			bgp(f, manage, "Traditional")
-		}, want: "Traditional", claimed: true},
-		{name: "a migration without approval leaves the mode open", sw: baseSwitch(api.ConfigDeliverySwitchlet, unified), objects: func(f *compileFixture) {
-			f.add("FRRMigration", migration(f, manage, "Traditional"))
-			bgp(f, manage, "")
-		}},
-		{name: "an observed migration decides nothing", sw: baseSwitch(api.ConfigDeliverySwitchlet, unified), objects: func(f *compileFixture) {
-			f.add("FRRMigration", migration(f, observe, "Traditional"))
-			bgp(f, manage, "")
-		}, want: "Unified"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &compileFixture{switchName: "leaf1"}
@@ -74,8 +56,8 @@ func TestSwitchConfigCompileBaseFRRMode(t *testing.T) {
 			if r.Spec.System != nil {
 				got = r.Spec.System.FRRMode
 			}
-			if got != tc.want || frrModeClaimed(r.Spec) != tc.claimed {
-				t.Errorf("mode %q, claimed %v; want %q, %v", got, frrModeClaimed(r.Spec), tc.want, tc.claimed)
+			if got != tc.want || frrModeClaimed(r.Spec) {
+				t.Errorf("mode %q, claimed %v; want %q, not claimed", got, frrModeClaimed(r.Spec), tc.want)
 			}
 			// Nothing else of the SwitchConfig changes, and no object.
 			r.Spec.System, without.Spec.System = nil, nil
@@ -95,13 +77,12 @@ func TestSwitchConfigCompileBaseFRRMode(t *testing.T) {
 }
 
 func TestCompileInputsCoverTheBaseFRRMode(t *testing.T) {
-	enableSwitchletDelivery(t, true)
 	inputs := func(sw *api.Switch) string { return compileInputs(1, baseConfigurationSource(sw)) }
 	none, unified := compileInputs(1, nil), inputs(baseSwitch(api.ConfigDeliverySwitchlet, api.FRRModeUnified))
 	if unified == none {
 		t.Error("the mode does not change the digest")
 	}
-	if inputs(baseSwitch(api.ConfigDeliverySwitchlet, "")) != none || inputs(baseSwitch(api.ConfigDeliveryPush, api.FRRModeUnified)) != none {
+	if inputs(baseSwitch(api.ConfigDeliverySwitchlet, "")) != none || inputs(baseSwitch("Push", api.FRRModeUnified)) != none {
 		t.Error("a mode the compiler does not read changes the digest")
 	}
 	// Other changes of the Switch do not make the rollout wait for the compiler.
@@ -115,9 +96,6 @@ func TestCompileInputsCoverTheBaseFRRMode(t *testing.T) {
 var _ = Describe("FRR mode of the base configuration", func() {
 	BeforeEach(func() {
 		ensureSwitchConfigNamespace()
-		before := switchUtil.SwitchletDeliveryEnabled()
-		switchUtil.EnableSwitchletDelivery(true)
-		DeferCleanup(func() { switchUtil.EnableSwitchletDelivery(before) })
 	})
 
 	It("reaches the SwitchConfig, stable and through a staged rollout", func() {

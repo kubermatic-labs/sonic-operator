@@ -155,7 +155,7 @@ func (readBackend) GetInterfaceNeighbor(context.Context, *agent.Interface) (*age
 
 // The output of a SwitchCommand is stored in its status and read by scripts.
 func TestSwitchCommandOutputFormat(t *testing.T) {
-	c := newSwitchletCommander(&proxyServer{SwitchAgent: readBackend{}, switchlet: true}, ceiling.Ceiling{})
+	c := newSwitchletCommander(&proxyServer{SwitchAgent: readBackend{}}, ceiling.Ceiling{})
 	for _, tt := range []struct {
 		request api.SwitchCommandRequest
 		want    string

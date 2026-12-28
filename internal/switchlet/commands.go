@@ -883,9 +883,7 @@ const transactionCheckTimeout = 3 * time.Second
 
 // holdTransactions checks that no SwitchConfig transaction is in flight and
 // keeps the switchlet from applying a generation until release is called.
-// refusal says why the command, called what in messages, cannot run now. A transaction that the agent's
-// gRPC API starts after the check still runs under the engine's power-loss
-// recovery.
+// refusal says why the command, called what in messages, cannot run now.
 func (s *Switchlet) holdTransactions(ctx context.Context, what string) (release func(), refusal string) {
 	s.mu.Lock()
 	held := s.rebootHeldUntil

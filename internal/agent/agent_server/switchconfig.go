@@ -36,9 +36,6 @@ func switchConfigDeliveryFromProto(request *pb.ApplySwitchConfigRequest) *agent.
 // Only a cancelled request stops dispatching; the remaining entries are then
 // reported as not attempted. The response status names the first failure.
 func (s *proxyServer) ApplySwitchConfig(ctx context.Context, request *pb.ApplySwitchConfigRequest) (*pb.ApplySwitchConfigResponse, error) {
-	if s.switchlet && !isLocalApply(ctx) {
-		return nil, callError(CodeFailedPrecondition, errSwitchletDelivery.Error())
-	}
 	if request == nil {
 		return nil, callError(CodeInvalidArgument, "switch config request required")
 	}

@@ -14,8 +14,8 @@ import (
 )
 
 // frrMigrationStartLimitHit is the reason when systemd refuses to start
-// bgp.service because of its start limit (SONiC: 3 starts in 20 minutes). An
-// FRR migration restarts bgp.service once in each direction. A start refused
+// bgp.service because of its start limit (SONiC: 3 starts in 20 minutes). A
+// start refused
 // this way leaves bgp.service stopped until somebody starts it: systemd does
 // not retry, and the agent neither repeats a dispatched restart nor resets
 // the host's limit.
@@ -136,21 +136,4 @@ func frrMigrationMonotonicUSec() (int64, bool) {
 		return 0, false
 	}
 	return now.Nano() / 1000, true
-}
-
-// frrMigrationServiceStart is the identity of bgp.service's current start.
-// A service stopped by its start limit is reported as such, for as long as
-// systemd says so, not as a service that is not running.
-func frrMigrationServiceStart(ctx context.Context) (string, error) {
-	service, err := runFRRMigration(ctx, frrMigrationService)
-	if err != nil {
-		return "", err
-	}
-	start, err := frrMigrationStart(service)
-	if err != nil {
-		if limit := frrMigrationStartLimit(ctx); limit != nil {
-			return "", limit
-		}
-	}
-	return start, err
 }

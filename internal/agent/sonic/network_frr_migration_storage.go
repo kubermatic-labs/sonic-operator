@@ -10,11 +10,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"syscall"
 )
 
+// The files of an FRR migration of an earlier release are only checked: they
+// stay in the network journal directory of a switch that ran one.
+//
 // No FRR plaintext or raw CONFIG_DB in the launch receipt or network.json.
 // Before contains only the two original mode fields, including absence.
 type frrMigrationReceipt struct {
@@ -97,89 +99,15 @@ func frrMigrationValidateStorage(dir string) error {
 		}
 		if entry.Name() == name && strings.HasPrefix(name, "launch-") && frrMigrationScopedFile(name) {
 			digest := strings.TrimSuffix(strings.TrimPrefix(name, "launch-"), ".json")
-			if _, err := frrMigrationReceiptFile(filepath.Dir(dir), nil, digest); err != nil {
+			if err := frrMigrationReceiptFile(filepath.Dir(dir), digest); err != nil {
 				return err
 			}
 		}
 	}
-	if _, err := frrMigrationReceiptFile(filepath.Dir(dir), nil); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := frrMigrationReceiptFile(filepath.Dir(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
-}
-
-func frrMigrationSyncDir(root *os.Root) error {
-	d, err := root.Open(".")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = d.Close() }()
-	return d.Sync()
-}
-
-func frrMigrationAtomicFile(root *os.Root, name string, data []byte) error {
-	// Temporary files are never selected by the network journal. A crash before
-	// rename can be retried; validate permissions/symlinks before discarding one.
-	tmp := name + ".tmp"
-	if _, err := frrMigrationReadFile(root, tmp, 16<<20); err == nil {
-		if err := root.Remove(tmp); err != nil {
-			return err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if err = root.Rename(tmp, name); err != nil {
-		return err
-	}
-	return frrMigrationSyncDir(root)
-}
-
-func frrMigrationPrepareStorage(journal string) error {
-	if journal == "" {
-		return fmt.Errorf("network journal required")
-	}
-	dir := filepath.Join(journal, "frr-migration")
-	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	if err := frrMigrationValidateStorage(dir); err != nil {
-		return err
-	}
-	root, err := frrMigrationStorageRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-	if err := frrMigrationAtomicFile(root, ".probe", []byte("storage preflight")); err != nil {
-		return err
-	}
-	if err := root.Remove(".probe"); err != nil {
-		return err
-	}
-	if err := frrMigrationSyncDir(root); err != nil {
-		return err
-	}
-	parent, err := os.Open(journal)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = parent.Close() }()
-	return parent.Sync()
 }
 
 func frrMigrationScopedFile(name string) bool {
@@ -191,124 +119,51 @@ func frrMigrationScopedFile(name string) bool {
 	return false
 }
 
-// Immutable, retryable writes. Even an existing identical artifact is synced:
-// the previous attempt may have failed after rename but before directory fsync.
-func frrMigrationImmutableFile(root *os.Root, name string, data []byte) error {
-	existing, err := frrMigrationReadFile(root, name, 16<<20)
-	if err == nil {
-		if !bytes.Equal(existing, data) {
-			return fmt.Errorf("migration artifact differs")
-		}
-		f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-		if err != nil {
-			return err
-		}
-		err = f.Sync()
-		closeErr := f.Close()
-		if err != nil {
-			return err
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		return frrMigrationSyncDir(root)
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return frrMigrationAtomicFile(root, name, data)
-}
-
-// The common network journal is the atomic active-receipt selector: its pending
-// original request contains the digest. Preparing a new intent never replaces
-// launch.json (the original forward receipt) or a previous transition artifact.
-func frrMigrationPendingReceipt(m *SonicAgent, owner, mode string) (frrMigrationReceipt, error) {
-	r, err := frrMigrationRecord(m)
-	if err != nil || r == nil || r.OwnerID != owner || r.Pending == nil {
-		return frrMigrationReceipt{}, fmt.Errorf("pending migration unavailable")
-	}
-	var spec frrMigrationSpec
-	if json.Unmarshal(r.Pending.Request.Spec, &spec) != nil || frrMigrationMode(spec.Mode) != mode {
-		return frrMigrationReceipt{}, fmt.Errorf("pending migration target mismatch")
-	}
-	receipt, err := frrMigrationReceiptFile(m.networkJournalDir, nil, spec.ApprovedDigest)
-	if errors.Is(err, os.ErrNotExist) {
-		receipt, err = frrMigrationReceiptFile(m.networkJournalDir, nil)
-	}
-	if err != nil {
-		return receipt, err
-	}
-	p := r.Pending
-	if receipt.Owner != owner || frrMigrationMode(receipt.Mode) != mode || receipt.Digest != spec.ApprovedDigest || receipt.PreHash != p.PreHash || receipt.PostHash != p.PostHash || !reflect.DeepEqual(receipt.Before, p.Before) {
-		return receipt, fmt.Errorf("migration receipt binding mismatch")
-	}
-	return receipt, nil
-}
-
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
-func frrMigrationReceiptFile(journal string, write *frrMigrationReceipt, digest ...string) (frrMigrationReceipt, error) {
+func frrMigrationReceiptFile(journal string, digest ...string) error {
 	var receipt frrMigrationReceipt
 	if journal == "" {
-		return receipt, os.ErrNotExist
+		return os.ErrNotExist
 	}
 	root, err := frrMigrationStorageRoot(filepath.Join(journal, "frr-migration"))
 	if err != nil {
-		return receipt, err
+		return err
 	}
 	defer func() { _ = root.Close() }()
 	name, backupName := "launch.json", "backup.json"
 	if len(digest) > 0 {
 		if !vlanAuthorityDigestValid(digest[0]) {
-			return receipt, fmt.Errorf("invalid receipt selector")
+			return fmt.Errorf("invalid receipt selector")
 		}
 		name, backupName = "launch-"+digest[0]+".json", "backup-"+digest[0]+".json"
 	}
-	if write != nil {
-		data, err := json.Marshal(write)
-		if err != nil {
-			return receipt, err
-		}
-		if !vlanAuthorityDigestValid(write.Digest) {
-			return receipt, fmt.Errorf("invalid receipt digest")
-		}
-		if err := frrMigrationImmutableFile(root, "launch-"+write.Digest+".json", data); err != nil {
-			return receipt, err
-		}
-		// Retain the first receipt at the old path for backward compatibility.
-		if _, err := frrMigrationReadFile(root, "launch.json", 16384); errors.Is(err, os.ErrNotExist) {
-			return *write, frrMigrationImmutableFile(root, "launch.json", data)
-		} else if err != nil {
-			return receipt, err
-		}
-		return *write, nil
-	}
 	data, err := frrMigrationReadFile(root, name, 16384)
 	if err != nil {
-		return receipt, err
+		return err
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	if d.Decode(&receipt) != nil || d.Decode(new(any)) != io.EOF {
-		return receipt, fmt.Errorf("invalid migration receipt")
+		return fmt.Errorf("invalid migration receipt")
 	}
 	if receipt.Owner == "" || len(receipt.Owner) > 256 || receipt.Before == nil || (receipt.Mode != "" && receipt.Mode != "Unified" && receipt.Mode != "Traditional") {
-		return receipt, fmt.Errorf("invalid migration receipt identity")
+		return fmt.Errorf("invalid migration receipt identity")
 	}
 	if len(digest) > 0 && receipt.Digest != digest[0] {
-		return receipt, fmt.Errorf("receipt selector mismatch")
+		return fmt.Errorf("receipt selector mismatch")
 	}
 	for _, hash := range []string{receipt.Digest, receipt.PreHash, receipt.PostHash, receipt.StartHash, receipt.ContainerHash, receipt.ConfigHash, receipt.CandidateHash, receipt.InputsHash, receipt.RoutesHash, receipt.BackupHash} {
 		if !vlanAuthorityDigestValid(hash) {
-			return receipt, fmt.Errorf("invalid migration receipt digest")
+			return fmt.Errorf("invalid migration receipt digest")
 		}
 	}
 	for key, fields := range receipt.Before {
 		if key != "DEVICE_METADATA|localhost" || len(fields) == 0 {
-			return receipt, fmt.Errorf("invalid migration before fields")
+			return fmt.Errorf("invalid migration before fields")
 		}
 		for field, value := range fields {
 			if !frrMigrationModeUpdate(key, field, value, frrMigrationDesired(receipt.Mode)[key][field]) {
-				return receipt, fmt.Errorf("invalid migration before fields")
+				return fmt.Errorf("invalid migration before fields")
 			}
 		}
 	}
@@ -317,52 +172,7 @@ func frrMigrationReceiptFile(journal string, write *frrMigrationReceipt, digest 
 	}
 	backup, err := frrMigrationReadFile(root, backupName, 16<<20)
 	if err != nil || vlanChangeHash(backup) != receipt.BackupHash {
-		return receipt, fmt.Errorf("migration backup integrity check failed")
+		return fmt.Errorf("migration backup integrity check failed")
 	}
-	return receipt, nil
-}
-
-// Separate 0600 artifact holds startup files and running config (which may have
-// passwords). Never feed it into status, log messages, or the common journal.
-func frrMigrationBackup(journal string, e frrMigrationEvidence, before vlanChangeDB, digest ...string) (string, error) {
-	data, err := json.Marshal(struct {
-		Before  vlanChangeDB    `json:"before"`
-		Files   json.RawMessage `json:"files"`
-		Running string          `json:"running"`
-	}{before, e.Startup, e.Config})
-	if err != nil {
-		return "", err
-	}
-	root, err := frrMigrationStorageRoot(filepath.Join(journal, "frr-migration"))
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = root.Close() }()
-	if len(digest) > 0 {
-		if !vlanAuthorityDigestValid(digest[0]) {
-			return "", fmt.Errorf("invalid backup selector")
-		}
-		if err := frrMigrationImmutableFile(root, "backup-"+digest[0]+".json", data); err != nil {
-			return "", err
-		}
-		if _, err := frrMigrationReadFile(root, "backup.json", 16<<20); errors.Is(err, os.ErrNotExist) {
-			if err := frrMigrationImmutableFile(root, "backup.json", data); err != nil {
-				return "", err
-			}
-		} else if err != nil {
-			return "", err
-		}
-		return vlanChangeHash(data), nil
-	}
-	existing, err := frrMigrationReadFile(root, "backup.json", 16<<20)
-	if err == nil {
-		if !bytes.Equal(existing, data) {
-			return "", fmt.Errorf("existing migration backup differs; inspect before retry")
-		}
-		return vlanChangeHash(data), frrMigrationImmutableFile(root, "backup.json", data)
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-	return vlanChangeHash(data), frrMigrationAtomicFile(root, "backup.json", data)
+	return nil
 }

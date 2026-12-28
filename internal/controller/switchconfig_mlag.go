@@ -24,7 +24,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 )
 
 // The release of MLAG to switchlets.
@@ -168,13 +167,13 @@ func mlagSources(sources []compileSource) []*api.SwitchMLAG {
 }
 
 // currentSwitchConfig returns the SwitchConfig of sw, empty if it does not
-// exist. For a switchlet switch with MLAG it is read without the cache: the
+// exist. With MLAG it is read without the cache: the
 // decision depends on what the compiler wrote last, and an older copy could
 // take a release back.
 func (r *SwitchConfigReconciler) currentSwitchConfig(ctx context.Context, sw *api.Switch, sources []compileSource) (*api.SwitchConfig, bool, error) {
 	key := client.ObjectKey{Namespace: r.namespace(), Name: sw.Name}
 	var reader client.Reader = r.Client
-	if switchutil.DeliveredBySwitchlet(sw) && len(mlagSources(sources)) > 0 {
+	if len(mlagSources(sources)) > 0 {
 		reader = r.reader()
 	}
 	sc := &api.SwitchConfig{}
@@ -281,7 +280,7 @@ type mlagPairing struct {
 }
 
 // mlagPair compares the SwitchMLAG own of sw, compiled into section, with the
-// peer's, as checkMLAGPeer does for push delivery, reading without the cache.
+// peer's, reading without the cache.
 // problem says why the pair does not match; an error says nothing about it.
 func (r *SwitchConfigReconciler) mlagPair(ctx context.Context, sw *api.Switch, own *api.SwitchMLAG, section *api.SwitchConfigMLAG) (pair *mlagPairing, problem string, err error) {
 	no := func(format string, args ...any) (*mlagPairing, string, error) {
@@ -302,8 +301,8 @@ func (r *SwitchConfigReconciler) mlagPair(ctx context.Context, sw *api.Switch, o
 		return no("the peer Switch %s is not another switch", name)
 	case sw.Spec.Management.Host != "" && peerSwitch.Spec.Management.Host != "" && networkEndpoint(peerSwitch) == networkEndpoint(sw):
 		return no("the peer Switch %s has the same management endpoint", name)
-	case !switchutil.DeliveredBySwitchlet(peerSwitch):
-		return no("the peer Switch %s is delivered by push, which cannot take part in the check between switchlets: set spec.configDelivery Switchlet on both switches of the pair", name)
+	case !peerSwitch.UsesSwitchlet():
+		return no("the peer Switch %s is still set to push delivery, which was removed; see its condition %s", name, api.SwitchConditionDeliverySupported)
 	}
 	list := &api.SwitchMLAGList{}
 	if err := r.reader().List(ctx, list); err != nil {
@@ -359,14 +358,10 @@ func (r *SwitchConfigReconciler) mlagPair(ctx context.Context, sw *api.Switch, o
 	return &mlagPairing{own: ours, peer: mlagSide{sw: peerSwitch, sc: peerConfig}}, "", nil
 }
 
-// releaseMLAG decides the MLAG section of a switchlet switch and puts it into
-// result, whose spec is otherwise complete. result holds the section of the
-// switch's SwitchMLAG as push delivery gets it; for a switch delivered by
-// push nothing is changed.
+// releaseMLAG decides the MLAG section of a switch and puts it into result,
+// whose spec is otherwise complete. result holds the section of the switch's
+// SwitchMLAG.
 func (r *SwitchConfigReconciler) releaseMLAG(ctx context.Context, sw *api.Switch, sources []compileSource, current *api.SwitchConfig, result *compileResult) (mlagRelease, error) {
-	if !switchutil.DeliveredBySwitchlet(sw) {
-		return mlagRelease{}, nil
-	}
 	section := result.Spec.MLAG
 	result.Spec.MLAG = nil
 	own := managedMLAGs(mlagSources(sources), sw.Name)

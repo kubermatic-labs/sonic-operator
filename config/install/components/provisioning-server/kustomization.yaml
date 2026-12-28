@@ -1,8 +1,7 @@
 # The manager's provisioning server (ZTP scripts generated from Switch
 # objects, enrollment and ONIE installers) over HTTPS on port 8082, and a
-# Service for it. The switchlet profile includes it. It is optional for the
-# push-managed profile, which does not enable enrollment; in observe-only mode
-# the manager does not start the server.
+# Service for it. The switchlet profile includes it. With --observe-only the
+# manager does not start the server.
 #
 # Before you apply, create the Secret sonic-operator-provisioning-tls (type
 # kubernetes.io/tls) in sonic-operator-system with a server certificate for

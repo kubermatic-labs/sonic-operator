@@ -49,8 +49,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a \
     -ldflags "-X github.com/kubermatic-labs/sonic-operator/internal/version.version=${VERSION} -X github.com/kubermatic-labs/sonic-operator/internal/version.commit=${COMMIT}" \
-    -o switch-agent-server cmd/agent/main.go && \
-    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o switch-agent-client cmd/agent_cli/main.go
+    -o switch-agent-server cmd/agent/main.go
 
 # Stage 2: Final agent image. It holds only the agent binaries: the agent
 # starts no program on the switch. Kernel state comes from netlink, daemon
@@ -62,10 +61,6 @@ WORKDIR /
 
 # Copy the built binaries from builder stage
 COPY --from=agent-builder /workspace/switch-agent-server .
-COPY --from=agent-builder /workspace/switch-agent-client .
-
-# Expose the service ports
-EXPOSE 50051 50051
 
 ENTRYPOINT ["/switch-agent-server"]
 

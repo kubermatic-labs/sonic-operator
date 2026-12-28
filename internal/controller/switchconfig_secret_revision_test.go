@@ -16,7 +16,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	switchUtil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 )
 
 // failingSwitchConfigUpdates is a manager that stops after it wrote the
@@ -33,9 +32,6 @@ func (c failingSwitchConfigUpdates) Update(ctx context.Context, obj client.Objec
 var _ = Describe("SwitchConfig secret revision", func() {
 	BeforeEach(func() {
 		ensureSwitchConfigNamespace()
-		before := switchUtil.SwitchletDeliveryEnabled()
-		switchUtil.EnableSwitchletDelivery(true)
-		DeferCleanup(func() { switchUtil.EnableSwitchletDelivery(before) })
 	})
 
 	reconciler := func() *SwitchConfigReconciler {
@@ -71,9 +67,9 @@ var _ = Describe("SwitchConfig secret revision", func() {
 		secret.Data["community"] = []byte(value)
 		Expect(k8sClient.Update(ctx, secret)).To(Succeed())
 	}
-	setup := func(name string, delivery api.ConfigDelivery, labels map[string]string) {
+	setup := func(name string, labels map[string]string) {
 		GinkgoHelper()
-		sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}, Spec: api.SwitchSpec{ConfigDelivery: delivery}}
+		sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}}
 		Expect(k8sClient.Create(ctx, sw)).To(Succeed())
 		Expect(k8sClient.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name + "-snmp", Namespace: "default"},
 			Data: map[string][]byte{"community": []byte("marker-1"), "unrelated": []byte("x")}})).To(Succeed())
@@ -85,7 +81,7 @@ var _ = Describe("SwitchConfig secret revision", func() {
 
 	It("gives a switchlet a new generation when only a referenced value changes", func() {
 		const name = "secret-rev-a"
-		setup(name, api.ConfigDeliverySwitchlet, nil)
+		setup(name, nil)
 		r := reconciler()
 		compile(r, name)
 		first := switchConfig(name)
@@ -124,7 +120,7 @@ var _ = Describe("SwitchConfig secret revision", func() {
 
 	It("does not lose a change when the manager stops between the Secret and the SwitchConfig", func() {
 		const name = "secret-rev-b"
-		setup(name, api.ConfigDeliverySwitchlet, nil)
+		setup(name, nil)
 		compile(reconciler(), name)
 		first := switchConfig(name)
 
@@ -141,7 +137,7 @@ var _ = Describe("SwitchConfig secret revision", func() {
 
 	It("holds a changed value while the switch is paused", func() {
 		const name = "secret-rev-c"
-		setup(name, api.ConfigDeliverySwitchlet, nil)
+		setup(name, nil)
 		r := reconciler()
 		compile(r, name)
 		first := switchConfig(name)
@@ -161,7 +157,7 @@ var _ = Describe("SwitchConfig secret revision", func() {
 		const name, fabricName = "secret-rev-d", "secret-rev-fabric"
 		fabric := &api.Fabric{ObjectMeta: metav1.ObjectMeta{Name: fabricName}, Spec: api.FabricSpec{Rollout: &api.FabricRollout{}}}
 		Expect(k8sClient.Create(ctx, fabric)).To(Succeed())
-		setup(name, api.ConfigDeliverySwitchlet, map[string]string{api.FabricLabel: fabricName})
+		setup(name, map[string]string{api.FabricLabel: fabricName})
 		r := &SwitchConfigReconciler{Client: k8sClient, APIReader: k8sClient, StagedRollout: true}
 		compile(r, name)
 		first := switchConfig(name)
@@ -196,42 +192,19 @@ var _ = Describe("SwitchConfig secret revision", func() {
 		Expect(getSwitch(name).Status.PendingSwitchConfig).To(BeNil())
 	})
 
-	It("writes no new generation for push delivery, and none for an upgrade", func() {
+	It("writes no new generation for an upgrade", func() {
 		const name = "secret-rev-e"
-		setup(name, api.ConfigDeliveryPush, nil)
+		setup(name, nil)
 		r := reconciler()
 		compile(r, name)
 		first := switchConfig(name)
-		Expect(first.Spec.SecretRevision).To(BeZero())
-		rotate(name, "marker-2")
-		compile(r, name)
-		Expect(switchConfig(name).Generation).To(Equal(first.Generation))
-		Expect(community(name)).To(Equal("marker-2"))
 
 		By("keeping a switchlet's generation of a compiler that recorded no revision")
 		secret := &corev1.Secret{}
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, secret)).To(Succeed())
 		secret.Annotations = nil
 		Expect(k8sClient.Update(ctx, secret)).To(Succeed())
-		sw := getSwitch(name)
-		sw.Spec.ConfigDelivery = api.ConfigDeliverySwitchlet
-		Expect(k8sClient.Update(ctx, sw)).To(Succeed())
 		compile(r, name)
 		Expect(switchConfig(name).Generation).To(Equal(first.Generation))
-	})
-
-	It("catches up with a value that changed while the switch was not treated as a switchlet", func() {
-		const name = "secret-rev-f"
-		setup(name, api.ConfigDeliverySwitchlet, nil)
-		r := reconciler()
-		compile(r, name)
-		first := switchConfig(name)
-		switchUtil.EnableSwitchletDelivery(false)
-		rotate(name, "marker-2")
-		compile(r, name)
-		Expect(switchConfig(name).Generation).To(Equal(first.Generation))
-		switchUtil.EnableSwitchletDelivery(true)
-		compile(r, name)
-		Expect(switchConfig(name).Generation).To(Equal(first.Generation + 1))
 	})
 })

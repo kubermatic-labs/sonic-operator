@@ -63,9 +63,6 @@ func TestNetworkSchema(t *testing.T) {
 				t.Fatal(err)
 			}
 			spec["switchRef"] = map[string]any{"name": "leaf"}
-			if resource.kind == "FRRMigration" {
-				delete(spec, "approvedDigest")
-			}
 			obj := &unstructured.Unstructured{Object: map[string]any{"apiVersion": api.GroupVersion.String(), "kind": "Switch" + resource.kind, "metadata": map[string]any{"name": "defaults"}, "spec": spec}}
 			if err := c.Create(t.Context(), obj); err != nil {
 				t.Fatal(err)
@@ -86,7 +83,7 @@ func TestNetworkSchema(t *testing.T) {
 			if resource.kind == "PortChannel" && (got["minLinks"] != int64(1) || got["mtu"] != int64(9100) || got["lacpMode"] != "active" || got["adminState"] != "Up" || got["fastRate"] != false) {
 				t.Fatalf("incorrect LAG defaults: %+v", got)
 			}
-			if !isTrafficKind(resource.kind) && resource.kind != "VRF" && resource.kind != "PortChannel" && resource.kind != "FRRMigration" && got["vrf"] != "default" {
+			if !isTrafficKind(resource.kind) && resource.kind != "VRF" && resource.kind != "PortChannel" && got["vrf"] != "default" {
 				t.Fatalf("missing default VRF: %+v", got)
 			}
 			if resource.kind == "StaticRoute" {
@@ -139,55 +136,7 @@ func TestNetworkSchema(t *testing.T) {
 					}
 				}
 			}
-			if resource.kind == "FRRMigration" {
-				if _, exists := got["approvedDigest"]; exists {
-					t.Fatalf("Observe default invents approval: %+v", got)
-				}
-				for _, digest := range []string{"", "abc", strings.Repeat("A", 64), strings.Repeat("g", 64), strings.Repeat("a", 65), strings.Repeat("b", 64)} {
-					candidate := obj.DeepCopy()
-					_ = unstructured.SetNestedField(candidate.Object, digest, "spec", "approvedDigest")
-					err := c.Update(t.Context(), candidate)
-					if digest == strings.Repeat("b", 64) {
-						if err != nil {
-							t.Fatalf("valid approval rejected: %v", err)
-						}
-						obj = candidate
-					} else if !apierrors.IsInvalid(err) {
-						t.Fatalf("malformed approval accepted: %v", err)
-					}
-				}
-				candidate := obj.DeepCopy()
-				unstructured.RemoveNestedField(candidate.Object, "spec", "approvedDigest")
-				if err := c.Update(t.Context(), candidate); err != nil {
-					t.Fatalf("approval removal rejected: %v", err)
-				}
-				obj = candidate
-				for _, mode := range []string{"Traditional", "Unified"} {
-					candidate := obj.DeepCopy()
-					_ = unstructured.SetNestedField(candidate.Object, mode, "spec", "mode")
-					if err := c.Update(t.Context(), candidate); err != nil {
-						t.Fatalf("mode update to %s rejected: %v", mode, err)
-					}
-					obj = candidate
-					changedSwitch := obj.DeepCopy()
-					_ = unstructured.SetNestedField(changedSwitch.Object, "other", "spec", "switchRef", "name")
-					if err := c.Update(t.Context(), changedSwitch); !apierrors.IsInvalid(err) {
-						t.Fatalf("switchRef update in %s mode accepted: %v", mode, err)
-					}
-				}
-				traditional := obj.DeepCopy()
-				traditional.SetName("traditional")
-				traditional.SetUID("")
-				traditional.SetResourceVersion("")
-				_ = unstructured.SetNestedField(traditional.Object, "Traditional", "spec", "mode")
-				if err := c.Create(t.Context(), traditional); err != nil {
-					t.Fatalf("Traditional creation rejected: %v", err)
-				}
-			}
 			for _, field := range []string{"switchRef", "target"} {
-				if resource.kind == "FRRMigration" && field == "target" {
-					continue // mode is mutable; the device-wide target is unchanged.
-				}
 				changed := obj.DeepCopy()
 				if field == "switchRef" {
 					_ = unstructured.SetNestedField(changed.Object, "other", "spec", "switchRef", "name")
@@ -242,8 +191,6 @@ func TestNetworkSchema(t *testing.T) {
 						key, value = "address", "300.1.1.1"
 					case "DHCPRelay":
 						key, value = "ipv6Servers", []any{"192.0.2.1"}
-					case "FRRMigration":
-						key, value = "mode", "split-unified"
 					}
 				case "duplicate":
 					switch resource.kind {
@@ -261,8 +208,6 @@ func TestNetworkSchema(t *testing.T) {
 						key, value = "addressFamilies", []any{"ipv4Unicast", "ipv4Unicast"}
 					case "DHCPRelay":
 						key, value = "ipv4Servers", []any{"192.0.2.1", "192.0.2.1"}
-					case "FRRMigration":
-						key, value = "approvedDigest", strings.Repeat("A", 64)
 					}
 				}
 				_ = unstructured.SetNestedField(bad.Object, value, "spec", key)
@@ -278,16 +223,6 @@ func TestNetworkSchema(t *testing.T) {
 				if err := c.Create(t.Context(), bad); !apierrors.IsInvalid(err) {
 					t.Fatalf("%s accepted: %v", invalid, err)
 				}
-			}
-			obj.Object["status"] = map[string]any{"observed": map[string]any{"nested": map[string]any{"foo": []any{"bar"}}}}
-			if err := c.Status().Update(t.Context(), obj); err != nil {
-				t.Fatal(err)
-			}
-			if err := c.Get(t.Context(), client.ObjectKeyFromObject(obj), obj); err != nil {
-				t.Fatal(err)
-			}
-			if _, ok, _ := unstructured.NestedFieldNoCopy(obj.Object, "status", "observed", "nested", "foo"); !ok {
-				t.Fatal("raw observation pruned")
 			}
 		})
 	}

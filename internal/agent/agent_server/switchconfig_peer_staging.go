@@ -22,14 +22,10 @@ type bgpStateBackend interface {
 }
 
 // applyGeneration writes every entry of a generation, inside its
-// transaction. A switchlet has nobody who sends the generation again step by
-// step, so it enables peers without a session last, once the rest of the
-// generation is in effect (package peerstaging). Push delivery writes the
-// entries as they are.
+// transaction. Nobody sends the generation again step by step, so it enables
+// peers without a session last, once the rest of the generation is in effect
+// (package peerstaging).
 func (s *proxyServer) applyGeneration(ctx context.Context, request *pb.ApplySwitchConfigRequest, baseline runtimeBaseline) *pb.ApplySwitchConfigResponse {
-	if !s.switchlet {
-		return s.dispatchSwitchConfig(ctx, request)
-	}
 	ctx = sonic.WithSharedIdentity(ctx)
 	plan, err := s.planPeerStaging(ctx, request)
 	if err != nil {

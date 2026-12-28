@@ -9,7 +9,6 @@ import (
 	"time"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -172,8 +171,8 @@ func (r *ArtifactReconciler) releaseSwitchlet(ctx context.Context, obj *api.Swit
 	if !sw.DeletionTimestamp.IsZero() {
 		return fmt.Errorf("the Switch %s is being deleted", sw.Name), nil
 	}
-	if !switchutil.DeliveredBySwitchlet(sw) {
-		return errors.New("the switch is not delivered by a switchlet: that needs spec.configDelivery Switchlet and --enable-switchlet-delivery"), nil
+	if !sw.UsesSwitchlet() {
+		return errors.New("the Switch is still set to push delivery, which was removed"), nil
 	}
 	if !meta.IsStatusConditionTrue(sw.Status.Conditions, api.SwitchConditionSwitchletConnected) {
 		return errors.New("the switchlet is not connected"), nil

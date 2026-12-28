@@ -5,9 +5,8 @@
 
 # Scenario: the generated ZTP script installs the switchlet.
 #
-# A lab leaf loses what the lab installed on it (the agent container and the
-# lab's rollback watchdog), as after a reinstallation, and runs its generated
-# ZTP script:
+# A lab leaf loses the switchlet and the rollback watchdog that up.sh installed
+# on it, as after a reinstallation, and runs its generated ZTP script:
 #
 # 1. with the digest of the switchlet artifact changed in the script: the
 #    script fails, and no binary, unit or bootstrap is on the switch;
@@ -20,12 +19,6 @@
 # the lab serial number SONiC-VS does not have (decode-syseeprom). The base
 # configuration (spec.baseConfiguration) is not covered: the lab's switches
 # carry the image's preset routing, which it refuses.
-#
-# With VLAB_DELIVERY=switchlet the leaf runs an installed switchlet before and
-# after the scenario. With push it is not handed back to push delivery: run the
-# scenario alone then, on a lab that is torn down afterwards. Needs
-# VLAB_DELIVERY=switchlet, or VLAB_ENROLLMENT=1 and VLAB_ZTP_INSTALL=1 for
-# up.sh; skipped otherwise.
 
 set -euo pipefail
 
@@ -34,9 +27,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 # shellcheck source=test/vlab/switchlet.sh
 source "${VLAB_DIR}/switchlet.sh"
 
-[[ "${VLAB_ZTP_INSTALL}" == 1 ]] ||
-  vlab::skip "needs VLAB_ZTP_INSTALL=1 for up.sh and this scenario; it leaves a lab leaf without push delivery"
-sl::require install
+sl::require
 sl::pick
 P="vlab-095"
 VRF="Vrf095"
@@ -53,23 +44,8 @@ trap cleanup EXIT
 
 ! sl::vrf_exists "${SL_IP}" "${VRF}" || vlab::die "${SL_SW}: VRF|${VRF} exists before the scenario"
 vlab::sync_saved_config "${SL_IP}"
-if vlab::switchlet_lab; then
-  vlab::log "${SL_SW}: removing the switchlet and the rollback watchdog, as a reinstallation does"
-  sl::uninstall || vlab::die "${SL_SW}: the switchlet was not removed"
-else
-  vlab::log "${SL_SW}: removing the lab's agent container and rollback watchdog"
-  vlab::ssh "${SL_IP}" "bash -s -- $(printf '%q ' "${VLAB_AGENT_CONTAINER}" "${SL_CREDENTIALS_DIR}" "$(sl::serial)")${FILES}" <<'EOF'
-set -eu
-container="$1" credentials="$2" serial="$3"
-shift 3
-docker rm -f "${container}" >/dev/null
-sudo systemctl disable --now sonic-operator-host-recovery.timer 2>/dev/null || true
-sudo rm -rf "${credentials}" "$@"
-sudo systemctl daemon-reload
-printf '#!/bin/sh\necho %s\n' "${serial}" | sudo tee /usr/local/bin/decode-syseeprom >/dev/null
-sudo chmod 0755 /usr/local/bin/decode-syseeprom
-EOF
-fi
+vlab::log "${SL_SW}: removing the switchlet and the rollback watchdog, as a reinstallation does"
+sl::uninstall || vlab::die "${SL_SW}: the switchlet was not removed"
 
 gen="$(sl::open_window)"
 

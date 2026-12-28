@@ -9,19 +9,30 @@ import (
 	"path"
 	"strconv"
 	"strings"
-
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/transport"
 )
 
-func loadedTLSMatches(proof transport.LoadedTLS, pid int, boot, start, certificate, ca string) bool {
-	return proof.Version == 1 && proof.PID == pid && proof.BootID == boot && proof.StartTicks == start && proof.Certificate == certificate && proof.ClientCA == ca
+// loadedTLSPath is where an agent of an earlier release, which had a listener,
+// wrote which certificate it loaded. The supervisor still reads it to finish
+// or roll back an artifact that release installed.
+const loadedTLSPath = "/run/sonic-operator-agent/loaded-tls.json"
+
+type loadedTLS struct {
+	MaterialID  string   `json:"materialID"`
+	Version     int      `json:"version"`
+	PID         int      `json:"pid"`
+	BootID      string   `json:"bootID"`
+	StartTicks  string   `json:"startTicks"`
+	Certificate string   `json:"certificate"`
+	ClientCA    string   `json:"clientCA"`
+	Chain       []string `json:"chain"`
 }
-func (n *Native) loadedTLS() (*transport.LoadedTLS, error) {
-	raw, mode, err := n.Engine.read(strings.TrimPrefix(transport.LoadedTLSPath, "/"))
+
+func (n *Native) loadedTLS() (*loadedTLS, error) {
+	raw, mode, err := n.Engine.read(strings.TrimPrefix(loadedTLSPath, "/"))
 	if err != nil || mode != 0600 {
 		return nil, fmt.Errorf("TLS load receipt unavailable")
 	}
-	var proof transport.LoadedTLS
+	var proof loadedTLS
 	if Decode(raw, &proof) != nil {
 		return nil, fmt.Errorf("invalid TLS load receipt")
 	}

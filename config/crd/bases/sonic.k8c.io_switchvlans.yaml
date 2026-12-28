@@ -48,9 +48,8 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: |-
-          SwitchVLAN manages Layer-2 VLAN configuration. Additive is the safe default;
-          authoritative ownership requires explicit gates and a cleanup finalizer.
+        description: SwitchVLAN manages Layer-2 VLAN configuration. Additive is the
+          safe default.
         properties:
           apiVersion:
             description: |-
@@ -73,23 +72,14 @@ spec:
             description: SwitchVLANSpec declares a VLAN and the members that must
               exist.
             properties:
-              adoptionDigest:
-                description: |-
-                  AdoptionDigest approves the exact agent snapshot for first takeover of an
-                  existing VLAN. Review status.adoptionDigest; newly created VLANs need none.
-                pattern: ^[a-f0-9]{64}$
-                type: string
               deletionPolicy:
                 default: Orphan
                 description: |-
                   DeletionPolicy defaults to Orphan, which leaves the VLAN and its members
-                  on the switch. Delete under Authoritative deletes the VLAN, and applies
-                  only to agent-confirmed ownership by this CR UID, with all authoritative
-                  write gates enabled. Delete under Owned removes the members and the VLAN
+                  on the switch. Delete under Owned removes the members and the VLAN
                   that the operator added, once the SwitchVLAN is gone, and keeps a VLAN
-                  that still has other members or is still used. With push delivery it
-                  needs the manager flags --deliver-switchconfig and
-                  --switchconfig-ownership. Under Additive it has no effect.
+                  that still has other members or is still used. Under Additive it has no
+                  effect.
                 enum:
                 - Orphan
                 - Delete
@@ -97,16 +87,16 @@ spec:
               managementPolicy:
                 default: Observe
                 description: |-
-                  ManagementPolicy defaults to observation. Manage also requires both the
-                  controller's observe-only gate and the agent's read-only gate to be disabled.
+                  ManagementPolicy defaults to Observe, which leaves the VLAN alone. Manage
+                  also needs the write ceiling of the switchlet to allow it.
                 enum:
                 - Observe
                 - Manage
                 type: string
               members:
                 description: |-
-                  Members are the members the VLAN must have; the complete set under
-                  Authoritative. ReconcilePolicy says what happens to a removed one.
+                  Members are the members the VLAN must have. ReconcilePolicy says what
+                  happens to a removed one.
                 items:
                   description: SwitchVLANMember declares a Layer-2 membership.
                   properties:
@@ -116,8 +106,7 @@ spec:
                       pattern: ^(Ethernet(0|[1-9][0-9]*)|PortChannel(0|[1-9][0-9]{0,3}))$
                       type: string
                     taggingMode:
-                      description: TaggingMode can replace an existing mode only under
-                        Authoritative policy.
+                      description: TaggingMode is the tagging mode of the member.
                       enum:
                       - tagged
                       - untagged
@@ -136,14 +125,10 @@ spec:
                   ReconcilePolicy defaults to Additive, which never removes a member.
                   Owned also removes members that the operator added itself and that are
                   no longer declared; it never removes members that were there before or
-                  that others added. With push delivery it needs the manager flag
-                  --deliver-switchconfig.
-                  Authoritative owns the entire VLAN membership, pruning omitted members
-                  and replacing tagging modes.
+                  that others added.
                 enum:
                 - Additive
                 - Owned
-                - Authoritative
                 type: string
               switchRef:
                 description: SwitchRef is immutable. Only one CR may claim a switch/VLAN
@@ -177,10 +162,6 @@ spec:
             description: SwitchVLANStatus reports configuration, not dataplane or
               forwarding health.
             properties:
-              adoptionDigest:
-                description: AdoptionDigest is the latest agent snapshot digest for
-                  explicit review.
-                type: string
               conditions:
                 description: Ready and Synced are true only after confirming the requested
                   configuration.
@@ -271,10 +252,6 @@ spec:
                   the controller.
                 format: int64
                 type: integer
-              ownerID:
-                description: OwnerID is the last confirmed agent owner UID, never
-                  a grant of ownership.
-                type: string
               persistenceVerified:
                 description: PersistenceVerified confirms the agent's durable configuration
                   save.
@@ -283,10 +260,6 @@ spec:
                 description: RuntimeVerified confirms CONFIG_DB only, not ASIC state
                   or forwarding.
                 type: boolean
-              targetIdentity:
-                description: TargetIdentity binds ownership to the Switch UID and
-                  explicit endpoint.
-                type: string
             type: object
         required:
         - spec

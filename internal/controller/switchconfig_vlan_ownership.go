@@ -11,8 +11,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 )
+
+// vlanDeletesThroughOwnership reports whether the switch removes what the
+// operator added to the VLAN once the SwitchVLAN is gone (#138).
+func vlanDeletesThroughOwnership(v *api.SwitchVLAN) bool {
+	return v.Spec.ReconcilePolicy == api.VLANReconcilePolicyOwned && v.Spec.DeletionPolicy == api.VLANDeletionPolicyDelete
+}
 
 // manageVLAN adds the VLAN of a managed SwitchVLAN with its policies and its
 // owner. The defaults are left out: a missing policy means Additive and
@@ -60,7 +65,7 @@ func switchletCapable(sc *api.SwitchConfig, capability string) bool {
 func setVLANDowngraded(v *api.SwitchVLAN, sw *api.Switch, sc *api.SwitchConfig) {
 	members := !switchletCapable(sc, api.SwitchConfigCapabilityVLANOwnership)
 	deletion := vlanDeletesThroughOwnership(v) && (members || !switchletCapable(sc, api.SwitchConfigCapabilityVLANDeletion))
-	if !switchutil.DeliveredBySwitchlet(sw) || v.Spec.ManagementPolicy != api.VLANManagementPolicyManage || v.Spec.ReconcilePolicy != api.VLANReconcilePolicyOwned ||
+	if !sw.UsesSwitchlet() || v.Spec.ManagementPolicy != api.VLANManagementPolicyManage || v.Spec.ReconcilePolicy != api.VLANReconcilePolicyOwned ||
 		(!members && !deletion) {
 		meta.RemoveStatusCondition(&v.Status.Conditions, api.SwitchVLANConditionDowngraded)
 		return
@@ -68,7 +73,7 @@ func setVLANDowngraded(v *api.SwitchVLAN, sw *api.Switch, sc *api.SwitchConfig) 
 	reason, message := api.SwitchVLANReasonSwitchletNoDeletion, fmt.Sprintf("The switchlet of switch %s does not report that it deletes VLANs (it runs without --switchconfig-ownership-file)", sw.Name)
 	remedy := "Remove them on the switch by hand, or set the flag on the switch"
 	if members {
-		reason, message = api.SwitchVLANReasonSwitchletAdditive, fmt.Sprintf("Switch %s is delivered by its switchlet (spec.configDelivery: Switchlet), which does not report that it removes VLAN members, "+
+		reason, message = api.SwitchVLANReasonSwitchletAdditive, fmt.Sprintf("The switchlet of switch %s does not report that it removes VLAN members, "+
 			"and applies every VLAN as Additive: reconcilePolicy Owned is not in effect, and a member removed from the spec stays on the switch", sw.Name)
 		remedy = "Remove them on the switch by hand, or upgrade the switch's agent"
 	}

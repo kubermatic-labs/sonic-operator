@@ -3,8 +3,12 @@
 package agent_server
 
 import (
+	"errors"
 	"flag"
 	"testing"
+
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
+	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
 )
 
 // parseWriteFlags parses args into the agent's write flags and restores
@@ -69,5 +73,65 @@ func TestWriteCeilingFlag(t *testing.T) {
 	fs := parseWriteFlags(t, "--write-ceiling=network,typo")
 	if _, err := resolveWriteCeiling(fs); err == nil {
 		t.Fatal("an invalid ceiling was accepted")
+	}
+}
+
+// A generation is admitted only when the ceiling allows every entry of it.
+func TestAdmitSwitchConfigChecksEveryEntry(t *testing.T) {
+	t.Parallel()
+	const all = "base,network,traffic-policy,redundancy,frr-migration,host"
+	for _, tc := range []struct {
+		name, ceiling string
+		kinds         []string
+		code          CallCode
+	}{
+		{"all groups", all, []string{"VRF", "ACLPolicy", "VLANVNI", "VLAN", "System"}, 0},
+		{"network only", "network", []string{"VRF", "BGPPeer"}, 0},
+		{"observe-only", "observe-only", []string{"VRF"}, CodePermissionDenied},
+		{"without network", "base,breakout", []string{"VRF"}, CodePermissionDenied},
+		{"ACL without traffic-policy", "network,redundancy", []string{"VRF", "ACLPolicy"}, CodePermissionDenied},
+		{"VNI without redundancy", "network,traffic-policy", []string{"VRF", "VLANVNI"}, CodePermissionDenied},
+		{"VLAN without base", "network", []string{"VRF", "VLAN"}, CodePermissionDenied},
+		{"host without host", "base,network", []string{"VRF", "System"}, CodePermissionDenied},
+		{"FRR migration without its group", "network,traffic-policy,redundancy", []string{"FRRMigration"}, CodePermissionDenied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := ceiling.Parse(tc.ceiling)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := &pb.ApplySwitchConfigRequest{SwitchConfigUid: "sc", Generation: 1}
+			for i, kind := range tc.kinds {
+				request.Entries = append(request.Entries, &pb.SwitchConfigEntry{Source: kind + "/x", Network: &pb.NetworkRequest{Kind: kind, OwnerId: string(rune('a' + i))}})
+			}
+			err = AdmitSwitchConfig(c, request)
+			var refused *CallError
+			if errors.As(err, &refused) != (tc.code != 0) || (refused != nil && refused.Code != tc.code) || (tc.code == 0 && err != nil) {
+				t.Fatalf("%v, want code %v", err, tc.code)
+			}
+		})
+	}
+}
+
+// Without a flag the agent writes nothing and keeps no journal.
+func TestSafeFlagDefaults(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]string{
+		"read-only": "true", "allow-network-config": "false", "allow-host-config": "false", "allow-breakout": "false",
+		"allow-authoritative-vlans": "false", "allow-artifacts": "false", "switchlet": "false",
+		"vlan-authority-journal-dir": "", "network-journal-dir": "", "breakout-journal-dir": "", "host-journal-dir": "",
+	} {
+		if f := flag.Lookup(name); f == nil || f.DefValue != want {
+			t.Errorf("--%s: %+v, want default %q", name, f, want)
+		}
+	}
+}
+
+func TestRemovedFlagsAreGone(t *testing.T) {
+	t.Parallel()
+	for name := range removedFlags {
+		if flag.Lookup(name) != nil {
+			t.Errorf("--%s is both a flag and a removed flag", name)
+		}
 	}
 }

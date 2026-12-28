@@ -25,91 +25,44 @@ in every message that reports the pause.
 - `kubectl sonic status <switch>` shows the state as `<state>,Paused` and a
   `Paused: yes (<reason>)` line.
 - Every write the manager holds reports reason `SwitchPaused`:
-  - `SwitchConfig` conditions and the `Applied` condition of each delivered
-    object (`Unknown`, "Generation N is not sent: ...");
   - the `Compiled` condition of the `Switch` when the compiler holds a change
     ("The compiled change is held, the SwitchConfig keeps generation N: ...");
-  - the `Ready` (and, where they exist, `Synced` or
-    `AdminPersistenceReady`) condition of per-kind objects: network
-    resources, `SwitchVLAN`, authoritative VLANs, `SwitchPortBreakout`,
-    `SwitchInterface` admin status, host resources and `SwitchArtifact`
-    candidates. On a switch delivered by its switchlet, only objects with a
-    held change report it, as `False`; the others keep the status of the
-    generation the switch has.
+  - the `Ready` condition of each object with a held change, as `False`; the
+    others keep the status of the generation the switch has;
+  - `SwitchArtifact` candidates.
 
-Held objects are retried every 30 seconds, so the resume takes effect within
-that time.
+The hold ends with the resume.
 
 ## What is held
 
-The manager starts no call that can change the switch. Every agent
-connection of the manager carries a gate that refuses such a call with
-`FailedPrecondition` and the pause message; on top of that, each controller
-checks the pause (read without the cache) right before it writes, so that it
-can report the hold instead of an error. Held are:
-
 - **SwitchConfig.** The compiler writes no new `SwitchConfig` generation and
   no first `SwitchConfig` for a paused switch. A switchlet reports the
-  device in its `SwitchConfig`, so a new switchlet switch that is created
+  device in its `SwitchConfig`, so a new switch that is created
   paused has no device facts and no `SwitchInterface` objects until the
-  resume. A generation written before
-  the pause and not yet sent is not sent.
-- **Per-kind writes**: network resources (including the FRR mode
-  migration), `SwitchVLAN`, VLAN authority (reconcile and release),
-  `SwitchPortBreakout`, `SwitchInterface` admin status, host resources.
-- **Recoveries**: the recovery of a recorded per-kind operation is a write,
-  so it waits as well (see [Deletions](#deletions)).
-- **Artifacts**: no new candidate is staged and no bootstrap runs. Observing
-  and confirming a candidate the switch already runs continue.
+  resume.
+- **Artifacts**: no new version of the switchlet is requested. A request that
+  the switch already took up continues.
 
-Reads keep working: the `Switch` status, port and interface lists and the
-observations of per-kind objects are refreshed as usual. Objects delivered
-through the `SwitchConfig` are not checked for drift while the switch is
-paused: that check is part of a delivery round, which can repair what it
-finds. Their conditions keep their last state until the resume.
+What the switchlet reports is still taken over: the `Switch` status, ports and
+neighbors.
 
 ## Changes already in flight
 
-A pause never strands a change on the switch. The line is:
-
-- A call that can only **confirm** what the switch already applied still
-  goes out: a `SwitchConfig` confirmation (`confirm_only`), a host
-  transaction confirmation and an artifact candidate confirmation. A
-  confirm-only call never starts a transaction; the agent answers
-  `NOT_IN_FLIGHT` and changes nothing if nothing matches.
-- A `SwitchConfig` generation the switch applied before the pause and awaits
-  confirmation for is confirmed: the manager sends exactly the delivery it
-  sent before, marked confirm-only. A delivery round that had already started
-  sending when the pause was set finishes its confirmations as well.
-- If the manager no longer knows that delivery (for example after a manager
-  restart), it sends nothing. The switch's watchdog rolls the generation back
-  at its deadline, as it does for any unconfirmed generation, and the
-  `SwitchConfig` reports that as usual. After the resume the generation is
-  sent again as a new transaction.
-- An agent that does not support confirm-only confirmations gets no
-  confirmation while the switch is paused, because a resend could start a new
-  transaction. Its watchdog rolls back the unconfirmed generation.
+A pause never strands a change on the switch. A generation that was written
+before the pause is applied, verified and confirmed by the switchlet as usual, or
+rolled back.
 
 ## Deletions
 
-Deleting an object does not drop configuration from a paused switch:
-
-- A per-kind object with a recorded operation keeps its recovery finalizer.
-  Its `Ready` condition says, with reason `SwitchPaused`, that the recovery
-  waits for the resume. After the resume the operation is recovered and the
-  finalizer removed.
-- For an object delivered through the `SwitchConfig`, the generation that
-  drops it is a new generation and is held by the compiler like any change.
-  The `Switch`'s `Compiled` condition reports the hold. After the resume the
-  generation is written and sent once.
+Deleting an object does not drop configuration from a paused switch: the
+generation that drops it is a new generation and is held by the compiler like any
+change. The `Switch`'s `Compiled` condition reports the hold.
 
 ## Resume
 
 Set `spec.paused` to `false`. The compiler then writes the newest compiled
-revision as one new generation (intermediate changes made while paused are
-not sent one by one), the delivery sends it once, and the per-kind
-controllers make their held writes on their next retry. A generation written
-before the pause and superseded by a change made while paused is never sent.
+revision as one new generation: intermediate changes made while paused are
+not written one by one.
 
 ## Staged rollout
 
@@ -123,17 +76,14 @@ pauses with reason `ProgressDeadlineExceeded`, lists the switch in
 deliberate: skipping it would let the next batches, its MLAG peer or the
 other spines change while it keeps the old configuration.
 
-To continue, either resume the switch (it then writes and sends its released
-revision and the batch converges), or resume the rollout
+To continue, either resume the switch (its released revision is then written and the batch converges), or resume the rollout
 (`spec.rollout.resume`) to go on without it. A switch you resume later gets
 its revision in order when it is released again.
 
 ## Limits
 
-- **Switchlet switches.** For a switch with `spec.configDelivery:
-  Switchlet` the compiler writes no new generation, but the switchlet
-  applies whatever its `SwitchConfig` already carries: a generation written
-  before the pause is still applied by the switch.
+- **A written generation.** The switchlet applies whatever its `SwitchConfig`
+  already carries, also a generation written right before the pause.
 - **SwitchCommand.** Operator commands (`kubectl sonic`, `SwitchCommand`,
   including `Reboot`) are executed by the agent and are not held by the
   pause. Do not issue commands to a paused switch that you do not mean to

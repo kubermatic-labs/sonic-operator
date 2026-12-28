@@ -120,3 +120,9 @@ func TestApplySwitchConfigRejectsInvalidGenerationsBeforeAnyWrite(t *testing.T) 
 		})
 	}
 }
+
+// NewProxyServer returns a server backed by the given SwitchAgent, without a
+// transaction engine.
+func NewProxyServer(switchAgentImpl switchAgent.SwitchAgent) *proxyServer {
+	return &proxyServer{SwitchAgent: switchAgentImpl}
+}

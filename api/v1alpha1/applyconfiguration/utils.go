@@ -21,18 +21,6 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 	// Group=sonic.k8c.io, Version=v1alpha1
 	case v1alpha1.SchemeGroupVersion.WithKind("ACLRule"):
 		return &apiv1alpha1.ACLRuleApplyConfiguration{}
-	case v1alpha1.SchemeGroupVersion.WithKind("ArtifactAgentOptions"):
-		return &apiv1alpha1.ArtifactAgentOptionsApplyConfiguration{}
-	case v1alpha1.SchemeGroupVersion.WithKind("ArtifactBootstrapSpec"):
-		return &apiv1alpha1.ArtifactBootstrapSpecApplyConfiguration{}
-	case v1alpha1.SchemeGroupVersion.WithKind("ArtifactContentRef"):
-		return &apiv1alpha1.ArtifactContentRefApplyConfiguration{}
-	case v1alpha1.SchemeGroupVersion.WithKind("ArtifactFile"):
-		return &apiv1alpha1.ArtifactFileApplyConfiguration{}
-	case v1alpha1.SchemeGroupVersion.WithKind("ArtifactHostRecoverySpec"):
-		return &apiv1alpha1.ArtifactHostRecoverySpecApplyConfiguration{}
-	case v1alpha1.SchemeGroupVersion.WithKind("ArtifactMACHookSpec"):
-		return &apiv1alpha1.ArtifactMACHookSpecApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("ArtifactSwitchletRelease"):
 		return &apiv1alpha1.ArtifactSwitchletReleaseApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("ArtifactSwitchletStatus"):
@@ -253,10 +241,6 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.SwitchEVPNPeerSpecApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchEVPNSpec"):
 		return &apiv1alpha1.SwitchEVPNSpecApplyConfiguration{}
-	case v1alpha1.SchemeGroupVersion.WithKind("SwitchFRRMigration"):
-		return &apiv1alpha1.SwitchFRRMigrationApplyConfiguration{}
-	case v1alpha1.SchemeGroupVersion.WithKind("SwitchFRRMigrationSpec"):
-		return &apiv1alpha1.SwitchFRRMigrationSpecApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchInterface"):
 		return &apiv1alpha1.SwitchInterfaceApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchInterfaceSpec"):
@@ -275,16 +259,6 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.SwitchMLAGApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchMLAGSpec"):
 		return &apiv1alpha1.SwitchMLAGSpecApplyConfiguration{}
-	case v1alpha1.SchemeGroupVersion.WithKind("SwitchPortBreakout"):
-		return &apiv1alpha1.SwitchPortBreakoutApplyConfiguration{}
-	case v1alpha1.SchemeGroupVersion.WithKind("SwitchPortBreakoutChild"):
-		return &apiv1alpha1.SwitchPortBreakoutChildApplyConfiguration{}
-	case v1alpha1.SchemeGroupVersion.WithKind("SwitchPortBreakoutReference"):
-		return &apiv1alpha1.SwitchPortBreakoutReferenceApplyConfiguration{}
-	case v1alpha1.SchemeGroupVersion.WithKind("SwitchPortBreakoutSpec"):
-		return &apiv1alpha1.SwitchPortBreakoutSpecApplyConfiguration{}
-	case v1alpha1.SchemeGroupVersion.WithKind("SwitchPortBreakoutStatus"):
-		return &apiv1alpha1.SwitchPortBreakoutStatusApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchPortChannel"):
 		return &apiv1alpha1.SwitchPortChannelApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchPortChannelSpec"):

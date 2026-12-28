@@ -244,7 +244,8 @@ func planNetworkResource(db vlanChangeDB, r *agent.NetworkRequest) (*networkPlan
 	case "QoSBinding":
 		return planNetworkQoSBinding(db, r)
 	case "FRRMigration":
-		return planNetworkFRRMigration(db, r)
+		// Only a record of an earlier release has this kind.
+		return nil, errFRRMigrationRemoved
 	case "PortChannel":
 		return planNetworkPortChannel(db, r)
 	case "VRF":
@@ -770,18 +771,6 @@ func (m *SonicAgent) networkResource(ctx context.Context, r *agent.NetworkReques
 			}
 		}
 	}
-	// Only this migration may replace mode scalars. Approval,
-	// raw CONFIG_DB/runtime validation and durable preparation all precede this
-	// exception. The ordinary transaction still captures Before and owns After.
-	migrationUpdate := r.Kind == "FRRMigration" && (record == nil || !reflect.DeepEqual(record.Fields, p.Desired))
-	if migrationUpdate {
-		if p.Preflight == nil {
-			return fail("FRR migration requires preflight")
-		}
-		if err := p.Preflight(ctx, m); err != nil {
-			return fail("network preflight failed: " + err.Error())
-		}
-	}
 	for key, fields := range p.Desired {
 		for field, value := range fields {
 			old, exists := db[key][field]
@@ -791,9 +780,9 @@ func (m *SonicAgent) networkResource(ctx context.Context, r *agent.NetworkReques
 				return fail("owned network field drifted; inspect before reconciliation")
 			}
 			if exists && old != value {
-				// Only qualified owned-field updates, approved mode changes,
-				// repairs to recorded Port/Traditional BGP values and
-				// native-qualified buffer restoration may overwrite fields.
+				// Only qualified owned-field updates, repairs to recorded
+				// Port/Traditional BGP values and native-qualified buffer
+				// restoration may overwrite fields.
 				previous, ours := owned[key][field]
 				peerAdmin := r.Kind == "BGPPeer" && strings.HasPrefix(key, "BGP_NEIGHBOR|") && field == "admin_status" && (value == "up" || value == "down")
 				bgpDefaultShutdown := bgpDefaultShutdownMigration(r.Kind, key, field, old, value)
@@ -802,9 +791,8 @@ func (m *SonicAgent) networkResource(ctx context.Context, r *agent.NetworkReques
 				relayServers := r.Kind == "DHCPRelay" && routingRelayMutableField(key, field)
 				// The managed admin state of a port is set, not adopted.
 				portAdmin := portAdminField(r.Kind, field) && (old == "up" || old == "down") && (value == "up" || value == "down")
-				modeUpdate := migrationUpdate && frrMigrationModeUpdate(key, field, old, value) && (record == nil || (ours && previous == old))
-				if !portRepair && !portAdmin && !traditionalRepair && !modeUpdate && !(bufferRepair && ours && previous == value) && (!ours || previous != old || (!peerAdmin && !evpnAdmin && !globalEVPNAdmin && !relayServers && !bgpDefaultShutdown)) {
-					return fail(ConflictingFieldMessage + "; only qualified owned-field updates, approved mode changes, recorded Port/Traditional BGP repairs or qualified buffer restoration are allowed")
+				if !portRepair && !portAdmin && !traditionalRepair && !(bufferRepair && ours && previous == value) && (!ours || previous != old || (!peerAdmin && !evpnAdmin && !globalEVPNAdmin && !relayServers && !bgpDefaultShutdown)) {
+					return fail(ConflictingFieldMessage + "; only qualified owned-field updates, recorded Port/Traditional BGP repairs or qualified buffer restoration are allowed")
 				}
 			}
 			if !exists || (exists && old != value) {
@@ -864,7 +852,7 @@ func (m *SonicAgent) networkResource(ctx context.Context, r *agent.NetworkReques
 	if record == nil && p.AdoptNeedsContainer && !containerAccessOn(ctx) {
 		return fail("network preflight failed: adopting the existing " + p.Identity + " needs teamd's min_links: " + ErrContainerAccessOff.Error())
 	}
-	if !migrationUpdate && !resave {
+	if !resave {
 		if err := m.networkPreflight(ctx, p); err != nil {
 			out, st := fail("network preflight failed: " + err.Error())
 			if errors.Is(err, errNetworkNotReady) {

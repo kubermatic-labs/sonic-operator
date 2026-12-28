@@ -31,7 +31,7 @@ applies changes.
 - Two reciprocal MLAG resources, one per peer, both with `managementPolicy: Manage`.
 - The manager and agent redundancy write gates enabled. For a switch with switchlet
   delivery only the agent's matter; see
-  [MLAG with switchlet delivery](redundancy.md#mlag-with-switchlet-delivery).
+  [MLAG with switchlet delivery](redundancy.md#how-mlag-is-applied).
 
 ## Configuration
 
@@ -190,7 +190,7 @@ These are reported under `observed.state`, together with `domainID`,
 - `consumerReady` covers only the audited running consumers. It can be `true` while
   `preflightEligible` is `false`.
 
-The controller requires `preflightEligible: true` on both switches before staging.
+The manager releases MLAG only when both switchlets report that they are eligible.
 Peer-link and member LAGs and source/routing dependencies must pass on both peers,
 but the native domain and session do not need to exist yet, which avoids a circular
 dependency during initial staging.

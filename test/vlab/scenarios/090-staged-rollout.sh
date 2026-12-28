@@ -15,7 +15,7 @@
 #    Running and Persisted True. No batch lists more than one switch.
 # 2. A second change touches both switches again (another SwitchVRF on each)
 #    and also sets an MTU on a leaf port that differs from the configured one,
-#    which the agent refuses (as in 044-port-adoption). The leaf rolls the
+#    which the agent refuses (as in 057-switchlet-port-system). The leaf rolls the
 #    generation back (status.failedGeneration), the rollout pauses with
 #    reason Failed and lists the leaf in status.rollout.failed. The spine
 #    keeps its previous SwitchConfig: its generation does not change, the
@@ -46,14 +46,9 @@
 # anything is left, writes one "LEFT ON ..." line per leftover and the manual
 # steps, and exits with VLAB_UNCLEAN_CODE (78), so run.sh stops the run.
 #
-# Needs the manager with --switchconfig-staged-rollout next to what
-# 040-brownfield-adoption needs (--enable-switchconfig-compiler
-# --deliver-switchconfig --switchconfig-ownership --observe-only=false
-# --allow-network-config, and the agents with -switchconfig-transactions and
-# -switchconfig-ownership-file); skipped otherwise. With
-# VLAB_DELIVERY=switchlet the manager needs only the compiler and
-# --switchconfig-staged-rollout, and each switchlet applies what the rollout
-# releases to it. Needs a leaf and a spine that are in no Fabric.
+# Needs the manager with --enable-switchconfig-compiler and
+# --switchconfig-staged-rollout; skipped otherwise. Needs a leaf and a spine
+# that are in no Fabric.
 #
 # Time budget. One switch gets WAIT_APPLY (240 s, or VLAB_CONVERGE_TIMEOUT if
 # lower) to apply a generation, so a change to both takes at most 480 s. The
@@ -96,11 +91,9 @@ CLEANUP_WAIT=180
 CLEANUP_REPORT="${VLAB_ARTIFACTS_DIR}/scenarios/staged-rollout-cleanup.log"
 SAVED_COPY="/root/vlab-090-saved-before.json"
 
-flags=(--switchconfig-staged-rollout --enable-switchconfig-compiler)
-vlab::switchlet_lab || flags+=(--deliver-switchconfig --switchconfig-ownership)
-for flag in "${flags[@]}"; do
+for flag in --switchconfig-staged-rollout --enable-switchconfig-compiler; do
   [[ " ${VLAB_MANAGER_ARGS} " == *" ${flag} "* ]] ||
-    vlab::skip "needs VLAB_MANAGER_ARGS with --switchconfig-staged-rollout --enable-switchconfig-compiler --deliver-switchconfig --switchconfig-ownership --observe-only=false --allow-network-config (missing ${flag})"
+    vlab::skip "needs VLAB_MANAGER_ARGS with --switchconfig-staged-rollout --enable-switchconfig-compiler (missing ${flag})"
 done
 vlab::require jq
 
@@ -119,7 +112,7 @@ spine_ip="$(kubectl get switch "${spine}" -o jsonpath='{.spec.management.host}')
 for pair in "${leaf}=${leaf_ip}" "${spine}=${spine_ip}"; do
   sl::use "${pair%%=*}"
   sl::has_flag switchconfig-transactions && sl::has_flag switchconfig-ownership-file ||
-    vlab::skip "the agent on ${pair%%=*} runs without -switchconfig-transactions and -switchconfig-ownership-file (set AGENT_ARGS for redeploy_agent.sh)"
+    vlab::die "${pair%%=*}: the switchlet runs without -switchconfig-transactions and -switchconfig-ownership-file"
 done
 
 # ---- helpers ---------------------------------------------------------------
@@ -457,12 +450,7 @@ for ip in "${leaf_ip}" "${spine_ip}"; do
 done
 vlab::log "staged rollout on ${leaf} (${leaf_ip}, stage canary) and ${spine} (${spine_ip}, no stage)"
 
-# The leaf port to refuse: the highest front-panel port whose SwitchInterface
-# was never bound to a target (no sonic.k8c.io/network-target annotation).
-# The binding covers the Switch's MAC address and management settings, and
-# the switchlet scenarios set the leaf's spec.macAddress after
-# 044-port-adoption bound its port, so that port is refused with
-# TargetChanged from then on, whatever its MTU.
+# The leaf port to refuse: the highest front-panel port with a SwitchInterface.
 ifaces_json="$(kubectl get switchinterfaces -o json)"
 port="" iface_json=""
 while read -r p; do
@@ -470,12 +458,11 @@ while read -r p; do
   j="$(jq -c --arg sw "${leaf}" --arg port "${p}" \
     '[.items[] | select(.spec.switchRef.name == $sw and .spec.nativeName == $port)][0] // empty' <<<"${ifaces_json}")"
   [[ -n "${j}" ]] || continue
-  [[ -z "$(jq -r '.metadata.annotations["sonic.k8c.io/network-target"] // empty' <<<"${j}")" ]] || continue
   port="${p}" iface_json="${j}"
   break
 done < <(cdb "${leaf_ip}" KEYS "'PORT|Ethernet*'" | sed 's/^PORT|//' | sort -rV)
 [[ -n "${port}" ]] ||
-  vlab::die "${leaf}: no front-panel port with a SwitchInterface that is not bound yet (annotation sonic.k8c.io/network-target)"
+  vlab::die "${leaf}: no front-panel port with a SwitchInterface"
 port_mtu="$(cdb "${leaf_ip}" HGET "'PORT|${port}'" mtu)"
 [[ "${port_mtu}" =~ ^[0-9]+$ ]] || vlab::die "${leaf}: ${port} has no configured MTU"
 bad_mtu=$((port_mtu == 9000 ? 8900 : 9000))

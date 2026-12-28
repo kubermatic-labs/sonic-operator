@@ -16,8 +16,6 @@ type HostResourceStatusApplyConfiguration struct {
 	ConfigurationVerified *bool                            `json:"configurationVerified,omitempty"`
 	RuntimeVerified       *bool                            `json:"runtimeVerified,omitempty"`
 	PersistenceVerified   *bool                            `json:"persistenceVerified,omitempty"`
-	GatewayVerified       *bool                            `json:"gatewayVerified,omitempty"`
-	Recovery              *string                          `json:"recovery,omitempty"`
 	Conditions            []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
 
@@ -56,22 +54,6 @@ func (b *HostResourceStatusApplyConfiguration) WithRuntimeVerified(value bool) *
 // If called multiple times, the PersistenceVerified field is set to the value of the last call.
 func (b *HostResourceStatusApplyConfiguration) WithPersistenceVerified(value bool) *HostResourceStatusApplyConfiguration {
 	b.PersistenceVerified = &value
-	return b
-}
-
-// WithGatewayVerified sets the GatewayVerified field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the GatewayVerified field is set to the value of the last call.
-func (b *HostResourceStatusApplyConfiguration) WithGatewayVerified(value bool) *HostResourceStatusApplyConfiguration {
-	b.GatewayVerified = &value
-	return b
-}
-
-// WithRecovery sets the Recovery field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Recovery field is set to the value of the last call.
-func (b *HostResourceStatusApplyConfiguration) WithRecovery(value string) *HostResourceStatusApplyConfiguration {
-	b.Recovery = &value
 	return b
 }
 

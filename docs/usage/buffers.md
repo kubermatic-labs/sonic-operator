@@ -55,14 +55,10 @@ spec:
 
 Only explicitly declared fields are reserved. In particular, `tcToPriorityGroup` does not own or change `pfc_enable`, `pfcwd_sw_enable` or other `PORT_QOS_MAP` fields.
 
-- **Adoption** requires current values equal to the declaration. Matching observed native state is not an ownership claim, and observation never creates a journal record.
+- **Adoption** requires current values equal to the declaration. Matching native state alone is not an ownership claim.
 - **Repair** restores qualified, non-deletion value drift of owned fields. It never creates objects or changes buffer allocations. It requires independent producer identity and lifecycle evidence, in addition to CONFIG_DB, APPL_DB, COUNTERS topology, native attributes and VIDTORID.
 - **Conflicts:** foreign owner claims, changed desired values, field removals, changed unowned dependencies and replacement native identities all block reconciliation.
 - **TC maps** are compared as validated semantic mappings, independent of JSON order. During repair only owned TC entries may differ. The standalone port path accepts only a `tc_to_pg_map` row and requires every other QosOrch-managed mapping on that port to be unset.
-
-### Controller repair contract
-
-The agent sets `NetworkResult.bufferRepairEligible` only for an owned, non-pending record after a fresh, complete repair preflight succeeds. Qualified value non-convergence then reports `RuntimeVerified=false` without a probe error, which lets the controller call Ensure even though configuration and persistence already match. Unknown probe errors, identity or lifecycle differences, unowned drift, deletions and unsupported PG/queue reapplication keep returning errors and never authorize writes. Other resource kinds cannot use this flag, and all controller freshness and write gates still apply.
 
 ### Qualified consumer builds
 
@@ -83,9 +79,11 @@ A different consumer build, dynamic buffer management, replacement native identi
 
 ## Writes and recovery
 
-Writes need the network and traffic-policy gates on both the manager and the agent (`--allow-network-config=true`, `--allow-traffic-policy=true`), the agent's `--read-only=false`, its private durable network journal, and `managementPolicy: Manage`. Native graph and consumer qualification are checked before every write, including during recovery.
+Writes need `managementPolicy: Manage`, and `network` and `traffic-policy` in the
+[write ceiling](agent.md#local-write-ceiling) of the switchlet. Native graph and
+consumer qualification are checked before every write, including during recovery.
 
 - Recovery uses the saved request, independent of later edits to profile, threshold or pool direction.
 - Pending repair saves keep the original request and proof across agent restarts. A successful compare-and-swap is not repeated just because saving was interrupted.
-- Deleting a declaration does not delete native configuration or transfer ownership. The finalizer is released only after recorded pending persistence is resolved.
+- Deleting a declaration does not delete native configuration or transfer ownership. The switch reports what it kept as `DeleteBlocked`.
 - The journal records include native qualification evidence that older agents cannot parse. Upgrade all agents before creating buffer records, and do not roll back below a release that understands them.

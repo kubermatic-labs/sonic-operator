@@ -9,34 +9,7 @@ import (
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/types"
 )
-
-// selectedMapping is a mapping that the mappingSelector of an EVPN object
-// selected into a SwitchConfig generation, as the compiler saw it.
-type selectedMapping struct {
-	Name       string
-	UID        types.UID
-	Generation int64
-}
-
-// selectedMappings returns the SwitchVLANVNIs named in names as the compiler
-// saw them in sources: name, UID and generation. A name without a source is
-// returned without UID, which no live object matches.
-func selectedMappings(sources []compileSource, names []string) []selectedMapping {
-	out := make([]selectedMapping, 0, len(names))
-	for _, name := range names {
-		m := selectedMapping{Name: name}
-		for _, s := range sources {
-			if s.Kind == "VLANVNI" && s.Obj.GetName() == name {
-				m.UID, m.Generation = s.Obj.GetUID(), s.Obj.GetGeneration()
-				break
-			}
-		}
-		out = append(out, m)
-	}
-	return out
-}
 
 // mappingSelector parses the mappingSelector of a SwitchEVPN or
 // SwitchEVPNPeer. A nil selector selects nothing.

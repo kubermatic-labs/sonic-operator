@@ -21,7 +21,6 @@ import (
 // Additive. A SwitchVLAN that asks for more says so in its Downgraded condition, naming the switch, for as long as
 // that holds, and an unchanged one is not written again (#222).
 func TestSwitchVLANDowngradedOnASwitchletSwitch(t *testing.T) {
-	enableSwitchletDelivery(t, true)
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = api.AddToScheme(scheme)
@@ -75,17 +74,17 @@ func TestSwitchVLANDowngradedOnASwitchletSwitch(t *testing.T) {
 	}
 
 	first := reconcile(r)
-	expect(first, "Switch leaf-7 ", "reconcilePolicy Owned", "deletionPolicy Delete", "VLAN 100")
+	expect(first, "The switchlet of switch leaf-7 ", "reconcilePolicy Owned", "deletionPolicy Delete", "VLAN 100")
 	if again := reconcile(r); again.ResourceVersion != first.ResourceVersion {
 		t.Fatal("an unchanged SwitchVLAN was written again")
 	}
 	// Reported also while the compiler rejects the SwitchConfig.
-	expect(reconcile(&SwitchConfigReconciler{Client: c, APIReader: c, SizeBudget: 1}), "Switch leaf-7 ")
+	expect(reconcile(&SwitchConfigReconciler{Client: c, APIReader: c, SizeBudget: 1}), "The switchlet of switch leaf-7 ")
 
 	manage, owned := api.VLANManagementPolicyManage, api.VLANReconcilePolicyOwned
 	setVLAN(manage, owned, api.VLANDeletionPolicyOrphan)
 	orphan := reconcile(r)
-	expect(orphan, "Switch leaf-7 ", "reconcilePolicy Owned")
+	expect(orphan, "The switchlet of switch leaf-7 ", "reconcilePolicy Owned")
 	if m := meta.FindStatusCondition(orphan.Status.Conditions, "Downgraded").Message; strings.Contains(m, "deletionPolicy") {
 		t.Fatalf("Orphan is honoured, but the message says %q", m)
 	}
@@ -93,11 +92,11 @@ func TestSwitchVLANDowngradedOnASwitchletSwitch(t *testing.T) {
 	expect(reconcile(r))
 	setVLAN(api.VLANManagementPolicyObserve, owned, api.VLANDeletionPolicyDelete)
 	expect(reconcile(r))
-	setVLAN(manage, api.VLANReconcilePolicyAuthoritative, api.VLANDeletionPolicyDelete)
+	setVLAN(manage, "Authoritative", api.VLANDeletionPolicyDelete)
 	expect(reconcile(r))
 
 	setVLAN(manage, owned, api.VLANDeletionPolicyDelete)
-	expect(reconcile(r), "Switch leaf-7 ")
+	expect(reconcile(r), "The switchlet of switch leaf-7 ")
 	// The switchlet reports that it does both, then it is downgraded.
 	report := func(capabilities ...string) {
 		t.Helper()
@@ -113,14 +112,5 @@ func TestSwitchVLANDowngradedOnASwitchletSwitch(t *testing.T) {
 	report(api.SwitchConfigCapabilityVLANOwnership, api.SwitchConfigCapabilityVLANDeletion)
 	expect(reconcile(r))
 	report("vlans")
-	expect(reconcile(r), "Switch leaf-7 ", "deletionPolicy Delete")
-	current := &api.Switch{}
-	if err := c.Get(t.Context(), client.ObjectKeyFromObject(sw), current); err != nil {
-		t.Fatal(err)
-	}
-	current.Spec.ConfigDelivery = api.ConfigDeliveryPush
-	if err := c.Update(t.Context(), current); err != nil {
-		t.Fatal(err)
-	}
-	expect(reconcile(r))
+	expect(reconcile(r), "The switchlet of switch leaf-7 ", "deletionPolicy Delete")
 }

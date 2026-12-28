@@ -44,8 +44,26 @@ rules:
   resources:
   - externals
   - fabrics
+  - switchaclbindings
+  - switchaclpolicies
   - switchartifactrollouts
+  - switchbufferpgs
+  - switchbufferpools
+  - switchbufferprofiles
+  - switchbufferqueues
   - switchconfigs
+  - switchdhcprelays
+  - switchevpnpeers
+  - switchevpns
+  - switchmanagements
+  - switchmlags
+  - switchportchannels
+  - switchqosbindings
+  - switchqosmaps
+  - switchschedulers
+  - switchstaticroutes
+  - switchsystems
+  - switchvxlantunnels
   - vpcpeerings
   - vpcs
   verbs:
@@ -60,7 +78,6 @@ rules:
   - switchcredentials/finalizers
   - switches/finalizers
   - switchinterfaces/finalizers
-  - switchvlans/finalizers
   - vpcs/finalizers
   verbs:
   - update
@@ -85,12 +102,10 @@ rules:
   - switches/status
   - switchevpnpeers/status
   - switchevpns/status
-  - switchfrrmigrations/status
   - switchinterfaces/status
   - switchl3interfaces/status
   - switchmanagements/status
   - switchmlags/status
-  - switchportbreakouts/status
   - switchportchannels/status
   - switchqosbindings/status
   - switchqosmaps/status
@@ -111,15 +126,9 @@ rules:
   - sonic.k8c.io
   resources:
   - interfaces
-  - switchbgppeers
-  - switchbgps
   - switchcredentials
   - switches
   - switchinterfaces
-  - switchl3interfaces
-  - switchvlans
-  - switchvlanvnis
-  - switchvrfs
   verbs:
   - create
   - delete
@@ -140,61 +149,6 @@ rules:
 - apiGroups:
   - sonic.k8c.io
   resources:
-  - switchaclbindings
-  - switchaclpolicies
-  - switchbufferpgs
-  - switchbufferpools
-  - switchbufferprofiles
-  - switchbufferqueues
-  - switchdhcprelays
-  - switchevpnpeers
-  - switchevpns
-  - switchfrrmigrations
-  - switchmanagements
-  - switchmlags
-  - switchportchannels
-  - switchqosbindings
-  - switchqosmaps
-  - switchschedulers
-  - switchstaticroutes
-  - switchsystems
-  - switchvxlantunnels
-  verbs:
-  - get
-  - list
-  - patch
-  - watch
-- apiGroups:
-  - sonic.k8c.io
-  resources:
-  - switchaclbindings/finalizers
-  - switchaclpolicies/finalizers
-  - switchbgppeers/finalizers
-  - switchbgps/finalizers
-  - switchbufferpgs/finalizers
-  - switchbufferpools/finalizers
-  - switchbufferprofiles/finalizers
-  - switchbufferqueues/finalizers
-  - switchdhcprelays/finalizers
-  - switchevpnpeers/finalizers
-  - switchevpns/finalizers
-  - switchfrrmigrations/finalizers
-  - switchl3interfaces/finalizers
-  - switchmlags/finalizers
-  - switchportchannels/finalizers
-  - switchqosbindings/finalizers
-  - switchqosmaps/finalizers
-  - switchschedulers/finalizers
-  - switchstaticroutes/finalizers
-  - switchvlanvnis/finalizers
-  - switchvrfs/finalizers
-  - switchvxlantunnels/finalizers
-  verbs:
-  - patch
-  - update
-- apiGroups:
-  - sonic.k8c.io
-  resources:
   - switchartifacts
   verbs:
   - create
@@ -206,10 +160,16 @@ rules:
 - apiGroups:
   - sonic.k8c.io
   resources:
-  - switchportbreakouts
+  - switchbgppeers
+  - switchbgps
+  - switchl3interfaces
+  - switchvlans
+  - switchvlanvnis
+  - switchvrfs
   verbs:
+  - create
+  - delete
   - get
   - list
-  - patch
   - update
   - watch

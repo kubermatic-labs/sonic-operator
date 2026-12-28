@@ -21,8 +21,7 @@ import (
 )
 
 // The rollout against a real API server: CEL rules, defaults, generation
-// bookkeeping, and the SwitchArtifact's own immutability rule refusing a
-// release.
+// bookkeeping, and a write that the API server refuses.
 func TestArtifactRolloutSchemaAndAPIServer(t *testing.T) {
 	env := &envtest.Environment{BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir(), ErrorIfCRDPathMissing: true, CRDDirectoryPaths: []string{filepath.Join("..", "..", "config", "crd", "bases")}}
 	cfg, err := env.Start()
@@ -46,13 +45,8 @@ func TestArtifactRolloutSchemaAndAPIServer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ref := api.ArtifactContentRef{Kind: "ConfigMap", Name: "agent", UID: "agent-uid", Key: "data"}
-	template := func(binary, policy string) api.SwitchArtifactTemplateSpec {
-		return api.SwitchArtifactTemplateSpec{
-			Baseline: "base", ManagementPolicy: "Manage",
-			Bootstrap: &api.ArtifactBootstrapSpec{SupervisorSHA256: strings.Repeat("1", 64), SupervisorChunks: []api.ArtifactContentRef{ref}, PolicySHA256: policy, PolicyRef: ref, UnitSHA256: strings.Repeat("3", 64)},
-			Files:     []api.ArtifactFile{{Slot: "AgentBinary", SHA256: binary, Chunks: []api.ArtifactContentRef{ref}}},
-		}
+	template := func(binary string) api.SwitchArtifactTemplateSpec {
+		return api.SwitchArtifactTemplateSpec{ManagementPolicy: "Manage", Switchlet: &api.ArtifactSwitchletRelease{URL: "https://releases.example/s", SHA256: binary}}
 	}
 	rollout := func(name string, tmpl api.SwitchArtifactTemplateSpec) *api.SwitchArtifactRollout {
 		return &api.SwitchArtifactRollout{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: rolloutNS}, Spec: api.SwitchArtifactRolloutSpec{
@@ -61,18 +55,7 @@ func TestArtifactRolloutSchemaAndAPIServer(t *testing.T) {
 	}
 
 	invalid := map[string]func(*api.SwitchArtifactRollout){
-		"retained slot in template": func(ro *api.SwitchArtifactRollout) { ro.Spec.RetainSlots = []string{"AgentBinary"} },
-		"retained template slot": func(ro *api.SwitchArtifactRollout) {
-			ro.Spec.RetainSlots = []string{"AgentCA"}
-			ro.Spec.Template.Files = append(ro.Spec.Template.Files, api.ArtifactFile{Slot: "AgentCA", SHA256: strings.Repeat("c", 64), Chunks: []api.ArtifactContentRef{{Kind: "Secret", Name: "ca", UID: "u", Key: "k"}}})
-		},
-		"manage without bootstrap": func(ro *api.SwitchArtifactRollout) { ro.Spec.Template.Bootstrap = nil },
-		"TLS certificate in template": func(ro *api.SwitchArtifactRollout) {
-			ro.Spec.Template.Files = append(ro.Spec.Template.Files, api.ArtifactFile{Slot: "AgentCertificate", SHA256: strings.Repeat("c", 64), Chunks: []api.ArtifactContentRef{{Kind: "Secret", Name: "crt", UID: "u", Key: "k"}}})
-		},
-		"TLS key in template": func(ro *api.SwitchArtifactRollout) {
-			ro.Spec.Template.Files = append(ro.Spec.Template.Files, api.ArtifactFile{Slot: "AgentKey", SHA256: strings.Repeat("c", 64), Chunks: []api.ArtifactContentRef{{Kind: "Secret", Name: "key", UID: "u", Key: "k"}}})
-		},
+		"without a switchlet":    func(ro *api.SwitchArtifactRollout) { ro.Spec.Template.Switchlet = nil },
 		"without spine selector": func(ro *api.SwitchArtifactRollout) { ro.Spec.SpineSelector = nil },
 		// An empty selector matches every Switch, not none.
 		"empty spine selector": func(ro *api.SwitchArtifactRollout) { ro.Spec.SpineSelector = &metav1.LabelSelector{} },
@@ -83,30 +66,21 @@ func TestArtifactRolloutSchemaAndAPIServer(t *testing.T) {
 		"short deadline": func(ro *api.SwitchArtifactRollout) { ro.Spec.ProgressDeadlineSeconds = 10 },
 	}
 	for name, change := range invalid {
-		ro := rollout("invalid", template(binA, strings.Repeat("2", 64)))
+		ro := rollout("invalid", template(binA))
 		change(ro)
 		if err := c.Create(ctx, ro); !apierrors.IsInvalid(err) {
 			t.Fatalf("%s accepted: %v", name, err)
 		}
 	}
 
-	allowed := rollout("allowed", template(binA, strings.Repeat("2", 64)))
-	allowed.Spec.BatchSize = 2
-	allowed.Spec.RetainSlots = []string{"AgentCertificate", "AgentKey"}
-	allowed.Spec.Template.Files = append(allowed.Spec.Template.Files, api.ArtifactFile{Slot: "AgentCA", SHA256: strings.Repeat("c", 64), Chunks: []api.ArtifactContentRef{{Kind: "Secret", Name: "ca", UID: "u", Key: "k"}}})
-	if err := c.Create(ctx, allowed); err != nil {
-		t.Fatal("shared CA with retained TLS pair rejected", err)
-	}
-	_ = c.Delete(ctx, allowed)
-
 	// The documented selector that matches no Switch is accepted.
-	noSpines := rollout("no-spines", template(binA, strings.Repeat("2", 64)))
+	noSpines := rollout("no-spines", template(binA))
 	noSpines.Spec.SpineSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"sonic.k8c.io/no-spines": "true"}}
 	if err := c.Create(ctx, noSpines); err != nil {
 		t.Fatal("selector that matches no Switch rejected: ", err)
 	}
 	_ = c.Delete(ctx, noSpines)
-	byExpression := rollout("spines-by-expression", template(binA, strings.Repeat("2", 64)))
+	byExpression := rollout("spines-by-expression", template(binA))
 	byExpression.Spec.SpineSelector = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{Key: "role", Operator: metav1.LabelSelectorOpIn, Values: []string{"spine"}}}}
 	if err := c.Create(ctx, byExpression); err != nil {
 		t.Fatal("spine selector by expression rejected: ", err)
@@ -127,11 +101,11 @@ func TestArtifactRolloutSchemaAndAPIServer(t *testing.T) {
 	}
 	_ = c.Delete(ctx, fromSample)
 
-	ro := rollout("agents", template(binA, strings.Repeat("2", 64)))
+	ro := rollout("agents", template(binA))
 	if err := c.Create(ctx, ro); err != nil {
 		t.Fatal(err)
 	}
-	if ro.Spec.BatchSize != 1 || ro.Spec.PauseOnFailure == nil || !*ro.Spec.PauseOnFailure || ro.Spec.ProgressDeadlineSeconds != 900 || ro.Spec.Template.Activation != "AgentRestart" {
+	if ro.Spec.BatchSize != 1 || ro.Spec.PauseOnFailure == nil || !*ro.Spec.PauseOnFailure || ro.Spec.ProgressDeadlineSeconds != 900 {
 		t.Fatalf("defaults %+v", ro.Spec)
 	}
 	for _, name := range []string{"sw-1", "sw-2"} {
@@ -142,7 +116,7 @@ func TestArtifactRolloutSchemaAndAPIServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := &ArtifactRolloutReconciler{AllowArtifacts: true, Client: c, APIReader: c}
+	r := &ArtifactRolloutReconciler{AllowSwitchletUpgrades: true, Client: c, APIReader: c}
 	step := func() *api.SwitchArtifactRollout {
 		t.Helper()
 		for range 3 {
@@ -163,7 +137,7 @@ func TestArtifactRolloutSchemaAndAPIServer(t *testing.T) {
 	child := func(sw string) *api.SwitchArtifact {
 		t.Helper()
 		a := &api.SwitchArtifact{}
-		if err := c.Get(ctx, client.ObjectKey{Namespace: rolloutNS, Name: "agents-" + sw}, a); err != nil {
+		if err := c.Get(ctx, client.ObjectKey{Namespace: rolloutNS, Name: sw}, a); err != nil {
 			if apierrors.IsNotFound(err) {
 				return nil
 			}
@@ -205,7 +179,7 @@ func TestArtifactRolloutSchemaAndAPIServer(t *testing.T) {
 
 	// A new build: the generation moves, so the old confirmation does not
 	// count for it.
-	got.Spec.Template = template(binB, strings.Repeat("2", 64))
+	got.Spec.Template = template(binB)
 	if err := c.Update(ctx, got); err != nil {
 		t.Fatal(err)
 	}
@@ -218,23 +192,7 @@ func TestArtifactRolloutSchemaAndAPIServer(t *testing.T) {
 	confirm("sw-1", "RolledBack")
 	got = step()
 	expectPhase(t, got, api.ArtifactRolloutPaused, api.ArtifactRolloutReasonFailed)
-	if child("sw-2").Spec.Files[0].SHA256 != binA {
+	if child("sw-2").Spec.Switchlet.SHA256 != binA {
 		t.Fatal("released past a rollback")
-	}
-
-	// A bootstrap change without migration approval: the SwitchArtifact's
-	// immutability rule refuses the write, and the rollout records it.
-	got.Spec.Template = template(binC, strings.Repeat("4", 64))
-	got.Spec.Resume = "go"
-	if err := c.Update(ctx, got); err != nil {
-		t.Fatal(err)
-	}
-	got = step()
-	expectPhase(t, got, api.ArtifactRolloutPaused, api.ArtifactRolloutReasonFailed)
-	if len(got.Status.Failed) != 1 || got.Status.Failed[0].Reason != api.ArtifactRolloutFailureRejected || !strings.Contains(got.Status.Message, "immutable") {
-		t.Fatalf("refused write not recorded: %+v", got.Status)
-	}
-	if child("sw-1").Spec.Bootstrap.PolicySHA256 != strings.Repeat("2", 64) {
-		t.Fatal("bootstrap changed")
 	}
 }

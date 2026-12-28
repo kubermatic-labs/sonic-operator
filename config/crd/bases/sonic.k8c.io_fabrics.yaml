@@ -294,10 +294,8 @@ spec:
                           description: |-
                             Joined is set when the rollout did not release the revision but
                             tracks the switch in the batch because it may be applying its written
-                            generation on its own, outside the order of the rollout (a switchlet,
-                            or an agent that refused a push as switchlet). The compiler does not
-                            take such an entry as a release: it neither writes nor sends anything
-                            for it.
+                            generation outside the order of the rollout. The compiler does not
+                            take such an entry as a release: it writes nothing for it.
                           type: boolean
                         revision:
                           description: |-
@@ -309,25 +307,6 @@ spec:
                           description: Switch is the name of the Switch.
                           maxLength: 253
                           type: string
-                        switchGeneration:
-                          description: |-
-                            SwitchGeneration is the Switch's metadata.generation at the release,
-                            as an earlier build recorded it in the batch. It is kept in the schema
-                            only so that the first rollout step of this build can read it (the
-                            API server drops fields its schema does not know, also on read): a
-                            release whose Switch changed since is converted to switchlet, as the
-                            earlier build kept such a release in its batch, and the field is
-                            cleared. This build never sets it.
-                          format: int64
-                          type: integer
-                        switchlet:
-                          description: |-
-                            Switchlet is set, in the batch, when the Switch's spec.configDelivery
-                            was Switchlet when the revision was released, or at any rollout step
-                            since. A switchlet applies whatever its SwitchConfig carries, so the
-                            manager can tell that a revision was never applied only for a switch
-                            whose spec.configDelivery was Push throughout.
-                          type: boolean
                       required:
                       - revision
                       - switch
@@ -360,10 +339,8 @@ spec:
                           description: |-
                             Joined is set when the rollout did not release the revision but
                             tracks the switch in the batch because it may be applying its written
-                            generation on its own, outside the order of the rollout (a switchlet,
-                            or an agent that refused a push as switchlet). The compiler does not
-                            take such an entry as a release: it neither writes nor sends anything
-                            for it.
+                            generation outside the order of the rollout. The compiler does not
+                            take such an entry as a release: it writes nothing for it.
                           type: boolean
                         revision:
                           description: |-
@@ -375,25 +352,6 @@ spec:
                           description: Switch is the name of the Switch.
                           maxLength: 253
                           type: string
-                        switchGeneration:
-                          description: |-
-                            SwitchGeneration is the Switch's metadata.generation at the release,
-                            as an earlier build recorded it in the batch. It is kept in the schema
-                            only so that the first rollout step of this build can read it (the
-                            API server drops fields its schema does not know, also on read): a
-                            release whose Switch changed since is converted to switchlet, as the
-                            earlier build kept such a release in its batch, and the field is
-                            cleared. This build never sets it.
-                          format: int64
-                          type: integer
-                        switchlet:
-                          description: |-
-                            Switchlet is set, in the batch, when the Switch's spec.configDelivery
-                            was Switchlet when the revision was released, or at any rollout step
-                            since. A switchlet applies whatever its SwitchConfig carries, so the
-                            manager can tell that a revision was never applied only for a switch
-                            whose spec.configDelivery was Push throughout.
-                          type: boolean
                       required:
                       - revision
                       - switch

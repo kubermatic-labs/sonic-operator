@@ -93,7 +93,7 @@ func dockerExecAny(t *testing.T, answer func([]string) (string, int), seen *[]st
 	return mux
 }
 
-// The FRR migration and traditional BGP evidence and the switch's saved
+// The traditional BGP evidence and the switch's saved
 // configuration are read without a program: the bgp container through the
 // Docker Engine API, systemd through D-Bus, routes and addresses through
 // netlink, the saved configuration as a file. No program is on PATH here.
@@ -113,14 +113,8 @@ func TestNativePathsStartNoProgram(t *testing.T) {
 		"StartLimitBurst": dbus.MakeVariant(uint32(3)), "StartLimitIntervalUSec": dbus.MakeVariant(uint64(1200e6)), "StateChangeTimestampMonotonic": dbus.MakeVariant(uint64(1808392014073)),
 	}}}
 	ctx := withContainerAccess(nativeprog.WithEnv(t.Context(), s.Env(nativeprog.Env{Kernel: nativeprogtest.ManagementKernel()})), docker)
-	for command := frrMigrationConfig; command <= frrMigrationAddresses; command++ {
-		out, err := runFRRMigration(ctx, command)
-		if err != nil || (len(out) == 0) != (command == frrMigrationRestart) {
-			t.Errorf("FRR migration probe %d: %q %v", command, out, err)
-		}
-	}
-	if out, _ := runFRRMigration(ctx, frrMigrationService); string(out) != "ActiveState=active\nSubState=running\nResult=success\nInvocationID=0abc\n" {
-		t.Errorf("bgp.service %q", out)
+	if _, err := runFRRMigration(ctx, frrMigrationRestart); err != nil {
+		t.Errorf("restart: %v", err)
 	}
 	if out, _ := runFRRMigration(ctx, frrMigrationStartLimitProbe); string(out) != "Result=success\nStartLimitBurst=3\nStartLimitIntervalUSec=20min\nStateChangeTimestampMonotonic=1808392014073\n" {
 		t.Errorf("bgp.service start limit %q", out)
@@ -133,7 +127,7 @@ func TestNativePathsStartNoProgram(t *testing.T) {
 			t.Errorf("%v: %q %v", args, out, err)
 		}
 	}
-	if len(execs) != 11 {
+	if len(execs) != 1 {
 		t.Errorf("container commands %q", execs)
 	}
 	// Without host units the host check of traditional BGP needs python3
@@ -174,27 +168,19 @@ func TestNativePathsStartNoProgram(t *testing.T) {
 		t.Error("an unreadable saved configuration passed")
 	}
 
-	// Without container access the reason stays the fixed diagnostic and
-	// names the missing access.
+	// Without container access the error names the missing access.
 	off := nativeprog.WithEnv(t.Context(), s.Env(nativeprog.Env{Kernel: nativeprogtest.ManagementKernel()}))
-	_, err = runFRRMigration(off, frrMigrationConfig)
-	if !errors.Is(err, ErrContainerAccessOff) || frrMigrationReason(err) != "RunningConfigReadFailed" {
-		t.Errorf("without container access: %v (%s)", err, frrMigrationReason(err))
-	}
-	if _, err := runFRRMigration(off, frrMigrationKernel4); err != nil {
-		t.Errorf("kernel routes need no container: %v", err)
-	}
 	if _, err := traditionalCommand(off, "docker", "exec", "bgp", "python3", "-c", "pass"); !errors.Is(err, ErrContainerAccessOff) {
 		t.Errorf("traditional without container access: %v", err)
 	}
 }
 
-// Every fixed argv of the FRR migration and BGP checks is answered without
+// Every fixed argv of the BGP checks is answered without
 // starting a program: through the Docker Engine API, or by nativeprog
 // (systemd over D-Bus, netlink). A new argv that is neither would fail only
 // on a switch, where runProgram refuses it as "not in the agent image".
 func TestFRRMigrationArgvNeedsNoProgram(t *testing.T) {
-	for command := frrMigrationConfig; command <= frrMigrationStartLimitProbe; command++ {
+	for command := frrMigrationRestart; command <= frrMigrationStartLimitProbe; command++ {
 		argv := frrMigrationArgv(command)
 		if argv == nil {
 			t.Errorf("command %d has no argv", command)

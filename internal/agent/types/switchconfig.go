@@ -60,8 +60,7 @@ type SwitchConfigDelivery struct {
 	// ConfirmOnly makes the agent only confirm the transaction of this
 	// generation in flight whose entries the delivery carries unchanged; it
 	// starts no transaction and writes nothing else, and answers
-	// NOT_IN_FLIGHT when there is no such transaction. Only an agent that
-	// reported SwitchConfigReport.ConfirmOnlySupported honours it.
+	// NOT_IN_FLIGHT when there is no such transaction.
 	ConfirmOnly bool
 }
 
@@ -116,43 +115,6 @@ const (
 	// configuration, which is left untouched.
 	EntryReasonForeignConflict = "ForeignConflict"
 )
-
-// SwitchConfigReport is the generation-level part of the agent's answer.
-type SwitchConfigReport struct {
-	// Ownership is OwnershipKnown, OwnershipUnknown, or empty when the
-	// delivery carried no ownership.
-	Ownership string
-	// Deleted lists the claims whose owned configuration was deleted.
-	Deleted []string
-	// DeleteBlocked lists claims that were not deleted, each with its reason.
-	DeleteBlocked []string
-	// Transactional is set when the agent applied the delivery through its
-	// transaction engine.
-	Transactional bool
-	// ConfirmOnlySupported is set by an agent that honours
-	// SwitchConfigDelivery.ConfirmOnly.
-	ConfirmOnlySupported bool
-	// VLANVNIBatchSupported is set by an agent that checks and writes each
-	// run of consecutive VLANVNI entries of a transaction together, so that
-	// hundreds of them fit into its deadline.
-	VLANVNIBatchSupported bool
-}
-
-// GetDeleted returns Deleted; nil-safe.
-func (r *SwitchConfigReport) GetDeleted() []string {
-	if r == nil {
-		return nil
-	}
-	return r.Deleted
-}
-
-// GetDeleteBlocked returns DeleteBlocked; nil-safe.
-func (r *SwitchConfigReport) GetDeleteBlocked() []string {
-	if r == nil {
-		return nil
-	}
-	return r.DeleteBlocked
-}
 
 // ClaimID is the claim of one object: "<kind>/<ownerID>".
 func ClaimID(kind, ownerID string) string { return kind + "/" + ownerID }

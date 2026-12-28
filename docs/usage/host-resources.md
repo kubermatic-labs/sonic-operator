@@ -15,36 +15,33 @@ verified alongside the rest of your switch configuration.
 
 | Property | Behavior |
 | --- | --- |
-| Default policy | `Observe` for both kinds. `Observe` never reports managed Ready. |
+| Default policy | `Observe` for both kinds: nothing is written. |
 | Resources per switch | One `SwitchManagement` and one `SwitchSystem` may claim a Switch. |
-| Claim binding | Bound to the Kubernetes object UID and the Switch UID. The controller also verifies the switch's base MAC through the authenticated device-information RPC. |
+| Claim binding | Bound to the Kubernetes object UID. |
 | Deletion | Orphan. Native configuration is left in place. |
 | Not provided | Command execution, raw database replacement, ownership transfer, delete RPC. |
 
 ## Prerequisites
 
-To use `managementPolicy: Manage`, enable host writes on both components:
-
-| Component | Required flags |
-| --- | --- |
-| Manager | `--observe-only=false --allow-host-config` |
-| Agent | `--read-only=false --allow-host-config` |
+`managementPolicy: Manage` needs `host` in the
+[write ceiling](agent.md#local-write-ceiling) of the switchlet, which is not in the
+default ceiling of a switch that ZTP installs, and `--switchconfig-transactions`,
+`--host-journal-dir` and, for the published image, `--host-unit-dir`.
 
 You also need:
 
 - A qualified host profile installed on the switch (see
   [Qualified native inputs](#qualified-native-inputs)).
-- The switch-local recovery service installed (see
-  [Switch-local management recovery](#switch-local-management-recovery)).
+- The [rollback watchdog](agent.md#independent-rollback-watchdog), built from the
+  same release: its heartbeat must cover the `management` and `system` table groups.
+  The ZTP installation installs both.
 
 ## Status
 
-Status reports configuration, native runtime, persistence and recovery separately.
-On a switch delivered by its switchlet it follows from [what the switchlet
-reports](switchlet.md#status-of-the-network-and-host-objects), and the runtime
-is not reported.
+The conditions follow from [what the switchlet
+reports](switchlet.md#status-of-the-network-and-host-objects).
 
-**Management runtime** checks:
+Before it confirms a generation, the switchlet checks for management:
 
 - kernel addresses
 - source policy rules
@@ -240,45 +237,26 @@ host `cfggen` from a private temporary file.
 - A failed start is retried in the next Get/Ensure cycle.
 - Unknown entrypoints, unqualified consumer bytes and malformed archives stay blocked.
 
-## Delivery through SwitchConfig
+## How it is applied
 
-With the manager flags `--enable-switchconfig-compiler --deliver-switchconfig`,
-a `SwitchManagement` or `SwitchSystem` in `Manage` policy is written as an entry
-of the switch's `SwitchConfig` generation, together with the network kinds, and
-the agent applies it only inside its transaction engine (snapshot, journal,
-rollback watchdog, apply, verify, confirm, persist). The host write path
-described in [Switch-local management recovery](#switch-local-management-recovery)
-(`EnsureHost`/`ConfirmHost` and its own pending record) is not used for it; the
-host reconciler only reads the switch and reports the object's status.
+`SwitchManagement` and `SwitchSystem` in `Manage` policy are part of the switch's
+`SwitchConfig` generation, together with the network kinds. The switchlet applies
+them only inside its transaction engine (snapshot, journal, rollback watchdog,
+apply, verify, confirm, persist); see also [System and
+management](/usage/switchlet#system-and-management).
 
-This section describes push delivery. A switch with
-`spec.configDelivery: Switchlet` applies the same entries through the same
-transaction engine; [System and management](/usage/switchlet#system-and-management)
-lists what differs.
-
-Requirements:
-
-| Component | Required flags |
-| --- | --- |
-| Manager | `--observe-only=false --allow-host-config --enable-switchconfig-compiler --deliver-switchconfig` |
-| Agent | `host` in `--write-ceiling`, `--switchconfig-transactions`, `--host-journal-dir`, and the watchdog built from the same release (its heartbeat must cover the `management` and `system` table groups) |
-
-The entry carries the host request: the object UID, the Switch UID and the
-settings, SNMP credentials included. They are part of the transaction
-snapshot, like the saved configuration that holds the same values, so keep the
-transaction journal directory private (0700).
-
-Behavior:
+The transaction snapshot has the settings, SNMP credentials included, like the
+saved configuration that holds the same values. Keep the transaction journal
+directory private (0700).
 
 - **Deadline.** A generation with a management or system entry has a 120-second
   commit-confirm deadline instead of the default 60 seconds (the longest deadline of
   the generation's table groups wins; deadlines are not added up). 30 seconds of the
   120 are kept for the confirmation, so applying and verifying may take 90.
-  For management, a changed MAC cycles the link, the agent pings every gateway, and
-  the manager must reach the switch again over a new connection. For system, the
+  For management, a changed MAC cycles the link, the agent pings every gateway, and the switchlet must reach kube-apiserver again over a new connection. For system, the
   agent renders the NTP and SNMP configuration with `sonic-cfggen` several times and
   restarts the NTP daemon and the SNMP container, which took more than 45 seconds on a
-  Dell Z9100. `spec.rollbackSeconds` is not used on this path. When the time runs out,
+  Dell Z9100. When the time runs out,
   the rollback reason says `out of time` and names the deadline.
 - **Rollback.** An unconfirmed or failed generation restores the host tables the
   generation's host kinds write (`MGMT_INTERFACE` rows of eth0; `NTP`, `NTP_SERVER`,
@@ -288,18 +266,9 @@ Behavior:
   restarts the NTP or SNMP daemon when it changed, and restores the object's claim
   in the host record. Rows of other interfaces and every other table stay as they
   are. Nothing is saved to `config_db.json` before the generation is confirmed.
-- **No address moves.** A management change that removes the switch's current
-  agent address (`Switch.spec.management.host`) is refused before anything is sent
-  (`Applied` reason `ManagementAddressChange`): the generation is confirmed by
-  reaching the switch again at that address, so it would always roll back. Add the
-  new address next to the old one, update `Switch.spec.management.host`, then
-  remove the old address in a later change.
-- **Binding.** Before its first entry is sent, the object is bound to the
-  switch (annotation `sonic.k8c.io/host-target`: Switch UID, MAC address,
-  agent port and credentials, endpoint), as the network kinds are. A replaced
-  switch under the same name (new UID or MAC address) is refused
-  (`TargetChanged`); it needs a new object. A moved endpoint is bound again
-  once the agent there reports the bound MAC address.
+- **Address moves.** A change after which the switch still reaches kube-apiserver is
+  kept, any other is rolled back. Nothing else needs the management address: update
+  what you use to reach the switch.
 - **Snapshot.** A management generation whose snapshot cannot read the
   management runtime (addresses, routes, MAC) is refused before anything is
   written. An SNMP rollback restarts the daemon only through the stop, scrub
@@ -308,11 +277,10 @@ Behavior:
 - **In place already.** A setting that the switch holds for the object and that is
   verified (configuration, runtime, gateway, persistence) is not sent again.
 - **Claims.** A setting that the switch's host record holds for another object is
-  refused (`ConflictingClaim`). The configuration stays when its object is deleted,
-  as on the host write path; the manager never asks the agent to delete it.
-- **Pending host write path change.** While a management change of the host write
-  path awaits its confirmation or recovery, nothing is delivered for the object
-  (`HostOperationPending`) and the agent refuses the transaction.
+  refused (`ConflictingClaim`). The configuration stays when its object is deleted.
+- **Unfinished change of an older release.** While a management change of push
+  delivery awaits its recovery, no generation is applied. The watchdog rolls it back
+  at its deadline.
 - **External programs.** The host kinds need the switch's programs
   (`sonic-cfggen`, `python3` for the daemon check, `chronyd`, `chronyc` or
   `ntpq`, and `ip` for the `eth0` writes) and the qualified host profile. The
@@ -324,10 +292,11 @@ Behavior:
   anything is written, naming what is missing, and the
   generation is rolled back.
 
-## Switch-local management recovery
+## The rollback watchdog
 
 Management changes can cut off connectivity, so rollback runs on the switch itself,
-independently of the agent and Kubernetes.
+independently of the agent and Kubernetes. The ZTP installation installs the
+watchdog; the steps below are for an agent that you install yourself.
 
 ### Installation
 
@@ -350,12 +319,10 @@ independently of the agent and Kubernetes.
 
 Requirements for this configuration:
 
-- These paths (the FleetHostV1 layout) must match every reader and writer. Keep all
-  cooperating journals. The FleetHostV2 layout adds
-  `"transactionJournalDir": "/host/sonic-operator-transaction-journal"`, the
+- These paths must match every reader and writer. Keep all
+  cooperating journals. The switchlet also needs `"transactionJournalDir": "/host/sonic-operator-transaction-journal"`, the
   agent's transaction journal, so that the watchdog is also the independent
-  rollback watchdog of SwitchConfig transactions; see
-  [the fleet layouts](agent.md#the-fleet-layouts).
+  rollback watchdog of SwitchConfig transactions.
 - The host journal directory must already exist as a private, root-owned directory.
 - The agent requires exactly the same configuration before it enables host writes.
 - Keep `--host-journal-dir` configured on every cooperating agent after first use.
@@ -419,36 +386,14 @@ deadline.
 - The timer checks every five seconds. Recovery is bounded by the service timeout,
   and candidate activation is bounded inside the rollback window.
 
-### Confirmation
-
-A change is confirmed only with:
-
-- a new authenticated TCP connection
-- fresh native readback
-- gateway reachability
-- a one-use challenge bound to the transaction and that connection
-
-An old connection, stale challenge or expired transaction cannot confirm. After
-confirmation, the controller CAS-updates the Switch agent endpoint if the old IP was
-removed. Existing network-resource endpoint bindings may then need to be rebound by
-your deployment tooling.
-
 ### Behavior on lost connectivity
 
 - The switch rolls back locally, without Kubernetes.
 - A rolled-back generation is latched so the link does not flap through repeated
-  retries. Fix the cause and change the declaration generation before trying again.
-- Recovery can resume after partial native dispatch. Both the before and candidate
-  states remain durable removal authority until restoration is verified, even if
-  Redis has already reverted.
-- Recovery restores only typed management fields, regenerates native interfaces,
-  restores the MAC and policy routes, and verifies the save.
-- For active-MAC drift repair, `ObservedActiveMAC` records the actual pre-dispatch
-  MAC, while the before state's active MAC records the intended restoration target.
-  Only these recorded values and the candidate are allowed intermediate states; any
-  other active MAC stays blocked.
-- Immediate recovery detaches RPC cancellation but keeps the held writer-exclusion
-  context, so it never waits on its own non-reentrant config mutex.
+  retries. Fix the cause and change the declaration before trying again.
+- Recovery can resume after a partial write. It restores only typed management
+  fields, regenerates native interfaces, restores the MAC and policy routes, and
+  verifies the save.
 
 ## Qualified native inputs
 
@@ -489,25 +434,12 @@ Rules for profiles:
 - If a switch still has a legacy MAC activation, generate a new immutable profile
   that adds its `legacyMACHooks` entry from measured import metadata. Never patch the
   live profile or the measured base profile.
-- The [release and source workflow](../site-artifacts.md#building-a-release-and-sources)
-  binds builds and published source UIDs. Offline output is not installation or boot
-  qualification.
 - Every recovery reader must understand `macOwned`, `observedActiveMAC`, causal
   receipts and artifact reservations before publication.
-- Ordinary agent/TLS recovery does not replace the independent host recovery service.
-
-### Artifact updates
-
-Artifact activation that can change these native consumers or the profile must
-respect `host.CheckPending(hostJournalDir)` and your per-switch exclusion. Durability
-failures remain fenced. `DeferForRecordedRecovery` is only for completing a validated
-existing journal under the complete lock set; it is not an artifact bypass. Artifact
-sync must not overwrite the native-runtime receipt directory.
 
 ### Legacy MAC hooks
 
-If a switch already has a management MAC helper, your artifact tooling must first
-import it unchanged. A `legacyMACHooks` entry then allows adoption of the equal
+If a switch already has a management MAC helper, your tooling must first import it unchanged. A `legacyMACHooks` entry then allows adoption of the equal
 state while the old boot hook stays in place.
 
 | Field | Description |
@@ -545,9 +477,8 @@ link cycle. Device, base and front-panel MAC values are never changed.
 Unit tests cover closed validation, credential redaction, no-op adoption, native
 drift, partial-dispatch recovery, wall-clock changes and reboots, fresh-connection
 confirmation and blocked retry. Native fixture tests distinguish Redis, generated
-files, addresses, routes and MAC. Controller tests cover Secret resolution and
-new-connection endpoint confirmation; the envtest suite validates installed CRD
-schemas.
+files, addresses, routes and MAC. Controller tests cover Secret resolution; the envtest suite validates installed
+CRD schemas.
 
 Local integration tests use a disposable Redis fixture with per-child ACL identity,
 independent kernel and saved-file state, and real worker termination at 13 rollback

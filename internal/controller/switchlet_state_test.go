@@ -3,8 +3,6 @@
 package controller
 
 import (
-	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -18,7 +16,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
 )
 
 // A switch delivered by its switchlet takes its state from what the
@@ -26,7 +23,6 @@ import (
 // under push: a switch that failed under push is Ready once the manager saw
 // its switchlet renew its Lease. The state is stable across passes.
 func TestSwitchletSwitchState(t *testing.T) {
-	enableSwitchletDelivery(t, true)
 	start := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name   string
@@ -59,10 +55,7 @@ func TestSwitchletSwitchState(t *testing.T) {
 			}
 			c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(s).WithObjects(objs...).Build()
 			now := start
-			r := SwitchReconciler{Client: c, Scheme: scheme, APIReader: c, Now: func() time.Time { return now },
-				NewAgentClient: func(context.Context, *api.Switch) (agentclient.SwitchAgentClient, error) {
-					return nil, errors.New("must not dial")
-				}}
+			r := SwitchReconciler{Client: c, Scheme: scheme, APIReader: c, Now: func() time.Time { return now }}
 			// Each pass runs at the requeue of the one before, for two
 			// minutes. The state goes from first to want and stays there.
 			var got api.SwitchState
@@ -97,7 +90,6 @@ func TestSwitchletSwitchState(t *testing.T) {
 
 // The manager keeps a record per Switch; deleting the Switch drops it.
 func TestSwitchletLeaseRecordIsDroppedWithTheSwitch(t *testing.T) {
-	enableSwitchletDelivery(t, true)
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = api.AddToScheme(scheme)

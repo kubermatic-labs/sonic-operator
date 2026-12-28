@@ -15,15 +15,6 @@ import (
 var trafficName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
 var trafficQoSName = regexp.MustCompile(`^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$`)
 
-func isTrafficKind(kind string) bool {
-	switch kind {
-	case "BufferPool", "BufferProfile", "BufferPG", "BufferQueue", "ACLPolicy", "ACLBinding", "QoSMap", "Scheduler", "QoSBinding":
-		return true
-	default:
-		return false
-	}
-}
-
 // trafficDesired mirrors admission checks for fake/admission-bypassing callers.
 // Device-dependent bounds and applied dependency evidence belong to agent preflight.
 //

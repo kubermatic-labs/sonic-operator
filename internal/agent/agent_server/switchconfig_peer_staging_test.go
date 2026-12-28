@@ -5,7 +5,6 @@ package agent_server
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -57,7 +56,7 @@ func peerServer(t *testing.T, state *agent.BGPState) (*proxyServer, *peerBackend
 	t.Helper()
 	s, tx, _ := txServer(t)
 	b := &peerBackend{txBackend: tx, state: state}
-	s.SwitchAgent, s.switchlet = b, true
+	s.SwitchAgent = b
 	request := &pb.ApplySwitchConfigRequest{SwitchConfigUid: "sc", Generation: 1}
 	for _, e := range [][2]string{
 		{"BGP", `{"localASN":65001,"prefixes":["192.0.2.1/32"]}`},
@@ -77,7 +76,7 @@ func emptyBGPState() *agent.BGPState {
 
 func applyLocal(t *testing.T, s *proxyServer, request *pb.ApplySwitchConfigRequest) *pb.ApplySwitchConfigResponse {
 	t.Helper()
-	out, err := s.ApplySwitchConfig(context.WithValue(onConnection(t.Context(), "c1"), localApply{}, true), request)
+	out, err := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,22 +163,6 @@ func TestSwitchletKeepsRunningSessions(t *testing.T) {
 		t.Fatalf("%v", out.GetStatus())
 	}
 	if got := writes(b.log); len(got) != 0 {
-		t.Fatalf("writes %q", got)
-	}
-}
-
-// Push delivery writes the entries as the manager sends them.
-func TestPushDeliveryDoesNotStagePeers(t *testing.T) {
-	s, b, request := peerServer(t, emptyBGPState())
-	s.switchlet = false
-	if out := applyLocal(t, s, request); out.GetStatus().GetCode() != agenterrors.CONFIRMATION_REQUIRED {
-		t.Fatalf("%v", out)
-	}
-	want := make([]string, 0, 5)
-	for _, e := range []string{"BGP", "BGPPeer Up", "EVPN Up", "EVPNPeer Up", "ACLPolicy"} {
-		want = append(want, fmt.Sprintf("write %s", e))
-	}
-	if got := writes(b.log); !slices.Equal(got, want) {
 		t.Fatalf("writes %q", got)
 	}
 }

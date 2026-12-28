@@ -220,11 +220,6 @@ spec:
                 type: boolean
               exists:
                 type: boolean
-              observed:
-                description: Observed preserves the agent's structured observation
-                  without interpreting it.
-                type: object
-                x-kubernetes-preserve-unknown-fields: true
               observedGeneration:
                 format: int64
                 type: integer

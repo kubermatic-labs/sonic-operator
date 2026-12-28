@@ -67,11 +67,6 @@ type NetworkResourceStatus struct {
 	RuntimeVerified bool `json:"runtimeVerified,omitempty"`
 	// +optional
 	PersistenceVerified bool `json:"persistenceVerified,omitempty"`
-	// Observed preserves the agent's structured observation without interpreting it.
-	// +optional
-	// +kubebuilder:validation:Type=object
-	// +kubebuilder:pruning:PreserveUnknownFields
-	Observed runtime.RawExtension `json:"observed,omitempty"`
 	// Ready, Synced, ConfigurationReady, RuntimeReady and PersistenceReady are independent.
 	// +optional
 	// +listType=map
@@ -85,7 +80,7 @@ func init() {
 			&SwitchPortChannel{}, &SwitchPortChannelList{}, &SwitchVRF{}, &SwitchVRFList{},
 			&SwitchL3Interface{}, &SwitchL3InterfaceList{}, &SwitchStaticRoute{}, &SwitchStaticRouteList{},
 			&SwitchBGP{}, &SwitchBGPList{}, &SwitchBGPPeer{}, &SwitchBGPPeerList{}, &SwitchDHCPRelay{}, &SwitchDHCPRelayList{},
-			&SwitchFRRMigration{}, &SwitchFRRMigrationList{},
+
 			&SwitchACLPolicy{}, &SwitchACLPolicyList{}, &SwitchACLBinding{}, &SwitchACLBindingList{},
 			&SwitchQoSMap{}, &SwitchQoSMapList{}, &SwitchScheduler{}, &SwitchSchedulerList{},
 			&SwitchQoSBinding{}, &SwitchQoSBindingList{},

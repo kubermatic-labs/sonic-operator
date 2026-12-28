@@ -6,7 +6,7 @@ This directory contains the documentation for sonic-operator.
 - `quickstart.md`: where to start.
 - `installation/kustomize.md`: installation with the kustomize install profile (`installation/helm.md`: there is no chart).
 - `installation/first-switch.md`: bringing the first switch under the operator.
-- `installation/push-delivery.md`, `installation/push-first-switch.md`: push delivery (deprecated).
+- `installation/remove-push.md`: upgrading from a release with push delivery.
 - `architecture.md`: components and high-level flow.
 
 ## Concepts
@@ -16,18 +16,15 @@ This directory contains the documentation for sonic-operator.
 ## Usage
 - `usage/getting-started.md`: build and deploy from a checkout, for development.
 - `usage/provisioning.md`: ZTP scripts and ONIE installer delivery.
-- `usage/agent.md`: the switch agent.
-- `usage/switchlet.md`: switchlet mode, where the switch watches its SwitchConfig in kube-apiserver.
-- `usage/switchlet-migration.md`: moving a push-managed switch to the switchlet by reinstalling it.
+- `usage/agent.md`: the flags, files and engine of the agent on the switch.
+- `usage/switchlet.md`: the switchlet, which fetches the SwitchConfig of its switch and applies it.
+- `usage/switchlet-migration.md`: moving a push-managed switch of an older release to the switchlet by reinstalling it.
 - `usage/switchcommand.md`: operator commands through SwitchCommand, and the kubectl sonic plugin.
-- `usage/vlans.md`: Layer-2 VLANs (additive management).
-- `usage/vlan-authoritative.md`: authoritative VLAN membership management.
-- `usage/breakout.md`: port breakout.
+- `usage/vlans.md`: Layer-2 VLANs.
 - `usage/network-resources.md`: system, management, VRF, port channel, Layer-3 and static route resources.
 - `usage/host-resources.md`: host-level switch resources.
 - `usage/lag-l3-mappings.md`: LAG and Layer-3 mappings.
 - `usage/bgp-relay.md`: BGP and DHCP relay.
-- `usage/frr-migration.md`: FRR mode migration.
 - `usage/traffic-policy.md`: ACL and QoS.
 - `usage/buffers.md`: buffer pools, profiles, PG/queue bindings and TC-to-PG maps.
 - `usage/redundancy.md`: redundancy.

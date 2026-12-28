@@ -46,7 +46,7 @@ func TestCompileVLANOwnership(t *testing.T) {
 	})
 	// Its SwitchPortChannel is gone (#140).
 	vlan("lists-a-deleted-lag", 15, policies(owned, deletes), api.SwitchVLANMember{InterfaceName: "PortChannel1", TaggingMode: "tagged"})
-	vlan("authoritative", 16, policies(api.VLANReconcilePolicyAuthoritative, ""))
+	vlan("authoritative", 16, policies("Authoritative", ""))
 	vlan("contested-a", 17, policies(owned, deletes))
 	vlan("contested-b", 17, policies(owned, deletes))
 
@@ -80,7 +80,6 @@ func TestCompileVLANOwnership(t *testing.T) {
 
 // The Downgraded condition follows what the switchlet reports.
 func TestVLANDowngradedFollowsTheCapabilities(t *testing.T) {
-	enableSwitchletDelivery(t, true)
 	sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf-7"}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}}
 	config := func(capabilities ...string) *api.SwitchConfig {
 		return &api.SwitchConfig{Status: api.SwitchConfigStatus{Driver: &api.SwitchConfigDriverStatus{Capabilities: capabilities}}}
@@ -130,7 +129,7 @@ func TestMemberGoneOnASwitchletSwitch(t *testing.T) {
 	gone := func(change func(*api.SwitchVLAN, *api.SwitchConfig)) (bool, vlanDrain) {
 		v, sc := reportedVLAN()
 		change(v, sc)
-		d := vlanDelivery{removes: true, switchlet: true, config: sc}
+		d := vlanDelivery{removes: true, config: sc}
 		return d.memberGone(v, "Ethernet0"), d.drainState(v)
 	}
 	if ok, drain := gone(func(*api.SwitchVLAN, *api.SwitchConfig) {}); !ok || drain != drainDone {
@@ -142,10 +141,9 @@ func TestMemberGoneOnASwitchletSwitch(t *testing.T) {
 		t.Fatal("other members hold the port")
 	}
 	v, _ := reportedVLAN()
-	if (vlanDelivery{removes: true, switchlet: true}).memberGone(v, "Ethernet0") || (vlanDelivery{switchlet: true}).memberGone(nil, "Ethernet0") {
+	if (vlanDelivery{removes: true}).memberGone(v, "Ethernet0") || (vlanDelivery{}).memberGone(nil, "Ethernet0") {
 		t.Fatal("gone without a SwitchConfig or a SwitchVLAN")
 	}
-	// The push observation is no proof on a switchlet switch.
 	for name, tt := range map[string]struct {
 		change func(*api.SwitchVLAN, *api.SwitchConfig)
 		done   bool
@@ -181,10 +179,9 @@ func TestMemberGoneOnASwitchletSwitch(t *testing.T) {
 	}
 }
 
-// Whether members are removed is decided per switch: by the manager's flag
-// for push, by what the switchlet reports otherwise.
+// Whether members are removed is decided per switch, by what its switchlet
+// reports.
 func TestVLANDeliveryOfASwitch(t *testing.T) {
-	enableSwitchletDelivery(t, true)
 	scheme := vlanDeliveryScheme(t)
 	switchlet := func(name string) *api.Switch {
 		return &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}}
@@ -193,21 +190,19 @@ func TestVLANDeliveryOfASwitch(t *testing.T) {
 		return &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: name}, Status: api.SwitchConfigStatus{Driver: &api.SwitchConfigDriverStatus{Capabilities: capabilities}}}
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&corev1.Namespace{ObjectMeta: om(api.SwitchConfigNamespace)},
-		&api.Switch{ObjectMeta: om("push")}, switchlet("new"), switchlet("old"), switchlet("fresh"), config("new", api.SwitchConfigCapabilityVLANOwnership), config("old", "vlans")).Build()
-	for _, deliver := range []bool{false, true} {
-		c := &IntentCompiler{Client: cl, APIReader: cl, DeliverThroughSwitchConfig: deliver}
-		got, err := c.vlanDeliveries(t.Context(), []string{"push", "gone", "new", "old", "fresh"})
-		if err != nil {
-			t.Fatal(err)
+		&api.Switch{ObjectMeta: om("push"), Spec: api.SwitchSpec{ConfigDelivery: "Push"}}, switchlet("new"), switchlet("old"), switchlet("fresh"), config("new", api.SwitchConfigCapabilityVLANOwnership), config("old", "vlans")).Build()
+	c := &IntentCompiler{Client: cl, APIReader: cl}
+	got, err := c.vlanDeliveries(t.Context(), []string{"push", "gone", "new", "old", "fresh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, removes := range map[string]bool{"push": false, "gone": false, "new": true, "old": false, "fresh": false} {
+		policy := api.VLANReconcilePolicyAdditive
+		if removes {
+			policy = api.VLANReconcilePolicyOwned
 		}
-		for name, want := range map[string]struct{ removes, switchlet bool }{"push": {deliver, false}, "gone": {deliver, false}, "new": {true, true}, "old": {false, true}, "fresh": {false, true}} {
-			policy := api.VLANReconcilePolicyAdditive
-			if want.removes {
-				policy = api.VLANReconcilePolicyOwned
-			}
-			if d := got[name]; d.removes != want.removes || d.switchlet != want.switchlet || d.policy() != policy {
-				t.Errorf("--deliver-switchconfig %v, %s: %+v", deliver, name, d)
-			}
+		if d := got[name]; d.removes != removes || d.policy() != policy {
+			t.Errorf("%s: %+v", name, d)
 		}
 	}
 }

@@ -13,14 +13,10 @@ import (
 	"sync"
 	"time"
 
-	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
-
 	"github.com/go-logr/logr"
 	"github.com/ironcore-dev/controller-utils/clientutils"
 
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
-
-	switchUtil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -43,16 +39,10 @@ import (
 	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
 
-var (
-	agentRetryAfter = time.Minute
-)
-
 // SwitchReconciler reconciles a Switch object
 type SwitchReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
-	// NewAgentClient optionally overrides agent construction.
-	NewAgentClient func(context.Context, *networkingv1alpha1.Switch) (agentclient.SwitchAgentClient, error)
 	// APIReader reads the Leases of switchlets without caching them.
 	APIReader client.Reader
 	// SwitchNamespace holds the switchlets' Leases. Defaults to sonic-switches.
@@ -60,7 +50,7 @@ type SwitchReconciler struct {
 	// Now overrides the clock in tests.
 	Now func() time.Time
 
-	// Recorder emits the warnings about push delivery. Optional.
+	// Recorder emits the reports about push delivery. Optional.
 	Recorder events.EventRecorder
 
 	// leases is what the manager saw of the switchlets' Leases.
@@ -100,7 +90,6 @@ func (r *SwitchReconciler) reconileExists(ctx context.Context, log logr.Logger, 
 func (r *SwitchReconciler) delete(ctx context.Context, log logr.Logger, s *networkingv1alpha1.Switch) (ctrl.Result, error) {
 	log.Info("Deleting Switch")
 
-	switchUtil.ForgetSwitch(s.UID)
 	r.leases.forget(r.switchNamespace(), s.Name)
 	r.pushWarned.Delete(s.UID)
 
@@ -133,7 +122,7 @@ func (r *SwitchReconciler) reconcile(ctx context.Context, log logr.Logger, s *ne
 		}
 		// With an optimistic lock: a merge patch replaces the whole list of
 		// conditions, and other controllers write theirs to the same Switch
-		// (ProvisioningWindowOpen, SwitchConfig delivery). Written from an
+		// (ProvisioningWindowOpen, Compiled). Written from an
 		// older read, it would drop them; a conflict reconciles again.
 		if err := r.Status().Patch(ctx, s, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
 			retErr = errors.Join(retErr, fmt.Errorf("update Switch status: %w", err))
@@ -141,121 +130,23 @@ func (r *SwitchReconciler) reconcile(ctx context.Context, log logr.Logger, s *ne
 	}()
 
 	setPausedCondition(s)
-	r.setDeliveryStatus(log, s)
+	if !s.UsesSwitchlet() {
+		r.leases.forget(r.switchNamespace(), s.Name)
+		r.refusePush(log, s)
+		return ctrl.Result{}, nil
+	}
+	s.Status.ConfigDelivery = s.Spec.ConfigDelivery
+	r.pushWarned.Delete(s.UID)
+	meta.RemoveStatusCondition(&s.Status.Conditions, networkingv1alpha1.SwitchConditionDeliverySupported)
 
-	if switchUtil.DeliveredBySwitchlet(s) {
-		// The manager never dials a switchlet. Its heartbeat is its Lease,
-		// and the state follows it, whatever the state was under push.
-		switchUtil.ForgetSwitch(s.UID)
-		c, requeue := r.setSwitchletConnected(ctx, s)
-		s.Status.State = switchletState(c)
-		if retry := r.copySwitchletFacts(ctx, log, s, c); retry > 0 {
-			requeue = min(requeue, retry)
-		}
-		return ctrl.Result{RequeueAfter: requeue}, nil
+	// The manager never dials a switch. The heartbeat of its switchlet is its
+	// Lease, and the state follows it.
+	c, requeue := r.setSwitchletConnected(ctx, s)
+	s.Status.State = switchletState(c)
+	if retry := r.copySwitchletFacts(ctx, log, s, c); retry > 0 {
+		requeue = min(requeue, retry)
 	}
-	r.leases.forget(r.switchNamespace(), s.Name)
-	meta.RemoveStatusCondition(&s.Status.Conditions, networkingv1alpha1.SwitchConditionDeviceReported)
-
-	// A Switch is declaratively ready as soon as it is accepted by the
-	// controller. The SONiC agent enriches status when reachable, but agent
-	// availability must not prevent ZTP/bootstrap workflows. Only a new Switch
-	// takes this shortcut: a Failed Switch must pass a full agent reconciliation
-	// to become Ready again, or a persistent error would flap Ready/Failed and
-	// reset the error backoff on every pass.
-	if s.Status.State == "" || s.Status.State == networkingv1alpha1.SwitchStatePending {
-		s.Status.State = networkingv1alpha1.SwitchStateReady
-		// Status patches are filtered from the watch, so requeue explicitly to
-		// run the first agent pass.
-		return ctrl.Result{RequeueAfter: time.Second}, nil
-	}
-
-	switch {
-	case s.UsesSwitchlet():
-		// The field alone changes nothing: without the manager flag the
-		// switch is delivered by push as before.
-		meta.SetStatusCondition(&s.Status.Conditions, metav1.Condition{
-			Type: networkingv1alpha1.SwitchConditionSwitchletConnected, Status: metav1.ConditionFalse,
-			Reason: switchletReasonDeliveryDisabled, ObservedGeneration: s.Generation,
-			Message: "spec.configDelivery is Switchlet, but the manager runs without --enable-switchlet-delivery: it delivers this switch by push as before",
-		})
-	default:
-		meta.RemoveStatusCondition(&s.Status.Conditions, networkingv1alpha1.SwitchConditionSwitchletConnected)
-	}
-
-	newAgentClient := r.NewAgentClient
-	if newAgentClient == nil {
-		newAgentClient = switchUtil.SharedAgentClientForSwitch
-	}
-	switchAgentClient, err := newAgentClient(ctx, s)
-	if err != nil {
-		log.Info("Switch agent is unavailable; keeping Switch ready", "err", err)
-		return ctrl.Result{RequeueAfter: agentRetryAfter}, nil
-	}
-	if switchAgentClient == nil {
-		return ctrl.Result{}, fmt.Errorf("agent client is nil")
-	}
-	defer func() { retErr = errors.Join(retErr, closeAgentClient(switchAgentClient)) }()
-
-	switchDevice, err := switchAgentClient.GetDeviceInfo(ctx)
-	if err != nil {
-		log.Info("Switch agent is unavailable; keeping Switch ready", "err", err)
-		return ctrl.Result{RequeueAfter: agentRetryAfter}, nil
-	}
-	if switchDevice == nil {
-		return ctrl.Result{}, fmt.Errorf("agent returned nil device info")
-	}
-	if switchDevice.Status.Code != 0 {
-		return ctrl.Result{}, fmt.Errorf("get device info: %s", switchDevice.Status.String())
-	}
-
-	s.Status.MACAddress = switchDevice.LocalMacAddress
-	s.Status.FirmwareVersion = switchDevice.SonicOSVersion
-	s.Status.SKU = switchDevice.Hwsku
-
-	interfaceList, err := switchAgentClient.ListInterfaces(ctx)
-	if err != nil {
-		log.Info("Switch agent is unavailable; keeping Switch ready", "err", err)
-		return ctrl.Result{RequeueAfter: agentRetryAfter}, nil
-	}
-	if interfaceList == nil {
-		return ctrl.Result{}, fmt.Errorf("agent returned nil interface list")
-	}
-	if interfaceList.Status.Code != 0 {
-		return ctrl.Result{}, fmt.Errorf("list interfaces: %s", interfaceList.Status.String())
-	}
-
-	for _, iface := range interfaceList.Items {
-		if err := r.EnsureInterface(ctx, log, s, iface); err != nil {
-			return ctrl.Result{}, err
-		}
-	}
-
-	portList, err := switchAgentClient.ListPorts(ctx)
-	if err != nil {
-		log.Info("Switch agent is unavailable; keeping Switch ready", "err", err)
-		return ctrl.Result{RequeueAfter: agentRetryAfter}, nil
-	}
-	if portList == nil {
-		return ctrl.Result{}, fmt.Errorf("agent returned nil port list")
-	}
-	if portList.Status.Code != 0 {
-		return ctrl.Result{}, fmt.Errorf("list ports: %s", portList.Status.String())
-	}
-
-	var ports []networkingv1alpha1.PortStatus
-	for _, p := range portList.Items {
-		if p.Status.Code != 0 {
-			return ctrl.Result{}, fmt.Errorf("port %q: %s", p.Name, p.Status.String())
-		}
-		ports = append(ports, networkingv1alpha1.PortStatus{Name: p.Name})
-	}
-	s.Status.Ports = ports
-
-	s.Status.State = networkingv1alpha1.SwitchStateReady
-
-	log.Info("Reconciled Switch")
-	return ctrl.Result{RequeueAfter: 60 * time.Second}, nil
+	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 
 func (r *SwitchReconciler) EnsureInterface(ctx context.Context, log logr.Logger, s *networkingv1alpha1.Switch, iface agent.Interface) error {
@@ -322,15 +213,6 @@ func interfaceIdentity(existing *networkingv1alpha1.SwitchInterface, switchName 
 	return existing.Spec.SwitchRef != nil && existing.Spec.SwitchRef.Name == switchName && existing.Spec.NativeName == iface.NativeName && existing.Spec.Handle == iface.Name
 }
 
-func closeAgentClient(agentClient agentclient.SwitchAgentClient) error {
-	if closer, ok := agentClient.(interface{ Close() error }); ok {
-		if err := closer.Close(); err != nil {
-			return fmt.Errorf("close agent client: %w", err)
-		}
-	}
-	return nil
-}
-
 // SetupWithManager sets up the controller with the Manager.
 func (r *SwitchReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.APIReader == nil {
@@ -339,9 +221,9 @@ func (r *SwitchReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.Recorder == nil {
 		r.Recorder = mgr.GetEventRecorder("sonic-switch")
 	}
-	b := ctrl.NewControllerManagedBy(mgr).
+	return ctrl.NewControllerManagedBy(mgr).
 		// Own status patches must not re-trigger reconciliation; the periodic
-		// requeue and error backoff drive agent polling.
+		// requeue drives the reads of the Lease.
 		For(&networkingv1alpha1.Switch{}, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}, predicate.Funcs{
 			UpdateFunc: func(e event.UpdateEvent) bool {
 				return !e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp()) || !slices.Equal(e.ObjectOld.GetFinalizers(), e.ObjectNew.GetFinalizers())
@@ -350,16 +232,14 @@ func (r *SwitchReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// Interface status updates do not change the Switch; only adoption-relevant
 		// create, delete and spec changes re-trigger it.
 		Owns(&networkingv1alpha1.SwitchInterface{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Named("switch")
-	if switchUtil.SwitchletDeliveryEnabled() {
-		b = b.Watches(&networkingv1alpha1.SwitchConfig{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []ctrl.Request {
+		Named("switch").
+		Watches(&networkingv1alpha1.SwitchConfig{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []ctrl.Request {
 			if obj.GetNamespace() != r.switchNamespace() {
 				return nil
 			}
 			return []ctrl.Request{{NamespacedName: client.ObjectKey{Name: obj.GetName()}}}
-		}), builder.WithPredicates(switchletFactsChanged))
-	}
-	return b.Complete(r)
+		}), builder.WithPredicates(switchletFactsChanged)).
+		Complete(r)
 }
 
 // switchletHeartbeatCheck is the longest wait between two reads of a
@@ -385,7 +265,6 @@ const (
 	// it stopped renewing.
 	switchletReasonLeaseReadFailed    = "LeaseReadFailed"
 	switchletReasonCertificateExpired = "CertificateExpired"
-	switchletReasonDeliveryDisabled   = "SwitchletDeliveryDisabled"
 )
 
 // switchletState is the state of a switch delivered by its switchlet, from
@@ -395,7 +274,7 @@ const (
 // to tell (after a manager restart or leader change), and Failed once the
 // Lease lapsed or the client certificate expired. Whether a SwitchConfig
 // generation was applied is reported by the SwitchConfig and the Switch's
-// appliedSwitchConfigGeneration, as under push.
+// appliedSwitchConfigGeneration.
 func switchletState(c metav1.Condition) networkingv1alpha1.SwitchState {
 	switch {
 	case c.Status == metav1.ConditionTrue:
@@ -520,8 +399,7 @@ type switchletLeaseRecord struct {
 
 func leaseKey(namespace, name string) string { return namespace + "/" + name }
 
-// forget drops the record of a Lease, for a deleted Switch or one no longer
-// delivered by its switchlet.
+// forget drops the record of a Lease, for a deleted Switch.
 func (l *switchletLeases) forget(namespace, name string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

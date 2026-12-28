@@ -20,7 +20,9 @@ var hostJournalDir = flag.String("host-journal-dir", "", "Persistent private hos
 type hostConnectionKey struct{}
 
 // WithConnection records in ctx the identity of the connection that carries a
-// request. A confirmation must arrive on another connection than the change.
+// request. The transaction engine also confirms a generation that is delivered
+// again over another connection. The switchlet does not use that: its status
+// write confirms.
 func WithConnection(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, hostConnectionKey{}, id)
 }

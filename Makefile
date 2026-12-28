@@ -9,8 +9,6 @@ GOBIN=$(shell go env GOBIN)
 endif
 
 
-PROTO_DIR=./pkg/agent/proto
-
 # CONTAINER_TOOL defines the container tool to be used for building images.
 # Be aware that the target commands are only tested with Docker which is
 # scaffolded by default. However, you might want to replace it to use other
@@ -161,18 +159,11 @@ check-license: addlicense ## Check that every file has a license header present.
 
 ##@ proto
 .PHONY: proto
-proto: protoc-gen-go protoc-gen-go-grpc goimports
+proto: protoc-gen-go goimports
 	@echo "Generating protobuf files..."
 	protoc --plugin=protoc-gen-go=$(PROTOC_GEN_GO) --go_out=. --go_opt=paths=source_relative \
 		internal/agent/agentpb/messages.proto
-	protoc --plugin=protoc-gen-go=$(PROTOC_GEN_GO) --plugin=protoc-gen-go-grpc=$(PROTOC_GEN_GO_GRPC) --go_out=. --go_opt=paths=source_relative \
-		--go-grpc_out=. --go-grpc_opt=paths=source_relative \
-		$(PROTO_DIR)/switch_agent.proto $(PROTO_DIR)/artifact.proto
-	protoc --plugin=protoc-gen-go=$(PROTOC_GEN_GO) --plugin=protoc-gen-go-grpc=$(PROTOC_GEN_GO_GRPC) --go_out=. --go_opt=paths=source_relative \
-		--go-grpc_out=. --go-grpc_opt=paths=source_relative \
-		internal/agent/hostproto/host.proto
-	$(GOIMPORTS) -w $(PROTO_DIR) internal/agent/agentpb internal/agent/hostproto
-
+	$(GOIMPORTS) -w internal/agent/agentpb
 
 ##@ Build
 
@@ -236,7 +227,6 @@ docs: crd-ref-docs ## Generate API reference documentation.
 .PHONY: build-agent
 build-agent: fmt vet ## Build agent binary.
 	go build -o bin/agent_server cmd/agent/main.go
-	go build -o bin/agent_cli cmd/agent_cli/main.go
 	go build -o bin/sonic-operator-host-recovery ./cmd/host-recovery
 
 .PHONY: kubectl-sonic
@@ -324,7 +314,6 @@ ADDLICENSE ?= $(LOCALBIN)/addlicense
 GEN_CRD_API_REFERENCE_DOCS ?= $(LOCALBIN)/gen-crd-api-reference-docs
 CRD_REF_DOCS ?= $(LOCALBIN)/crd-ref-docs
 PROTOC_GEN_GO ?= $(LOCALBIN)/protoc-gen-go
-PROTOC_GEN_GO_GRPC ?= $(LOCALBIN)/protoc-gen-go-grpc
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.7.1
@@ -339,17 +328,12 @@ GOIMPORTS_VERSION ?= v0.31.0
 GEN_CRD_API_REFERENCE_DOCS_VERSION ?= v0.3.0
 CRD_REF_DOCS_VERSION ?= v0.2.0
 PROTOC_GEN_GO_VERSION ?= v1.36.12
-PROTOC_GEN_GO_GRPC_VERSION ?= v1.6.1
 
-.PHONY: protoc-gen-go protoc-gen-go-grpc
+.PHONY: protoc-gen-go
 protoc-gen-go: $(PROTOC_GEN_GO)
-protoc-gen-go-grpc: $(PROTOC_GEN_GO_GRPC)
 
 $(PROTOC_GEN_GO): $(LOCALBIN)
 	$(call go-install-tool,$(PROTOC_GEN_GO),google.golang.org/protobuf/cmd/protoc-gen-go,$(PROTOC_GEN_GO_VERSION))
-
-$(PROTOC_GEN_GO_GRPC): $(LOCALBIN)
-	$(call go-install-tool,$(PROTOC_GEN_GO_GRPC),google.golang.org/grpc/cmd/protoc-gen-go-grpc,$(PROTOC_GEN_GO_GRPC_VERSION))
 
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.

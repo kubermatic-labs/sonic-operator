@@ -43,7 +43,7 @@ const switchletUnitFile = "etc/systemd/system/sonic-operator-agent.service"
 func newFakeSwitch(t *testing.T) *fakeSwitch {
 	t.Helper()
 	e, root := testEngine(t)
-	seed, _ := hostBootstrapV2Fixture(t)
+	seed := hostBootstrapV2Fixture(t)
 	elf := seed.Bootstrap.Supervisor
 	oldBin := append(bytes.Clone(elf), []byte("old "+SwitchletProofProtocol)...)
 	newBin := append(bytes.Clone(elf), []byte("new "+SwitchletProofProtocol)...)

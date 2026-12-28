@@ -1,6 +1,6 @@
 # Layer-2 VLANs
 
-Use `SwitchVLAN` to observe or manage a Layer-2 VLAN and its member ports on a
+Use `SwitchVLAN` to manage a Layer-2 VLAN and its member ports on a
 switch. By default, management is additive: the operator adds what you declare
 and never removes anything else.
 
@@ -14,16 +14,15 @@ This feature manages Layer-2 configuration only. It does **not** configure VLAN
 IP addresses, SVIs, DHCP relay, routing, or dataplane health checks.
 
 `reconcilePolicy` defaults to `Additive`; the additive behavior below remains the
-default. `Owned` also removes members the operator added itself; see
-[Delivery with the SwitchConfig](#delivery-with-the-switchconfig). For automatic full membership pruning and tagging-mode replacement,
-see [authoritative VLANs](vlan-authoritative.md). That policy requires separate
-controller and agent opt-ins plus explicit adoption of existing VLANs.
+default. `Owned` also removes members the operator added itself; see [Removing members](#removing-members-owned).
 `deletionPolicy` defaults to `Orphan`.
 
-## Start with observation
+## Observe
 
-Keep the controller's `--observe-only=true` and the agent's read-only mode
-enabled during adoption. The sample does not authorize device changes:
+`managementPolicy` defaults to `Observe`: the object describes the VLAN and
+nothing is written for it. The switchlet leaves the VLAN alone and does not report
+it (`Ready` is `Unknown`, reason `ObserveNotReported`). Use
+`kubectl sonic show <switch> vlan` to see what the switch has.
 
 ```yaml
 apiVersion: sonic.k8c.io/v1alpha1
@@ -42,16 +41,6 @@ spec:
       taggingMode: untagged
 ```
 
-Use the name of your existing `Switch` in `switchRef.name`. The controller uses
-the existing Switch agent factory and its mTLS settings; no separate plaintext
-VLAN connection is opened. An older agent/client without VLAN support produces
-an error condition, not a false success.
-
-`managementPolicy` defaults to `Observe`. Observe never calls `EnsureVLAN`, even
-when the global write gate is disabled. The controller polls every 60 seconds
-after successful observations and uses controller-runtime error backoff for
-failures. It never rewrites the desired spec based on discovery.
-
 ## Read status
 
 ```sh
@@ -59,103 +48,49 @@ kubectl get switchvlans
 kubectl get switchvlan switch-sample-vlan100 -o yaml
 ```
 
-- `status.observedGeneration` identifies the spec generation last attempted.
-- `status.exists: true` means the latest valid observation found the VLAN.
-- `status.exists: false` means the agent explicitly reported the VLAN missing.
-- An absent `status.exists` means existence is unknown for this attempt, such
-  as after a failed read or an uncertain write. It is not proof of absence.
-- `status.members` contains the latest successful observation, including
-  members not requested in spec. It is cleared when there is no valid current
-  observation or when a write's outcome is uncertain.
-- `Ready=True` means the request was processed successfully and configuration
-  was confirmed. A successful read of missing or mismatching configuration is
-  **not** Ready. It does not imply link, forwarding, or end-to-end connectivity.
-- `Synced=True` means the VLAN exists and every requested member has the desired
-  mode under Additive policy. Extra unmanaged members do not prevent additive synchronization. Missing VLANs,
-  missing members, mode conflicts, duplicate claims, and errors report
-  `Synced=False`. Check condition reasons and messages for the cause.
+The conditions, `status.exists` and `status.members` follow from [what the
+switchlet reports](switchlet.md#status-of-the-network-and-host-objects) for the
+generation that includes the VLAN:
 
-On a switch delivered by its switchlet nothing is observed per VLAN: the
-conditions, `exists` and `members` follow from [what the switchlet
-reports](switchlet.md#status-of-the-network-and-host-objects).
+- `Ready=True` means the VLAN is configured as declared, verified and saved. It
+  does not imply link, forwarding, or end-to-end connectivity.
+- `status.members` has the members that the switchlet read back, including
+  members that the spec does not list.
+- An absent `status.exists` means that existence is not known. It is not proof of
+  absence.
 
 Both conditions carry `observedGeneration`. Do not treat a condition from an
-older generation as confirmation of the current spec. A Kubernetes status-write
-failure can leave old status in place; the reconciler returns the failure.
+older generation as confirmation of the current spec.
 
-## Guarded management
+## Manage
 
-Device writes require **all three** opt-ins:
+A VLAN is written if
 
-1. The individual resource has `managementPolicy: Manage`.
-2. The controller is explicitly started with `--observe-only=false`.
-3. The agent is explicitly configured with read-only mode disabled.
+1. the object has `managementPolicy: Manage`, and
+2. the switchlet has both groups `base` and `network` in its
+   [write ceiling](/usage/agent), which is the default of a switch that ZTP
+   installs.
 
-Disabling the controller's global `--observe-only` gate also affects other
-controllers and provisioning behavior, so check the whole deployment before
-enabling writes. Keep provisioning explicitly off with
-`--disable-static-config=true`, even when disabling observe-only for a VLAN
-rollout.
+VLANs are part of the switch's [SwitchConfig](/concepts/resources) generation,
+which the switchlet applies as one transaction: it checks that the VLANs are in
+effect (CONFIG_DB and APPL_DB), saves only after the confirmation over a new
+connection to kube-apiserver, and otherwise rolls everything back. VLAN changes
+wait for their batch in a [staged rollout](/usage/staged-rollout).
 
-With the controller write gate disabled, Manage calls the additive `EnsureVLAN`
-operation on every valid, conflict-free reconciliation, even when Redis already
-matches. Matching configuration needs no VLAN/member mutation, but Ensure still
-saves the configuration to confirm persistence. The controller does not call a
-separate save operation. This retries a failed save after Redis was updated,
-including after controller or agent restarts, without pruning or replacing
-unrelated fields. Repeated save failures keep `Ready=False` and `Synced=False`;
-only successful persistence and confirmation allow Manage to report success.
-Observe (including Manage under the global observe-only guard) checks running
-configuration only and never calls Ensure or confirms on-disk persistence.
-Agent-side validation rejects unknown ports, LAG members, routed interfaces,
-and conflicting untagged VLAN membership.
+The switchlet refuses unknown ports, members of a port channel, routed interfaces,
+and a second untagged VLAN on a port. Existing tagging modes are never silently
+replaced: if `Ethernet0` is already tagged and the spec requests untagged, the
+generation is rolled back.
 
-Existing tagging modes are never silently replaced. If `Ethernet0` is already
-tagged and spec requests untagged, reconciliation fails without calling ensure.
-Use the separately opted-in Authoritative policy for a planned migration
-(consider its traffic impact), or migrate outside this additive API.
-
-## Delivery with the SwitchConfig
-
-With the manager flag `--deliver-switchconfig`, `SwitchVLAN`s in `Additive` and
-`Owned` policy are written together with the rest of the switch's
-[SwitchConfig](/concepts/resources) generation. The agent applies the generation
-as one transaction: it checks that the VLANs are in effect (CONFIG_DB and
-APPL_DB), saves only after the manager confirmed it over a new connection, and
-otherwise rolls everything back. VLAN changes then also wait for their batch in
-a [staged rollout](/usage/staged-rollout). The `SwitchVLAN` reconciler only
-observes; `Ready` is `True` once the current generation is applied and observed.
-
-What this needs, beyond the opt-ins above:
-
-- the manager with `--enable-switchconfig-compiler`, `--deliver-switchconfig` and
-  `--allow-network-config`. A manager that delivered SwitchConfigs before without
-  `--allow-network-config` no longer writes VLANs (`Applied=False`, reason
-  `WritesDisabled`);
-- the agent with `--switchconfig-transactions` and both groups `base` and
-  `network` in its [write ceiling](/usage/agent). Without the transaction engine
-  the agent refuses VLANs in a generation;
-- agents that know VLANs in a generation: **upgrade the agents before the
-  manager**.
-
-An agent records the VLANs it delivered in its network journal. An older agent
-cannot read such a journal, so do not downgrade an agent afterwards without
-removing the VLANs from delivery first.
-
-### Removing members: `Owned`
+## Removing members: `Owned`
 
 | `reconcilePolicy` | Removes |
 | --- | --- |
 | `Additive` (default) | nothing |
 | `Owned` | members that the operator added for this `SwitchVLAN` and that the spec no longer lists |
-| `Authoritative` | every member the spec does not list |
-
-On a switch with push delivery, `Owned` needs `--deliver-switchconfig`; without it the object is not written and
-reports `Ready=False`, reason `RequiresSwitchConfigDelivery`.
 
 - A member that was on the switch before the operator managed the VLAN, or that
   someone else added, is never removed, also when the spec listed it for a while.
-  Members added before the switch to delivery count as already there.
 - A member whose tagging mode someone changed on the switch is no longer the
   operator's and stays.
 - To change a tagging mode, first remove the member, wait for `Ready=True`,
@@ -165,26 +100,20 @@ reports `Ready=False`, reason `RequiresSwitchConfigDelivery`.
   changes is applied in order: the agent writes the removal first and adds the
   port to its new VLAN only once SONiC took it out of the old one (APPL_DB), and
   a rollback moves it back in the same order. If SONiC does not take it out
-  within 15 seconds, the generation fails and is rolled back. While the port is
-  still untagged in its old VLAN on the switch, the observation of the new
-  `SwitchVLAN` reports the conflict and it is not staged; it is then written
-  with the generation after the removal.
+  within 15 seconds, the generation fails and is rolled back.
 - With `deletionPolicy: Orphan` (the default), deleting the `SwitchVLAN` leaves
   the VLAN and its members on the switch.
 - With `deletionPolicy: Delete`, deleting the `SwitchVLAN` removes the members
   and the VLAN that the operator added. See
   [Deleting the VLAN](#deleting-the-vlan-deletionpolicy-delete).
-- A `SwitchVLAN` that is deleted and created again has a new UID, and the agent
-  refuses it while its journal names the old one. With
-  `--switchconfig-ownership` on the manager and `--switchconfig-ownership-file`
-  on the agent, the old claim is released with the next generation.
+- A `SwitchVLAN` that is deleted and created again has a new UID and never
+  inherits members; see [VLANs in the switchlet](switchlet.md#vlans).
 
-### `Owned` on a switchlet switch: the `Downgraded` condition
+### The `Downgraded` condition
 
-A switch in [switchlet mode](/usage/switchlet#vlans) applies `Owned` and
-`deletionPolicy: Delete` like push delivery, without the manager flags
-`--deliver-switchconfig` and `--switchconfig-ownership`. Its switchlet reports
-in `SwitchConfig.status.driver.capabilities` that it does. A `SwitchVLAN` in
+A switchlet reports
+in `SwitchConfig.status.driver.capabilities` that it applies `Owned` and
+`deletionPolicy: Delete`. A `SwitchVLAN` in
 `Manage` with `reconcilePolicy: Owned` that asks for more than the switchlet
 reports gets the condition `Downgraded=True`:
 
@@ -201,20 +130,14 @@ kubectl get switchvlans -o custom-columns='NAME:.metadata.name,DOWNGRADED:.statu
 ```
 
 The condition does not change `Compiled`, `Applied` or `Ready`. It is removed once
-the switchlet reports the capability, the policy is `Additive`, the `SwitchVLAN`
-is in `Observe`, or the switch is delivered by push. An `Authoritative`
-`SwitchVLAN` never gets it: it is not delivered to a switchlet switch at all
-(`Compiled=False`, reason `NotRepresentable`). `SwitchVLAN`s that a `Subnet`
+the switchlet reports the capability, the policy is `Additive`, or the `SwitchVLAN` is in `Observe`. `SwitchVLAN`s that a `Subnet`
 produces are `Owned` when the switchlet reports `vlan-ownership`, and `Additive`
 otherwise.
 
 ### Deleting the VLAN: `deletionPolicy: Delete`
 
-With push delivery, `Owned` with `deletionPolicy: Delete` also needs ownership: the manager flag
-`--switchconfig-ownership` and the agent flag `--switchconfig-ownership-file`.
-Without it, the `SwitchVLAN` is not written (`Applied=False`, reason
-`RequiresSwitchConfigOwnership`), because otherwise the VLAN would silently stay
-on the switch.
+`deletionPolicy: Delete` takes effect together with `Owned`, and needs the agent
+flag `--switchconfig-ownership-file`, which the ZTP installation sets.
 
 When the `SwitchVLAN` is deleted, the next generation of the switch drops its
 claim, and the switch removes, in that generation's transaction:
@@ -302,30 +225,6 @@ The `SwitchVLAN` itself is gone at once (it has no finalizer for this); the
 switch removes the VLAN with the generation after that. With `Additive`,
 `deletionPolicy: Delete` has no effect.
 
-An `Authoritative` `SwitchVLAN` is not delivered, and stays separate from the
-SwitchConfig generation by design: schema version 1 cannot express "remove every
-member the spec does not list", and the authoritative path has its own agent RPC,
-journal, save and recovery. So:
-
-- its write is not part of a generation's verification, confirmation or
-  rollback. The agent writes it and saves it at once, and confirms the save
-  itself;
-- the agent refuses it while a SwitchConfig generation is in flight, so a
-  rollback can neither undo it nor be undone by it;
-- the manager holds it while the staged rollout of the switch's Fabric holds
-  back the switch (Switch `status.pendingSwitchConfig`): the `SwitchVLAN`
-  reports `Ready=False`, reason `RolloutHeld`, and writes once the switch's batch
-  is released. This also holds a deletion with `deletionPolicy: Delete`; a
-  release (`Orphan`) changes no configuration and is not held. The manager
-  reads the hold again right before each write. The hold only delays the
-  write: once the batch is released, the write is still made and saved outside
-  the generation. If the rollout halts for good, a held deletion waits until
-  the rollout is resumed, or until `deletionPolicy` is set to `Orphan`.
-
-To get a generation's rollback for a VLAN, use `Owned` instead. Changing a
-delivered `SwitchVLAN` to `Authoritative` in place hands the VLAN over on the
-agent.
-
 ### Downgrading the agent
 
 An agent older than `deletionPolicy` cannot read a network journal or a
@@ -333,8 +232,7 @@ transaction snapshot that records `deletion_policy`: it refuses it, and network
 operations and the rollback of a transaction in flight fail (closed, as for
 `port_layout`). To downgrade:
 
-1. Set `deletionPolicy: Orphan` on every `SwitchVLAN` of the switch. A change of
-   the policy alone is delivered, and the new generation records no policy.
+1. Set `deletionPolicy: Orphan` on every `SwitchVLAN` of the switch. A change of the policy alone is a new generation, which records no policy.
 2. Wait until the switch's `SwitchConfig` reports that generation confirmed.
 3. Downgrade the agent while no transaction is in flight.
 
@@ -343,14 +241,7 @@ operations and the rollback of a transaction in flight fail (closed, as for
 Only one CR may claim a given `switchRef.name` and `vlanID`, including Observe
 resources. A competing claim fails closed; neither policy grants precedence.
 Remove the unwanted CR before proceeding. Terminating claims still block until
-they disappear. The manager uses an uncached API read and repeats the claim and
-spec/deletion checks immediately before a device write.
-
-These checks are not an atomic reservation across Kubernetes and the device.
-Avoid concurrent creation of competing claims during write-enabled rollout;
-use leader election when running multiple manager replicas. A claim created
-after the final check is detected on a subsequent reconcile, but cannot undo an
-already in-flight additive operation.
+they disappear.
 
 `switchRef` and `vlanID` are immutable. To move to another switch or VLAN, create
 a separate Observe resource for the new target and check its status. To
@@ -358,11 +249,7 @@ rename a resource for the same target, first delete the old CR to avoid competin
 claims, then create the replacement in Observe mode. Check status before any
 later switch to Manage.
 
-Without delivery, under Additive policy there is no pruning and no device cleanup on CR deletion. Removing a member from
-spec stops requiring it; it does **not** remove that member from SONiC. Deleting
-the CR leaves the VLAN and all memberships intact, without a finalizer. Any
-destructive cleanup or tagging-mode migration requires the explicit Authoritative
-workflow. An owned/finalized authoritative VLAN cannot downshift to Additive;
-release it using Orphan deletion first. The agent's additive EnsureVLAN operation
-enforces ownership and pending-operation guards itself; the controller does not
-require the authority RPC or its full configuration snapshot for additive writes.
+Under the `Additive` policy there is no pruning and no cleanup when the object is
+deleted. Removing a member from spec stops requiring it; it does **not** remove
+that member from SONiC. Deleting the object leaves the VLAN and all memberships
+intact. Use `Owned` to remove what the operator added.

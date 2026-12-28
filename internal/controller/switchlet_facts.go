@@ -24,7 +24,6 @@ import (
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/devicefacts"
-	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 )
 
 // A switchlet reports the device facts in status.device and
@@ -45,6 +44,7 @@ const (
 	factsReasonPortMissing   = "PortNotReported"
 	factsReasonIdentity      = "IdentityConflict"
 	factsReasonConfigMissing = "NoSwitchConfig"
+	factsReasonNoSwitch      = "NoSwitch"
 )
 
 const (
@@ -224,8 +224,7 @@ func (r *SwitchReconciler) takeOverInterfaces(ctx context.Context, log logr.Logg
 	return problems, retry
 }
 
-// reportedInterface checks one entry of a report and returns it as push
-// delivery's discovery would. The handle is derived here, never reported.
+// reportedInterface checks one entry of a report. The handle is derived here, never reported.
 func reportedInterface(raw api.SwitchConfigInterfaceStatus) (agent.Interface, api.SwitchConfigInterfaceStatus, bool) {
 	port, ok := devicefacts.Interface(raw)
 	if !ok {
@@ -245,41 +244,19 @@ func declaredInterface(i *api.SwitchInterface, s *api.Switch, iface agent.Interf
 	return metav1.GetControllerOf(i) == nil && interfaceIdentity(i, s.Name, iface)
 }
 
-// switchletSwitch returns the Switch of i if its switchlet delivers it, or
-// nil.
-func (r *SwitchInterfaceReconciler) switchletSwitch(ctx context.Context, i *api.SwitchInterface) (*api.Switch, error) {
-	if !switchutil.SwitchletDeliveryEnabled() || i.Spec.SwitchRef == nil || i.Spec.SwitchRef.Name == "" {
-		return nil, nil
-	}
-	s := &api.Switch{}
-	if err := r.Get(ctx, client.ObjectKey{Name: i.Spec.SwitchRef.Name}, s); err != nil {
-		return nil, client.IgnoreNotFound(err)
-	}
-	if !switchutil.DeliveredBySwitchlet(s) {
-		return nil, nil
-	}
-	return s, nil
-}
-
-// observeSwitchlet copies what the switchlet of s reports about i into the
-// status of i. It writes nothing to the switch: a managed admin state is part
-// of the switch's SwitchConfig.
-func (r *SwitchInterfaceReconciler) observeSwitchlet(ctx context.Context, i *api.SwitchInterface, s *api.Switch) (ctrl.Result, error) {
+// observeSwitchlet copies what the switchlet of the switch of i reports about
+// i into the status of i. It writes nothing to the switch: a managed admin
+// state is part of the switch's SwitchConfig.
+func (r *SwitchInterfaceReconciler) observeSwitchlet(ctx context.Context, i *api.SwitchInterface) (ctrl.Result, error) {
 	original := i.DeepCopy()
-	// The switchlet writes whatever is compiled; --observe-only holds back
-	// the manager's own writes only.
 	i.Status.AdminStateManaged = portAdminManaged(i)
 	i.Status.AdminStateRequest = i.Annotations[interfaceAdminRequestAnnotation]
-	i.Status.AdminStateDigest = interfaceAdminDigest(i, r.ObserveOnly)
-	meta.SetStatusCondition(&i.Status.Conditions, adminPersistenceCondition(i, true))
+	i.Status.AdminStateDigest = interfaceAdminDigest(i)
+	meta.SetStatusCondition(&i.Status.Conditions, adminPersistenceCondition(i))
 
-	sc, missing, err := switchletReport(ctx, r.Client, api.SwitchConfigNamespace, s)
+	state, observed, err := r.observe(ctx, i)
 	if err != nil {
 		return ctrl.Result{}, err
-	}
-	state, observed := api.SwitchInterfaceStatePending, missing
-	if sc != nil {
-		state, observed = observeReported(i, s, sc)
 	}
 	if observed != nil {
 		i.Status.State = state
@@ -292,6 +269,35 @@ func (r *SwitchInterfaceReconciler) observeSwitchlet(ctx context.Context, i *api
 		}
 	}
 	return ctrl.Result{RequeueAfter: switchletInterfaceResync}, nil
+}
+
+// observe returns the state and the Observed condition of i, as
+// observeReported does.
+func (r *SwitchInterfaceReconciler) observe(ctx context.Context, i *api.SwitchInterface) (api.SwitchInterfaceState, *metav1.Condition, error) {
+	name := compileSourceSwitch(i)
+	if name == "" {
+		return api.SwitchInterfaceStateFailed, &metav1.Condition{Status: metav1.ConditionFalse, Reason: factsReasonNoSwitch, Message: "spec.switchRef names no Switch"}, nil
+	}
+	s := &api.Switch{}
+	if err := r.Get(ctx, client.ObjectKey{Name: name}, s); err != nil {
+		if apierrors.IsNotFound(err) {
+			return api.SwitchInterfaceStateFailed, &metav1.Condition{Status: metav1.ConditionFalse, Reason: factsReasonNoSwitch, Message: fmt.Sprintf("Switch %s does not exist", name)}, nil
+		}
+		return "", nil, err
+	}
+	if !s.UsesSwitchlet() {
+		return api.SwitchInterfaceStateFailed, &metav1.Condition{Status: metav1.ConditionUnknown, Reason: reasonPushRemoved,
+			Message: fmt.Sprintf("Switch %s is still set to push delivery, which was removed: nothing reports the port; see the condition %s of the Switch", name, api.SwitchConditionDeliverySupported)}, nil
+	}
+	sc, missing, err := switchletReport(ctx, r.Client, api.SwitchConfigNamespace, s)
+	if err != nil {
+		return "", nil, err
+	}
+	if sc == nil {
+		return api.SwitchInterfaceStatePending, missing, nil
+	}
+	state, observed := observeReported(i, s, sc)
+	return state, observed, nil
 }
 
 // observeReported sets the observed fields of i from the report of its

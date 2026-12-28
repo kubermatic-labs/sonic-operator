@@ -2,12 +2,9 @@
 package artifact
 
 import (
-	"context"
 	"encoding/json"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -53,7 +50,7 @@ func TestImportedEnvironmentRequiresCapableWatchdog(t *testing.T) {
 }
 
 func TestImportedEnvironmentRequiresCapableFallbackPolicy(t *testing.T) {
-	b, _ := bootstrapFixture(t)
+	b := bootstrapFixture(t)
 	b.Bootstrap.Supervisor = append(b.Bootstrap.Supervisor, []byte(releaseinfo.Marker)...)
 	b.Bootstrap.SupervisorSHA256 = Digest(b.Bootstrap.Supervisor)
 	h := importedEnvironmentBootstrap(t)
@@ -97,7 +94,7 @@ func TestImportedSupervisorReaderFloor(t *testing.T) {
 		{"wholly-legacy-no-host", "", releaseinfo.LegacyMarker, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			b, root := bootstrapFixture(t)
+			b := bootstrapFixture(t)
 			b.Bootstrap.Supervisor = append(b.Bootstrap.Supervisor, []byte(tc.supervisor)...)
 			b.Bootstrap.SupervisorSHA256 = Digest(b.Bootstrap.Supervisor)
 			if tc.profile != "" {
@@ -149,61 +146,6 @@ func TestImportedSupervisorReaderFloor(t *testing.T) {
 					t.Fatalf("supervisor content reader floor: %v, reject=%v", err, tc.reject)
 				}
 			})
-			t.Run("installation", func(t *testing.T) {
-				before := bootstrapTree(t, root)
-				calls := 0
-				err := EnsureBootstrap(t.Context(), root, b, func(context.Context) error { calls++; return nil })
-				if tc.reject {
-					if err == nil || !strings.Contains(err.Error(), "supervisor") {
-						t.Errorf("incompatible supervisor was not rejected at content boundary: %v", err)
-					}
-					if calls != 0 || !reflect.DeepEqual(before, bootstrapTree(t, root)) {
-						t.Fatalf("incompatible supervisor caused bootstrap writes/activation: calls=%d", calls)
-					}
-					return
-				}
-				if err != nil || calls != 1 {
-					t.Fatalf("compatible bootstrap not activated: %v calls=%d", err, calls)
-				}
-				for path, want := range map[string][]byte{supervisorPath: b.Bootstrap.Supervisor, bootstrapPolicyPath: b.Bootstrap.Policy, supervisorUnitPath: []byte(SupervisorUnit)} {
-					got, err := os.ReadFile(filepath.Join(root, path))
-					if err != nil || Digest(got) != Digest(want) {
-						t.Fatalf("bootstrap payload %s: %v", path, err)
-					}
-				}
-				var owner bootstrapRecord
-				raw, err := os.ReadFile(filepath.Join(root, bootstrapState, "owner.json"))
-				if err != nil || Decode(raw, &owner) != nil || owner.Pending || owner.SupervisorSHA256 != b.Bootstrap.SupervisorSHA256 {
-					t.Fatalf("bootstrap owner not finalized: %v", err)
-				}
-			})
 		})
 	}
-}
-
-func bootstrapTree(t *testing.T, root string) map[string]string {
-	t.Helper()
-	tree := map[string]string{}
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		tree[path] = info.Mode().String()
-		if !d.IsDir() {
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			tree[path] += Digest(raw)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return tree
 }

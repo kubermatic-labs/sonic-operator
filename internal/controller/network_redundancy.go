@@ -13,14 +13,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-func isRedundancyKind(kind string) bool {
-	switch kind {
-	case "MLAG", "VXLANTunnel", "VLANVNI", "EVPNPeer", "EVPN":
-		return true
-	}
-	return false
-}
-
 var redundancyName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
 
 func redundancyIP(s string, ipv4 bool) (netip.Addr, error) {

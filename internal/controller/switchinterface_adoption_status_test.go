@@ -4,140 +4,94 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"testing"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
-const adminRequestAnnotation = "sonic.k8c.io/admin-state-request"
+const (
+	manageAdminAnnotation  = "sonic.k8c.io/manage-admin-state"
+	adminRequestAnnotation = "sonic.k8c.io/admin-state-request"
+)
 
-func adminStatusWire(t *testing.T, i *api.SwitchInterface) map[string]any {
-	t.Helper()
-	data, err := json.Marshal(i.Status)
-	if err != nil {
-		t.Fatal(err)
+func managedPort(request string) *api.SwitchInterface {
+	return &api.SwitchInterface{
+		ObjectMeta: metav1.ObjectMeta{Name: "leaf-eth0-0", UID: "port-uid", Generation: 7, Finalizers: []string{api.SwitchFinalizer},
+			Annotations: map[string]string{manageAdminAnnotation: "true", adminRequestAnnotation: request}},
+		Spec: api.SwitchInterfaceSpec{Handle: "eth0-0", NativeName: "Ethernet0", SwitchRef: &corev1.LocalObjectReference{Name: "leaf"}, AdminState: api.AdminStateDown},
 	}
-	var status map[string]any
-	if err := json.Unmarshal(data, &status); err != nil {
-		t.Fatal(err)
-	}
-	return status
 }
 
+// The status acknowledges the adoption request of the annotations it was
+// computed from, also when only an annotation changed, and never claims that
+// the admin state is saved: that is part of the SwitchConfig generation.
 func TestAdminAdoptionAnnotationFreshness(t *testing.T) {
-	s, i, a, scheme := adoptionFixture(t)
-	i.Generation = 7
-	i.Annotations = map[string]string{manageAdminAnnotation: "true", adminRequestAnnotation: "adoption-a"}
-	a.iface.AdminStatus = agent.StatusDown // already matching: ensure must still run
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(i).WithObjects(s, i).Build()
-	r := &SwitchInterfaceReconciler{Client: c, Scheme: scheme, NewAgentClient: func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error) {
-		return a, nil
-	}}
-	request := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(i)}
-	if _, err := r.Reconcile(t.Context(), request); err != nil {
-		t.Fatal(err)
+	f := newFactsFixture(t, managedPort("adoption-a"))
+	f.connect()
+	i := f.reconcileInterface("leaf-eth0-0")
+	if i.Status.AdminStateRequest != "adoption-a" || !i.Status.AdminStateManaged || i.Status.AdminStateDigest != interfaceAdminDigest(i) {
+		t.Fatalf("%+v", i.Status)
 	}
-	if err := c.Get(t.Context(), client.ObjectKeyFromObject(i), i); err != nil {
-		t.Fatal(err)
-	}
-	status := adminStatusWire(t, i)
-	if status["adminStateRequest"] != "adoption-a" || status["adminStateManaged"] != true || status["adminStateDigest"] == nil || status["adminStateDigest"] == "" || len(a.writes) != 1 {
-		t.Fatalf("matching adoption lacks request-qualified ensure evidence: %+v writes=%d", status, len(a.writes))
-	}
-	digest := status["adminStateDigest"]
+	wantCondition(t, i.Status.Conditions, "AdminPersistenceReady", metav1.ConditionUnknown, interfaceReasonAdminDelivered)
+
+	digest := i.Status.AdminStateDigest
 	i.Annotations[adminRequestAnnotation] = "adoption-b"
-	if err := c.Update(t.Context(), i); err != nil {
+	if err := f.c.Update(t.Context(), i); err != nil {
 		t.Fatal(err)
 	}
-	if !meta.IsStatusConditionTrue(i.Status.Conditions, "AdminPersistenceReady") || adminStatusWire(t, i)["adminStateRequest"] == "adoption-b" {
-		t.Fatal("fixture must retain old Ready but not acknowledge new token")
+	i = f.reconcileInterface("leaf-eth0-0")
+	if i.Status.AdminStateRequest != "adoption-b" || i.Status.AdminStateDigest == digest || i.Generation != 7 {
+		t.Fatalf("an annotation-only request was not acknowledged: %+v", i.Status)
 	}
-	if _, err := r.Reconcile(t.Context(), request); err != nil {
-		t.Fatal(err)
+
+	// The opt-in is exact.
+	for _, value := range []string{"TRUE", ""} {
+		i.Annotations[manageAdminAnnotation] = value
+		if err := f.c.Update(t.Context(), i); err != nil {
+			t.Fatal(err)
+		}
+		i = f.reconcileInterface("leaf-eth0-0")
+		if i.Status.AdminStateManaged {
+			t.Fatalf("%q: managed", value)
+		}
+		wantCondition(t, i.Status.Conditions, "AdminPersistenceReady", metav1.ConditionFalse, "WritesDisabled")
 	}
-	if err := c.Get(t.Context(), client.ObjectKeyFromObject(i), i); err != nil {
-		t.Fatal(err)
-	}
-	status = adminStatusWire(t, i)
-	if status["adminStateRequest"] != "adoption-b" || status["adminStateDigest"] == digest || i.Generation != 7 || len(a.writes) != 2 || !meta.IsStatusConditionTrue(i.Status.Conditions, "AdminPersistenceReady") {
-		t.Fatalf("annotation-only adoption did not refresh ensure evidence: %+v", status)
-	}
-	r.ObserveOnly = true
-	i.Annotations[adminRequestAnnotation] = "adoption-c"
-	if err := c.Update(t.Context(), i); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.Reconcile(t.Context(), request); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Get(t.Context(), client.ObjectKeyFromObject(i), i); err != nil {
-		t.Fatal(err)
-	}
-	status = adminStatusWire(t, i)
-	if status["adminStateRequest"] != "adoption-c" || status["adminStateManaged"] == true || meta.IsStatusConditionTrue(i.Status.Conditions, "AdminPersistenceReady") || len(a.writes) != 2 {
-		t.Fatalf("read-only observation claimed managed adoption: %+v", status)
-	}
-	r.ObserveOnly = false
-	a.writeErr = errors.New("save failed")
-	i.Annotations[adminRequestAnnotation] = "adoption-d"
-	if err := c.Update(t.Context(), i); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.Reconcile(t.Context(), request); err == nil {
-		t.Fatal("failed save accepted")
-	}
-	if err := c.Get(t.Context(), client.ObjectKeyFromObject(i), i); err != nil {
-		t.Fatal(err)
-	}
-	status = adminStatusWire(t, i)
-	if status["adminStateRequest"] != "adoption-d" || status["adminStateManaged"] != true || meta.IsStatusConditionTrue(i.Status.Conditions, "AdminPersistenceReady") || len(a.writes) != 3 {
-		t.Fatalf("new request inherited stale save success: %+v", status)
-	}
-	// Future drift must also go through ensure, not reuse baseline saved evidence.
-	a.writeErr = nil
-	a.iface.AdminStatus = agent.StatusUp
-	if _, err := r.Reconcile(t.Context(), request); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Get(t.Context(), client.ObjectKeyFromObject(i), i); err != nil {
-		t.Fatal(err)
-	}
-	if !meta.IsStatusConditionTrue(i.Status.Conditions, "AdminPersistenceReady") || len(a.writes) != 4 || a.writes[3].AdminStatus != agent.StatusDown {
-		t.Fatal("future drift bypassed persistence-qualified ensure")
+	if i.Spec.AdminState != api.AdminStateDown {
+		t.Fatal("the reconciler changed the desired admin state")
 	}
 }
 
 func TestAdminAdoptionConcurrentAnnotationCannotPublishOldEvidence(t *testing.T) {
-	s, i, a, scheme := adoptionFixture(t)
-	i.Annotations = map[string]string{manageAdminAnnotation: "true", adminRequestAnnotation: "old-request"}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(i).WithObjects(s, i).Build()
-	r := &SwitchInterfaceReconciler{Client: c, Scheme: scheme, NewAgentClient: func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error) {
-		fresh := &api.SwitchInterface{}
-		if err := c.Get(t.Context(), client.ObjectKeyFromObject(i), fresh); err != nil {
-			t.Fatal(err)
+	f := newFactsFixture(t, managedPort("old-request"))
+	f.connect()
+	r := f.iface
+	r.Client = interceptor.NewClient(f.c.(client.WithWatch), interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+		if _, ok := obj.(*api.Switch); ok {
+			fresh := &api.SwitchInterface{}
+			if err := c.Get(ctx, client.ObjectKey{Name: "leaf-eth0-0"}, fresh); err != nil {
+				return err
+			}
+			fresh.Annotations[adminRequestAnnotation] = "new-request"
+			if err := c.Update(ctx, fresh); err != nil {
+				return err
+			}
 		}
-		fresh.Annotations[adminRequestAnnotation] = "new-request"
-		if err := c.Update(t.Context(), fresh); err != nil {
-			t.Fatal(err)
-		}
-		return a, nil
-	}}
-	if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(i)}); err == nil {
+		return c.Get(ctx, key, obj, opts...)
+	}})
+	if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKey{Name: "leaf-eth0-0"}}); err == nil {
 		t.Fatal("stale status patch was accepted")
 	}
-	if err := c.Get(t.Context(), client.ObjectKeyFromObject(i), i); err != nil {
+	i := &api.SwitchInterface{}
+	if err := f.c.Get(t.Context(), client.ObjectKey{Name: "leaf-eth0-0"}, i); err != nil {
 		t.Fatal(err)
 	}
-	if meta.IsStatusConditionTrue(i.Status.Conditions, "AdminPersistenceReady") || adminStatusWire(t, i)["adminStateRequest"] == "old-request" {
+	if meta.FindStatusCondition(i.Status.Conditions, "AdminPersistenceReady") != nil || i.Status.AdminStateRequest == "old-request" {
 		t.Fatal("old request evidence published across metadata edit")
 	}
 }

@@ -54,8 +54,8 @@ func TestSwitchletSendsTheRoutingPushDeliverySends(t *testing.T) {
 
 // A known difference: push delivery sends the mode of a Traditional
 // SwitchBGP, and the switchlet leaves it out, which the agent reads as
-// Unified. The mode reaches the SwitchConfig only as system.frrMode of a
-// SwitchFRRMigration or of the base configuration.
+// Unified. The mode reaches the SwitchConfig only as system.frrMode of the
+// base configuration.
 func TestSwitchletSendsATraditionalBGPAsUnified(t *testing.T) {
 	f := &compileFixture{switchName: "leaf1"}
 	bgp := &api.SwitchBGP{ObjectMeta: om("bgp"), Spec: api.SwitchBGPSpec{NetworkResourceSpec: f.common(api.NetworkManagementPolicyManage),

@@ -23,7 +23,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
 )
 
 // factsFixture is a switchlet switch leaf with its Lease and SwitchConfig, and
@@ -48,7 +47,6 @@ func reportedPorts(names ...string) []api.SwitchConfigInterfaceStatus {
 
 func newFactsFixture(t *testing.T, objs ...client.Object) *factsFixture {
 	t.Helper()
-	enableSwitchletDelivery(t, true)
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = api.AddToScheme(scheme)
@@ -69,16 +67,8 @@ func newFactsFixture(t *testing.T, objs ...client.Object) *factsFixture {
 				return c.Delete(ctx, obj, opts...)
 			},
 		}).Build()
-	f.sw = SwitchReconciler{Client: f.c, Scheme: scheme, APIReader: f.c, Now: func() time.Time { return f.now },
-		NewAgentClient: func(context.Context, *api.Switch) (agentclient.SwitchAgentClient, error) {
-			t.Error("the manager dialed the switch")
-			return nil, fmt.Errorf("must not dial")
-		}}
-	f.iface = SwitchInterfaceReconciler{Client: f.c, Scheme: scheme, ObserveOnly: true,
-		NewAgentClient: func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error) {
-			t.Error("the manager dialed the switch")
-			return nil, fmt.Errorf("must not dial")
-		}}
+	f.sw = SwitchReconciler{Client: f.c, Scheme: scheme, APIReader: f.c, Now: func() time.Time { return f.now }}
+	f.iface = SwitchInterfaceReconciler{Client: f.c, Scheme: scheme}
 	return f
 }
 

@@ -24,7 +24,7 @@
 # The script is run by hand and its end of ZTP is the removal of the table. The
 # last line of the scenario says which one ran.
 #
-# With VLAB_DELIVERY=switchlet the switchlet, its journals and its credentials
+# The switchlet, its journals and its credentials
 # are taken away first, and the leaf is delivered by its switchlet again at the
 # end, with the device type it had. If the scenario fails, the cleanup puts back
 # the saved configuration and the serial number and enrolls the leaf again; what
@@ -32,11 +32,6 @@
 # scenarios/first-boot-cleanup.log in the artifacts, and the scenario exits
 # VLAB_UNCLEAN_CODE. With sonic-ztp the leaf loses its fabric configuration, also
 # when the scenario passes: run it alone, or last, on such an image.
-#
-# With VLAB_DELIVERY=push the leaf is not handed back to push delivery. Run this
-# scenario alone then, on a lab that is torn down afterwards. Needs
-# VLAB_DELIVERY=switchlet, or VLAB_ENROLLMENT=1 and VLAB_ZTP_INSTALL=1 for
-# up.sh; skipped otherwise.
 #
 # vlab-scenario-timeout: 2700
 # vlab-scenario-kill-after: 1200
@@ -48,11 +43,9 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 # shellcheck source=test/vlab/switchlet.sh
 source "${VLAB_DIR}/switchlet.sh"
 
-[[ "${VLAB_ZTP_INSTALL}" == 1 ]] ||
-  vlab::skip "needs VLAB_DELIVERY=switchlet, or VLAB_ZTP_INSTALL=1 for up.sh and this scenario, which leaves a lab leaf without push delivery"
-sl::require install
+sl::require
 sl::pick
-! vlab::switchlet_lab || sl::ensure_switchlet
+sl::ensure_switchlet
 P="vlab-096"
 VRF="Vrf096"
 SAVED="/etc/sonic/config_db.json"
@@ -86,7 +79,7 @@ fi
 sonic-db-cli CONFIG_DB DEL 'ZTP|mode' >/dev/null
 EOF
 }
-# put_back brings a leaf of a switchlet lab back from a first boot that did not
+# put_back brings the leaf back from a first boot that did not
 # complete: its configuration, and the switchlet installed and enrolled.
 put_back() {
   vlab::wait_for 300 15 "the switchlet of ${SL_SW} to be removed" sl::uninstall || return 1
@@ -107,7 +100,7 @@ cleanup() {
   mkdir -p "${VLAB_ARTIFACTS_DIR}/switches/${SL_SW}"
   vlab::ssh "${SL_IP}" "sudo journalctl --no-pager -u ${UNIT} -u sonic-operator-host-recovery.service -u ztp.service; sudo cat /var/log/ztp.log 2>/dev/null" \
     >"${VLAB_ARTIFACTS_DIR}/switches/${SL_SW}/first-boot.log" 2>&1
-  if [[ -n "${taken}" ]] && vlab::switchlet_lab; then
+  if [[ -n "${taken}" ]]; then
     if [[ "${MODE}" == SONiC* ]]; then
       if [[ -n "${passed}" ]]; then
         vlab::log "${SL_SW}: it has no fabric configuration any more, SONiC's ZTP replaced it"
@@ -145,27 +138,11 @@ vlab::log "${SL_SW}: testing ${MODE}"
 vlab::sync_saved_config "${SL_IP}"
 taken=yes
 vlab::log "${SL_SW}: removing what the lab installed, and the saved configuration (kept as ${SAVED}.vlab-096)"
-if vlab::switchlet_lab; then
-  # Before the window opens: the device type below must be the last change, and
-  # a switchlet that runs would enroll again with a new window.
-  sl::uninstall || vlab::die "${SL_SW}: the switchlet was not removed"
-  gen="$(sl::open_window)"
-  vlab::ssh "${SL_IP}" "sudo mv ${SAVED} ${SAVED}.vlab-096"
-else
-  gen="$(sl::open_window)"
-  vlab::ssh "${SL_IP}" "bash -s -- $(printf '%q ' "${VLAB_AGENT_CONTAINER}" "${SL_CREDENTIALS_DIR}" "${SL_BOOTSTRAP}" "${SAVED}")" <<'EOF'
-set -eu
-container="$1" credentials="$2" bootstrap="$3" saved="$4"
-docker rm -f "${container}" >/dev/null
-sudo systemctl disable --now sonic-operator-host-recovery.timer 2>/dev/null || true
-sudo rm -rf "${credentials:?}" "${bootstrap:?}" /host/sonic-operator-* \
-  /var/lib/sonic-operator-network /var/lib/sonic-operator-txn /var/lib/sonic-operator-host-journal \
-  /usr/local/sbin/sonic-operator-host-recovery /etc/sonic/sonic-operator-host-recovery.json \
-  /etc/systemd/system/sonic-operator-host-recovery.service /etc/systemd/system/sonic-operator-host-recovery.timer
-sudo systemctl daemon-reload
-sudo mv "${saved:?}" "${saved}.vlab-096"
-EOF
-fi
+# Before the window opens: the device type below must be the last change, and
+# a switchlet that runs would enroll again with a new window.
+sl::uninstall || vlab::die "${SL_SW}: the switchlet was not removed"
+gen="$(sl::open_window)"
+vlab::ssh "${SL_IP}" "sudo mv ${SAVED} ${SAVED}.vlab-096"
 serial_is "WRONG-SERIAL"
 
 if [[ "${MODE}" == SONiC* ]]; then

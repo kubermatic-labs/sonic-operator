@@ -4,8 +4,7 @@
 
 # Scenario: port and system settings through the switchlet (#276).
 #
-# What 044-port-adoption and 046-management-system check for push delivery,
-# on the switchlet leaf from 050 (enrolled first if it is not):
+# On the switchlet leaf from 050 (enrolled first if it is not):
 #
 # 1. A SwitchInterface adopts the MTU of a port without a link. A different
 #    MTU is refused: the generation is rolled back, reported in
@@ -24,22 +23,12 @@
 # rolled back one. The save goes through the config save lock in the
 # switchlet's private host unit directory.
 #
-# A management change itself is not applied in the lab: the agent container's
-# /etc/sonic is read-only (see sl::run_agent), and the scenario must not take
-# the lab's own access to the switch away.
+# A management change itself is not applied in the lab: the scenario must not
+# take the lab's own access to the switch away.
 #
-# The switchlet is restarted with host added to its write ceiling and with an
-# empty host journal, as on a reprovisioned switch: 046 left the record of
-# its push-delivered SwitchSystem there, which the switchlet does not take
-# over. At the end the journal of before is put back and the switchlet is
-# restarted as 050 left it. With VLAB_DELIVERY=switchlet nothing was delivered
-# by push, and the host journal stays where it is. No host profile is known
-# for the lab's SONiC image, so the ZTP script installs none and the
-# switchlet's write ceiling does not have host; the scenario adds both.
-#
-# Needs VLAB_ENROLLMENT=1 (see 050), the manager with --allow-host-config
-# (VLAB_DELIVERY=push) and the agent with -host-journal-dir and
-# -host-unit-dir; skipped otherwise.
+# No host profile is known for the lab's SONiC image, so the ZTP script installs
+# none and the switchlet's write ceiling does not have host; the scenario adds
+# both and restarts the switchlet as it was at the end.
 
 # A && B || vlab::die is meant: vlab::die exits.
 # shellcheck disable=SC2015
@@ -58,7 +47,6 @@ NTP_SERVER_2="192.0.2.126"
 P="vlab-057"
 
 sl::require
-vlab::switchlet_lab || [[ " ${VLAB_MANAGER_ARGS} " == *" --allow-host-config "* ]] || vlab::skip "needs VLAB_MANAGER_ARGS with --allow-host-config"
 sl::pick
 # The helpers of hostconfig.sh use it.
 ip="${SL_IP}"
@@ -68,9 +56,9 @@ mapfile -t args < <(sl::agent_args)
 HOST_JOURNAL="$(sl::args_value host-journal-dir "${args[@]}")" || true
 HOST_UNITS="$(sl::args_value host-unit-dir "${args[@]}")" || true
 [[ -n "${HOST_JOURNAL}" && -n "${HOST_UNITS}" ]] ||
-  vlab::skip "the agent on ${SL_SW} runs without -host-journal-dir or -host-unit-dir (set AGENT_ARGS for redeploy_agent.sh)"
+  vlab::die "${SL_SW}: the switchlet runs without -host-journal-dir or -host-unit-dir"
 mapfile -t host_args < <(sl::ceiling_args +host "${args[@]}")
-((${#host_args[@]} > 0)) || vlab::skip "the agent on ${SL_SW} runs without -write-ceiling"
+((${#host_args[@]} > 0)) || vlab::die "${SL_SW}: the switchlet runs without -write-ceiling"
 
 cdb() { sl::cdb "${SL_IP}" "$1"; }
 row() { cdb "HGETALL 'PORT|${port}'"; }
@@ -129,7 +117,6 @@ name=""
 port=""
 cut_addr=""
 restarted=0
-journal_moved=0
 profile_installed=0
 ntp_sent=0
 cleanup() {
@@ -149,12 +136,7 @@ cleanup() {
       dump
       failed=1
     fi
-    if ((journal_moved)); then
-      # The running agent keeps its own journal until it is replaced below.
-      vlab::ssh "${SL_IP}" "if sudo test -d ${HOST_JOURNAL}.vlab-057; then sudo rm -rf ${HOST_JOURNAL} && sudo mv ${HOST_JOURNAL}.vlab-057 ${HOST_JOURNAL}; fi" || failed=1
-    fi
-    sl::start_switchlet
-    vlab::wait_for 120 3 "${SL_SW}: the switchlet back without host writes" connected || failed=1
+    sl::restore_agent || failed=1
   fi
   if ((ntp_sent)); then
     # Deleting the object leaves the server on the switch; the lab has none.
@@ -173,7 +155,7 @@ trap cleanup EXIT
 others="$(kubectl get switchsystems -o json | jq -r --arg sw "${SL_SW}" '.items[] | select(.spec.switchRef.name == $sw) | .metadata.name')"
 [[ -z "${others}" ]] || vlab::skip "${SL_SW} already has a SwitchSystem: ${others}"
 
-# The port without a link that 044 uses.
+# A port without a link.
 port="$(cdb "KEYS 'PORT|Ethernet*'" | sed 's/^PORT|//' | sort -V | tail -1)"
 [[ -n "${port}" ]] || vlab::die "${SL_SW}: no front-panel port"
 mtu="$(cdb "HGET 'PORT|${port}' mtu")"
@@ -189,16 +171,9 @@ present) vlab::log "${SL_SW}: keeps its own host profile" ;;
 *) vlab::die "${SL_SW}: cannot install the host profile" ;;
 esac
 
-# The flags sl::start_switchlet restarts with at the end.
-[[ -s "${SL_ARGS_FILE}" ]] || printf '%s\n' "${args[@]}" >"${SL_ARGS_FILE}"
 vlab::log "${SL_SW}: restarting the switchlet with ${host_args[*]}"
 restarted=1
-if ! vlab::switchlet_lab; then
-  journal_moved=1
-  vlab::ssh "${SL_IP}" "sudo mv ${HOST_JOURNAL} ${HOST_JOURNAL}.vlab-057 && sudo install -d -m 0700 -o root -g root ${HOST_JOURNAL}"
-fi
-sl::run_agent "${host_args[@]}" -switchlet "-switchlet-serial-number=$(sl::serial)"
-vlab::wait_for 120 3 "${SL_SW}: the switchlet to reconnect" connected || { dump; vlab::die "${SL_SW}: the switchlet did not reconnect with host writes"; }
+sl::run_own "${host_args[@]}" || { dump; vlab::die "${SL_SW}: the switchlet did not reconnect with host writes"; }
 
 vlab::sync_saved_config "${SL_IP}"
 before="$(row)"
@@ -263,7 +238,7 @@ keep_running_config
 saved="$(vlab::keep_saved_config "${SL_IP}")"
 [[ -n "${saved}" ]] || vlab::die "${SL_SW}: cannot read the saved configuration"
 gen="$(sl::sc_generation "${SL_SW}")"
-# The cut goes first in the stream, as in 046: the new server is then only
+# The cut goes first in the stream: the new server is then only
 # ever sent together with the cut.
 {
   cat <<YAML

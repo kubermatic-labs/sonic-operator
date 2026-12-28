@@ -12,19 +12,6 @@ import (
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
 
-func ProtoStatusToStatus(pbStatus *pb.Status) Status {
-	if pbStatus == nil {
-		return Status{
-			Code:    0,
-			Message: "",
-		}
-	}
-	return Status{
-		Code:    pbStatus.Code,
-		Message: pbStatus.Message,
-	}
-}
-
 // SwitchConfigOwnershipToProto converts the ownership section of a delivery.
 func SwitchConfigOwnershipToProto(o *SwitchConfigOwnership) *pb.SwitchConfigOwnership {
 	if o == nil {
@@ -92,17 +79,6 @@ func AgentDeviceStatusToAPIOperationState(deviceStatus DeviceStatus) (api.Operat
 		return api.OperationStateDown, nil
 	default:
 		return api.OperationStateUnknown, fmt.Errorf("unknown device status: %s", deviceStatus)
-	}
-}
-
-func APIOperationStateToAgentDeviceStatus(opState api.OperationState) (DeviceStatus, error) {
-	switch opState {
-	case api.OperationStateUp:
-		return StatusUp, nil
-	case api.OperationStateDown:
-		return StatusDown, nil
-	default:
-		return StatusUnknown, fmt.Errorf("unknown operation state: %s", opState)
 	}
 }
 

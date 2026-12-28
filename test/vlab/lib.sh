@@ -14,86 +14,39 @@
 VLAB_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${VLAB_DIR}/../.." && pwd)"
 
-# The lab scripts and the TLS material redeploy_agent.sh creates there.
+# The lab scripts.
 : "${VLAB_LAB_DIR:=${REPO_ROOT}/test/emulation/clos}"
-VLAB_TLS_DIR="${VLAB_LAB_DIR}/.lab-tls"
 # Topology file in VLAB_LAB_DIR, passed to deploy.sh as CLOS_TOPOLOGY.
 # clos-small.clab.yml runs two switches instead of four.
 : "${VLAB_TOPOLOGY:=clos.clab.yml}"
 # Scratch directory for the manager binary, its kubeconfig and log, and the
 # collected artifacts.
 : "${VLAB_WORK_DIR:=${TMPDIR:-/tmp}/sonic-vlab}"
-# How the lab's switches get their SwitchConfig. up.sh and run.sh need the same
-# value.
-#   push       the manager dials an agent container on every switch
-#              (redeploy_agent.sh).
-#   switchlet  every switch enrolls and gets the switchlet and the rollback
-#              watchdog from its generated ZTP script. No agent container, no
-#              lab TLS material, and no manager flag of push delivery.
-# "push" goes away with push delivery.
-: "${VLAB_DELIVERY:=push}"
-case "${VLAB_DELIVERY}" in
-push) ;;
-switchlet)
-  VLAB_ENROLLMENT=1
-  VLAB_ZTP_INSTALL=1
-  : "${VLAB_MANAGER_ARGS:=--observe-only=false --enable-switchconfig-compiler --switchconfig-staged-rollout}"
-  ;;
-*)
-  printf 'VLAB_DELIVERY must be push or switchlet: %s\n' "${VLAB_DELIVERY}" >&2
-  exit 1
-  ;;
-esac
-# Extra flags for the manager. The default is the manager's own default,
-# observe-only; with VLAB_DELIVERY=switchlet it is what the scenarios need.
-: "${VLAB_MANAGER_ARGS:=}"
-# The manager flags that only act on switches it dials.
-VLAB_PUSH_FLAGS="--deliver-switchconfig --switchconfig-ownership --switchconfig-recovery-on-switch --allow-network-config --allow-host-config --allow-breakout --allow-frr-migration --allow-artifacts --allow-authoritative-vlans --allow-traffic-policy --allow-redundancy"
-if [[ "${VLAB_DELIVERY}" == switchlet ]]; then
-  for _vlab_flag in ${VLAB_PUSH_FLAGS}; do
-    if [[ " ${VLAB_MANAGER_ARGS} " == *" ${_vlab_flag} "* || " ${VLAB_MANAGER_ARGS} " == *" ${_vlab_flag}="* ]]; then
-      printf 'VLAB_DELIVERY=switchlet runs the manager without push delivery: remove %s from VLAB_MANAGER_ARGS\n' "${_vlab_flag}" >&2
-      exit 1
-    fi
-  done
-fi
+# Flags for the manager. The default is what the scenarios need.
+: "${VLAB_MANAGER_ARGS:=--observe-only=false --enable-switchconfig-compiler --switchconfig-staged-rollout}"
 
 : "${VLAB_SSH_USER:=admin}"
 : "${VLAB_SSH_PASSWORD:=admin}"
 : "${VLAB_CONVERGE_TIMEOUT:=600}"
-# 1 runs switch enrollment for the switchlet scenarios (050, 060, 070):
-# up.sh applies the manager's and the CSR approver's RBAC
-# (config/default, config/switchconfig, config/enrollment,
-# config/switch-access), runs the CSR approver as a second process under its
-# own ServiceAccount, and runs the manager under its ServiceAccount with
-# enrollment, generated ZTP and the provisioning server on the kind network's
-# gateway address. The manager with --enable-enrollment refuses to run with
-# the cluster-admin kubeconfig. Off by default.
-: "${VLAB_ENROLLMENT:=}"
-# Port of the provisioning server (ZTP and enrollment) with VLAB_ENROLLMENT=1.
+# Port of the provisioning server (ZTP and enrollment) on the kind network's
+# gateway address.
 : "${VLAB_PROVISIONING_PORT:=18090}"
-# 1 makes the generated ZTP script install the switchlet and the rollback
-# watchdog, built from this checkout. Needs VLAB_ENROLLMENT=1. Set by
-# VLAB_DELIVERY=switchlet; with VLAB_DELIVERY=push only 095-ztp-install,
-# 096-first-boot, 097-reprovision and 099-switchlet-upgrade use it, each run
-# alone. up.sh serves the binaries on the kind network's gateway address at
-# VLAB_ARTIFACT_PORT.
-: "${VLAB_ZTP_INSTALL:=}"
+# Port on the same address at which up.sh serves the switchlet and the rollback
+# watchdog, built from this checkout, for the generated ZTP script.
 : "${VLAB_ARTIFACT_PORT:=18091}"
-# 1, with VLAB_ZTP_INSTALL=1, also installs the artifact supervisor and lets
-# the cluster upgrade the switchlet (099-switchlet-upgrade).
+# 1 also installs the artifact supervisor and lets the cluster upgrade the
+# switchlet (099-switchlet-upgrade).
 : "${VLAB_SWITCHLET_UPGRADE:=}"
-# Lifetime of enrolled switch certificates with VLAB_ENROLLMENT=1, so that
-# the rotation scenario sees a renewal within minutes. The product default
-# is 30 days; 10m is the shortest the signer accepts.
+# Lifetime of enrolled switch certificates, so that the rotation scenario sees a
+# renewal within minutes. The product default is 30 days; 10m is the shortest the
+# signer accepts.
 : "${VLAB_CERT_LIFETIME:=10m}"
 
 # The transaction journal directories vlab::sync_saved_config checks and locks
-# before it saves: the lab agents' (redeploy_agent.sh, install_watchdog.sh)
-# and that of the switchlet its ZTP script installs, and of 082. One that does
+# before it saves: that of the switchlet the ZTP script installs. One that does
 # not exist on a switch is skipped; add the directory of an agent that keeps its
 # journal elsewhere.
-: "${VLAB_TXN_DIRS:=/var/lib/sonic-operator-txn /host/sonic-operator-transaction-journal}"
+: "${VLAB_TXN_DIRS:=/host/sonic-operator-transaction-journal}"
 # Seconds it waits for a transaction in flight to be confirmed or rolled back.
 # A transaction's deadline is 60 s by default.
 : "${VLAB_TXN_SETTLE_WAIT:=180}"
@@ -102,9 +55,6 @@ fi
 VLAB_KIND_CLUSTER="clos-lab-kind"
 VLAB_KUBE_CONTEXT="kind-${VLAB_KIND_CLUSTER}"
 VLAB_NAMESPACE="c9s-clos"
-VLAB_AGENT_PORT="57400"
-VLAB_AGENT_CONTAINER="switch-operator-agent"
-VLAB_TLS_SERVER_NAME="sonic-agent"
 # up.sh puts this label on the Switch objects of the lab's switches.
 VLAB_SWITCH_LABEL="vlab.sonic.k8c.io/lab=clos"
 
@@ -117,8 +67,7 @@ VLAB_SWITCH_LABEL="vlab.sonic.k8c.io/lab=clos"
   VLAB_MANAGER_PID="${VLAB_WORK_DIR}/manager.pid"
   VLAB_MANAGER_LOG="${VLAB_WORK_DIR}/manager.log"
   VLAB_MANAGER_HEALTH_ADDR="127.0.0.1:18081"
-  # With VLAB_ENROLLMENT=1: the ServiceAccount kubeconfigs of the manager and
-  # the CSR approver (they hold bearer tokens; never copied to artifacts),
+  # The ServiceAccount kubeconfigs of the manager and the CSR approver (they hold bearer tokens; never copied to artifacts),
   # the approver's pid and log, and the addresses the scenarios need.
   VLAB_MANAGER_SA_KUBECONFIG="${VLAB_WORK_DIR}/manager-sa.kubeconfig"
   VLAB_APPROVER_KUBECONFIG="${VLAB_WORK_DIR}/approver-sa.kubeconfig"
@@ -127,8 +76,6 @@ VLAB_SWITCH_LABEL="vlab.sonic.k8c.io/lab=clos"
   VLAB_APPROVER_HEALTH_ADDR="127.0.0.1:18083"
   VLAB_ENROLLMENT_ENV="${VLAB_WORK_DIR}/enrollment.env"
   VLAB_ARTIFACT_PID="${VLAB_WORK_DIR}/ztp-artifacts.pid"
-  # The VLAB_DELIVERY the lab was brought up with; run.sh compares.
-  VLAB_DELIVERY_FILE="${VLAB_WORK_DIR}/delivery"
 }
 
 # Exit code a scenario uses to report that it was skipped.
@@ -165,15 +112,6 @@ vlab::die() {
 vlab::skip() {
   vlab::log "SKIP: $*"
   exit "${VLAB_SKIP_CODE}"
-}
-
-# vlab::switchlet_lab succeeds if every switch of the lab runs the switchlet
-# that its ZTP script installed.
-vlab::switchlet_lab() { [[ "${VLAB_DELIVERY}" == switchlet ]]; }
-
-# vlab::push_only REASON skips a scenario that only push delivery can run.
-vlab::push_only() {
-  ! vlab::switchlet_lab || vlab::skip "VLAB_DELIVERY=switchlet: $*"
 }
 
 vlab::require() {
@@ -431,18 +369,6 @@ for k in diff[:40]:
 print(len(diff), "fields differ" if diff else "fields differ: same content, other formatting or order")
 EOF
   return 1
-}
-
-# vlab::agent_tls_ok IP checks that the agent at IP presents a certificate from
-# the CA in VLAB_TLS_DIR for VLAB_TLS_SERVER_NAME.
-vlab::agent_tls_ok() {
-  local ip="$1"
-  [[ -s "${VLAB_TLS_DIR}/ca.crt" && -s "${VLAB_TLS_DIR}/client.crt" ]] || return 1
-  timeout 20 openssl s_client -connect "${ip}:${VLAB_AGENT_PORT}" \
-    -CAfile "${VLAB_TLS_DIR}/ca.crt" \
-    -cert "${VLAB_TLS_DIR}/client.crt" -key "${VLAB_TLS_DIR}/client.key" \
-    -verify_hostname "${VLAB_TLS_SERVER_NAME}" -verify_return_error \
-    -alpn h2 </dev/null >/dev/null 2>&1
 }
 
 # vlab::pid_running PIDFILE succeeds while the process in PIDFILE runs.

@@ -40,10 +40,6 @@ spec:
       name: SNMPUsers
       priority: 1
       type: string
-    - jsonPath: .status.recovery
-      name: Recovery
-      priority: 1
-      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -341,15 +337,11 @@ spec:
                 x-kubernetes-list-type: map
               configurationVerified:
                 type: boolean
-              gatewayVerified:
-                type: boolean
               observedGeneration:
                 format: int64
                 type: integer
               persistenceVerified:
                 type: boolean
-              recovery:
-                type: string
               runtimeVerified:
                 type: boolean
             type: object

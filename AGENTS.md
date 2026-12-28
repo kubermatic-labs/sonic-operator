@@ -12,12 +12,11 @@ SONiC switches, plus the agent that runs on each switch.
 | Path | What it is |
 | --- | --- |
 | `api/v1alpha1` | CRD types. Generated from them: `zz_generated.*`, the applyconfigurations, the CRDs in `config/crd` and `docs/api-reference/api.md` |
-| `cmd/` | Binaries: the manager (`main.go`), `agent`, `agent_cli`, `kubectl-sonic`, `provisioning-server`, `host-recovery` and `artifact-supervisor` |
+| `cmd/` | Binaries: the manager (`main.go`), `agent`, `kubectl-sonic`, `provisioning-server`, `host-recovery` and `artifact-supervisor` |
 | `internal/controller` | Manager controllers: Switch, SwitchConfig delivery, the intent compiler, SwitchArtifact and its rollouts, the CSR approver and switch access |
 | `internal/agent/txn` | The agent's transaction engine: snapshot, journal, watchdog, apply, verify, confirm and rollback |
 | `internal/agent/sonic` | CONFIG_DB backends: the network journal and ownership, the breakout journal and the host journal |
-| `internal/agent/agent_server` | The agent process: start-up, and the apply, verify, ownership and read path that the switchlet and the gRPC server share. It must not import gRPC |
-| `internal/agent/grpcserver` | The agent's gRPC server for push delivery, a thin layer over `agent_server` |
+| `internal/agent/agent_server` | The agent process: start-up, and the apply, verify, ownership and read path of the switchlet. It must not import gRPC |
 | `internal/switchlet` | The switchlet, which delivers configuration on the switch side when the switch enrolls itself |
 | `internal/enrollment`, `internal/ztp`, `internal/onie` | Enrollment, ZTP script rendering and ONIE |
 | `test/vlab` | The virtual lab: SONiC-VS VMs, the scenarios and `run.sh`. See [test/vlab/README.md](test/vlab/README.md) |
@@ -98,10 +97,8 @@ generated files together with the change that needs them.
 
 ## Virtual lab
 
-The lab in `test/vlab` runs the manager and real agents against SONiC-VS VMs.
-`VLAB_DELIVERY=switchlet` brings it up without push delivery: every switch runs
-the switchlet its generated ZTP script installed. A new scenario must run in
-that lab.
+The lab in `test/vlab` runs the manager and real switchlets against SONiC-VS VMs.
+Every switch runs the switchlet its generated ZTP script installed.
 `.github/workflows/vlab.yml` runs it:
 
 - on pull requests to `main` that are **ready for review**. Drafts are
@@ -110,8 +107,8 @@ that lab.
 - every night on `main`;
 - on demand.
 
-The push lab and the switchlet lab run as parallel jobs. The longest takes about
-75–95 minutes.
+Two labs run as parallel jobs: `switchlet` with all scenarios, and `upgrade` with
+`099-switchlet-upgrade` alone.
 
 - Read the result from the log, not from the artifacts:
   `gh run view <id> --log | cut -f3- | cut -c30- | grep -E '^passed '`.
@@ -122,9 +119,9 @@ The push lab and the switchlet lab run as parallel jobs. The longest takes about
   naming the manual step, and exits `78`. `run.sh` then stops.
 - A scenario that needs longer than the default 600 s to clean up declares
   `# vlab-scenario-kill-after: SECONDS` in its header.
-- `test/vlab/selftest.sh` tests `run.sh`, the save in `lib.sh`, the helpers in `switchlet.sh` and the cleanup of
-  scenarios `042` and `085` against stubs, without a lab, in about two minutes. Run it when
-  you change any of them.
+- `test/vlab/selftest.sh` tests `run.sh`, the save in `lib.sh`, the helpers in
+  `switchlet.sh` and the cleanup of scenario `042` against stubs, without a lab, in
+  about a minute. Run it when you change any of them.
 - A failure in a scenario your change does not touch can be a flake or a
   known issue on the base branch. Read that scenario's log before you change
   your code.

@@ -6,8 +6,9 @@ the manager, the CSR approver, their CRDs, RBAC and namespaces. The switches
 install their side themselves at their first boot; see
 [First switch](/installation/first-switch).
 
-An installation that still pushes configuration to its switches is described in
-[Push delivery (deprecated)](/installation/push-delivery).
+An installation of an older release that pushes configuration to its switches has
+to be prepared first: [Upgrading from a release with push
+delivery](/installation/remove-push).
 
 ## The profile
 
@@ -197,37 +198,10 @@ spec:
 Switches keep their configuration while the manager is away, and a generation in
 flight does not need it.
 
-### From a release with push as the default
+### From a release with push delivery
 
-This release makes the switchlet the default. **No existing switch changes how
-it is delivered**: earlier releases stored nothing for a `Switch` without
-`spec.configDelivery`, so the manager writes `Push` into it when it first sees
-it after the upgrade. A `Switch` that no manager handled before gets
-`Switchlet`. That includes a push-managed switch whose object you create anew,
-for example in another cluster.
-
-1. Before the upgrade, look for switches that already say `Switchlet`:
-
-   ```sh
-   kubectl get switches -o custom-columns='NAME:.metadata.name,DELIVERY:.spec.configDelivery'
-   ```
-
-   `--enable-switchlet-delivery` is now on by default. If your manager ran
-   without it, it pushed to these switches whatever the field said, and stops
-   after the upgrade. Set the field to `Push` until you reinstall such a switch.
-2. Add `configDelivery: Push` to the manifests of the push-managed switches in
-   your repository, so that they say what the cluster says.
-3. Keep your install profile and its flags, and upgrade.
-4. Every push-managed `Switch` now reports the condition `DeliverySupported` with
-   reason `PushDeprecated`:
-
-   ```sh
-   kubectl get switches -o custom-columns='NAME:.metadata.name,DELIVERY:.status.configDelivery'
-   ```
-
-5. Move them one at a time with
-   [Moving a switch to the switchlet](/usage/switchlet-migration), **before**
-   you install the next release: it can no longer deliver to them.
+This release can no longer push. Follow [Upgrading from a release with push
+delivery](/installation/remove-push) before you upgrade.
 
 ## Uninstall
 

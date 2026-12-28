@@ -2,10 +2,9 @@
 
 # SPDX-License-Identifier: Apache-2.0
 
-# Helpers of the scenarios that change host settings (046-management-system
-# by push delivery, 057-switchlet-port-system by the switchlet). Source it
-# after lib.sh. They work on the switch at the address in ip, which the
-# scenario sets.
+# Helpers of the scenario that changes host settings
+# (057-switchlet-port-system). Source it after lib.sh. They work on the switch at
+# the address in ip, which the scenario sets.
 
 # shellcheck disable=SC2154 # ip is set by the scenario
 

@@ -14,5 +14,4 @@ if [ -d "/etc/resolvconf/resolv.conf.d" ]; then
 else
   echo "Warning: resolvconf not found, skipping DNS configuration"
 fi
-# The agent itself is built from this checkout and started by redeploy_agent.sh.
 echo "Node setup completed successfully"

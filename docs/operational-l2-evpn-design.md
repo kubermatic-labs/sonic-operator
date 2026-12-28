@@ -1,6 +1,6 @@
 # Operational L2 EVPN/VXLAN design
 
-This document explains the design of the L2 EVPN/VXLAN feature: what it aims to deliver, how ownership is split between resources, and why activation happens in a fixed order. For usage, see [EVPN/VXLAN](usage/evpn-vxlan.md). For hardware status, see [EVPN/VXLAN hardware compatibility](usage/evpn-hardware-qualification.md).
+This document explains the design of the L2 EVPN/VXLAN feature: what it aims to deliver, how ownership is split between resources, and why activation happens in a fixed order. It was written when the manager still pushed configuration to the agent; where it speaks of controller gates, staging in several steps and conditions per resource, read the usage page for how the switchlet does it. For usage, see [EVPN/VXLAN](usage/evpn-vxlan.md). For hardware status, see [EVPN/VXLAN hardware compatibility](usage/evpn-hardware-qualification.md).
 
 ## Goals
 

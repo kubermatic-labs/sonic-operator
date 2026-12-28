@@ -27,13 +27,6 @@ func NewErrorStatus(code uint32, message string) *Status {
 	}
 }
 
-func NewCorrectStatus() *Status {
-	return &Status{
-		Code:    0,
-		Message: "",
-	}
-}
-
 type TypeMeta struct {
 	Kind string `json:"kind"`
 }

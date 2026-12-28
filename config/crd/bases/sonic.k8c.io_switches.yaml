@@ -139,19 +139,14 @@ spec:
               configDelivery:
                 description: |-
                   ConfigDelivery selects how the switch receives its configuration.
-                  Switchlet means the switch's agent watches its own SwitchConfig in
-                  kube-apiserver with its enrolled client certificate: the manager then
-                  opens no connection to the switch, neither to deliver SwitchConfig
-                  generations nor for any per-kind write or observation. Push lets the
-                  manager dial the switch's agent; it is deprecated and removed in the
-                  next release. If the field is not set, the manager sets it: to
-                  Switchlet on a new Switch, and to Push on a Switch that a manager of an
-                  earlier release already handled, because Push was the default then. The
-                  manager honours Switchlet, and sets the field, only while it runs with
-                  --enable-switchlet-delivery (on by default); without it the switch is
-                  delivered by push.
+                  Switchlet, the only value, means that the switch's agent watches its own
+                  SwitchConfig in kube-apiserver with its enrolled client certificate: the
+                  manager opens no connection to the switch. The manager sets the field on
+                  a new Switch. It does not on a Switch that an earlier release configured
+                  by push, and it configures neither that one nor one with the value Push:
+                  the condition DeliverySupported says so. Set the field when the switch is
+                  reinstalled for its switchlet.
                 enum:
-                - Push
                 - Switchlet
                 type: string
               containers:
@@ -280,10 +275,12 @@ spec:
                 description: MacAddress is the MAC address assigned to this interface.
                 type: string
               management:
+                description: |-
+                  Management is the management address of a switch. The operator does not
+                  connect to it.
                 properties:
                   credentials:
-                    description: ObjectReference contains enough information to let
-                      you inspect or modify the referred object.
+                    description: Credentials is not used any more.
                     properties:
                       apiVersion:
                         description: API version of the referent.
@@ -326,13 +323,15 @@ spec:
                     type: object
                     x-kubernetes-map-type: atomic
                   host:
+                    description: Host is the address of the management interface.
                     type: string
                   port:
+                    description: |-
+                      Port is not used any more. It was the port of the agent that push
+                      delivery connected to.
                     type: string
                 required:
-                - credentials
                 - host
-                - port
                 type: object
               nextBootMode:
                 description: |-
@@ -519,9 +518,10 @@ spec:
                 x-kubernetes-list-type: map
               configDelivery:
                 description: |-
-                  ConfigDelivery is how the manager delivers configuration to the
-                  switch. The manager restores spec.configDelivery from it if the field
-                  is removed.
+                  ConfigDelivery is the last delivery the manager used for the switch. The
+                  manager restores spec.configDelivery from it if the field is removed.
+                enum:
+                - Switchlet
                 type: string
               enrolledProvisioningGeneration:
                 description: |-

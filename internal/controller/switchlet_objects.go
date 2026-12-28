@@ -13,34 +13,22 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/util/workqueue"
-	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
-	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 )
 
-// Status of the per-kind objects of a switch delivered by its switchlet.
+// Status of the per-kind objects of a switch.
 //
-// The manager never dials such a switch, so nothing is observed per object.
-// Ready, Synced and their sub-conditions follow from what the switchlet
-// reports for the SwitchConfig generation that includes the object. Each
-// object has one writer of them:
-//
-//   - the SwitchConfig compiler (SwitchConfigReconciler), in the same write as
-//     Compiled and Applied;
-//   - for an object that still carries a finalizer of push delivery
-//     (holdsPushFinalizer), the per-kind reconciler, which reports that the
-//     recorded operation is held.
-//
-// The per-kind reconcilers leave every other object alone.
+// The manager never dials a switch, so nothing is observed per object. Ready,
+// Synced and their sub-conditions follow from what the switchlet reports for
+// the SwitchConfig generation that includes the object. The SwitchConfig
+// compiler (SwitchConfigReconciler) writes them, in the same write as Compiled
+// and Applied. An object that still carries a finalizer of push delivery
+// (holdsPushFinalizer) reports that instead (reportPushFinalizers).
 
 // Reasons of Ready and its sub-conditions, besides those of Compiled and
 // Applied, of the switchlet (SwitchConfig condition Configured) and of the
@@ -63,20 +51,6 @@ const (
 	conditionRecoveryReady      = "RecoveryReady"
 )
 
-// deliveredBySwitchlet reports whether the Switch name is delivered by its
-// switchlet. Without --enable-switchlet-delivery it reads nothing. A missing
-// Switch is not, so that the caller reports it as before.
-func deliveredBySwitchlet(ctx context.Context, reader client.Reader, name string) (bool, error) {
-	if !switchutil.SwitchletDeliveryEnabled() || name == "" {
-		return false, nil
-	}
-	sw := &api.Switch{}
-	if err := reader.Get(ctx, client.ObjectKey{Name: name}, sw); err != nil {
-		return false, client.IgnoreNotFound(err)
-	}
-	return switchutil.DeliveredBySwitchlet(sw), nil
-}
-
 // holdsPushFinalizer reports whether push delivery left a finalizer on obj
 // that only the switch, or an operator, can release.
 func holdsPushFinalizer(obj client.Object) bool {
@@ -87,7 +61,7 @@ func holdsPushFinalizer(obj client.Object) bool {
 }
 
 // pushFinalizerChanged passes updates that hand the status of an object of a
-// switchlet switch from the per-kind reconciler to the compiler, or back.
+// switch from reportPushFinalizers to the report of its switchlet.
 var pushFinalizerChanged = predicate.Funcs{
 	UpdateFunc: func(e event.UpdateEvent) bool {
 		return holdsPushFinalizer(e.ObjectOld) != holdsPushFinalizer(e.ObjectNew)
@@ -103,7 +77,7 @@ var switchletConnectionChanged = predicate.Funcs{
 	UpdateFunc: func(e event.UpdateEvent) bool {
 		before, ok1 := e.ObjectOld.(*api.Switch)
 		after, ok2 := e.ObjectNew.(*api.Switch)
-		return ok1 && ok2 && switchutil.DeliveredBySwitchlet(after) && connectionKey(before) != connectionKey(after)
+		return ok1 && ok2 && connectionKey(before) != connectionKey(after)
 	},
 	CreateFunc:  func(event.CreateEvent) bool { return false },
 	DeleteFunc:  func(event.DeleteEvent) bool { return false },
@@ -116,30 +90,6 @@ func connectionKey(sw *api.Switch) string {
 		return ""
 	}
 	return string(c.Status) + "/" + c.Reason
-}
-
-// enqueueDeliveryChange maps a Switch whose spec.configDelivery changed to
-// its objects of one kind. A reconciler that leaves the objects of a switchlet
-// switch alone does not look at them again by itself.
-func enqueueDeliveryChange(c client.Reader, kind string) handler.EventHandler {
-	return handler.Funcs{UpdateFunc: func(ctx context.Context, e event.UpdateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
-		before, ok1 := e.ObjectOld.(*api.Switch)
-		after, ok2 := e.ObjectNew.(*api.Switch)
-		if !ok1 || !ok2 || before.UsesSwitchlet() == after.UsesSwitchlet() {
-			return
-		}
-		_, list := compileObjects(kind)
-		if err := c.List(ctx, list); err != nil {
-			ctrl.LoggerFrom(ctx).Error(err, "listing the objects of a Switch whose delivery changed", "kind", kind)
-			return
-		}
-		_ = meta.EachListItem(list, func(item runtime.Object) error {
-			if obj := item.(client.Object); compileSourceSwitch(obj) == after.Name {
-				q.Add(reconcile.Request{NamespacedName: client.ObjectKeyFromObject(obj)})
-			}
-			return nil
-		})
-	}}
 }
 
 // switchletObjects is what the compiler knows about the objects of one
@@ -164,12 +114,8 @@ type switchletObjects struct {
 	rollback, culprit string
 }
 
-// newSwitchletObjects returns the report for the objects of sw, or nil when
-// sw is delivered by push.
+// newSwitchletObjects returns the report for the objects of sw.
 func newSwitchletObjects(sw *api.Switch, config *api.SwitchConfig, desired *api.SwitchConfigSpec, sources []compileSource, result compileResult, heldReason, heldMessage string) *switchletObjects {
-	if !switchutil.DeliveredBySwitchlet(sw) {
-		return nil
-	}
 	p := &switchletObjects{sw: sw, config: config, desired: desired, heldReason: heldReason, heldMessage: heldMessage}
 	configured := meta.FindStatusCondition(config.Status.Conditions, api.SwitchConfigConditionConfigured)
 	if config.Generation <= 0 || configured == nil || configured.ObservedGeneration != config.Generation || configured.Status != metav1.ConditionFalse {
@@ -198,8 +144,12 @@ func newSwitchletObjects(sw *api.Switch, config *api.SwitchConfig, desired *api.
 // compiler wrote this generation of the object before, which it recorded in
 // Applied, and nothing else that the object's part depends on changed since.
 func (p *switchletObjects) contains(s compileSource) bool {
-	if p.heldReason == "" {
+	switch p.heldReason {
+	case "":
 		return true
+	case reasonPushRemoved:
+		// Push applied it, and nothing keeps it applied.
+		return false
 	}
 	c := meta.FindStatusCondition(*compileSourceConditions(s.Obj), ConditionApplied)
 	return p.config.Generation > 0 && c != nil && c.ObservedGeneration == s.Obj.GetGeneration() && c.Reason != appliedReasonNotCompiled &&
@@ -282,11 +232,7 @@ func (p *switchletObjects) ready(s compileSource, o compileOutcome, applied *met
 	stale, observing := switchletStale(meta.FindStatusCondition(p.sw.Status.Conditions, api.SwitchConditionSwitchletConnected))
 	switch {
 	case !o.Compiled:
-		message := "Not part of the switch's SwitchConfig: " + o.Message
-		if s.Kind == "FRRMigration" {
-			message += ". A switchlet does not migrate FRR: the FRR mode is set when the switch is provisioned"
-		}
-		return metav1.Condition{Status: metav1.ConditionFalse, Reason: o.Reason, Message: message}
+		return metav1.Condition{Status: metav1.ConditionFalse, Reason: o.Reason, Message: "Not part of the switch's SwitchConfig: " + o.Message}
 	case o.Observed:
 		return metav1.Condition{Status: metav1.ConditionUnknown, Reason: objectReasonObserveNotReported,
 			Message: "The object is in managementPolicy Observe. On a switch delivered by its switchlet it is neither written nor observed: the switchlet leaves its configuration alone and does not report it"}
@@ -351,14 +297,6 @@ func (p *switchletObjects) setStatus(s compileSource, o compileOutcome, applied 
 	case *api.SwitchVLAN:
 		set(ready, conditionSynced)
 		p.setVLANStatus(obj, verified)
-	case *api.SwitchPortBreakout:
-		set(ready, conditionConfigurationReady, conditionPersistenceReady)
-		set(runtimeReady, conditionRuntimeReady)
-		meta.RemoveStatusCondition(&obj.Status.Conditions, "Progressing")
-		obj.Status = api.SwitchPortBreakoutStatus{
-			ObservedGeneration: obj.Generation, TargetIdentity: obj.Status.TargetIdentity, PreviousChildren: obj.Status.PreviousChildren, Pending: obj.Status.Pending,
-			ConfigurationVerified: verified, PersistenceVerified: verified, Message: ready.Message, Conditions: obj.Status.Conditions,
-		}
 	case *api.SwitchManagement, *api.SwitchSystem:
 		// A confirmed generation leaves nothing to recover.
 		set(ready, conditionConfigurationReady, conditionPersistenceReady, conditionRecoveryReady)
@@ -393,13 +331,13 @@ func (r *SwitchConfigReconciler) clearPortConfiguration(ctx context.Context, obj
 // to the authority that push delivery took.
 func (p *switchletObjects) setVLANStatus(v *api.SwitchVLAN, verified bool) {
 	st := &v.Status
-	st.ObservedGeneration, st.AdoptionDigest = v.Generation, ""
+	st.ObservedGeneration = v.Generation
 	st.RuntimeVerified, st.PersistenceVerified = false, verified
 	st.Exists, st.Members = nil, nil
 	if !verified {
 		return
 	}
-	if _, ok := (vlanDelivery{switchlet: true, config: p.config}).reported(v); !ok {
+	if _, ok := (vlanDelivery{config: p.config}).reported(v); !ok {
 		return
 	}
 	i := slices.IndexFunc(p.config.Status.VLANs.Items, func(item api.SwitchConfigVLANStatus) bool { return item.ID == v.Spec.VLANID })
@@ -455,8 +393,6 @@ func switchletEntry(s compileSource) string {
 		return s.Kind + "/" + name
 	case *api.SwitchSystem:
 		return s.Kind + "/system"
-	case *api.SwitchPortBreakout:
-		return ""
 	}
 	_, target, err := networkDesired(s.Kind, s.Obj)
 	if err != nil {

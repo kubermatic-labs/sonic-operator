@@ -5,21 +5,12 @@
 
 # Scenario: convergence.
 #
-# Every lab Switch converges: the manager reaches the agent on the SONiC VM
-# over mutual TLS, reports device facts and ports in Switch status, and adopts
-# the switch's interfaces as SwitchInterface objects. The reported facts are
-# compared with what the switch itself says over SSH, because a Switch is
-# Ready as soon as it is accepted, also when its agent cannot be reached.
-#
-# A switch with spec.configDelivery Switchlet is not dialed: its switchlet
-# reports the same facts in its SwitchConfig. For such a switch the scenario
-# also requires that the report is current (DeviceReported, and Ready on every
-# SwitchInterface) and compares the operational state and the LLDP neighbor of
-# every port with the switch. 052 runs it with a switchlet leaf.
-#
-# Migration step 1 extends this scenario: convergence through SwitchConfig,
-# with appliedGeneration matching the compiled generation and per-source
-# Compiled and Applied conditions set.
+# Every lab Switch converges: its switchlet reports the device facts, the ports
+# and the LLDP neighbors in its SwitchConfig, and the manager takes them over
+# into Switch status and creates the switch's SwitchInterface objects. The
+# reported facts, the operational state and the neighbor of every port are
+# compared with what the switch itself says over SSH. The manager never
+# connects to a switch.
 
 set -euo pipefail
 
@@ -37,7 +28,7 @@ adopted_interfaces() {
     grep -c .
 }
 
-# switch_converged SWITCH succeeds once the agent-reported status is complete.
+# switch_converged SWITCH succeeds once the reported status is complete.
 switch_converged() {
   local sw="$1"
   [[ "$(switch_field "${sw}" '{.status.state}')" == "Ready" &&
@@ -89,8 +80,6 @@ check_against_device() {
   return "${ok}"
 }
 
-uses_switchlet() { [[ "$(switch_field "$1" '{.spec.configDelivery}')" == "Switchlet" ]]; }
-
 # device_ports IP prints "PORT|OPER|NEIGHBOR" for every port, as the switch
 # has it now. OPER is up, down or empty; NEIGHBOR is the LLDP system name.
 device_ports() {
@@ -140,7 +129,7 @@ rc=0
 for sw in "${switches[@]}"; do
   vlab::log "waiting for ${sw} to converge"
   if vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 10 "${sw} to converge" switch_converged "${sw}" &&
-    check_against_device "${sw}" && { ! uses_switchlet "${sw}" || check_reported_ports "${sw}"; }; then
+    check_against_device "${sw}" && check_reported_ports "${sw}"; then
     vlab::log "${sw}: converged"
   else
     kubectl get switch "${sw}" -o yaml >&2 || true
@@ -148,11 +137,9 @@ for sw in "${switches[@]}"; do
   fi
 done
 
-# A converged Switch must stay converged through further reconciles, and the
-# manager must keep reaching the agents.
+# A converged Switch must stay converged through further reconciles.
 if ((rc == 0)); then
   vlab::log "checking that the switches stay converged through one requeue period"
-  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   sleep 75 # one full requeue period of the Switch reconciler (60s) plus slack
   for sw in "${switches[@]}"; do
     if ! switch_converged "${sw}"; then
@@ -161,14 +148,6 @@ if ((rc == 0)); then
       rc=1
     fi
   done
-  if grep -q 'Switch agent is unavailable' "${VLAB_MANAGER_LOG}"; then
-    unavailable="$(grep 'Switch agent is unavailable' "${VLAB_MANAGER_LOG}" | awk -v s="${since}" '$0 >= s' | head -n 5)"
-    if [[ -n "${unavailable}" ]]; then
-      vlab::log "the manager could not reach an agent after ${since}:"
-      printf '%s\n' "${unavailable}" >&2
-      rc=1
-    fi
-  fi
 fi
 
 kubectl get switches -o wide

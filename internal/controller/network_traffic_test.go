@@ -6,12 +6,9 @@ package controller
 import (
 	"encoding/json"
 	"reflect"
-	"slices"
 	"testing"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func trafficInvalidFields(kind string, duplicate bool) map[string]any {
@@ -42,97 +39,6 @@ func trafficInvalidFields(kind string, duplicate bool) map[string]any {
 		return map[string]any{"interfaceName": "eth0"}
 	default:
 		panic("unknown traffic kind")
-	}
-}
-
-func TestTrafficGroupedGate(t *testing.T) {
-	t.Parallel()
-	for _, resource := range networkTestSpecs {
-		if !isTrafficKind(resource.kind) {
-			continue
-		}
-		for _, phase := range []string{"observe", "bound", "delete"} {
-			t.Run(resource.kind+"/"+phase, func(t *testing.T) {
-				t.Parallel()
-				obj, _, a, c, r := networkFixture(t, resource.kind, resource.spec)
-				req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)}
-				if phase != "observe" {
-					if _, err := r.Reconcile(t.Context(), req); err != nil {
-						t.Fatal(err)
-					}
-					if err := c.Get(t.Context(), req.NamespacedName, obj); err != nil {
-						t.Fatal(err)
-					}
-					if phase == "delete" {
-						if err := c.Delete(t.Context(), obj); err != nil {
-							t.Fatal(err)
-						}
-					}
-				}
-				r.AllowTrafficPolicy = false
-				_, err := r.Reconcile(t.Context(), req)
-				if (err != nil) != (phase != "observe") {
-					t.Fatalf("phase %s: %v", phase, err)
-				}
-				if len(a.requests) != 0 || len(a.recoveries) != 0 {
-					t.Fatal("disabled traffic gate allowed Ensure or Recover")
-				}
-				if err := c.Get(t.Context(), req.NamespacedName, obj); err != nil {
-					t.Fatal(err)
-				}
-				if phase != "observe" && !slices.Contains(obj.GetFinalizers(), networkRecoveryFinalizer) {
-					t.Fatal("blocked recovery lost finalizer")
-				}
-				if phase == "observe" {
-					_, status, _ := networkFields(obj)
-					if string(status.Observed.Raw) != string(a.current.Observed) {
-						t.Fatal("disabled gate prevented observation")
-					}
-				}
-			})
-		}
-	}
-}
-
-func TestTrafficRecoveryImmutableSelectors(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct{ kind, field, value string }{
-		{"ACLPolicy", "name", "other"}, {"ACLBinding", "policy", "other"},
-		{"QoSMap", "name", "other"}, {"QoSMap", "type", "TCToQueue"},
-		{"Scheduler", "name", "other"}, {"QoSBinding", "interfaceName", "Ethernet4"},
-	} {
-		t.Run(tc.kind+"/"+tc.field, func(t *testing.T) {
-			t.Parallel()
-			for _, resource := range networkTestSpecs {
-				if resource.kind != tc.kind {
-					continue
-				}
-				obj, _, a, c, r := networkFixture(t, resource.kind, resource.spec)
-				req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)}
-				if _, err := r.Reconcile(t.Context(), req); err != nil {
-					t.Fatal(err)
-				}
-				if err := c.Get(t.Context(), req.NamespacedName, obj); err != nil {
-					t.Fatal(err)
-				}
-				raw, _ := json.Marshal(map[string]any{"spec": map[string]any{tc.field: tc.value}})
-				if err := json.Unmarshal(raw, obj); err != nil {
-					t.Fatal(err)
-				}
-				if err := c.Update(t.Context(), obj); err != nil {
-					t.Fatal(err)
-				}
-				if err := c.Delete(t.Context(), obj); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := r.Reconcile(t.Context(), req); err == nil {
-					t.Fatal("changed selector recovered")
-				}
-				if len(a.recoveries) != 0 || len(a.requests) != 0 {
-					t.Fatal("changed selector contacted write RPC")
-				}
-			}
-		})
 	}
 }
 
@@ -185,7 +91,7 @@ func TestTrafficValidation(t *testing.T) {
 	for _, tc := range trafficValidationCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			obj, _, a, _, r := networkFixture(t, tc.kind, tc.spec)
+			obj := networkTestObject(t, tc.kind, tc.spec)
 			original := obj.DeepCopyObject()
 			req, target, err := networkDesired(tc.kind, obj)
 			if (err == nil) != tc.valid {
@@ -207,20 +113,13 @@ func TestTrafficValidation(t *testing.T) {
 						t.Fatal("missing meterType default")
 					}
 				}
-			} else {
-				if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)}); err == nil {
-					t.Fatal("invalid spec reconciled")
-				}
-				if len(a.requests) != 0 {
-					t.Fatal("invalid spec wrote")
-				}
 			}
 		})
 	}
 	// Values above OpenAPI int64 must also be rejected by admission-bypassing callers.
 	for _, field := range []string{"committedRate", "peakRate", "committedBurst", "peakBurst"} {
 		t.Run(field+" overflow", func(t *testing.T) {
-			obj, _, _, _, _ := networkFixture(t, "Scheduler", `{"name":"strict","algorithm":"STRICT","`+field+`":9223372036854775808}`)
+			obj := networkTestObject(t, "Scheduler", `{"name":"strict","algorithm":"STRICT","`+field+`":9223372036854775808}`)
 			if _, _, err := networkDesired("Scheduler", obj); err == nil {
 				t.Fatal("uint64 above int64 accepted")
 			}

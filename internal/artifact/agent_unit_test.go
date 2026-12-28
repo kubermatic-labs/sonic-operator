@@ -159,13 +159,13 @@ func TestBundleRequiresFleetHostV2ForTransactions(t *testing.T) {
 		t.Fatalf("transactions without the host recovery baseline: %v", err)
 	}
 	// FleetHostV1's watchdog does not watch the transaction journal.
-	b, _ = bootstrapFixture(t)
+	b = bootstrapFixture(t)
 	b.Bootstrap.HostRecovery = hostBootstrapFixture(t)
 	b.Agent = &o
 	if err := b.Validate(false); err == nil || !strings.Contains(err.Error(), "journalLayout FleetHostV2") || !strings.Contains(err.Error(), "cannot enable transactions in place") {
 		t.Fatalf("transactions on FleetHostV1: %v", err)
 	}
-	b, _ = hostBootstrapV2Fixture(t)
+	b = hostBootstrapV2Fixture(t)
 	b.Agent = &o
 	if err := b.Validate(false); err != nil {
 		t.Fatalf("transactions on FleetHostV2: %v", err)

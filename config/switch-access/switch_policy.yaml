@@ -197,7 +197,6 @@ spec:
         object.?status.?runtimeVerified.orValue(false) == oldObject.?status.?runtimeVerified.orValue(false) &&
         object.?status.?persistenceVerified.orValue(false) == oldObject.?status.?persistenceVerified.orValue(false) &&
         object.?status.?recoveryPhase.orValue('') == oldObject.?status.?recoveryPhase.orValue('') &&
-        object.?status.?target.orValue('') == oldObject.?status.?target.orValue('') &&
         object.?status.?identity.orValue('') == oldObject.?status.?identity.orValue('') &&
         object.?status.?confirmedGeneration.orValue(0) == oldObject.?status.?confirmedGeneration.orValue(0) &&
         object.?status.?rolledBackGeneration.orValue(0) == oldObject.?status.?rolledBackGeneration.orValue(0) &&

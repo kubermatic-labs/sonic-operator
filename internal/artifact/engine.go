@@ -112,7 +112,6 @@ type bootManifest struct {
 	BootID           string            `json:"bootID,omitempty"`
 }
 type Engine struct {
-	atomicCheckpoint      func(string, string) error
 	AvailableSpace        func(string) (uint64, error)
 	PlanTLS               func(Bundle) (bool, error)
 	RecoveryInput         func(string) ([]byte, fs.FileMode, bool, error)

@@ -127,13 +127,3 @@ func (b Bundle) WithoutContent() Bundle {
 	}
 	return b
 }
-
-func (b Bundle) BootstrapContent() map[string][]byte {
-	out := map[string][]byte{}
-	if b.Bootstrap != nil {
-		out[b.Bootstrap.SupervisorSHA256] = b.Bootstrap.Supervisor
-		out[b.Bootstrap.PolicySHA256] = b.Bootstrap.Policy
-		_ = b.Bootstrap.HostRecovery.payloads(func(hash string, p *[]byte, _ uint64) error { out[hash] = *p; return nil })
-	}
-	return out
-}

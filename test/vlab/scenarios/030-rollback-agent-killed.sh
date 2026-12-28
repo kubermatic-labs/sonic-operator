@@ -15,21 +15,10 @@
 # The cut is the one of 020-mgmt-route-cut-rollback. The management path is
 # cut while the agent is killed, so the kill is armed on the switch itself
 # before the generation is sent: a small local loop that kills the agent as
-# soon as the transaction journal reaches phase Verified. With
-# VLAB_DELIVERY=switchlet that is the process of the installed service, with
-# Restart=no in a drop-in under /run; with push it is the agent container.
+# soon as the transaction journal reaches phase Verified. That is the process of
+# the installed service, with Restart=no in a drop-in under /run.
 #
-# Needs VLAB_DELIVERY=switchlet. With VLAB_DELIVERY=push it needs
-# the agent with -switchconfig-transactions, the watchdog installed
-# with test/emulation/clos/install_watchdog.sh, and the manager with
-# SwitchConfig delivery and network writes:
-#
-#   AGENT_ARGS="-read-only=false -allow-network-config \
-#     -network-journal-dir /var/lib/sonic-operator-network \
-#     -switchconfig-transactions -transaction-journal-dir /var/lib/sonic-operator-txn \
-#     -host-journal-dir /var/lib/sonic-operator-host-journal"
-#   VLAB_MANAGER_ARGS="--observe-only=false --allow-network-config \
-#     --enable-switchconfig-compiler --deliver-switchconfig"
+# Needs the manager with --enable-switchconfig-compiler; skipped otherwise.
 
 set -euo pipefail
 
@@ -48,26 +37,18 @@ OBJECT="vlab-030-agent-killed"
 NO_RESTART="/run/systemd/system/${SL_UNIT}.d"
 KILL_LOG="/tmp/vlab-030-kill.log"
 
-sl::require_delivery
+sl::require_leaf
 sw="${SL_SW}" ip="${SL_IP}"
 TXN_DIR="$(sl::flag_value transaction-journal-dir)" || true
-[[ -n "${TXN_DIR}" ]] || vlab::skip "the agent on ${sw} runs without -transaction-journal-dir (set AGENT_ARGS for redeploy_agent.sh)"
+[[ -n "${TXN_DIR}" ]] || vlab::die "${sw}: the switchlet runs without -transaction-journal-dir"
 [[ "$(vlab::ssh "${ip}" "systemctl is-active sonic-operator-host-recovery.timer" | tr -d '\r')" == "active" ]] ||
-  vlab::skip "the rollback watchdog is not installed on ${sw} (test/emulation/clos/install_watchdog.sh)"
+  vlab::die "${sw}: the rollback watchdog does not run"
 
 agent_restart() {
-  if vlab::switchlet_lab; then
-    vlab::ssh "${ip}" "sudo rm -rf ${NO_RESTART}; sudo systemctl daemon-reload; sudo systemctl reset-failed ${SL_UNIT} 2>/dev/null; sudo systemctl start ${SL_UNIT}" || true
-    return
-  fi
-  vlab::ssh "${ip}" "docker update --restart unless-stopped ${VLAB_AGENT_CONTAINER} >/dev/null && docker start ${VLAB_AGENT_CONTAINER} >/dev/null" || true
+  vlab::ssh "${ip}" "sudo rm -rf ${NO_RESTART}; sudo systemctl daemon-reload; sudo systemctl reset-failed ${SL_UNIT} 2>/dev/null; sudo systemctl start ${SL_UNIT}" || true
 }
 agent_running() {
-  if vlab::switchlet_lab; then
-    vlab::ssh "${ip}" "systemctl show -p ActiveState --value ${SL_UNIT} | sed 's/^active\$/true/; t; s/.*/false/'" | tr -d '\r'
-  else
-    vlab::ssh "${ip}" "docker inspect -f '{{.State.Running}}' ${VLAB_AGENT_CONTAINER}" | tr -d '\r'
-  fi
+  vlab::ssh "${ip}" "systemctl show -p ActiveState --value ${SL_UNIT} | sed 's/^active\$/true/; t; s/.*/false/'" | tr -d '\r'
 }
 cleanup() {
   vlab::ssh "${ip}" "sudo pkill -f 'vlab-[0]30-kill' >/dev/null 2>&1 || true" || true
@@ -102,16 +83,12 @@ watchdog_since="$(vlab::ssh "${ip}" "date '+%Y-%m-%d %H:%M:%S'" | tr -d '\r')"
 # Arm the kill on the switch: once the journal reaches Verified (applied and
 # verified, waiting for confirmation), stop the agent from restarting and
 # kill it, and record whether the cut was in CONFIG_DB at that moment.
-if vlab::switchlet_lab; then
-  # The drop-in takes effect before the kill: a daemon-reload in the loop could
-  # come after systemd started the switchlet again.
-  vlab::ssh "${ip}" "sudo install -d -m 0755 ${NO_RESTART} && printf '[Service]\\nRestart=no\\n' | sudo tee ${NO_RESTART}/vlab-030.conf >/dev/null && sudo systemctl daemon-reload"
-  [[ "$(vlab::ssh "${ip}" "systemctl show -p Restart --value ${SL_UNIT}" | tr -d '\r')" == no ]] ||
-    vlab::die "${sw}: systemd would start the switchlet again"
-  kill_agent="systemctl kill -s KILL ${SL_UNIT}"
-else
-  kill_agent="docker update --restart=no ${VLAB_AGENT_CONTAINER} >/dev/null; docker kill ${VLAB_AGENT_CONTAINER} >/dev/null"
-fi
+# The drop-in takes effect before the kill: a daemon-reload in the loop could
+# come after systemd started the switchlet again.
+vlab::ssh "${ip}" "sudo install -d -m 0755 ${NO_RESTART} && printf '[Service]\\nRestart=no\\n' | sudo tee ${NO_RESTART}/vlab-030.conf >/dev/null && sudo systemctl daemon-reload"
+[[ "$(vlab::ssh "${ip}" "systemctl show -p Restart --value ${SL_UNIT}" | tr -d '\r')" == no ]] ||
+  vlab::die "${sw}: systemd would start the switchlet again"
+kill_agent="systemctl kill -s KILL ${SL_UNIT}"
 read -r -d '' killer <<EOF || true
 for _ in \$(seq 1 3000); do
   if grep -q '"phase":"Verified"' ${TXN_DIR}/journal.json 2>/dev/null &&
@@ -160,11 +137,7 @@ vlab::log "generation ${cut_generation} cuts the management path"
 
 # See 020 for the switchlet, which confirms with attemptedGeneration.
 attempted() {
-  if vlab::switchlet_lab; then
-    cut_present
-  else
-    [[ "$(switchconfig_field '{.status.attemptedGeneration}')" == "${cut_generation}" ]]
-  fi
+  cut_present
 }
 if ! vlab::wait_for 300 2 "generation ${cut_generation} to be sent" attempted; then
   kubectl get switchl3interface "${OBJECT}" -o yaml >&2 || true
@@ -172,11 +145,10 @@ if ! vlab::wait_for 300 2 "generation ${cut_generation} to be sent" attempted; t
 fi
 sent_at=${SECONDS}
 
-# Applied: the management path is cut, and the agent is killed. With push
-# neither the agent nor SSH answers, because SSH takes the path that is cut;
-# from a switchlet's switch kube-apiserver does not answer.
+# Applied: the management path is cut, and the agent is killed. kube-apiserver
+# does not answer the switch.
 path_ok() {
-  if vlab::switchlet_lab; then sl::path_ok; else vlab::ssh "${ip}" true >/dev/null 2>&1; fi
+  sl::path_ok
 }
 cut_seen=0
 until ((SECONDS - sent_at > VLAB_TXN_DEADLINE)); do
@@ -197,7 +169,7 @@ cut_absent() {
 }
 # See 020 for the order.
 rolled_back() {
-  if vlab::switchlet_lab; then cut_absent && path_ok; else path_ok && ! cut_present; fi
+  cut_absent && path_ok
 }
 until rolled_back; do
   ((SECONDS - sent_at <= limit)) ||

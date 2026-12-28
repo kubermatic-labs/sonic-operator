@@ -16,19 +16,7 @@
 # - Restart the agent with the local write ceiling at observe-only: a
 #   generation with owned keys is refused, writes nothing and is reported.
 #
-# Needs VLAB_DELIVERY=switchlet. With VLAB_DELIVERY=push it needs
-# the agent with transactions and an ownership record, and the manager
-# with SwitchConfig delivery, network writes and ownership:
-#
-#   AGENT_ARGS="-write-ceiling=base,network \
-#     -network-journal-dir /var/lib/sonic-operator-network \
-#     -switchconfig-transactions -transaction-journal-dir /var/lib/sonic-operator-txn \
-#     -switchconfig-ownership-file /var/lib/sonic-operator-txn/ownership.json \
-#     -allow-transactions-without-watchdog"
-#   VLAB_MANAGER_ARGS="--observe-only=false --allow-network-config \
-#     --enable-switchconfig-compiler --deliver-switchconfig --switchconfig-ownership"
-#
-# (or the rollback watchdog instead of -allow-transactions-without-watchdog).
+# Needs the manager with --enable-switchconfig-compiler; skipped otherwise.
 
 set -euo pipefail
 
@@ -40,11 +28,11 @@ source "${VLAB_DIR}/switchlet.sh"
 SC_NAMESPACE="sonic-switches"
 P="vlab-040"
 
-sl::require_delivery --switchconfig-ownership
+sl::require_leaf
 sw="${SL_SW}" ip="${SL_IP}"
 mapfile -t agent_args < <(sl::agent_args)
 ownership_file="$(sl::args_value switchconfig-ownership-file "${agent_args[@]}")" ||
-  vlab::skip "the agent on ${sw} runs without -switchconfig-ownership-file (set AGENT_ARGS for redeploy_agent.sh)"
+  vlab::die "${sw}: the switchlet runs without -switchconfig-ownership-file"
 vlab::log "${sw} (${ip}): agent with ${agent_args[*]}"
 
 # configdb prints CONFIG_DB as sorted JSON: {"KEY": {"field": "value"}}.
@@ -117,7 +105,7 @@ cleanup() {
     vlab::ssh "${ip}" "sudo test -s '${ownership_file}' || sudo cp -p '${ownership_backup}' '${ownership_file}'; sudo rm -f '${ownership_backup}'"
   fi
   if ((agent_restarted)); then
-    sl::restore_agent "${agent_args[@]}" || vlab::log "ERROR: the agent on ${sw} did not come back with its own ceiling"
+    sl::restore_agent || vlab::log "ERROR: the agent on ${sw} did not come back with its own ceiling"
   fi
   kubectl annotate switchconfig -n "${SC_NAMESPACE}" "${sw}" "sonic.k8c.io/confirm-ownership-" >/dev/null 2>&1
   kubectl delete switchvrf "${P}-adopt" "${P}-new" "${P}-wipe" "${P}-tail" "${P}-ro" --ignore-not-found --wait=false >/dev/null 2>&1
@@ -253,12 +241,7 @@ refused() {
     [[ "$(sc_field '{.status.conditions[?(@.type=="Configured")].status}')" == "False" ]] || return 1
   # The switchlet reports the refusal on its SwitchConfig only: nothing was
   # attempted, so the objects of the generation stay Pending.
-  if vlab::switchlet_lab; then
-    grep -q "write ceiling" <<<"$(sc_field '{.status.conditions[?(@.type=="Configured")].message}')"
-    return
-  fi
-  grep -q "vlab-040-ro" <<<"$(sc_field '{.status.conditions[?(@.type=="Configured")].message}')" &&
-    grep -q "write ceiling" <<<"$(kubectl get switchvrf "${P}-ro" -o jsonpath='{.status.conditions[*].message}' 2>/dev/null)"
+  grep -q "write ceiling" <<<"$(sc_field '{.status.conditions[?(@.type=="Configured")].message}')"
 }
 if ! vlab::wait_for 300 5 "the generation to be refused by the write ceiling" refused; then
   kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o yaml >&2 || true
@@ -269,7 +252,7 @@ vlab::log "observe-only: SwitchConfig $(sc_field '{.status.conditions[?(@.type==
 # The object's finalizer needs the agent: delete it without waiting and
 # restore the agent's own ceiling first.
 kubectl delete switchvrf "${P}-ro" --wait=false >/dev/null
-sl::restore_agent "${agent_args[@]}" || vlab::die "the agent on ${sw} did not come back with its own ceiling"
+sl::restore_agent || vlab::die "the agent on ${sw} did not come back with its own ceiling"
 agent_restarted=0
 ro_gone() { ! kubectl get switchvrf "${P}-ro" >/dev/null 2>&1; }
 vlab::wait_for 300 5 "${P}-ro to be deleted" ro_gone || vlab::die "${P}-ro was not deleted"

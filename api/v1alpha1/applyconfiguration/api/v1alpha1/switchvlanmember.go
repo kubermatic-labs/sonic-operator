@@ -12,7 +12,7 @@ package v1alpha1
 type SwitchVLANMemberApplyConfiguration struct {
 	// InterfaceName is the canonical SONiC Ethernet or PortChannel name, not an alias.
 	InterfaceName *string `json:"interfaceName,omitempty"`
-	// TaggingMode can replace an existing mode only under Authoritative policy.
+	// TaggingMode is the tagging mode of the member.
 	TaggingMode *string `json:"taggingMode,omitempty"`
 }
 

@@ -421,3 +421,34 @@ func TestNetworkEngineNoJournalGet(t *testing.T) {
 		t.Fatal("unconfigured access wrote database")
 	}
 }
+
+// A migration that an earlier release left unfinished blocks every network
+// write, changes nothing and says what to do.
+func TestStoredPendingFRRMigrationBlocksWrites(t *testing.T) {
+	m, db, req, saves := networkEngineFixture(t)
+	m.planNetwork = nil
+	if err := os.RemoveAll(filepath.Join(m.networkJournalDir, "network.json")); err != nil {
+		t.Fatal(err)
+	}
+	storedFRRMigration(t, m.networkJournalDir, true)
+	journal := filepath.Join(m.networkJournalDir, "network.json")
+	before, err := os.ReadFile(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := db.Keys(t.Context(), "*").Val()
+	migration := &agent.NetworkRequest{Kind: "FRRMigration", OwnerID: "push-uid", Spec: json.RawMessage(`{"mode":"Unified"}`)}
+	for _, operation := range []string{"ensure", "recover"} {
+		if _, st := m.networkResource(t.Context(), migration, operation); st == nil || !strings.Contains(st.Message, "install the switch again") {
+			t.Errorf("%s of the migration: %+v", operation, st)
+		}
+	}
+	other := *req
+	if _, st := m.EnsureNetworkResource(t.Context(), &other); st == nil || !strings.Contains(st.Message, "pending") {
+		t.Errorf("another write: %+v", st)
+	}
+	after, err := os.ReadFile(journal)
+	if err != nil || string(after) != string(before) || *saves != 0 || len(db.Keys(t.Context(), "*").Val()) != len(keys) {
+		t.Errorf("something was written: %v, %d saves", err, *saves)
+	}
+}

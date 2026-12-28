@@ -1,12 +1,12 @@
 # This rule is not used by the project sonic-operator itself.
 # It is provided to allow the cluster admin to help manage permissions for users.
 #
-# Grants declaring what runs on switches: agent and switchlet binaries. With
-# --allow-artifacts or --allow-switchlet-upgrades, whoever may create or
+# Grants declaring which switchlet binary runs on switches. With
+# --allow-switchlet-upgrades, whoever may create or
 # change a SwitchArtifact or SwitchArtifactRollout decides which program runs
 # as root on the switches. The switch checks the declared SHA-256 digest; no
 # signature is checked. Bind this role only to those who may release software
-# for the fleet, and for switchlet releases only in the sonic-switches
+# for the fleet, and only in the sonic-switches
 # namespace (a RoleBinding). No other role of this project grants it to
 # users; the manager's own role does, for SwitchArtifactRollout.
 apiVersion: rbac.authorization.k8s.io/v1

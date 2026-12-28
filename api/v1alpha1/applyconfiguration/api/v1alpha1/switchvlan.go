@@ -17,8 +17,7 @@ import (
 // SwitchVLANApplyConfiguration represents a declarative configuration of the SwitchVLAN type for use
 // with apply.
 //
-// SwitchVLAN manages Layer-2 VLAN configuration. Additive is the safe default;
-// authoritative ownership requires explicit gates and a cleanup finalizer.
+// SwitchVLAN manages Layer-2 VLAN configuration. Additive is the safe default.
 type SwitchVLANApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:",inline"`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`

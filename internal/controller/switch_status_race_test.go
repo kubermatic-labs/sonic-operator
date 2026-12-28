@@ -27,7 +27,6 @@ import (
 // not be lost. Nothing would write it again before the window expires, because
 // the enrollment controller does not reconcile on a change of conditions.
 func TestSwitchStatusKeepsAConcurrentlyOpenedWindow(t *testing.T) {
-	enableSwitchletDelivery(t, true)
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{clientgoscheme.AddToScheme, api.AddToScheme} {
 		if err := add(scheme); err != nil {

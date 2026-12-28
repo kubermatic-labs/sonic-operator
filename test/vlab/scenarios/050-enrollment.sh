@@ -18,12 +18,10 @@
 # again with another request is refused (409) and raises EnrollmentConflict;
 # and neither the token nor a private key shows in the logs or events.
 #
-# The leaf stays delivered by its switchlet for 060 and 070; 070 hands it
-# back to push delivery. With VLAB_DELIVERY=switchlet the leaf already runs an
-# enrolled switchlet: the scenario takes it away as a reinstallation does, and
-# the ZTP script installs it again. Lab plumbing and its limits: test/vlab/switchlet.sh.
-# Needs VLAB_ENROLLMENT=1 and the agent with -switchconfig-transactions
-# (the workflow sets both); skipped otherwise.
+# The leaf already runs an enrolled switchlet: the scenario takes it away as a
+# reinstallation does, and the ZTP script installs it again. Lab plumbing and
+# its limits: test/vlab/switchlet.sh. Needs the manager with
+# --enable-switchconfig-compiler; skipped otherwise.
 
 set -euo pipefail
 

@@ -358,17 +358,15 @@ var _ = Describe("Fabric staged rollout", func() {
 		Expect(st.Phase).To(Equal(api.FabricRolloutAborted))
 		Expect(st.Stalled).To(Equal([]string{sws[0]}))
 
-		delivering := &SwitchConfigReconciler{Client: k8sClient, APIReader: k8sClient, StagedRollout: true, Delivery: &SwitchConfigDelivery{}}
-		desired := written.DeepCopy()
-		_, held, err := delivering.rolloutDecision(ctx, getSwitch(sws[0]), written.DeepCopy(), true, desired)
+		compiler := &SwitchConfigReconciler{Client: k8sClient, APIReader: k8sClient, StagedRollout: true}
+		_, held, err := compiler.rolloutDecision(ctx, getSwitch(sws[0]), written.DeepCopy(), true, written.DeepCopy())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(held).To(Equal(switchConfigRevision(&written.Spec)), "an abort holds a written revision that was never sent")
-
-		updateRollout(f, func(r *api.FabricRollout) { r.Resume = "go" })
-		step(f)
-		_, held, err = delivering.rolloutDecision(ctx, getSwitch(sws[0]), written.DeepCopy(), true, desired)
+		Expect(held).To(BeEmpty(), "a written revision is delivered: an abort does not take it back")
+		next := written.DeepCopy()
+		next.Spec.VRFs = append(next.Spec.VRFs, api.SwitchConfigVRF{Name: "VrfNext"})
+		_, held, err = compiler.rolloutDecision(ctx, getSwitch(sws[0]), written.DeepCopy(), true, next)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(held).To(BeEmpty(), "after a resume a stalled switch gets the revision it was released with")
+		Expect(held).To(Equal(switchConfigRevision(&next.Spec)), "an abort holds every further change")
 	})
 
 	It("pauses on a failed switch, keeps later batches on their previous config and continues on resume", func() {

@@ -5,13 +5,9 @@
 package controller
 
 import (
-	"context"
 	"path/filepath"
 	"testing"
 
-	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -22,8 +18,7 @@ import (
 // fake-client JSON tests alone cannot detect the API pruning new status fields.
 func TestAdminAdoptionStatusAPIRoundTrip(t *testing.T) {
 	env := &envtest.Environment{BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir(), ErrorIfCRDPathMissing: true,
-		// The Switch CRD too: before an admin-state write the reconciler reads
-		// the Switch's spec.paused, and an unreadable Switch is a refusal.
+		// The Switch CRD too: the reconciler reads the Switch of the port.
 		CRDDirectoryPaths: []string{
 			filepath.Join("..", "..", "config", "crd", "bases", "sonic.k8c.io_switchinterfaces.yaml"),
 			filepath.Join("..", "..", "config", "crd", "bases", "sonic.k8c.io_switches.yaml"),
@@ -38,9 +33,8 @@ func TestAdminAdoptionStatusAPIRoundTrip(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	_, i, a, scheme := adoptionFixture(t)
+	_, i, _, scheme := adoptionFixture(t)
 	i.Annotations = map[string]string{manageAdminAnnotation: "true", adminRequestAnnotation: "api-adoption-a"}
-	a.iface.AdminStatus = agent.StatusDown
 	c, err := client.New(cfg, client.Options{Scheme: scheme})
 	if err != nil {
 		t.Fatal(err)
@@ -48,9 +42,7 @@ func TestAdminAdoptionStatusAPIRoundTrip(t *testing.T) {
 	if err := c.Create(t.Context(), i); err != nil {
 		t.Fatal(err)
 	}
-	r := &SwitchInterfaceReconciler{Client: c, Scheme: scheme, NewAgentClient: func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error) {
-		return a, nil
-	}}
+	r := &SwitchInterfaceReconciler{Client: c, Scheme: scheme}
 	request := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(i)}
 	for range 2 {
 		if _, err := r.Reconcile(t.Context(), request); err != nil {
@@ -60,8 +52,8 @@ func TestAdminAdoptionStatusAPIRoundTrip(t *testing.T) {
 	if err := c.Get(t.Context(), client.ObjectKeyFromObject(i), i); err != nil {
 		t.Fatal(err)
 	}
-	if i.Status.AdminStateRequest != "api-adoption-a" || !i.Status.AdminStateManaged || i.Status.AdminStateDigest != interfaceAdminDigest(i, false) || !meta.IsStatusConditionTrue(i.Status.Conditions, "AdminPersistenceReady") || len(a.writes) != 1 {
-		t.Fatalf("API lost managed adoption evidence: %+v writes=%d", i.Status, len(a.writes))
+	if i.Status.AdminStateRequest != "api-adoption-a" || !i.Status.AdminStateManaged || i.Status.AdminStateDigest != interfaceAdminDigest(i) || meta.FindStatusCondition(i.Status.Conditions, "AdminPersistenceReady") == nil {
+		t.Fatalf("API lost managed adoption evidence: %+v", i.Status)
 	}
 	gen, digest := i.Generation, i.Status.AdminStateDigest
 	i.Annotations[adminRequestAnnotation] = "api-adoption-b"
@@ -77,7 +69,7 @@ func TestAdminAdoptionStatusAPIRoundTrip(t *testing.T) {
 	if err := c.Get(t.Context(), client.ObjectKeyFromObject(i), i); err != nil {
 		t.Fatal(err)
 	}
-	if i.Status.AdminStateRequest != "api-adoption-b" || i.Status.AdminStateDigest == digest || len(a.writes) != 2 {
+	if i.Status.AdminStateRequest != "api-adoption-b" || i.Status.AdminStateDigest == digest {
 		t.Fatalf("annotation-only request did not round-trip: %+v", i.Status)
 	}
 }

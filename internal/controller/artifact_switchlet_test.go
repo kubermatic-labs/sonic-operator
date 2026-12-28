@@ -2,6 +2,8 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"os"
 	"reflect"
 	"strings"
@@ -15,10 +17,10 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 )
 
 // upgradeLab is a manager with two switches of one MLAG pair.
@@ -30,8 +32,6 @@ type upgradeLab struct {
 
 func newUpgradeLab(t *testing.T) *upgradeLab {
 	t.Helper()
-	switchutil.EnableSwitchletDelivery(true)
-	t.Cleanup(func() { switchutil.EnableSwitchletDelivery(false) })
 	s := runtime.NewScheme()
 	if err := api.AddToScheme(s); err != nil {
 		t.Fatal(err)
@@ -176,8 +176,8 @@ func TestSwitchletReleaseGates(t *testing.T) {
 		"flag off":     {func(l *upgradeLab) { l.r.AllowSwitchletUpgrades = false }, "Blocked", "--allow-switchlet-upgrades"},
 		"observe only": {func(l *upgradeLab) { l.r.ObserveOnly = true }, "Blocked", "--observe-only"},
 		"push delivery": {func(l *upgradeLab) {
-			l.setSwitch(func(s *api.Switch) { s.Spec.ConfigDelivery = api.ConfigDeliveryPush })
-		}, "Blocked", "configDelivery"},
+			l.setSwitch(func(s *api.Switch) { s.Spec.ConfigDelivery = "Push" })
+		}, "Blocked", "push delivery"},
 		"paused":       {func(l *upgradeLab) { l.setSwitch(func(s *api.Switch) { s.Spec.Paused = true }) }, reasonSwitchPaused, ""},
 		"disconnected": {func(l *upgradeLab) { l.setSwitch(func(s *api.Switch) { s.Status.Conditions = nil }) }, "Blocked", "not connected"},
 		"no supervisor": {func(l *upgradeLab) {
@@ -191,7 +191,7 @@ func TestSwitchletReleaseGates(t *testing.T) {
 			}
 		}, "Blocked", "--supervisor-artifact-url"},
 		"second owner": {func(l *upgradeLab) {
-			if err := l.c.Create(l.t.Context(), &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: "other", UID: "x"}, Spec: api.SwitchArtifactSpec{SwitchName: "leaf-a", ManagementPolicy: "Manage"}}); err != nil {
+			if err := l.c.Create(l.t.Context(), &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: "other", UID: "x"}, Spec: api.SwitchArtifactSpec{SwitchName: "leaf-a", ManagementPolicy: "Manage", Switchlet: &api.ArtifactSwitchletRelease{}}}); err != nil {
 				l.t.Fatal(err)
 			}
 		}, "Blocked", "conflicting artifact bundle owner"},
@@ -220,6 +220,150 @@ func TestSwitchletReleaseGates(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A SwitchArtifact yields only to a waiting marker that this process wrote for
+// the object that is there now: any other may be stale, and its switch may be
+// changing.
+func TestSwitchletReleaseMarkers(t *testing.T) {
+	marked := func(name string) bool {
+		artifactStagingGate.Lock()
+		defer artifactStagingGate.Unlock()
+		_, ok := artifactMarked[types.NamespacedName{Namespace: api.SwitchConfigNamespace, Name: name}]
+		return ok
+	}
+	// waiting returns a lab in which leaf-b recorded that it waits for leaf-a,
+	// which is changing.
+	waiting := func(t *testing.T) *upgradeLab {
+		l := newUpgradeLab(t)
+		l.release()
+		l.report("leaf-a", api.ArtifactSwitchletStatus{Generation: 1, Phase: "Activating"})
+		wantReady(t, l.run("leaf-b"), metav1.ConditionFalse, artifactReasonWaitingForGroup, "leaf-a")
+		if !marked("leaf-b") {
+			t.Fatal("no marker")
+		}
+		return l
+	}
+	// again declares another release for leaf-a, whose last one is confirmed.
+	again := func(l *upgradeLab) {
+		l.report("leaf-a", api.ArtifactSwitchletStatus{Generation: 1, Phase: "Confirmed", Final: true})
+		l.run("leaf-a")
+		a := l.get("leaf-a")
+		a.Generation, a.Spec.Switchlet.SHA256 = 2, strings.Repeat("c", 64)
+		if err := l.c.Update(l.t.Context(), a); err != nil {
+			l.t.Fatal(err)
+		}
+	}
+	t.Run("of this process", func(t *testing.T) {
+		l := waiting(t)
+		again(l)
+		if a := l.run("leaf-a"); a.Status.ReleasedGeneration != 2 {
+			t.Fatalf("leaf-a waits for one that waits for it: %+v", a.Status)
+		}
+	})
+	t.Run("of a process that stopped", func(t *testing.T) {
+		l := waiting(t)
+		again(l)
+		artifactStagingGate.Lock()
+		clear(artifactMarked)
+		artifactStagingGate.Unlock()
+		if a := l.run("leaf-a"); a.Status.ReleasedGeneration == 2 {
+			t.Fatal("yielded to a marker that may be stale")
+		}
+		// Both are known now: exactly one goes.
+		l.run("leaf-b")
+		a, b := l.run("leaf-a"), l.run("leaf-b")
+		if a.Status.ReleasedGeneration != 2 || b.Status.ReleasedGeneration != 0 {
+			t.Fatalf("leaf-a released %d, leaf-b %d", a.Status.ReleasedGeneration, b.Status.ReleasedGeneration)
+		}
+	})
+	t.Run("of a pass that went on", func(t *testing.T) {
+		l := waiting(t)
+		l.report("leaf-a", api.ArtifactSwitchletStatus{Generation: 1, Phase: "Confirmed", Final: true})
+		l.run("leaf-a")
+		// leaf-b passes the gate, and the write of its release fails: the
+		// stored status still says that it waits.
+		c := l.r.Client
+		l.r.Client = interceptor.NewClient(l.c.(client.WithWatch), interceptor.Funcs{
+			SubResourcePatch: func(context.Context, client.Client, string, client.Object, client.Patch, ...client.SubResourcePatchOption) error {
+				return errors.New("connection reset")
+			},
+		})
+		for range 2 { // The first pass writes the finalizer.
+			_, _ = l.r.Reconcile(t.Context(), ctrl.Request{NamespacedName: l.key("leaf-b")})
+		}
+		l.r.Client = c
+		if !artifactWaitingForGroup(l.get("leaf-b")) || marked("leaf-b") {
+			t.Fatal("the stored marker is gone, or the one in memory stays")
+		}
+		again(l)
+		if a := l.run("leaf-a"); a.Status.ReleasedGeneration == 2 {
+			t.Fatal("yielded to a release that may have been written")
+		}
+		l.run("leaf-b")
+		a, b := l.run("leaf-a"), l.run("leaf-b")
+		if a.Status.ReleasedGeneration != 2 || b.Status.ReleasedGeneration != 0 {
+			t.Fatalf("leaf-a released %d, leaf-b %d", a.Status.ReleasedGeneration, b.Status.ReleasedGeneration)
+		}
+	})
+	t.Run("of a predecessor", func(t *testing.T) {
+		l := waiting(t)
+		again(l)
+		b := l.get("leaf-b")
+		stored := b.Status
+		b.Finalizers = nil
+		if err := l.c.Update(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.c.Delete(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		b.UID, b.ResourceVersion = "another", ""
+		if err := l.c.Create(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		b.Status = stored
+		if err := l.c.Status().Update(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		if !artifactWaitingForGroup(b) {
+			t.Fatal("no stored marker")
+		}
+		if a := l.run("leaf-a"); a.Status.ReleasedGeneration == 2 {
+			t.Fatal("yielded to the marker of another object")
+		}
+	})
+	t.Run("of a deleted object", func(t *testing.T) {
+		l := waiting(t)
+		b := l.get("leaf-b")
+		b.Finalizers = []string{"example.com/hold"}
+		if err := l.c.Update(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.c.Delete(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		l.run("leaf-b")
+		if marked("leaf-b") {
+			t.Fatal("an object being deleted keeps its marker")
+		}
+
+		l = waiting(t)
+		b = l.get("leaf-b")
+		b.Finalizers = nil
+		if err := l.c.Update(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.c.Delete(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.r.Reconcile(t.Context(), ctrl.Request{NamespacedName: l.key("leaf-b")}); err != nil {
+			t.Fatal(err)
+		}
+		if marked("leaf-b") {
+			t.Fatal("a deleted object leaves its marker")
+		}
+	})
 }
 
 func TestNewReleaseWaitsForTheOneInFlight(t *testing.T) {
@@ -323,10 +467,8 @@ func TestDeletedSwitchletReleaseHoldsTheGate(t *testing.T) {
 func TestRolloutOfASwitchletRelease(t *testing.T) {
 	ro := &api.SwitchArtifactRollout{ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: api.SwitchConfigNamespace}}
 	ro.Spec.Template = api.SwitchArtifactTemplateSpec{ManagementPolicy: "Manage", Switchlet: &api.ArtifactSwitchletRelease{URL: "https://releases.example/s", SHA256: strings.Repeat("b", 64)}}
-	spec, why := desiredArtifactSpec(ro, "leaf-a", nil)
-	name, bad := artifactRolloutChildName(ro, "leaf-a")
-	if why != "" || bad != "" || name != "leaf-a" || spec.SwitchName != "leaf-a" || !reflect.DeepEqual(spec.Switchlet, ro.Spec.Template.Switchlet) {
-		t.Fatalf("%q %+v %q %q", name, spec, why, bad)
+	if spec := desiredArtifactSpec(ro, "leaf-a"); spec.SwitchName != "leaf-a" || spec.ManagementPolicy != "Manage" || !reflect.DeepEqual(spec.Switchlet, ro.Spec.Template.Switchlet) {
+		t.Fatalf("%+v", spec)
 	}
 	ro.Namespace = "elsewhere"
 	if _, err := (&ArtifactRolloutReconciler{}).input(t.Context(), ro); err == nil || !strings.Contains(err.Error(), api.SwitchConfigNamespace) {

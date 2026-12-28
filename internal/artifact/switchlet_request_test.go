@@ -222,9 +222,6 @@ func TestSwitchletRequestRefusals(t *testing.T) {
 	if _, err := p.request(release(p.fakeSwitch, "v2")); err == nil || !strings.Contains(err.Error(), "content unavailable") {
 		t.Fatalf("a release without content: %v", err)
 	}
-	if _, err := p.e.Execute(t.Context(), Request{Operation: "observe", Bundle: Bundle{Provisioned: true, Owner: "x", Target: "leaf1", Generation: 1, Baseline: SwitchletBaseline, Agent: switchletOptions("ABC123"), Files: []File{{Slot: "AgentBinary", SHA256: Digest(nil)}}}}); err == nil {
-		t.Fatal("the push path carried a provisioned bundle")
-	}
 }
 
 func TestStoreContentKeepsOnlyVerifiedBytes(t *testing.T) {

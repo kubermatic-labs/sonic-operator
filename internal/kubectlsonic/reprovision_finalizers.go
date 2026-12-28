@@ -34,7 +34,7 @@ func notReinstalled(sw *api.Switch, sc *api.SwitchConfig) []string {
 		miss("the Switch is being deleted")
 	}
 	if !sw.UsesSwitchlet() {
-		miss("spec.configDelivery of the Switch is not Switchlet; under push delivery the manager removes the finalizers itself")
+		miss("the Switch is still set to push delivery, which was removed: reinstall the switch and set spec.configDelivery Switchlet")
 	}
 	gen, st := sw.Spec.ProvisioningGeneration, &sw.Status
 	switch {

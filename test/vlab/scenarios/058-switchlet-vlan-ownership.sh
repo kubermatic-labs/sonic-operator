@@ -25,9 +25,6 @@
 # scenarios/switchlet-vlan-ownership-cleanup.log in the artifacts, and the
 # scenario exits VLAB_UNCLEAN_CODE.
 # vlab-scenario-kill-after: 900
-#
-# Needs VLAB_ENROLLMENT=1 (see 050), and the agent with
-# -switchconfig-ownership-file; skipped otherwise.
 
 # A && B || vlab::die is meant: vlab::die exits.
 # shellcheck disable=SC2015
@@ -153,7 +150,7 @@ trap cleanup EXIT
 capabilities="$(sc '{.status.driver.capabilities}')"
 [[ "${capabilities}" == *'"vlan-ownership"'* ]] || fail "${SL_SW}: its switchlet does not report the capability vlan-ownership: ${capabilities}"
 [[ "${capabilities}" == *'"vlan-deletion"'* ]] ||
-  vlab::skip "the agent on ${SL_SW} runs without -switchconfig-ownership-file (set AGENT_ARGS for redeploy_agent.sh)"
+  fail "${SL_SW}: its switchlet does not report the capability vlan-deletion: ${capabilities}"
 
 # The last three front-panel ports have no lab link. The lab's addresses on
 # them make them routed ports, which cannot be VLAN or port channel members.
