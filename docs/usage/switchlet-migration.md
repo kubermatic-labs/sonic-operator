@@ -6,12 +6,11 @@ place: the switchlet refuses a switch whose journals hold push records
 (`PushDeliveryState`).
 
 This page is a part of [Upgrading from a release with push
-delivery](/installation/remove-push). Move every switch while the release before
-this one still runs: it is the last one that can talk to a push-managed switch.
-Everything here that needs push delivery works only there. `kubectl get switches -o
-custom-columns=NAME:.metadata.name,DELIVERY:.status.configDelivery` lists what is
-left. A switch that was not moved in time can only be reinstalled, from
-[step 3](#3-reinstall-the-switch).
+delivery](/installation/remove-push). Move every switch while v0.2.0-alpha.1
+still runs: it is the last release that can talk to a push-managed switch.
+Everything here that needs push delivery works only there. Step 1 of that page
+lists the switches that are left. A switch that was not moved in time can only
+be reinstalled, from [step 3](#3-reinstall-the-switch).
 
 The reinstall erases the switch. It is out of service from step 3 until its
 switchlet applied the SwitchConfig in step 4. Move one switch at a time, see
@@ -20,17 +19,19 @@ switchlet applied the SwitchConfig in step 4. Move one switch at a time, see
 ## Before you start
 
 - The manager runs with `--enable-switchconfig-compiler` and
-  `--enable-enrollment`, in the release before this one not with
-  `--enable-switchlet-delivery=false`, and the CSR approver is deployed.
+  `--enable-enrollment`, and the CSR approver is deployed. v0.2.0-alpha.1 also
+  needs `--enable-switchlet-delivery`, which is off by default there; without it
+  the manager ignores `configDelivery: Switchlet`. Later releases do not have this
+  flag and do not start with it.
 - The provisioning server serves the SONiC installer and the ZTP script, and
   the four artifact flags are set, so that ZTP [installs the
   switchlet](provisioning.md#installing-the-switchlet). Its write ceiling
   (`--switchlet-write-ceiling`, default `base,network`) covers what the switch
   needs: `redundancy` for VXLAN and EVPN, `traffic-policy` for ACLs, QoS and
   buffers, `host` for management and system settings.
-- You have `kubectl sonic` of the release before this one, and console access to
-  the switch. The `kubectl sonic` of this release does not know the removed kinds
-  and says nothing about them.
+- You have `kubectl sonic` of v0.2.0-alpha.1, and console access to the switch.
+  The `kubectl sonic` of later releases does not know the removed kinds and says
+  nothing about them.
 
 ## 1. Check the switch
 
@@ -269,13 +270,12 @@ not cover reinstalls: nothing stops you from reinstalling two switches at once.
    beforehand how the attached hosts behave without MLAG.
 3. Then the spines, one at a time. The others must carry the traffic alone.
 
-In the release before this one, push and switchlet switches can run next to each
-other for as long as you need.
+In v0.2.0-alpha.1, push and switchlet switches can run next to each other for as
+long as you need.
 
 ## Going back
 
-Only with the release before this one; this release refuses `Push`.
-
+Only with v0.2.0-alpha.1; later releases refuse `Push`.
 
 - **Before the reboot in step 3**: set `configDelivery` back to `Push`. The push
   agent still runs and nothing on the switch changed. If you drained the switch,

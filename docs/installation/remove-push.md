@@ -1,31 +1,53 @@
 # Upgrading from a release with push delivery
 
-This release removes push delivery: the manager opens no connection to a switch
-any more. Every switch fetches its configuration from kube-apiserver through its
-[switchlet](/usage/switchlet). This page is for installations that come from an
-older release. A new installation starts with
-[Install with Kustomize](/installation/kustomize).
+v0.2.0-beta.1 removes push delivery: the manager opens no connection to a switch
+any more. v0.2.0-alpha.1 is the last release that has it. Every switch fetches
+its configuration from kube-apiserver through its [switchlet](/usage/switchlet).
+This page is for installations that come from v0.2.0-alpha.1 or older. A new
+installation starts with [Install with Kustomize](/installation/kustomize).
 
 ## Before the upgrade
 
-Do these steps while the old release still runs. It can still talk to the
-push-managed switches; the new one cannot.
+Do these steps while v0.2.0-alpha.1 still runs. It can still talk to the
+push-managed switches; the new release cannot.
 
-### 1. Upgrade to the release before this one
+### 1. Upgrade to v0.2.0-alpha.1 and list the push-managed switches
 
-It writes the delivery of every existing `Switch` into
-`spec.configDelivery`, so nothing about a switch has to be guessed later:
+If you run an older release, upgrade to
+[v0.2.0-alpha.1](https://github.com/kubermatic-labs/sonic-operator/releases/tag/v0.2.0-alpha.1)
+first: older releases do not have the check and the base configuration that
+step 2 uses. Then list the delivery of every `Switch`:
 
 ```sh
-kubectl get switches -o custom-columns='NAME:.metadata.name,DELIVERY:.spec.configDelivery'
+kubectl get switches -o custom-columns='NAME:.metadata.name,DELIVERY:.spec.configDelivery,SWITCHLET:.status.conditions[?(@.type=="SwitchletConnected")].reason'
 ```
+
+| `DELIVERY` | `SWITCHLET` | The switch is |
+| --- | --- | --- |
+| `Push` or `<none>` | any | push-managed. Push is the default of v0.2.0-alpha.1, which does not fill in the field. |
+| `Switchlet` | `SwitchletDeliveryDisabled` | push-managed: the manager runs without `--enable-switchlet-delivery` and ignores the field. |
+| `Switchlet` | another reason | set to the switchlet. `LeaseRenewed` means that its switchlet is connected. |
+
+Set the field to `Push` on every switch with `SwitchletDeliveryDisabled` that was
+not installed with a switchlet. Do it before you enable
+`--enable-switchlet-delivery` for step 2, and before the upgrade:
+
+```sh
+kubectl patch switch <name> --type=merge -p '{"spec":{"configDelivery":"Push"}}'
+```
+
+Otherwise the manager takes the switch for one with a switchlet: it stops
+configuring it, and the new release does not report it as `PushRemoved`. You need
+not set the field where it is empty: the new release
+[recognizes such a switch](#a-switch-that-is-still-set-to-push).
 
 ### 2. Move every switch to the switchlet
 
 Follow [Moving a switch to the switchlet](/usage/switchlet-migration) for every
-switch with `Push`, up to and including the step that removes the finalizers. It
-installs the switch again. Use the `kubectl sonic` of the old release for its
-check: the new one does not know the removed kinds and says nothing about them.
+push-managed switch of step 1, up to and including the step that removes the
+finalizers. It installs the switch again. Use the `kubectl sonic` of
+v0.2.0-alpha.1 for its check: the new one does not know the removed kinds and
+says nothing about them.
 
 A switch that you do not move keeps running with the configuration it has, but
 nothing configures it any more; see
@@ -131,8 +153,8 @@ The new manager treats a `Switch` as push-managed if
 - `spec.configDelivery` is `Push`, or
 - the field is not set, and an earlier manager handled the `Switch`: its status
   says `Push`, or it has the operator's finalizer or a `status.state` but no word
-  about the delivery. That is what a `Switch` looks like that skipped the release
-  before.
+  about the delivery. The latter is what a `Switch` of v0.2.0-alpha.1 or older
+  looks like if nobody set the field.
 
 It never takes such a switch for a switchlet. It reports it and leaves everything
 else alone:
