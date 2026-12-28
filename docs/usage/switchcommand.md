@@ -11,7 +11,33 @@ with it, start the manager with its own flag `--switchlet-commands`; see
 [Installing the switchlet](provisioning.md#installing-the-switchlet). A
 [switchlet upgrade](../site-artifacts.md#switchlet-upgrade) keeps the setting.
 Without it a request stays unanswered; `kubectl sonic status` and `preflight`
-work.
+work. To turn it on for one switch only, see
+[Turn on operator commands on one switch](#turn-on-operator-commands-on-one-switch).
+
+## Turn on operator commands on one switch
+
+The manager's flag applies to every switch that runs the ZTP script. For a single
+switch, add a systemd drop-in on it, while no generation is being applied. Do not
+edit the unit itself: the script and the supervisor then refuse to replace it.
+
+```sh
+unit=/etc/systemd/system/sonic-operator-switchlet.service
+sudo mkdir -p "$unit.d"
+printf '[Service]\nExecStart=\n%s --switchlet-commands\n' "$(grep '^ExecStart=' "$unit")" |
+  sudo tee "$unit.d/switchlet-commands.conf"
+sudo systemctl daemon-reload
+sudo systemctl restart sonic-operator-switchlet
+```
+
+The drop-in holds a copy of the whole command line, which wins over the unit. When
+the unit changes, for example its write ceiling after another run of the ZTP
+script, run the commands again. To turn operator commands off, remove the file,
+reload systemd and restart the service.
+
+Turn them off before a [switchlet upgrade](../site-artifacts.md#switchlet-upgrade)
+from the cluster, and on again afterwards. The artifact supervisor accepts the new
+version only if it runs with the command line of the unit; with the drop-in it
+rolls the upgrade back.
 
 ## SwitchCommand
 
@@ -658,4 +684,5 @@ of the cluster and, with `--sign-test-certificate`, creates, approves and
 deletes one CertificateSigningRequest. The plugin never connects to a switch.
 `diff`, `show`, `run` and `reboot` need a switchlet with `--switchlet-commands`,
 which the ZTP installation sets only when the manager runs with
-`--switchlet-commands`.
+`--switchlet-commands`. For one switch only, see
+[Turn on operator commands on one switch](#turn-on-operator-commands-on-one-switch).

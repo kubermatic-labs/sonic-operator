@@ -6,7 +6,13 @@ log in over SSH and run the script that SONiC's ZTP would otherwise run. The
 switch keeps its configuration, except for the hostname and what
 `spec.baseConfiguration` sets.
 
-This has not run on hardware yet, so start with a switch whose loss is harmless.
+This has run once on hardware, on a Dell Z9100 with SONiC 202511. The switchlet
+adopted the ports, VLANs, L3 interfaces, BGP, NTP and SNMP, and the management
+settings without changing their configuration; NTP and SNMP restarted once. Not
+tested on hardware are a rollback after a change that cuts the management path, a
+reboot and a reinstallation. That switch had been managed by push delivery of an
+earlier release, which is not a supported starting point. So start with a switch
+whose loss is harmless.
 
 Use another page for:
 
@@ -54,6 +60,11 @@ the running configuration, but the switchlet does, as a whole, once its first
 change is confirmed. What was only running until then survives a reboot
 afterwards.
 
+`spec.macAddress` must be the address that `eth0` has now. The switchlet sends
+that address with the join token, and enrollment is refused if it is another one
+than in the `Switch`. If the management MAC address was changed on this switch,
+use the changed address, not the one on the label.
+
 Keep a copy of `/etc/sonic/config_db.json`. It can hold passwords, so keep it
 private.
 
@@ -96,7 +107,23 @@ kubectl apply -f leaf-01.yaml
 kubectl wait switch leaf-01 --for=condition=ProvisioningWindowOpen --timeout=2m
 ```
 
-This opens the [provisioning window](/usage/provisioning#enrollment), 30 minutes
+If `SwitchInterface` objects for this switch exist already, for example from an
+earlier installation or from Git, look for the annotation
+`sonic.k8c.io/manage-admin-state: "true"` before you go on:
+
+```sh
+kubectl get switchinterfaces -o json | jq -r '.items[]
+  | select(.spec.switchRef.name == "leaf-01")
+  | select(.metadata.annotations["sonic.k8c.io/manage-admin-state"] == "true")
+  | "\(.metadata.name) \(.spec.nativeName) \(.spec.adminState)"'
+```
+
+`managementPolicy: Observe` does not cover it: with the annotation, the operator
+sets `spec.adminState` on the port as soon as the switch is enrolled. A wrong
+`Down` shuts the port down. Remove the annotation until you take over the port, or
+check that `adminState` is what the port has now.
+
+The `kubectl apply` above opens the [provisioning window](/usage/provisioning#enrollment), 30 minutes
 by default.
 
 - **Hostname.** The script sets it on the switch, before it compares the serial
@@ -132,9 +159,8 @@ bash "$dir/ztp.sh" </dev/null
 EOF
 ```
 
-If the server's certificate comes from a private CA, copy the CA certificate to
-the switch and add `--cacert <file>` to `curl`. Do not use `-k`: the script runs
-as root.
+If the server's certificate comes from a private CA, see [Private
+CA](#private-ca) first. Do not use `-k`: the script runs as root.
 
 The script holds the single-use join token of the switch. The commands keep it
 in a private directory and remove it at the end. Do not print it or store it
@@ -158,12 +184,49 @@ raises an `EnrollmentConflict`.
 | `X-Sonic-Enrollment: WindowClosed` or `TooManyTokens` | Open a new window, see below. |
 | `X-Sonic-Enrollment: AlreadyRedeemed` | A switch enrolled in this window already. If it was not this one, find out which one did before you open a new window. |
 | `the switch reports serial number ...` | Correct `spec.serialNumber`, or `spec.ztp.sourceAddress` if this is another switch. |
+| `cannot download ... (HTTP status 000 ...)` | The switch does not reach the file server, or does not trust its certificate: see [Private CA](#private-ca). |
 | `... was not installed by this script (left unchanged)` | Another switchlet or an earlier installation is on the switch. The message names the file. |
 
 To open a new window:
 
 ```sh
 kubectl patch switch leaf-01 --type merge -p "{\"spec\":{\"enrollment\":{\"reopenWindow\":\"$(date +%s)\"}}}"
+```
+
+### Private CA
+
+Three connections check a certificate that the switch may not trust yet:
+
+| Connection | How it trusts the CA |
+| --- | --- |
+| Your `curl` in the commands above | Copy the CA certificate to the switch and add `--cacert <file>`. |
+| The script's downloads, and the switchlet's enrollment | The manager's `--enrollment-server-ca-file`, see [Private CA for the provisioning server](/usage/provisioning#private-ca-for-the-provisioning-server). |
+| The switchlet to kube-apiserver | Nothing to do: the script brings that CA. |
+
+Releases up to v0.2.0-beta.1 do not have `--enrollment-server-ca-file`, and a
+switchlet of such a release ignores the CA that a newer manager sends. There, add
+the CA to the trust store of the switch before you run the script:
+
+```sh
+sudo cp ca.crt /usr/local/share/ca-certificates/sonic-operator-enrollment.crt
+sudo update-ca-certificates
+```
+
+This makes every program on the switch trust the CA. Once the switch has enrolled
+([step 5](#5-check-the-enrollment)), you can remove it again. Renewals of the
+certificate go to kube-apiserver and do not need it; a new enrollment does.
+
+```sh
+sudo rm /usr/local/share/ca-certificates/sonic-operator-enrollment.crt
+sudo update-ca-certificates
+```
+
+If the switchlet was already running when you added the CA, restart it: it reads
+the trust store once. In these releases its service is called
+`sonic-operator-agent`:
+
+```sh
+sudo systemctl restart sonic-operator-agent
 ```
 
 ## 5. Check the enrollment
@@ -178,6 +241,11 @@ kubectl get switchinterfaces | grep leaf-01
 see](/installation/first-switch#5-what-you-should-see), and on the switch
 `journalctl -u sonic-operator-switchlet`.
 
+| The journal says | What to do |
+| --- | --- |
+| `certificate signed by unknown authority` | See [Private CA](#private-ca). |
+| `enrollment refused`, and the `Switch` has an `EnrollmentRejected` event about the serial number or MAC address | Set `spec.macAddress` to `cat /sys/class/net/eth0/address`, open a new window and run the script again. |
+
 ## 6. Take over configuration
 
 Until you create objects with `managementPolicy: Manage`, the switchlet
@@ -190,6 +258,15 @@ the cluster.
   `ForeignConflict`, and the value stays. Change the object, or change the
   switch by hand first.
 - Configuration that no object describes is left alone.
+
+The admin state of a port is the exception to `managementPolicy`: it is set
+whenever the `SwitchInterface` has the annotation
+`sonic.k8c.io/manage-admin-state: "true"`, also with `Observe`.
+
+`kubectl sonic diff` compares the declared with the running configuration. It needs a
+switchlet with `--switchlet-commands`, which the script sets only if the manager runs
+with its own flag `--switchlet-commands`; without it the command times out. See
+[Operator commands](/usage/switchcommand).
 
 Start with one object that carries no traffic, as in [Manage one
 object](/installation/first-switch#6-manage-one-object), and then take over the
