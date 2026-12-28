@@ -94,7 +94,7 @@ while (($(date +%s) < deadline)); do
     vlab::log "${SL_SW}: the Lease records a new certificate valid until ${annotated}, $((na0 - rotated_at))s before the old one expires"
   fi
   if ((now > due + 300)) && [[ -z "${rotated_at}" ]]; then
-    sl::agent_log "${since}" | tail -n 30 >&2
+    sl::switchlet_log "${since}" | tail -n 30 >&2
     kubectl get csr >&2 || true
     vlab::die "${SL_SW}: no renewal 300s after it was due"
   fi
@@ -122,8 +122,8 @@ na_now="$(epoch "$(cert_date enddate)")"
 life1=$((na_now - $(epoch "$(cert_date startdate)")))
 ((life1 <= life)) ||
   vlab::die "${SL_SW}: the renewed certificate is valid for ${life1}s, the one it replaced for ${life}s: the renewal grew the lifetime"
-grep -q "client certificate renewed" <<<"$(sl::agent_log "${since}")" ||
-  vlab::die "${SL_SW}: the agent log does not show the renewal"
+grep -q "client certificate renewed" <<<"$(sl::switchlet_log "${since}")" ||
+  vlab::die "${SL_SW}: the switchlet log does not show the renewal"
 if kubectl get csr "sonic-switch-renewal-${SL_SW}" >/dev/null 2>&1; then
   vlab::log "${SL_SW}: renewal request: $(kubectl get csr "sonic-switch-renewal-${SL_SW}" --no-headers)"
 fi

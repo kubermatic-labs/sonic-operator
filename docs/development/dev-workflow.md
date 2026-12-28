@@ -21,7 +21,7 @@ make lint
 make test
 ```
 
-The tests with the build tag `integration` run the agent against a real Redis and
+The tests with the build tag `integration` run the switchlet against a real Redis and
 the CRD schemas against envtest. CI runs them in their own job:
 ```sh
 SONIC_TEST_REDIS_SERVER=$(command -v redis-server) make test-integration
@@ -30,7 +30,7 @@ Without `SONIC_TEST_REDIS_SERVER` every test starts a Redis container with Docke
 which takes several minutes longer.
 
 Every driver of a transaction table group (`txn.Group`) must pass the shared suite
-in `internal/agent/txn/txntest`: it crashes the driver at each step of a generation
+in `internal/switchlet/txn/txntest`: it crashes the driver at each step of a generation
 and of the rollback, and checks that the switch is back where it was. See
 `TestNetworkTransactionGroupSuite` for how to run a driver under it.
 

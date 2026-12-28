@@ -15,14 +15,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/artifactstate"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/artifactstate"
 )
 
-func switchletOptions(serial string) *AgentOptions {
-	return &AgentOptions{HostGuard: true, Transactions: true, Ownership: true, ContainerAccess: true, WriteCeiling: []string{"base", "network"}, Switchlet: &SwitchletOptions{SerialNumber: serial}}
+func switchletOptions(serial string) *UnitOptions {
+	return &UnitOptions{HostGuard: true, Transactions: true, Ownership: true, ContainerAccess: true, WriteCeiling: []string{"base", "network"}, Switchlet: &SwitchletOptions{SerialNumber: serial}}
 }
 
-// fakeSwitch is a switch whose agent service is simulated: a restart starts a
+// fakeSwitch is a switch whose switchlet service is simulated: a restart starts a
 // process of the installed binary, unless that is crashing.
 type fakeSwitch struct {
 	t        *testing.T
@@ -38,7 +38,7 @@ type fakeSwitch struct {
 	running  []byte // what the main process executes
 }
 
-const switchletUnitFile = "etc/systemd/system/sonic-operator-agent.service"
+const switchletUnitFile = "etc/systemd/system/sonic-operator-switchlet.service"
 
 func newFakeSwitch(t *testing.T) *fakeSwitch {
 	t.Helper()
@@ -47,13 +47,13 @@ func newFakeSwitch(t *testing.T) *fakeSwitch {
 	oldBin := append(bytes.Clone(elf), []byte("old "+SwitchletProofProtocol)...)
 	newBin := append(bytes.Clone(elf), []byte("new "+SwitchletProofProtocol)...)
 	f := &fakeSwitch{t: t, root: root, oldBin: oldBin, pid: 100, boot: "boot-1", uptime: time.Hour, running: oldBin}
-	f.b = Bundle{Provisioned: true, Owner: "switch-uid", Target: "leaf1", Generation: 1, Baseline: SwitchletBaseline, Agent: switchletOptions("ABC123"),
-		Files: []File{{Slot: "AgentBinary", Data: newBin, SHA256: Digest(newBin)}}}
-	unit, err := AgentUnit(*switchletOptions("ABC123"))
+	f.b = Bundle{Provisioned: true, Owner: "switch-uid", Target: "leaf1", Generation: 1, Baseline: SwitchletBaseline, Unit: switchletOptions("ABC123"),
+		Files: []File{{Slot: "SwitchletBinary", Data: newBin, SHA256: Digest(newBin)}}}
+	unit, err := SwitchletUnit(*switchletOptions("ABC123"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.write("usr/local/sbin/sonic-operator-agent", oldBin, 0755)
+	f.write("usr/local/sbin/sonic-operator-switchlet", oldBin, 0755)
 	f.write(switchletUnitFile, unit, 0644)
 	e.Policy.SwitchletUpgrades = &SwitchletUpgradePolicy{Releases: SwitchletReleasesDeclared, Accepted: []string{Digest(oldBin)}}
 	f.attach(e)
@@ -74,7 +74,7 @@ func (f *fakeSwitch) attach(e *Engine) {
 	e.Activate = func() error { f.restart(); return nil }
 	e.Health = func() error {
 		if f.pid == 0 || !bytes.Equal(f.running, f.installed()) {
-			return errors.New("running and installed agent executables differ")
+			return errors.New("running and installed switchlet executables differ")
 		}
 		return nil
 	}
@@ -101,7 +101,7 @@ func (f *fakeSwitch) write(p string, data []byte, mode os.FileMode) {
 
 func (f *fakeSwitch) installed() []byte {
 	f.t.Helper()
-	data, err := os.ReadFile(filepath.Join(f.root, "usr/local/sbin/sonic-operator-agent"))
+	data, err := os.ReadFile(filepath.Join(f.root, "usr/local/sbin/sonic-operator-switchlet"))
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func (f *fakeSwitch) reopen() {
 	f.attach(e)
 }
 
-// reboot is a power loss. The supervisor starts before the agent service,
+// reboot is a power loss. The supervisor starts before the switchlet service,
 // which systemd starts later (restart).
 func (f *fakeSwitch) reboot() {
 	f.boot += "+"
@@ -180,7 +180,7 @@ func (f *fakeSwitch) timeout() { f.uptime += 6 * time.Minute; f.tick(3) }
 
 func (f *fakeSwitch) wantOld() {
 	f.t.Helper()
-	unit, _ := AgentUnit(*switchletOptions("ABC123"))
+	unit, _ := SwitchletUnit(*switchletOptions("ABC123"))
 	got, err := os.ReadFile(filepath.Join(f.root, switchletUnitFile))
 	if err != nil || !bytes.Equal(got, unit) {
 		f.t.Fatalf("previous unit not installed: %v", err)
@@ -397,7 +397,7 @@ func TestSwitchletUpgradeSurvivesACrashAtEveryStep(t *testing.T) {
 			if err := f.e.save(j); err != nil {
 				t.Fatal(err)
 			}
-			f.write("usr/local/sbin/sonic-operator-agent", f.b.Files[0].Data, 0755)
+			f.write("usr/local/sbin/sonic-operator-switchlet", f.b.Files[0].Data, 0755)
 		},
 		"installed": func(f *fakeSwitch) { f.tick(1) },
 		"restarted": func(f *fakeSwitch) { f.tick(2) },
@@ -458,7 +458,7 @@ func TestSwitchletUpgradeSurvivesACrashAtEveryStep(t *testing.T) {
 func TestSwitchletDigestIsCheckedBeforeAnythingRuns(t *testing.T) {
 	f := newFakeSwitch(t)
 	bad := f.b
-	bad.Files = []File{{Slot: "AgentBinary", SHA256: f.b.Files[0].SHA256, Data: append(bytes.Clone(f.b.Files[0].Data), 'x')}}
+	bad.Files = []File{{Slot: "SwitchletBinary", SHA256: f.b.Files[0].SHA256, Data: append(bytes.Clone(f.b.Files[0].Data), 'x')}}
 	if _, err := f.e.Ensure(bad, time.Now()); err == nil {
 		t.Fatal("wrong content staged")
 	}
@@ -475,24 +475,24 @@ func TestSwitchletDigestIsCheckedBeforeAnythingRuns(t *testing.T) {
 }
 
 func TestSwitchletUpgradeRefusals(t *testing.T) {
-	ztpUnit := []byte("[Service]\nExecStart=/usr/local/sbin/sonic-operator-agent --switchlet --switchlet-serial-number=ABC123 --write-ceiling=base\n")
-	pushUnit := []byte("[Service]\nExecStart=/usr/local/sbin/sonic-operator-agent --bind-address=192.0.2.1 --port=50051\n")
+	ztpUnit := []byte("[Service]\nExecStart=/usr/local/sbin/sonic-operator-switchlet --switchlet --switchlet-serial-number=ABC123 --write-ceiling=base\n")
+	pushUnit := []byte("[Service]\nExecStart=/usr/local/sbin/sonic-operator-switchlet --bind-address=192.0.2.1 --port=50051\n")
 	for name, tc := range map[string]struct {
 		change func(*fakeSwitch)
 		want   string
 	}{
 		"installed by ZTP":      {func(f *fakeSwitch) { f.write(switchletUnitFile, ztpUnit, 0644) }, "running ZTP again"},
 		"push agent installed":  {func(f *fakeSwitch) { f.write(switchletUnitFile, pushUnit, 0644) }, "running ZTP again"},
-		"no switchlet as next":  {func(f *fakeSwitch) { f.b.Agent = &AgentOptions{HostGuard: true} }, "a release is a switchlet"},
-		"other serial":          {func(f *fakeSwitch) { f.b.Agent = switchletOptions("OTHER") }, "serial number"},
-		"no previous version":   {func(f *fakeSwitch) { _ = os.Remove(filepath.Join(f.root, "usr/local/sbin/sonic-operator-agent")) }, "neither installed by ZTP"},
+		"no switchlet as next":  {func(f *fakeSwitch) { f.b.Unit = &UnitOptions{HostGuard: true} }, "a release is a switchlet"},
+		"other serial":          {func(f *fakeSwitch) { f.b.Unit = switchletOptions("OTHER") }, "serial number"},
+		"no previous version":   {func(f *fakeSwitch) { _ = os.Remove(filepath.Join(f.root, "usr/local/sbin/sonic-operator-switchlet")) }, "neither installed by ZTP"},
 		"no policy":             {func(f *fakeSwitch) { f.e.Policy.SwitchletUpgrades = nil }, "not enabled"},
 		"previous not accepted": {func(f *fakeSwitch) { f.e.Policy.SwitchletUpgrades.Accepted = []string{f.b.Files[0].SHA256} }, "neither installed by ZTP nor confirmed"},
 		"candidate has no proof": {func(f *fakeSwitch) {
 			data := testELF()
-			f.b.Files = []File{{Slot: "AgentBinary", Data: data, SHA256: Digest(data)}}
+			f.b.Files = []File{{Slot: "SwitchletBinary", Data: data, SHA256: Digest(data)}}
 		}, "cannot prove itself"},
-		"another slot": {func(f *fakeSwitch) { f.b.Files = append(f.b.Files, File{Slot: "PlatformJSON"}) }, "exactly the slot AgentBinary"},
+		"another slot": {func(f *fakeSwitch) { f.b.Files = append(f.b.Files, File{Slot: "PlatformJSON"}) }, "exactly the slot SwitchletBinary"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeSwitch(t)
@@ -539,7 +539,7 @@ func TestSwitchletReportOverTheSocket(t *testing.T) {
 	}
 	proof := `{"protocol":"` + SwitchletProofProtocol + `","reached":true}`
 	if code, _ := post(proof); code != http.StatusConflict {
-		t.Fatalf("a process that is not the agent service was accepted: %d", code)
+		t.Fatalf("a process that is not the switchlet service was accepted: %d", code)
 	}
 	if code, _ := post(`{"protocol":"` + SwitchletProofProtocol + `","reached":true,"pid":"101"}`); code != http.StatusBadRequest {
 		t.Fatalf("unknown field accepted: %d", code)

@@ -26,8 +26,8 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchcommand"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 // Commander runs SwitchCommand requests on the switch. The switchlet checks
@@ -43,7 +43,7 @@ type Commander interface {
 	Run(ctx context.Context, req api.SwitchCommandRequest, out io.Writer) error
 	// Observe reads the running configuration of one SwitchConfig entry.
 	// It never writes.
-	Observe(ctx context.Context, e agent.SwitchConfigEntry) (*agent.NetworkResult, error)
+	Observe(ctx context.Context, e swtypes.SwitchConfigEntry) (*swtypes.NetworkResult, error)
 	// BootID returns the kernel's boot ID, which changes with every boot
 	// and not with steps of the wall clock. A Reboot found running after a
 	// restart of the switchlet completed only if it differs from the boot
@@ -146,7 +146,7 @@ func (s *Switchlet) logCommandRecord() {
 		s.cfg.Logf("SwitchCommand: no record of executed requests is configured; every Reboot request is refused")
 		return
 	}
-	s.cfg.Logf("SwitchCommand: the record of executed Reboot requests is %s; it must be on host storage that survives a reboot, a replacement of the agent (container) and a change of the SONiC image (/host, not /var/lib)",
+	s.cfg.Logf("SwitchCommand: the record of executed Reboot requests is %s; it must be on host storage that survives a reboot, a replacement of the switchlet (container) and a change of the SONiC image (/host, not /var/lib)",
 		s.commands.record.path())
 	switch _, err := s.commands.record.Lookup(""); {
 	case errors.Is(err, errRecordMissing):
@@ -165,7 +165,7 @@ const legacyCommandRecordDir = "/var/lib/sonic-operator/switchlet-commands"
 
 // recordLocationWarning says, for a record that does not exist in dir,
 // what suggests that dir is not where the record was kept, or not on
-// storage that outlives the agent's container: legacy (the default of
+// storage that outlives the switchlet's container: legacy (the default of
 // earlier releases) holds a record, which is not migrated; or dir itself
 // does not exist, so it is created now, which is what happens in a
 // container without the host directory mounted, every time the container
@@ -179,7 +179,7 @@ func recordLocationWarning(dir, legacy string) string {
 		}
 	}
 	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-		why = append(why, fmt.Sprintf("the directory %s does not exist and is created with the record; if the agent runs in a container, mount it from the host at the same path, or every new container starts with an empty record and refuses every Reboot for about an hour", dir))
+		why = append(why, fmt.Sprintf("the directory %s does not exist and is created with the record; if the switchlet runs in a container, mount it from the host at the same path, or every new container starts with an empty record and refuses every Reboot for about an hour", dir))
 	}
 	if len(why) == 0 {
 		return ""
@@ -238,7 +238,7 @@ func (s *Switchlet) ensureCommandRecord(ctx context.Context) bool {
 		return true
 	}
 	s.cfg.Logf("SwitchCommand: WARNING: created a new, empty record of executed requests %s at %s (kube-apiserver's clock). "+
-		"If this switch ran Reboot requests before, their record was lost (a new disk, an agent container without the host directory mounted, a removed directory); "+
+		"If this switch ran Reboot requests before, their record was lost (a new disk, a switchlet container without the host directory mounted, a removed directory); "+
 		"every Reboot issued before %s is refused, so none of them runs again",
 		rec.path(), server.UTC().Format(time.RFC3339), server.Add(freshRecordMargin).UTC().Format(time.RFC3339))
 	if cmd := s.currentCommand(); cmd != nil && cmd.Status.RequestID != "" && cmd.Status.ExecutedBy != "" && cmd.Status.ExecutedBy == s.Username() {
@@ -813,7 +813,7 @@ func (s *Switchlet) serverClock(ctx context.Context) (server time.Time, rtt time
 		return time.Time{}, 0, err
 	}
 	hreq.Header.Set("Accept", "application/json")
-	hreq.Header.Set("User-Agent", "sonic-switchlet")
+	hreq.Header.Set("User-Switchlet", "sonic-switchlet")
 	before := s.cfg.Now()
 	resp, err := (&http.Client{Transport: s.clients.transport}).Do(hreq)
 	after := s.cfg.Now()
@@ -1287,7 +1287,7 @@ func (s *Switchlet) diff(ctx context.Context, out io.Writer, limit int) (note st
 	return "", nil
 }
 
-func (s *Switchlet) diffEntry(ctx context.Context, e agent.SwitchConfigEntry) switchcommand.DiffEntry {
+func (s *Switchlet) diffEntry(ctx context.Context, e swtypes.SwitchConfigEntry) switchcommand.DiffEntry {
 	de := switchcommand.DiffEntry{Source: e.Source, Kind: e.Network.Kind, OwnerID: e.Network.OwnerID, Desired: switchcommand.Redact(e.Network.Spec)}
 	res, err := s.cfg.Commander.Observe(ctx, e)
 	switch {

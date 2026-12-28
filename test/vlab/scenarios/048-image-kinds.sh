@@ -43,7 +43,7 @@ ROUTE_VIA="198.51.100.48"
 
 sl::require_leaf
 sw="${SL_SW}" ip="${SL_IP}"
-mapfile -t agent_args < <(sl::agent_args)
+mapfile -t switchlet_args < <(sl::switchlet_args)
 
 cdb() { vlab::ssh "${ip}" "sonic-db-cli CONFIG_DB $*" | tr -d '\r'; }
 sdb() { vlab::ssh "${ip}" "sonic-db-cli STATE_DB $*" | tr -d '\r'; }
@@ -58,7 +58,7 @@ dump() {
   kubectl get switchportchannel "${P}-lag" -o yaml >&2 || true
   kubectl get switchl3interface "${P}-lo" -o yaml >&2 || true
   kubectl get switchstaticroute "${P}-route" -o yaml >&2 || true
-  sl::agent_log "" | tail -n 40 >&2 || true
+  sl::switchlet_log "" | tail -n 40 >&2 || true
 }
 wait_applied() { # GEN WHAT
   vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 5 "$2" applied_after "$1" || { dump; vlab::die "$2: not applied"; }
@@ -101,7 +101,7 @@ cleanup() {
     vlab::sync_saved_config "${ip}"
   fi
   rm -rf "${work}"
-  if ((restarted)) && ! sl::restore_agent; then
+  if ((restarted)) && ! sl::restore_switchlet; then
     vlab::log "ERROR: ${sw}: the switchlet did not come back with SONiC container access"
     exit 1
   fi
@@ -113,14 +113,14 @@ kubectl get namespace "${SC_NAMESPACE}" >/dev/null 2>&1 || kubectl create namesp
 
 # 1. The switchlet runs without container access.
 no_socket=()
-for a in "${agent_args[@]}"; do
+for a in "${switchlet_args[@]}"; do
   [[ "${a}" == *sonic-container-socket=* ]] || no_socket+=("${a}")
 done
 since="$(vlab::ssh "${ip}" "date -u +%Y-%m-%dT%H:%M:%SZ" | tr -d '\r')"
 restarted=1
 sl::run_own "${no_socket[@]}" || vlab::die "${sw}: the switchlet did not come back without SONiC container access"
 ! sl::has_flag sonic-container-socket || vlab::die "${sw}: the switchlet still runs with SONiC container access"
-grep -q 'SONiC container access off' <<<"$(sl::agent_log "${since}")" ||
+grep -q 'SONiC container access off' <<<"$(sl::switchlet_log "${since}")" ||
   vlab::die "${sw}: the switchlet does not report which kinds need container access"
 vlab::log "${sw} (${ip}): the switchlet runs without SONiC container access"
 
@@ -180,7 +180,7 @@ EOF
 wait_applied "${generation}" "${LAG} with ${port} and ${LO} ${LO_ADDR}"
 vlab::wait_for 60 2 "Applied on ${P}-lag" applied switchportchannel "${P}-lag" || { dump; vlab::die "${P}-lag is not Applied"; }
 vlab::wait_for 60 2 "Applied on ${P}-lo" applied switchl3interface "${P}-lo" || { dump; vlab::die "${P}-lo is not Applied"; }
-# The evidence the agent used, read independently on the switch.
+# The evidence the switchlet used, read independently on the switch.
 teamd="$(sdb HGETALL "'LAG_TABLE|${LAG}'")"
 grep -q 'runner.active' <<<"${teamd}" || vlab::die "${sw}: tlm_teamd reports no runner for ${LAG}: ${teamd}"
 vlab::log "${sw}: STATE_DB LAG_TABLE|${LAG}: $(tr '\n' ' ' <<<"${teamd}")"

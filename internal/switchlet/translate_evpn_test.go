@@ -50,7 +50,7 @@ func translated(t *testing.T, sc *api.SwitchConfig) (sources []string, specs map
 	return sources, specs
 }
 
-// Each entry comes after the ones the agent needs for it: a VLAN before its
+// Each entry comes after the ones the switchlet needs for it: a VLAN before its
 // VLAN interface and L2VNI, the tunnel before the L2VNIs, those before EVPN.
 func TestTranslateOverlayOrder(t *testing.T) {
 	sources, _ := translated(t, overlaySwitchConfig())
@@ -61,7 +61,7 @@ func TestTranslateOverlayOrder(t *testing.T) {
 	}
 }
 
-// The agent binds the EVPN entry to its mapping snapshots and refuses others
+// The switchlet binds the EVPN entry to its mapping snapshots and refuses others
 // later, so a new generation must repeat them byte for byte.
 func TestTranslateOverlayIsStableAcrossGenerations(t *testing.T) {
 	_, first := translated(t, overlaySwitchConfig())

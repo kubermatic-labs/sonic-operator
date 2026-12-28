@@ -18,7 +18,7 @@ func (f assemblyFence) WithMutation(ctx context.Context, action func() error) er
 	}
 	return action()
 }
-func (f assemblyFence) WithAgentRecovery(ctx context.Context, _, _, _ string, action func() error) error {
+func (f assemblyFence) WithSwitchletRecovery(ctx context.Context, _, _, _ string, action func() error) error {
 	return f.WithMutation(ctx, action)
 }
 
@@ -31,7 +31,7 @@ func TestNativeAssemblyBindsConfirmationCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer e.Close()
-	if n.Engine != e || e.BootID == nil || e.Preflight == nil || e.ProcessID == nil || e.Uptime == nil || e.BootRuntimeRestore == nil || e.Finalize == nil || e.AgentRecoveryGuard == nil || e.ActivateAgentRecovery == nil || e.AgentRecoveryHealth == nil || !e.DeferActivation || !e.PauseRuntime {
+	if n.Engine != e || e.BootID == nil || e.Preflight == nil || e.ProcessID == nil || e.Uptime == nil || e.BootRuntimeRestore == nil || e.Finalize == nil || e.SwitchletRecoveryGuard == nil || e.ActivateSwitchletRecovery == nil || e.SwitchletRecoveryHealth == nil || !e.DeferActivation || !e.PauseRuntime {
 		t.Fatal("incomplete production assembly")
 	}
 	ctx, cancel := context.WithCancel(t.Context())

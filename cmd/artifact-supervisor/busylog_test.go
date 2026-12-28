@@ -29,7 +29,7 @@ func TestBusyLogSummarizesLockTimeouts(t *testing.T) {
 			t.Fatalf("busy within interval logged: %q", got)
 		}
 	}
-	if got := step(errors.New("agent binary is outside accepted release set"), time.Second); got != "check: agent binary is outside accepted release set" {
+	if got := step(errors.New("switchlet binary is outside accepted release set"), time.Second); got != "check: switchlet binary is outside accepted release set" {
 		t.Fatalf("real failure suppressed: %q", got)
 	}
 	if got := step(busy, 10*time.Second); got != "check: writer locks busy; deferred 6 checks" {

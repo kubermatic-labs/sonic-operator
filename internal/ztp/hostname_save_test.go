@@ -15,10 +15,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/nativeprog"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/nativeprog"
 )
 
-// hostnameSaveScript renders the generated script of a switch whose agent
+// hostnameSaveScript renders the generated script of a switch whose switchlet
 // has a host unit directory, with the saved configuration and that
 // directory under dir, and stubs for config, docker, install and sync. It
 // returns the script's path and the saved configuration's path.
@@ -32,7 +32,7 @@ func hostnameSaveScript(t *testing.T, dir string) (string, string) {
 		Spec: networkingv1alpha1.SwitchSpec{
 			Hostname: "leaf-1.lab.example",
 			Containers: []networkingv1alpha1.Container{{
-				Name: "sonic-agent", Image: "agent",
+				Name: "sonic-switchlet", Image: "switchlet",
 				Args: []string{"-host-unit-dir", "/var/lib/sonic-operator-host-units"},
 			}},
 		},
@@ -41,7 +41,7 @@ func hostnameSaveScript(t *testing.T, dir string) (string, string) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(script, "/var/lib/sonic-operator-host-units/"+nativeprog.ConfigSaveLock) {
-		t.Fatalf("the hostname save does not take the agent's save lock:\n%s", script)
+		t.Fatalf("the hostname save does not take the switchlet's save lock:\n%s", script)
 	}
 	configDB := filepath.Join(dir, "config_db.json")
 	script = strings.ReplaceAll(script, "/etc/sonic/config_db.json", configDB)
@@ -69,10 +69,10 @@ func hostnameSaveCommand(dir, scriptPath string) *exec.Cmd {
 	return cmd
 }
 
-// The hostname save holds the agent's save lock: while the agent saves the
+// The hostname save holds the switchlet's save lock: while the switchlet saves the
 // running configuration (holds the lock), the script waits, so it cannot
 // put back the content from before that save (kubermatic-labs/sonic-operator#176).
-func TestGeneratedScriptHostnameSaveWaitsForTheAgentsSave(t *testing.T) {
+func TestGeneratedScriptHostnameSaveWaitsForTheSwitchletsSave(t *testing.T) {
 	dir := t.TempDir()
 	scriptPath, configDB := hostnameSaveScript(t, dir)
 	if err := os.Mkdir(filepath.Join(dir, "units"), 0o700); err != nil {
@@ -99,10 +99,10 @@ func TestGeneratedScriptHostnameSaveWaitsForTheAgentsSave(t *testing.T) {
 	go func() { done <- cmd.Wait() }()
 	select {
 	case err := <-done:
-		t.Fatalf("the script did not wait for the agent's save: %v: %s", err, out.String())
+		t.Fatalf("the script did not wait for the switchlet's save: %v: %s", err, out.String())
 	case <-time.After(500 * time.Millisecond):
 	}
-	// The agent's save, made while it holds the lock, is kept.
+	// The switchlet's save, made while it holds the lock, is kept.
 	if err := os.WriteFile(configDB, []byte(`{"DEVICE_METADATA":{"localhost":{"hostname":"sonic"}},"VLAN":{"Vlan10":{"vlanid":"10"}}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}

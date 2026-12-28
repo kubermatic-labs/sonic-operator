@@ -12,8 +12,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 // The switchlet derives from a compiled SwitchConfig the VXLAN, EVPN and
@@ -27,7 +27,7 @@ func TestSwitchletSendsTheRecordedOverlay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sent, vlans := map[string]*agent.NetworkRequest{}, []string{}
+	sent, vlans := map[string]*swtypes.NetworkRequest{}, []string{}
 	for _, e := range d.Entries {
 		sent[e.Source] = e.Network
 		if e.Network.Kind == compileKindVLAN {

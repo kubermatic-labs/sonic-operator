@@ -63,7 +63,7 @@ dependency.
 ### ACL, QoS and buffer settings
 
 ACL, QoS and buffer rows of other ports do not block a routed Ethernet or port channel
-interface or a `SwitchPortChannel`. The agent accepts these rows and never
+interface or a `SwitchPortChannel`. The switchlet accepts these rows and never
 changes them on behalf of the interface:
 
 - `BUFFER_POOL` and `BUFFER_PROFILE` rows with the fields that
@@ -82,14 +82,14 @@ changes them on behalf of the interface:
   existing Ethernet and port channel interfaces, and their `ACL_RULE` rows with
   the actions `FORWARD`, `DROP` and `ACCEPT`.
 
-The agent refuses to observe or manage the interface when:
+The switchlet refuses to observe or manage the interface when:
 
 - one of these rows names the interface itself or a member of its port channel,
   also inside a list, or in a buffer row inside a range such as
   `Ethernet0-11|7`. The message names the row:
   `interface Ethernet0 dependency in BUFFER_PG|Ethernet0|7`;
 - one of these rows is malformed, has unknown fields or refers to something that
-  does not exist. The message names the row. This includes selectors the agent
+  does not exist. The message names the row. This includes selectors the switchlet
   cannot resolve to ports (aliases, `PORT_QOS_MAP|global`), rules that redirect
   or mirror, `pfc_enable` and `wred_profile`;
 - CONFIG_DB has rows in a table that the checker does not support, such as
@@ -108,7 +108,7 @@ generation that checks the interface is then refused.
 ### VXLAN, EVPN and MLAG settings
 
 VXLAN tunnels, L2VNI mappings, EVPN policies and an MLAG domain do not block a
-routed interface or a `SwitchPortChannel` that they do not name. The agent
+routed interface or a `SwitchPortChannel` that they do not name. The switchlet
 accepts the rows that `SwitchVXLANTunnel`, `SwitchVLANVNI`, `SwitchEVPN`,
 `SwitchEVPNPeer` and `SwitchMLAG` write (`VXLAN_TUNNEL`, `VXLAN_EVPN_NVO`,
 `VXLAN_TUNNEL_MAP`, `BGP_GLOBALS_EVPN_VNI`, `BGP_GLOBALS_EVPN_VNI_RT`,

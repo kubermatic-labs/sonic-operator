@@ -18,7 +18,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/artifactstate"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/artifactstate"
 
 	"golang.org/x/sys/unix"
 )
@@ -53,30 +53,30 @@ type savedFile struct {
 type journal struct {
 	// PackagesPrepared is always false: earlier supervisors wrote it for the
 	// platform packages they could install.
-	PackagesPrepared    bool          `json:"packagesPrepared"`
-	BootPriorPhase      string        `json:"bootPriorPhase,omitempty"`
-	Version             int           `json:"version"`
-	Reserved            bool          `json:"reserved,omitempty"`
-	DependencyActivated bool          `json:"dependencyActivated,omitempty"`
-	Reason              string        `json:"reason,omitempty"`
-	RuntimeAgentDrift   bool          `json:"runtimeAgentDrift,omitempty"`
-	DeadlineUptime      int64         `json:"deadlineUptime,omitempty"`
-	ActivationBootID    string        `json:"activationBootID,omitempty"`
-	RollbackPID         string        `json:"rollbackPID,omitempty"`
-	Active              *bootManifest `json:"active,omitempty"`
-	RollbackActivated   bool          `json:"rollbackActivated,omitempty"`
-	PreviousPID         string        `json:"previousPID,omitempty"`
-	BootID              string        `json:"bootID,omitempty"`
-	Owner               string        `json:"owner"`
-	Target              string        `json:"target"`
-	Baseline            string        `json:"baseline"`
-	Generation          int64         `json:"generation"`
-	Identity            string        `json:"identity"`
-	Token               string        `json:"token"`
-	Phase               string        `json:"phase"`
-	Deadline            time.Time     `json:"deadline"`
-	Changed             bool          `json:"changed"`
-	Files               []savedFile   `json:"files"`
+	PackagesPrepared      bool          `json:"packagesPrepared"`
+	BootPriorPhase        string        `json:"bootPriorPhase,omitempty"`
+	Version               int           `json:"version"`
+	Reserved              bool          `json:"reserved,omitempty"`
+	DependencyActivated   bool          `json:"dependencyActivated,omitempty"`
+	Reason                string        `json:"reason,omitempty"`
+	RuntimeSwitchletDrift bool          `json:"runtimeSwitchletDrift,omitempty"`
+	DeadlineUptime        int64         `json:"deadlineUptime,omitempty"`
+	ActivationBootID      string        `json:"activationBootID,omitempty"`
+	RollbackPID           string        `json:"rollbackPID,omitempty"`
+	Active                *bootManifest `json:"active,omitempty"`
+	RollbackActivated     bool          `json:"rollbackActivated,omitempty"`
+	PreviousPID           string        `json:"previousPID,omitempty"`
+	BootID                string        `json:"bootID,omitempty"`
+	Owner                 string        `json:"owner"`
+	Target                string        `json:"target"`
+	Baseline              string        `json:"baseline"`
+	Generation            int64         `json:"generation"`
+	Identity              string        `json:"identity"`
+	Token                 string        `json:"token"`
+	Phase                 string        `json:"phase"`
+	Deadline              time.Time     `json:"deadline"`
+	Changed               bool          `json:"changed"`
+	Files                 []savedFile   `json:"files"`
 	// Switchlet marks an upgrade that only the candidate itself confirms;
 	// see switchlet_upgrade.go for this and the three fields below. It is always
 	// set: load refuses any other journal.
@@ -99,27 +99,27 @@ type bootManifest struct {
 	BootID string      `json:"bootID,omitempty"`
 }
 type Engine struct {
-	AvailableSpace        func(string) (uint64, error)
-	BootRuntimeRestore    func() error
-	AgentRecoveryGuard    func(context.Context, string, string, string, func() error) error
-	ActivateAgentRecovery func() error
-	AgentRecoveryHealth   func() error
-	MutationGuard         func(context.Context, func() error) error
-	PauseRuntime          bool
-	Finalize              func() error
-	DeferActivation       bool
-	mu                    requestMutex
-	requestContext        context.Context
-	root                  *os.Root
-	state                 string
-	lock                  *os.File
-	Policy                Policy
-	Health                func() error
-	Activate              func() error
-	BootID                func() string
-	Preflight             func(Bundle) error
-	ProcessID             func() string
-	Uptime                func() time.Duration
+	AvailableSpace            func(string) (uint64, error)
+	BootRuntimeRestore        func() error
+	SwitchletRecoveryGuard    func(context.Context, string, string, string, func() error) error
+	ActivateSwitchletRecovery func() error
+	SwitchletRecoveryHealth   func() error
+	MutationGuard             func(context.Context, func() error) error
+	PauseRuntime              bool
+	Finalize                  func() error
+	DeferActivation           bool
+	mu                        requestMutex
+	requestContext            context.Context
+	root                      *os.Root
+	state                     string
+	lock                      *os.File
+	Policy                    Policy
+	Health                    func() error
+	Activate                  func() error
+	BootID                    func() string
+	Preflight                 func(Bundle) error
+	ProcessID                 func() string
+	Uptime                    func() time.Duration
 }
 
 func Open(root, state string, policy Policy, health, activate func() error) (*Engine, error) {
@@ -313,7 +313,7 @@ func (e *Engine) load() (*journal, error) {
 		return nil, fmt.Errorf("invalid recovery token")
 	}
 	if !j.Switchlet || !j.Provisioned {
-		return nil, fmt.Errorf("the recovery journal belongs to an agent or a file that this supervisor does not install; reinstall SONiC through ONIE")
+		return nil, fmt.Errorf("the recovery journal belongs to a switchlet or a file that this supervisor does not install; reinstall SONiC through ONIE")
 	}
 	if err := validateManifest(j.Files); err != nil {
 		return nil, err
@@ -426,7 +426,7 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 			return r, nil
 		}
 	}
-	unit, err := AgentUnit(*b.Agent)
+	unit, err := SwitchletUnit(*b.Unit)
 	if err != nil {
 		return nil, err
 	}
@@ -494,7 +494,7 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 	if err := e.acceptRelease(j, plans); err != nil {
 		return nil, err
 	}
-	if err := validateAgentPlans(e.accepted(j), plans); err != nil {
+	if err := validateSwitchletPlans(e.accepted(j), plans); err != nil {
 		return nil, err
 	}
 	if err := e.stageSwitchlet(j, old, b); err != nil {
@@ -529,12 +529,12 @@ func validateCandidates(files []File) error {
 		}
 		binary, err := elf.NewFile(bytes.NewReader(f.Data))
 		if err != nil {
-			return fmt.Errorf("agent candidate is not a valid ELF executable")
+			return fmt.Errorf("switchlet candidate is not a valid ELF executable")
 		}
 		valid := (binary.Type == elf.ET_EXEC || binary.Type == elf.ET_DYN) && binary.Machine == elf.EM_X86_64 && binary.Class == elf.ELFCLASS64 && len(binary.Progs) > 0
 		_ = binary.Close()
 		if !valid {
-			return fmt.Errorf("agent candidate does not match supported x86-64 baseline")
+			return fmt.Errorf("switchlet candidate does not match supported x86-64 baseline")
 		}
 	}
 	return nil
@@ -543,7 +543,7 @@ func validateCandidates(files []File) error {
 // ErrActivationPending says that a step waits until the supervisor is ready.
 var ErrActivationPending = errors.New("activation waits for the supervisor to be ready")
 
-// Tick is invoked only by the external supervisor, never by the agent process.
+// Tick is invoked only by the external supervisor, never by the switchlet process.
 // A partially installed transaction is rolled back after any supervisor crash.
 func (e *Engine) Tick(now time.Time) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -552,7 +552,7 @@ func (e *Engine) Tick(now time.Time) error {
 		entered := false
 		err := e.MutationGuard(ctx, func() error { entered = true; return e.tick(ctx, now) })
 		if err != nil && !entered && errors.Is(err, artifactstate.ErrForeignPending) {
-			return errors.Join(err, e.restoreAgentDependencyContext(ctx, now))
+			return errors.Join(err, e.restoreSwitchletDependencyContext(ctx, now))
 		}
 		return err
 	}
@@ -569,7 +569,7 @@ func (e *Engine) tick(ctx context.Context, now time.Time) error {
 	if err != nil || j == nil {
 		return err
 	}
-	if j.Phase == "RestoringBoot" || ((j.Phase == "WaitingForeign" || j.Phase == "RestoringAgent") && j.BootPriorPhase != "") {
+	if j.Phase == "RestoringBoot" || ((j.Phase == "WaitingForeign" || j.Phase == "RestoringSwitchlet") && j.BootPriorPhase != "") {
 		return e.restoreBootLocked()
 	}
 	if j.Phase == "ActivatingBoot" || j.Phase == "RecoveringBoot" {
@@ -627,7 +627,7 @@ func (e *Engine) tick(ctx context.Context, now time.Time) error {
 		j.abandonStaged()
 		return e.save(j)
 	}
-	if j.Phase == "Installing" || j.Phase == "RollingBack" || j.Phase == "RestoringAgent" || j.Phase == "WaitingForeign" || ((j.Phase == "AwaitingConfirmation" || j.Phase == "Activating") && e.expired(j, now)) {
+	if j.Phase == "Installing" || j.Phase == "RollingBack" || j.Phase == "RestoringSwitchlet" || j.Phase == "WaitingForeign" || ((j.Phase == "AwaitingConfirmation" || j.Phase == "Activating") && e.expired(j, now)) {
 		e.judgeSwitchlet(j)
 		return e.rollback(j)
 	}
@@ -654,10 +654,10 @@ func (e *Engine) tick(ctx context.Context, now time.Time) error {
 	if j.Phase != "Staged" {
 		return nil
 	}
-	if err := e.validateProtectedAgent(j, "new", j.Files); err != nil {
+	if err := e.validateProtectedSwitchlet(j, "new", j.Files); err != nil {
 		return err
 	}
-	if err := e.validateProtectedAgent(j, "old", j.Files); err != nil {
+	if err := e.validateProtectedSwitchlet(j, "old", j.Files); err != nil {
 		return err
 	}
 	// Check every old value before the first mutation; a conflict belongs to
@@ -723,7 +723,7 @@ func (e *Engine) tick(ctx context.Context, now time.Time) error {
 
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
 func (e *Engine) rollback(j *journal) error {
-	if err := e.validateProtectedAgent(j, "old", j.Files); err != nil {
+	if err := e.validateProtectedSwitchlet(j, "old", j.Files); err != nil {
 		return err
 	}
 	if j.Phase != "RollingBack" && e.ProcessID != nil {

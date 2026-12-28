@@ -6,7 +6,7 @@ if ! python3 - <<'EOF'
 import json, os, subprocess, sys
 TARGET = {"frr_mgmt_framework_config": "true", "docker_routing_config_mode": "unified"}
 DEFAULTS = {"frr_mgmt_framework_config": ("", "false"), "docker_routing_config_mode": ("", "separated")}
-# As the agent's FRR migration: tables that hold or produce routing.
+# As the switchlet's FRR migration: tables that hold or produce routing.
 ROUTING = ("BGP", "BFD", "OSPF", "ISIS", "PIM", "IGMP", "MROUTE", "STATIC_ROUTE", "VRF", "VNET", "VXLAN", "EVPN", "SRV6",
            "SEGMENT_ROUTING", "ROUTE", "PREFIX", "AS_PATH", "COMMUNITY", "EXTENDED_COMMUNITY", "REDISTRIBUTE", "POLICY",
            "TUNNEL", "INTERFACE", "LOOPBACK_INTERFACE", "VLAN_INTERFACE", "PORTCHANNEL_INTERFACE", "VLAN_SUB_INTERFACE")

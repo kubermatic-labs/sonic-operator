@@ -35,8 +35,8 @@ func TestUnknownJournalsStayBlocked(t *testing.T) {
 		"duplicate key":       append([]byte(`{"phase":"Confirmed",`), raw[1:]...),
 		"push agent":          replace(`"switchlet":true,`, ``),
 		"not requested":       replace(`"provisioned":true,`, ``),
-		"site file":           replace(`"slot":"AgentUnit"`, `"slot":"PlatformJSON"`),
-		"certificate":         replace(`"slot":"AgentBinary"`, `"slot":"AgentCertificate"`),
+		"site file":           replace(`"slot":"SwitchletUnit"`, `"slot":"PlatformJSON"`),
+		"certificate":         replace(`"slot":"SwitchletBinary"`, `"slot":"SwitchletCertificate"`),
 		"platform package":    replace(`"packagesPrepared":false`, `"packagesPrepared":true,"launcherManifest":"`+strings.Repeat("a", 64)+`"`),
 		"platform activation": replace(`"packagesPrepared":false`, `"packagesPrepared":false,"activation":"PlatformNextBoot"`),
 	} {

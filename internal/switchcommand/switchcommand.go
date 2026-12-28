@@ -17,14 +17,14 @@ import (
 	"time"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/ceiling"
 )
 
 // Kind is how the switch runs a command.
 type Kind int
 
 const (
-	// Builtin commands are answered by the agent itself, without running a
+	// Builtin commands are answered by the switchlet itself, without running a
 	// program.
 	Builtin Kind = iota
 	// Exec commands run one fixed program with a fixed argv; never a shell.

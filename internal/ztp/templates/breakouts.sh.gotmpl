@@ -13,9 +13,9 @@ SAVED = "/etc/sonic/config_db.json"
 # Then nothing is saved yet: the ports a reboot returns to are the defaults of
 # the SKU, and the whole running configuration is saved at the end.
 FIRST_BOOT = os.environ.get("SO_FIRST_BOOT") == "yes"
-# Exist once a switchlet, or an agent that manages breakouts, has run.
+# Exist once a switchlet has run.
 JOURNALS = ("/host/sonic-operator-transaction-journal/journal.json", "/host/sonic-operator-breakout-journal/breakout.json")
-AGENT = "sonic-operator-agent.service"
+SWITCHLET = "sonic-operator-switchlet.service"
 NETDEVS = "/sys/class/net/"
 WAIT = 90  # seconds, for orchagent
 # What SONiC's own port defaults add to a PORT row; admin_status with any value.
@@ -187,10 +187,10 @@ def check():
         if have == kept == mode:
             continue
         ran = [j + " exists" for j in JOURNALS if os.path.lexists(j)]
-        if subprocess.run(["systemctl", "is-active", "--quiet", AGENT], stdin=subprocess.DEVNULL).returncode == 0:
-            ran.append(AGENT + " runs")
+        if subprocess.run(["systemctl", "is-active", "--quiet", SWITCHLET], stdin=subprocess.DEVNULL).returncode == 0:
+            ran.append(SWITCHLET + " runs")
         if ran:
-            stop(parent + " is not in mode " + mode + ", and the switch has run its switchlet or agent already (" + ran[0] +
+            stop(parent + " is not in mode " + mode + ", and the switch has run its switchlet already (" + ran[0] +
                  "); the base configuration is applied only at first boot. Reinstall SONiC through ONIE, or set the breakout in the Switch back to what the switch has")
         if have != mode and have != kept:
             stop(parent + " is in mode " + have + " in the running and in mode " + kept + " in the saved configuration; reboot the switch or save the running configuration first")

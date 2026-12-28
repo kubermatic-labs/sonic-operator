@@ -12,7 +12,7 @@
 # The generation adds an address to a front-panel port whose connected subnet
 # covers the address the generation is confirmed through. That route is more
 # specific than eth0's, so the packets leave through the front panel and the
-# generation cannot be confirmed. The agent's transaction engine rolls it
+# generation cannot be confirmed. The switchlet's transaction engine rolls it
 # back at the deadline. The address is that of kube-apiserver, which the
 # switchlet confirms with its status write.
 #
@@ -25,8 +25,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 # shellcheck source=test/vlab/switchlet.sh
 source "${VLAB_DIR}/switchlet.sh"
 
-# Commit-confirm deadline of the agent (-transaction-deadline). The deadline
-# counts from the agent's journal write, a moment after the manager records
+# Commit-confirm deadline of the switchlet (-transaction-deadline). The deadline
+# counts from the switchlet's journal write, a moment after the manager records
 # attemptedGeneration; the slack covers that, the restore and this script's
 # polling. The rollback must be seen within deadline + slack of the send.
 : "${VLAB_TXN_DEADLINE:=60}"
@@ -37,7 +37,7 @@ OBJECT="vlab-020-mgmt-cut"
 sl::require_leaf
 sw="${SL_SW}" ip="${SL_IP}"
 
-# The agent applies only while the independent rollback watchdog runs, unless
+# The switchlet applies only while the independent rollback watchdog runs, unless
 # it was started with -allow-transactions-without-watchdog.
 if ! sl::has_flag allow-transactions-without-watchdog; then
   [[ "$(vlab::ssh "${ip}" "systemctl is-active sonic-operator-host-recovery.timer" | tr -d '\r')" == "active" ]] ||
@@ -141,8 +141,8 @@ rolled_back_after=$((SECONDS - sent_at))
 ((rolled_back_after <= limit)) || vlab::die "${sw}: rolled back ${rolled_back_after}s after the send (limit ${limit}s)"
 vlab::log "${sw}: rolled back and reachable again ${rolled_back_after}s after the send (deadline ${VLAB_TXN_DEADLINE}s, limit ${limit}s)"
 # A switchlet tries to confirm until the deadline and says what failed.
-grep -qE 'rolling back: (deadline expired before confirmation|not confirmed before the deadline)' <<<"$(sl::agent_log "${since}")" ||
-  vlab::die "${sw}: the agent did not log a deadline rollback"
+grep -qE 'rolling back: (deadline expired before confirmation|not confirmed before the deadline)' <<<"$(sl::switchlet_log "${since}")" ||
+  vlab::die "${sw}: the switchlet did not log a deadline rollback"
 
 # The unconfirmed generation never reached the saved configuration, and the
 # rollback did not rewrite it: config_db.json is unchanged.

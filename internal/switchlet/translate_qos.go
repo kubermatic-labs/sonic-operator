@@ -6,7 +6,7 @@ import (
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
 
-// aclStageIngress is the only ACL stage the agent writes: the ACLPolicy
+// aclStageIngress is the only ACL stage the switchlet writes: the ACLPolicy
 // request has no stage, and an empty stage cannot come from the schema.
 const aclStageIngress = "Ingress"
 
@@ -118,7 +118,7 @@ func addBuffers(spec *api.SwitchConfigSpec, common api.NetworkResourceSpec, add 
 }
 
 // toUint64 converts a value the schema keeps non-negative. A negative one
-// becomes larger than the agent accepts, which refuses it.
+// becomes larger than the switchlet accepts, which refuses it.
 func toUint64(v *int64) *uint64 {
 	if v == nil {
 		return nil

@@ -28,9 +28,9 @@ All facts in this section are taken from `feat/switchlet` at `3268888`.
 | Container | Where it appears | Settings | Uses injection |
 | --- | --- | --- | --- |
 | `wirelet` (`ghcr.io/ironcore-dev/wirelet`, `ghcr.io/hardikdr/wirelet`) | `docs/usage/provisioning.md`, `config/samples/networking_v1alpha1_switch.yaml`, `internal/ztp/ztp_test.go` | `privileged: true`, `hostPID: true`, `runAsUser/Group: 65532`, args `--name=<switch> --interface=Ethernet0` | Yes |
-| `sonic-agent` (`ghcr.io/giluerre/sonic-agent`, entrypoint `/switch-agent-server`) | `docs/usage/provisioning.md` (volumes example), `internal/ztp/ztp_test.go` | `runAsUser: 0`, `/var/run/dbus` mounted | No |
+| `sonic-switchlet` (`ghcr.io/giluerre/sonic-switchlet`, entrypoint `/switchlet`) | `docs/usage/provisioning.md` (volumes example), `internal/ztp/ztp_test.go` | `runAsUser: 0`, `/var/run/dbus` mounted | No |
 
-`sonic-agent` runs this fork's agent binary (`Dockerfile` target `sonic-agent`). The agent becomes the switchlet in step 3, so this container goes away and needs no container identity.
+`sonic-switchlet` runs the switchlet binary (`Dockerfile` target `sonic-switchlet`). ZTP installs the switchlet as a systemd service instead, so this container goes away and needs no container identity.
 
 The target architecture also mentions "Fabriclet". Nothing in this repository refers to it.
 

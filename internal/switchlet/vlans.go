@@ -13,10 +13,10 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
-// VLANBackend is the agent's side of VLAN ownership and of status.vlans.
+// VLANBackend is the switchlet's side of VLAN ownership and of status.vlans.
 // Both calls refuse while a transaction is in flight and unless generation
 // of the SwitchConfig with uid is the one the switch applied last.
 type VLANBackend interface {
@@ -79,14 +79,14 @@ func unsupportedVLANPolicies(spec *api.SwitchConfigSpec) []string {
 // the record of one SwitchVLAN is never continued for another one with the
 // same VLAN ID. Without the UID (a manager that predates it), the owner
 // depends on the VLAN ID alone, as before.
-func addVLANs(d *agent.SwitchConfigDelivery, spec *api.SwitchConfigSpec) error {
+func addVLANs(d *swtypes.SwitchConfigDelivery, spec *api.SwitchConfigSpec) error {
 	vlans, err := vlanRequests(spec)
 	if err != nil {
 		return err
 	}
 	owners := map[uint32]string{}
 	for _, v := range spec.VLANs {
-		owners[v.ID] = agent.SwitchletVLANOwnerID(v.ID, v.OwnerID)
+		owners[v.ID] = swtypes.SwitchletVLANOwnerID(v.ID, v.OwnerID)
 	}
 	for _, v := range vlans {
 		if vlanObserved(spec, v.VLANID) {
@@ -109,7 +109,7 @@ func heldVLANClaims(spec *api.SwitchConfigSpec) []string {
 	var out []string
 	for _, v := range spec.VLANs {
 		if v.OwnerID != "" && vlanObserved(spec, v.ID) {
-			out = append(out, agent.ClaimID(kindVLAN, agent.SwitchletVLANOwnerID(v.ID, v.OwnerID)), agent.ClaimID(kindVLAN, agent.SwitchletVLANOwnerID(v.ID, "")))
+			out = append(out, swtypes.ClaimID(kindVLAN, swtypes.SwitchletVLANOwnerID(v.ID, v.OwnerID)), swtypes.ClaimID(kindVLAN, swtypes.SwitchletVLANOwnerID(v.ID, "")))
 		}
 	}
 	return out
@@ -122,7 +122,7 @@ func vlanClaimAliases(spec *api.SwitchConfigSpec) []string {
 	var out []string
 	for _, v := range spec.VLANs {
 		if v.OwnerID != "" {
-			out = append(out, agent.ClaimID(kindVLAN, agent.SwitchletVLANOwnerID(v.ID, "")))
+			out = append(out, swtypes.ClaimID(kindVLAN, swtypes.SwitchletVLANOwnerID(v.ID, "")))
 		}
 	}
 	return out
@@ -143,7 +143,7 @@ func (s *Switchlet) syncVLANs(ctx context.Context, sc *api.SwitchConfig, after t
 	for _, v := range vlansByID(&sc.Spec) {
 		observed := vlanObserved(&sc.Spec, v.ID)
 		if v.OwnerID != "" {
-			owners = append(owners, VLANOwner{ID: v.ID, Owner: agent.SwitchletVLANOwnerID(v.ID, v.OwnerID), Delete: !observed && v.DeletionPolicy == api.VLANDeletionPolicyDelete})
+			owners = append(owners, VLANOwner{ID: v.ID, Owner: swtypes.SwitchletVLANOwnerID(v.ID, v.OwnerID), Delete: !observed && v.DeletionPolicy == api.VLANDeletionPolicyDelete})
 		}
 		if !observed {
 			ids = append(ids, v.ID)

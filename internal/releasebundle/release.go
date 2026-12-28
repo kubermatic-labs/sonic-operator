@@ -17,14 +17,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/releaseinfo"
 )
 
 const Format = "host-artifact-v1"
 
 // Floors lists full commit hashes that every release build must descend from,
-// for example fixes that agents in the field must never be rolled back below.
+// for example fixes that switchlets in the field must never be rolled back below.
 // It is a source ancestry floor, not an approval attestation. Empty means only
 // that each build commit must exist in the repository.
 var Floors = []string{}
@@ -52,12 +52,12 @@ type Binary struct {
 	GoVersion string `json:"goVersion"`
 }
 type Release struct {
-	Format         string                      `json:"format"`
-	ReviewRequired bool                        `json:"reviewRequired"`
-	Builds         map[string]Binary           `json:"builds"`
-	Fallbacks      []Binary                    `json:"fallbacks"`
-	AgentBuilds    map[string]releaseinfo.Info `json:"agentBuilds"`
-	SourceFloors   []string                    `json:"sourceFloors"`
+	Format          string                      `json:"format"`
+	ReviewRequired  bool                        `json:"reviewRequired"`
+	Builds          map[string]Binary           `json:"builds"`
+	Fallbacks       []Binary                    `json:"fallbacks"`
+	SwitchletBuilds map[string]releaseinfo.Info `json:"switchletBuilds"`
+	SourceFloors    []string                    `json:"sourceFloors"`
 }
 
 func ReadBounded(path string, limit int64) ([]byte, error) {
@@ -137,7 +137,7 @@ func readInspectedBinary(repo, path, role string) (Binary, []byte, error) {
 
 func inspectBinaryBytes(repo, role string, raw []byte) (Binary, error) {
 	var result Binary
-	pkg := map[string]string{"agent": "/cmd/agent", "supervisor": "/cmd/artifact-supervisor", "watchdog": "/cmd/host-recovery", "controller": "/cmd"}[role]
+	pkg := map[string]string{"switchlet": "/cmd/switchlet", "supervisor": "/cmd/artifact-supervisor", "watchdog": "/cmd/host-recovery", "controller": "/cmd"}[role]
 	if pkg == "" {
 		return result, fmt.Errorf("unknown release role")
 	}
@@ -176,13 +176,13 @@ func inspectBinaryBytes(repo, role string, raw []byte) (Binary, error) {
 }
 
 func NewRelease(repo string, paths map[string]string, fallbackPaths []string) (Release, error) {
-	r := Release{Format: Format, ReviewRequired: true, Builds: map[string]Binary{}, AgentBuilds: map[string]releaseinfo.Info{}, Fallbacks: []Binary{}}
+	r := Release{Format: Format, ReviewRequired: true, Builds: map[string]Binary{}, SwitchletBuilds: map[string]releaseinfo.Info{}, Fallbacks: []Binary{}}
 	commit, err := CheckCleanSource(repo)
 	if err != nil {
 		return r, err
 	}
 	var sizes []int64
-	for _, role := range []string{"controller", "agent", "supervisor", "watchdog"} {
+	for _, role := range []string{"controller", "switchlet", "supervisor", "watchdog"} {
 		b, err := InspectBinary(repo, paths[role], role)
 		if err != nil {
 			return r, fmt.Errorf("%s: %w", role, err)
@@ -198,19 +198,19 @@ func NewRelease(repo string, paths map[string]string, fallbackPaths []string) (R
 	if len(fallbackPaths) == 0 || len(fallbackPaths) > 15 {
 		return r, fmt.Errorf("explicit accepted fallback binary required")
 	}
-	r.AgentBuilds[r.Builds["agent"].SHA256] = r.Builds["agent"].Info
+	r.SwitchletBuilds[r.Builds["switchlet"].SHA256] = r.Builds["switchlet"].Info
 	for _, path := range fallbackPaths {
-		b, err := InspectBinary(repo, path, "agent")
+		b, err := InspectBinary(repo, path, "switchlet")
 		if err != nil {
 			return r, err
 		}
 		r.Fallbacks = append(r.Fallbacks, b)
-		r.AgentBuilds[b.SHA256] = b.Info
+		r.SwitchletBuilds[b.SHA256] = b.Info
 	}
 	if err := CheckAggregate(sizes); err != nil {
 		return r, err
 	}
-	r.SourceFloors = requiredFloors(r.Builds["agent"].Info)
+	r.SourceFloors = requiredFloors(r.Builds["switchlet"].Info)
 	if err := ValidateRelease(r); err != nil {
 		return r, err
 	}
@@ -221,7 +221,7 @@ func NewRelease(repo string, paths map[string]string, fallbackPaths []string) (R
 // agreement. It is not source/payload attestation: NewRelease inspects every
 // actual binary, and BuildSources checks ancestry and its inspected payloads.
 func ValidateRelease(r Release) error {
-	floors := requiredFloors(r.Builds["agent"].Info)
+	floors := requiredFloors(r.Builds["switchlet"].Info)
 	if r.Format != Format || !r.ReviewRequired || len(r.Builds) != 4 || len(r.Fallbacks) == 0 || len(r.Fallbacks) > 15 || len(r.SourceFloors) != len(floors) {
 		return fmt.Errorf("invalid offline release manifest")
 	}
@@ -234,7 +234,7 @@ func ValidateRelease(r Release) error {
 	}
 	expected := map[string]releaseinfo.Info{}
 	commit := ""
-	for _, role := range []string{"controller", "agent", "supervisor", "watchdog"} {
+	for _, role := range []string{"controller", "switchlet", "supervisor", "watchdog"} {
 		b := r.Builds[role]
 		if releaseinfo.Validate(b.Info) != nil || !hashPattern.MatchString(b.SHA256) || b.Size <= 0 || b.Size > 96<<20 || !strings.HasPrefix(b.GoVersion, "go") {
 			return fmt.Errorf("invalid release build")
@@ -242,12 +242,12 @@ func ValidateRelease(r Release) error {
 		if commit != "" && commit != b.SourceCommit {
 			return fmt.Errorf("mixed candidate source commits")
 		}
-		if releaseinfo.SupportsImportedMACUnit(b.Info) != releaseinfo.SupportsImportedMACUnit(r.Builds["agent"].Info) {
+		if releaseinfo.SupportsImportedMACUnit(b.Info) != releaseinfo.SupportsImportedMACUnit(r.Builds["switchlet"].Info) {
 			return fmt.Errorf("mixed candidate reader capabilities")
 		}
 		commit = b.SourceCommit
 	}
-	expected[r.Builds["agent"].SHA256] = r.Builds["agent"].Info
+	expected[r.Builds["switchlet"].SHA256] = r.Builds["switchlet"].Info
 	for _, b := range r.Fallbacks {
 		if releaseinfo.Validate(b.Info) != nil || !hashPattern.MatchString(b.SHA256) || b.Size <= 0 || b.Size > 96<<20 {
 			return fmt.Errorf("invalid fallback build")
@@ -255,7 +255,7 @@ func ValidateRelease(r Release) error {
 		// An old reader rejects a policy containing the new capability, even when
 		// the profile itself has no imported environment. Preserve old all-eight
 		// releases, but never generate a mixed unreadable fallback policy.
-		if releaseinfo.SupportsImportedMACUnit(b.Info) != releaseinfo.SupportsImportedMACUnit(r.Builds["agent"].Info) {
+		if releaseinfo.SupportsImportedMACUnit(b.Info) != releaseinfo.SupportsImportedMACUnit(r.Builds["switchlet"].Info) {
 			return fmt.Errorf("fallback cannot read candidate capability policy")
 		}
 		if previous, ok := expected[b.SHA256]; ok && !releaseinfo.Equal(previous, b.Info) {
@@ -263,15 +263,15 @@ func ValidateRelease(r Release) error {
 		}
 		expected[b.SHA256] = b.Info
 	}
-	if len(expected) != len(r.AgentBuilds) {
+	if len(expected) != len(r.SwitchletBuilds) {
 		return fmt.Errorf("accepted binary set differs from release")
 	}
 	for hash, i := range expected {
-		if !releaseinfo.Equal(i, r.AgentBuilds[hash]) {
+		if !releaseinfo.Equal(i, r.SwitchletBuilds[hash]) {
 			return fmt.Errorf("accepted binary set differs from release")
 		}
 	}
-	return CheckAggregate([]int64{r.Builds["agent"].Size, r.Builds["supervisor"].Size, r.Builds["watchdog"].Size})
+	return CheckAggregate([]int64{r.Builds["switchlet"].Size, r.Builds["supervisor"].Size, r.Builds["watchdog"].Size})
 }
 
 func CheckAggregate(sizes []int64) error {

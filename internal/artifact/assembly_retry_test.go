@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/artifactstate"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/artifactstate"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
 )
 
 type retryEntryFence struct {
@@ -41,12 +41,12 @@ func (f *retryEntryFence) WithMutation(ctx context.Context, action func() error)
 	}
 	return action()
 }
-func (f *retryEntryFence) WithAgentRecovery(ctx context.Context, _, _, _ string, action func() error) error {
+func (f *retryEntryFence) WithSwitchletRecovery(ctx context.Context, _, _, _ string, action func() error) error {
 	return f.WithMutation(ctx, action)
 }
 
 func TestArtifactAssemblyRetryStopsAtInnermostActionEntry(t *testing.T) {
-	for _, guard := range []string{"mutation", "agent-recovery"} {
+	for _, guard := range []string{"mutation", "switchlet-recovery"} {
 		for _, scenario := range []string{"entered-busy", "preentry-busy", "preentry-deadline"} {
 			t.Run(guard+"/"+scenario, func(t *testing.T) {
 				old, root := testEngine(t)
@@ -89,7 +89,7 @@ func TestArtifactAssemblyRetryStopsAtInnermostActionEntry(t *testing.T) {
 				if guard == "mutation" {
 					err = e.MutationGuard(ctx, action)
 				} else {
-					err = e.AgentRecoveryGuard(ctx, "owner", token, manifest, action)
+					err = e.SwitchletRecoveryGuard(ctx, "owner", token, manifest, action)
 				}
 				switch scenario {
 				case "entered-busy":

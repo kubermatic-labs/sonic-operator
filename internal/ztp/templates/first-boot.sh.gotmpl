@@ -148,10 +148,10 @@ EOF
   echo "sonic-operator: the first boot is complete and the configuration is saved" >&2
 fi
 {{ end }}
-{{ define "save-lock" }}def agents_own(dir_fd):
-    # The host unit directory as the agent leaves it: the script's user's
+{{ define "save-lock" }}def switchlet_owns(dir_fd):
+    # The host unit directory as the switchlet leaves it: the script's user's
     # (root's), no special bit, not writable by others, holding only the
-    # agent's files (only the lock unless it is 0700). The lock is never
+    # switchlet's files (only the lock unless it is 0700). The lock is never
     # created in another directory, nor through a link.
     st = os.fstat(dir_fd)
     mode = stat.S_IMODE(st.st_mode)
@@ -166,11 +166,11 @@ if lock:
     try:
         dir_fd = os.open(os.path.dirname(lock), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except FileNotFoundError:
-        pass  # Without the directory no agent that takes the lock has run.
+        pass  # Without the directory no switchlet that takes the lock has run.
     except OSError:
         print("sonic-operator: " + os.path.dirname(lock) + " is not a directory; the save lock is not taken", file=sys.stderr)
-if dir_fd >= 0 and not agents_own(dir_fd):
-    print("sonic-operator: " + os.path.dirname(lock) + " is not the agent's own directory; the save lock is not taken there", file=sys.stderr)
+if dir_fd >= 0 and not switchlet_owns(dir_fd):
+    print("sonic-operator: " + os.path.dirname(lock) + " is not the switchlet's own directory; the save lock is not taken there", file=sys.stderr)
     os.close(dir_fd)
     dir_fd = -1
 if dir_fd >= 0:
@@ -183,5 +183,5 @@ if dir_fd >= 0:
             break
         except BlockingIOError:
             if time.monotonic() > deadline:
-                fail("the agent's save lock " + lock + " is still held after 120s")
+                fail("the switchlet's save lock " + lock + " is still held after 120s")
             time.sleep(0.05){{ end }}

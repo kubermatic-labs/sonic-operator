@@ -42,7 +42,7 @@ config hostname {{ shellQuote .Hostname }}
 # Persist only the hostname (and the FRR mode of the base configuration, if
 # declared). Saving the whole running configuration would also
 # write a SwitchConfig generation that is applied but not confirmed yet, and a
-# rollback would then not undo it after a reboot. A running agent saves the
+# rollback would then not undo it after a reboot. A running switchlet saves the
 # running configuration only while it holds the save lock in its host
 # unit directory; the script holds it too, so neither puts back what the other
 # just saved.
@@ -107,9 +107,9 @@ echo {{ shellQuote (printf "sonic-operator: no enrollment bootstrap: %s" .Enroll
 {{ if .ConfigSaveLock }}# A host unit directory refused below is named in this file, and the script
 # exits non-zero at its end; other container failures only print a message.
 rm -f '/var/lib/sonic-operator/ztp-host-unit-refused'
-# The host unit directory must be the agent's own. A missing one is created
+# The host unit directory must be the switchlet's own. A missing one is created
 # root's and private. An existing one is used only when it is a directory (not
-# a link) of the script's user (root) and holds only the agent's files; one
+# a link) of the script's user (root) and holds only the switchlet's files; one
 # with another mode is made private only when it is empty (but for the save
 # lock the hostname save above took) and has no special bit, as a container
 # runtime creates a missing bind-mount source. Anything
@@ -125,13 +125,13 @@ sonic_operator_host_unit_dir() {
 sonic_operator_check_host_unit_dir() {
   local dir="$1" owner mode entry
   if [ -L "${dir}" ] || { [ -e "${dir}" ] && [ ! -d "${dir}" ]; }; then
-    echo "sonic-operator: host unit directory ${dir} exists and is not a directory; give the agent a directory of its own" >&2
+    echo "sonic-operator: host unit directory ${dir} exists and is not a directory; give the switchlet a directory of its own" >&2
     return 1
   fi
   if [ -d "${dir}" ]; then
     owner="$(stat -c %u -- "${dir}")" && mode="$(stat -c %a -- "${dir}")" || return 1
     if [ "${owner}" != "$(id -u)" ]; then
-      echo "sonic-operator: host unit directory ${dir} is owned by uid ${owner}, not by root; give the agent a directory of its own (left unchanged)" >&2
+      echo "sonic-operator: host unit directory ${dir} is owned by uid ${owner}, not by root; give the switchlet a directory of its own (left unchanged)" >&2
       return 1
     fi
     for entry in "${dir}"/* "${dir}"/.[!.]* "${dir}"/..?*; do
@@ -141,13 +141,13 @@ sonic_operator_check_host_unit_dir() {
       case "${mode}:${entry##*/}" in
         *:.config-save.lock | 700:.input-* | 700:sonic-operator-host-*) ;;
         *)
-          echo "sonic-operator: host unit directory ${dir} (mode ${mode}) holds ${entry##*/}, which is not the agent's; give the agent a directory of its own (left unchanged)" >&2
+          echo "sonic-operator: host unit directory ${dir} (mode ${mode}) holds ${entry##*/}, which is not the switchlet's; give the switchlet a directory of its own (left unchanged)" >&2
           return 1
           ;;
       esac
     done
     if [ "${#mode}" -gt 3 ]; then
-      echo "sonic-operator: host unit directory ${dir} has mode ${mode}; give the agent a directory of its own (left unchanged)" >&2
+      echo "sonic-operator: host unit directory ${dir} has mode ${mode}; give the switchlet a directory of its own (left unchanged)" >&2
       return 1
     fi
   fi

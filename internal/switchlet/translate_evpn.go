@@ -9,7 +9,7 @@ import (
 	"strconv"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 // The switchlet sends a generation as one transaction, which has 45 s to
@@ -17,15 +17,15 @@ import (
 // anything is written, rather than applied and rolled back for lack of time.
 //
 // NOT MEASURED ON HARDWARE. maxEVPNSingleEntries is the limit
-// for the kinds the agent checks one at a time, with the estimate it is
+// for the kinds the switchlet checks one at a time, with the estimate it is
 // based on (about 16 container commands per entry). L2VNIs are checked
 // together, so they have their own limit, the number of mappings one
 // SwitchEVPN can advertise. Enabling new peers at the end of the generation
-// (internal/agent/peerstaging) adds about 12 commands whatever the number of
+// (internal/switchlet/peerstaging) adds about 12 commands whatever the number of
 // peers: a first generation with one L2VNI and 6 BGP and EVPN peers runs 159
 // commands in TestFirstGenerationCommandBudget, about 40 s at the 0.25 s per
 // command of the estimate. Raise them only with a measurement on a switch,
-// or once the agent checks EVPN peers together too.
+// or once the switchlet checks EVPN peers together too.
 const (
 	maxEVPNSingleEntries = 8
 	maxL2VNIs            = 64
@@ -72,12 +72,12 @@ func evpnDeclared(spec *api.SwitchConfigSpec) bool {
 // them, in the same order.
 type evpnRequest struct {
 	api.SwitchEVPNSpec `json:",inline"`
-	Mappings           []agent.EVPNMappingSnapshot `json:"mappings,omitempty"`
+	Mappings           []swtypes.EVPNMappingSnapshot `json:"mappings,omitempty"`
 }
 
 type evpnPeerRequest struct {
 	api.SwitchEVPNPeerSpec `json:",inline"`
-	Mappings               []agent.EVPNMappingSnapshot `json:"mappings,omitempty"`
+	Mappings               []swtypes.EVPNMappingSnapshot `json:"mappings,omitempty"`
 }
 
 type addEntry func(kind, target string, spec any) error
@@ -98,7 +98,7 @@ func addOverlay(spec *api.SwitchConfigSpec, common api.NetworkResourceSpec, add 
 	if err != nil {
 		return err
 	}
-	advertised := make([]agent.EVPNMappingSnapshot, 0, len(mappings))
+	advertised := make([]swtypes.EVPNMappingSnapshot, 0, len(mappings))
 	for _, m := range mappings {
 		s := &api.SwitchVLANVNISpec{NetworkResourceSpec: common, Tunnel: spec.VXLAN.TunnelName, VLANID: m.VLANID, VNI: m.VNI,
 			RouteDistinguisher: api.RouteIdentifier(m.RouteDistinguisher), ImportRouteTargets: routeIdentifiers(m.ImportRouteTargets), ExportRouteTargets: routeIdentifiers(m.ExportRouteTargets)}
@@ -154,9 +154,9 @@ func addDHCPRelays(spec *api.SwitchConfigSpec, common api.NetworkResourceSpec, a
 	return nil
 }
 
-// evpnMapping is an L2VNI as the agent expects it next to a reference.
+// evpnMapping is an L2VNI as the switchlet expects it next to a reference.
 type evpnMapping struct {
-	agent.EVPNMappingSnapshot
+	swtypes.EVPNMappingSnapshot
 	advertise bool
 }
 
@@ -168,7 +168,7 @@ func l2VNITarget(spec *api.SwitchConfigSpec, vlan uint32) string {
 // evpnMappings returns the L2VNIs of spec ordered by VLAN ID.
 //
 // The SwitchConfig does not carry the name, UID and generation of the
-// SwitchVLANVNI an L2VNI was compiled from. The agent uses the UID to find
+// SwitchVLANVNI an L2VNI was compiled from. The switchlet uses the UID to find
 // the mapping's record, so it is the owner of the VLANVNI entry. It also
 // keeps the snapshots of the EVPN entry and refuses any other later: the
 // name depends only on the VLAN, and the generation is constant.
@@ -181,7 +181,7 @@ func evpnMappings(spec *api.SwitchConfigSpec) ([]evpnMapping, error) {
 		if spec.VXLAN == nil {
 			return nil, fmt.Errorf("vlans[%d].l2vni needs the vxlan section, which is missing", v.ID)
 		}
-		out = append(out, evpnMapping{advertise: v.L2VNI.Advertise, EVPNMappingSnapshot: agent.EVPNMappingSnapshot{
+		out = append(out, evpnMapping{advertise: v.L2VNI.Advertise, EVPNMappingSnapshot: swtypes.EVPNMappingSnapshot{
 			Name: "vlan-" + strconv.FormatUint(uint64(v.ID), 10), UID: OwnerID("VLANVNI", l2VNITarget(spec, v.ID)), Generation: 1,
 			Tunnel: string(spec.VXLAN.TunnelName), VLANID: v.ID, VNI: v.L2VNI.VNI, RouteDistinguisher: string(v.L2VNI.RouteDistinguisher),
 			ImportRouteTargets: routeTargets(v.L2VNI.ImportRouteTargets), ExportRouteTargets: routeTargets(v.L2VNI.ExportRouteTargets),
@@ -230,7 +230,7 @@ func newEVPNPeerRequest(spec *api.SwitchConfigSpec, common api.NetworkResourceSp
 // SwitchConfig holds only the union of their route targets. A route target
 // belongs to one L2VNI of a switch, so the union names the L2VNIs exactly;
 // any other set of route targets is refused.
-func leafMappings(p api.SwitchConfigEVPNPeer, mappings []evpnMapping) ([]agent.EVPNMappingSnapshot, error) {
+func leafMappings(p api.SwitchConfigEVPNPeer, mappings []evpnMapping) ([]swtypes.EVPNMappingSnapshot, error) {
 	owner := map[string]uint32{}
 	for _, m := range mappings {
 		for _, rt := range slices.Concat(m.ImportRouteTargets, m.ExportRouteTargets) {
@@ -260,7 +260,7 @@ func leafMappings(p api.SwitchConfigEVPNPeer, mappings []evpnMapping) ([]agent.E
 	if err != nil {
 		return nil, err
 	}
-	var out []agent.EVPNMappingSnapshot
+	var out []swtypes.EVPNMappingSnapshot
 	for _, m := range mappings {
 		if !selected[m.VLANID] {
 			continue
@@ -292,7 +292,7 @@ func leafMappings(p api.SwitchConfigEVPNPeer, mappings []evpnMapping) ([]agent.E
 	return out, nil
 }
 
-func mappingRefs(mappings []agent.EVPNMappingSnapshot) []api.NetworkSwitchReference {
+func mappingRefs(mappings []swtypes.EVPNMappingSnapshot) []api.NetworkSwitchReference {
 	out := make([]api.NetworkSwitchReference, len(mappings))
 	for i, m := range mappings {
 		out[i].Name = m.Name

@@ -46,7 +46,7 @@ check_against_device() {
   dev_mac="$(vlab::ssh "${ip}" "sonic-db-cli CONFIG_DB HGET 'DEVICE_METADATA|localhost' mac")"
   dev_sku="$(vlab::ssh "${ip}" "sonic-db-cli CONFIG_DB HGET 'DEVICE_METADATA|localhost' hwsku")"
   dev_ports="$(vlab::ssh "${ip}" "sonic-db-cli CONFIG_DB KEYS 'PORT|*'" | grep -c .)"
-  # The agent reports sonic_os_version, or build_version when that is unset.
+  # The switchlet reports sonic_os_version, or build_version when that is unset.
   dev_versions="$(vlab::ssh "${ip}" "grep -E '^(sonic_os_version|build_version):' /etc/sonic/sonic_version.yml" | sed -E "s/^[a-z_]+: *//; s/['\"]//g")"
   st_fw="$(switch_field "${sw}" '{.status.firmwareVersion}')"
   st_mac="$(switch_field "${sw}" '{.status.macAddress}')"

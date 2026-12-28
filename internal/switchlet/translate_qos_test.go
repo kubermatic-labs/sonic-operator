@@ -9,10 +9,10 @@ import (
 	"testing"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
-// An egress table cannot be sent: the agent would write it as ingress.
+// An egress table cannot be sent: the switchlet would write it as ingress.
 func TestTranslateRefusesEgressACL(t *testing.T) {
 	sc := vlanSwitchConfig()
 	table := api.SwitchConfigACLTable{Name: "OUT", Family: "IPv4", Stage: "Egress", DefaultAction: "Drop", Rules: []api.ACLRule{}}
@@ -27,7 +27,7 @@ func TestTranslateRefusesEgressACL(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The table names no interface, so it stays unbound.
-	if !slices.Contains(d.Ownership.Claims, agent.ClaimID("ACLPolicy", OwnerID("ACLPolicy", "OUT"))) || slices.ContainsFunc(d.Entries, func(e agent.SwitchConfigEntry) bool { return e.Network.Kind == "ACLBinding" }) {
+	if !slices.Contains(d.Ownership.Claims, swtypes.ClaimID("ACLPolicy", OwnerID("ACLPolicy", "OUT"))) || slices.ContainsFunc(d.Entries, func(e swtypes.SwitchConfigEntry) bool { return e.Network.Kind == "ACLBinding" }) {
 		t.Fatalf("claims: %v", d.Ownership.Claims)
 	}
 }

@@ -253,8 +253,8 @@ spec:
                 format: int64
                 type: integer
               persistenceVerified:
-                description: PersistenceVerified confirms the agent's durable configuration
-                  save.
+                description: PersistenceVerified confirms the switchlet's durable
+                  configuration save.
                 type: boolean
               runtimeVerified:
                 description: RuntimeVerified confirms CONFIG_DB only, not ASIC state

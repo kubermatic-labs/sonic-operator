@@ -3,7 +3,7 @@ package artifact
 
 func validPhase(phase string) bool {
 	switch phase {
-	case "Staged", "Installing", "Activating", "AwaitingConfirmation", "RollingBack", "RestoringAgent", "WaitingForeign", "Confirmed", "RolledBack", "Conflict", "RestoringBoot", "ActivatingBoot", "RecoveringBoot":
+	case "Staged", "Installing", "Activating", "AwaitingConfirmation", "RollingBack", "RestoringSwitchlet", "WaitingForeign", "Confirmed", "RolledBack", "Conflict", "RestoringBoot", "ActivatingBoot", "RecoveringBoot":
 		return true
 	}
 	return false

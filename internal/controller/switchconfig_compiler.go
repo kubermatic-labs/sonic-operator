@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -555,7 +555,7 @@ func (c *compiler) compileManagement(m *api.SwitchManagement) (compileOutcome, e
 		return compileOutcome{}, fmt.Errorf("invalid management configuration")
 	}
 	// The HostReconciler defaults the commit-confirm deadline to 120 seconds
-	// and the agent accepts 30 to 600.
+	// and the switchlet accepts 30 to 600.
 	rollback := m.Spec.RollbackSeconds
 	if rollback == 0 {
 		rollback = 120

@@ -6,7 +6,7 @@
 # Scenario: enrollment from first boot.
 #
 # A lab leaf with no key and no bootstrap gets a provisioning window, runs
-# its generated ZTP script and starts its agent as switchlet. The switchlet
+# its generated ZTP script and starts its switchlet. The switchlet
 # redeems the join token for a certificate of a key it generated, the CSR
 # approver approves it and writes the switch's RBAC, and the switchlet
 # watches its own SwitchConfig and applies a generation through the
@@ -81,8 +81,8 @@ done
 sl::vrf_exists "${SL_IP}" "${VRF}" || vlab::die "${SL_SW}: VRF|${VRF} is not in CONFIG_DB"
 vlab::ssh "${SL_IP}" "sudo grep -q '\"${VRF}\"' /etc/sonic/config_db.json" ||
   vlab::die "${SL_SW}: ${VRF} was applied but is not in config_db.json"
-grep -q "applying SwitchConfig ${SL_NAMESPACE}/${SL_SW} generation" <<<"$(sl::agent_log "")" ||
-  vlab::die "${SL_SW}: the agent log does not show the switchlet applying the generation"
+grep -q "applying SwitchConfig ${SL_NAMESPACE}/${SL_SW} generation" <<<"$(sl::switchlet_log "")" ||
+  vlab::die "${SL_SW}: the switchlet log does not show the switchlet applying the generation"
 vlab::log "${SL_SW}: the switchlet applied and persisted ${VRF} (driver ${driver})"
 
 # kubectl sonic status agrees.

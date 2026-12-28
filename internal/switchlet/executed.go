@@ -72,7 +72,7 @@ import (
 //     Across processes
 //     it can: SONiC boots another image, whose overlay holds another
 //     /var/lib; a disk or VM snapshot is restored; an older copy is put
-//     back while the agent is stopped. Every request that ran in an earlier
+//     back while the switchlet is stopped. Every request that ran in an earlier
 //     process was issued before this one started, so none of them runs
 //     again, whatever the record holds. The durable record still tells a
 //     Reboot that completed from one that did not (its boot ID) after a
@@ -328,9 +328,9 @@ func checkRecordDirFD(fd int, p string, last bool, euid uint32) error {
 	case st.Mode&unix.S_IFMT != unix.S_IFDIR:
 		return fmt.Errorf("%s is not a directory", p)
 	case last && (st.Uid != euid || perm&0o077 != 0):
-		return fmt.Errorf("%s must be a directory with mode 0700 owned by the agent's user (uid %d); it has mode %04o and uid %d", p, euid, perm&0o777, st.Uid)
+		return fmt.Errorf("%s must be a directory with mode 0700 owned by the switchlet's user (uid %d); it has mode %04o and uid %d", p, euid, perm&0o777, st.Uid)
 	case !last && st.Uid != 0 && st.Uid != euid:
-		return fmt.Errorf("%s is owned by uid %d, neither root nor the agent's user (uid %d)", p, st.Uid, euid)
+		return fmt.Errorf("%s is owned by uid %d, neither root nor the switchlet's user (uid %d)", p, st.Uid, euid)
 	case !last && perm&0o022 != 0 && perm&unix.S_ISVTX == 0:
 		return fmt.Errorf("%s can be written by its group or by everyone (mode %04o) without the sticky bit, so another user could rename the record directory away", p, perm)
 	}
@@ -355,7 +355,7 @@ func readRecordFile(d *os.File) ([]byte, error) {
 		return nil, err
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0o077 != 0 || st.Uid != processUID() {
-		return nil, fmt.Errorf("%s must be a regular file with mode 0600 owned by the agent's user (uid %d)", f.Name(), processUID())
+		return nil, fmt.Errorf("%s must be a regular file with mode 0600 owned by the switchlet's user (uid %d)", f.Name(), processUID())
 	}
 	return io.ReadAll(io.LimitReader(f, 1<<20))
 }
@@ -611,7 +611,7 @@ func (r *executedRecord) claim() (release func(), err error) {
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != processUID() {
 		_ = f.Close()
-		return nil, fmt.Errorf("%w: %s must be a regular file owned by the agent's user (uid %d)", ErrRecordUnavailable, f.Name(), processUID())
+		return nil, fmt.Errorf("%w: %s must be a regular file owned by the switchlet's user (uid %d)", ErrRecordUnavailable, f.Name(), processUID())
 	}
 	for {
 		err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)

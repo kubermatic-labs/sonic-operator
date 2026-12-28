@@ -787,7 +787,7 @@ _Appears in:_
 
 _Underlying type:_ _string_
 
-NetworkManagementPolicy permits writes only within the write ceiling of the agent.
+NetworkManagementPolicy permits writes only within the write ceiling of the switchlet.
 
 _Validation:_
 - Enum: [Observe Manage]
@@ -1275,7 +1275,7 @@ _Appears in:_
 Subnet is a Layer-2 segment of a VPC, stretched over EVPN. The intent
 compiler produces, per switch of the VPC, a SwitchVLAN and a SwitchVLANVNI,
 in Manage policy and owned by the Subnet. It produces no gateway VLAN
-interface while the switch agent does not support IRB (condition Gateway).
+interface while the switchlet does not support IRB (condition Gateway).
 
 
 
@@ -1343,7 +1343,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `vpc` _string_ | VPC is the name of the VPC the Subnet belongs to. |  | MaxLength: 253 <br />MinLength: 1 <br /> |
 | `prefix` _[NetworkPrefix](#networkprefix)_ | Prefix is the Subnet's network prefix. |  | MaxLength: 49 <br /> |
-| `gateway` _[NetworkIP](#networkip)_ | Gateway is the anycast gateway address for the VLAN interface of every<br />switch of the VPC. Defaults to the first address of the prefix. It is<br />validated but not configured yet: the switch agent refuses a VLAN<br />interface on a VLAN with an L2VNI (IRB is not supported), so the<br />Subnet's Gateway condition is False with reason IRBNotSupported. |  | MaxLength: 45 <br /> |
+| `gateway` _[NetworkIP](#networkip)_ | Gateway is the anycast gateway address for the VLAN interface of every<br />switch of the VPC. Defaults to the first address of the prefix. It is<br />validated but not configured yet: the switchlet refuses a VLAN<br />interface on a VLAN with an L2VNI (IRB is not supported), so the<br />Subnet's Gateway condition is False with reason IRBNotSupported. |  | MaxLength: 45 <br /> |
 | `attachments` _[SubnetAttachment](#subnetattachment) array_ | Attachments are the switch ports in the Subnet. |  | MaxItems: 512 <br /> |
 
 
@@ -3799,7 +3799,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation last attempted by the controller. |  |  |
 | `runtimeVerified` _boolean_ | RuntimeVerified confirms CONFIG_DB only, not ASIC state or forwarding. |  |  |
-| `persistenceVerified` _boolean_ | PersistenceVerified confirms the agent's durable configuration save. |  |  |
+| `persistenceVerified` _boolean_ | PersistenceVerified confirms the switchlet's durable configuration save. |  |  |
 | `exists` _boolean_ | Exists is unset when existence could not be determined in this attempt. |  |  |
 | `members` _[SwitchVLANObservedMember](#switchvlanobservedmember) array_ | Members is the latest successful observation, including unmanaged members. |  |  |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | Ready and Synced are true only after confirming the requested configuration. |  |  |

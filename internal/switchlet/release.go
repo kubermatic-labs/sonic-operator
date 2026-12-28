@@ -15,15 +15,15 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchcommand"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
-// ClaimReleaser is the agent's side of configuration that a generation
+// ClaimReleaser is the switchlet's side of configuration that a generation
 // dropped and the switch kept.
 type ClaimReleaser interface {
 	// DroppedClaims returns the claims the switch holds that are not in
-	// wanted, sorted. It returns none while the agent keeps no ownership
+	// wanted, sorted. It returns none while the switchlet keeps no ownership
 	// record or has lost it.
 	DroppedClaims(ctx context.Context, wanted []string) ([]DroppedClaim, error)
 	// ReleaseClaims drops the ownership records of r.Claims, all of them or
@@ -54,9 +54,9 @@ type ClaimRelease struct {
 	Claims []string
 }
 
-// blockedDeletes are the deletes the agent refused when it applied one
+// blockedDeletes are the deletes the switchlet refused when it applied one
 // generation, by claim. They are kept in memory only: after a restart, the
-// agent's DroppedClaims gives the general reason.
+// switchlet's DroppedClaims gives the general reason.
 type blockedDeletes struct {
 	uid     types.UID
 	gen     int64
@@ -64,7 +64,7 @@ type blockedDeletes struct {
 	claims  []string
 }
 
-// newBlockedDeletes reads the agent's list, "<claim>: <reason>" each.
+// newBlockedDeletes reads the switchlet's list, "<claim>: <reason>" each.
 func newBlockedDeletes(sc *api.SwitchConfig, blocked []string) blockedDeletes {
 	b := blockedDeletes{uid: sc.UID, gen: sc.Generation, reasons: map[string]string{}}
 	for _, s := range blocked {
@@ -92,7 +92,7 @@ func (b blockedDeletes) dropped() []DroppedClaim {
 }
 
 // wantedClaims returns the exact claims of sc's generation. The kind claims,
-// which only keep the agent from deleting kinds this switchlet cannot write,
+// which only keep the switchlet from deleting kinds it cannot write,
 // are left out: no object of the generation has them.
 func (s *Switchlet) wantedClaims(ctx context.Context, sc *api.SwitchConfig) ([]string, error) {
 	var secrets *SecretValues
@@ -108,7 +108,7 @@ func (s *Switchlet) wantedClaims(ctx context.Context, sc *api.SwitchConfig) ([]s
 	}
 	wanted := make([]string, 0, len(d.Entries))
 	for _, e := range d.Entries {
-		wanted = append(wanted, agent.ClaimID(e.Network.Kind, e.Network.OwnerID))
+		wanted = append(wanted, swtypes.ClaimID(e.Network.Kind, e.Network.OwnerID))
 	}
 	wanted = append(wanted, heldVLANClaims(&sc.Spec)...)
 	wanted = append(wanted, vlanClaimAliases(&sc.Spec)...)
@@ -204,11 +204,11 @@ func heldCommand(name api.SwitchCommandName) string {
 // releaseClaims runs a ReleaseClaims request. The caller holds back
 // transactions. The generation is compared with kube-apiserver's current one
 // first, so that a claim a newer generation wants again is not released on
-// the word of an old watch event; the agent then checks that the generation
+// the word of an old watch event; the switchlet then checks that the generation
 // is the applied one, and every claim.
 func (s *Switchlet) releaseClaims(ctx context.Context, req *api.SwitchCommandRequest, out io.Writer) (note string, err error) {
 	if s.cfg.Releaser == nil {
-		return "", fmt.Errorf("%w: this agent cannot release claims", switchcommand.ErrNotSupported)
+		return "", fmt.Errorf("%w: this switchlet cannot release claims", switchcommand.ErrNotSupported)
 	}
 	sc := s.current()
 	if sc == nil {

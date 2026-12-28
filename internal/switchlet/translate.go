@@ -12,8 +12,8 @@ import (
 	"strings"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 // SupportedSchemaVersions are the spec.schemaVersion values this switchlet
@@ -38,14 +38,14 @@ const (
 // OwnerPrefix starts every owner ID the switchlet derives. A
 // switch whose journals hold other owners is not taken over by the switchlet
 // (see ForeignClaims).
-const OwnerPrefix = agent.SwitchletOwnerPrefix
+const OwnerPrefix = swtypes.SwitchletOwnerPrefix
 
 // OwnerID is the owner of the object of kind with target in the network
 // journal. It depends only on what the object configures, not on a
 // Kubernetes object, so the same configuration keeps its owner across
 // generations and SwitchConfig objects.
 func OwnerID(kind, target string) string {
-	return agent.SwitchletOwnerID(kind, target)
+	return swtypes.SwitchletOwnerID(kind, target)
 }
 
 // SupportedKind reports whether the switchlet derives entries of kind.
@@ -131,7 +131,7 @@ func (s *SecretValues) value(key api.SwitchSecretKey) (host.Credential, error) {
 // The claims list every entry and, for each delivered kind the switchlet
 // does not derive, the kind claim, so that a switchlet generation never
 // deletes configuration of a kind it cannot write.
-func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretValues) (*agent.SwitchConfigDelivery, error) {
+func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretValues) (*swtypes.SwitchConfigDelivery, error) {
 	spec := &sc.Spec
 	if !SchemaSupported(spec.SchemaVersion) {
 		return nil, fmt.Errorf("spec.schemaVersion %d is not supported; supported: %v", spec.SchemaVersion, SupportedSchemaVersions)
@@ -139,7 +139,7 @@ func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretVa
 	if parts := unsupportedParts(spec); len(parts) > 0 {
 		return nil, &UnsupportedError{Parts: parts}
 	}
-	d := &agent.SwitchConfigDelivery{SwitchConfigUID: string(sc.UID), Generation: sc.Generation, RequireTransaction: true}
+	d := &swtypes.SwitchConfigDelivery{SwitchConfigUID: string(sc.UID), Generation: sc.Generation, RequireTransaction: true}
 	common := api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: sc.Name}, ManagementPolicy: api.NetworkManagementPolicyManage}
 	add := func(kind, target string, s any) error {
 		return appendEntry(d, kind, target, OwnerID(kind, target), s)
@@ -163,7 +163,7 @@ func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretVa
 			return nil, err
 		}
 	}
-	// A VLAN comes before its VLAN interface, which the agent refuses without the VLAN.
+	// A VLAN comes before its VLAN interface, which the switchlet refuses without the VLAN.
 	if err := addVLANs(d, spec); err != nil {
 		return nil, err
 	}
@@ -226,22 +226,22 @@ func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretVa
 	if err := addTraffic(spec, common, add); err != nil {
 		return nil, err
 	}
-	if err := agent.ValidateSwitchConfigDelivery(d); err != nil {
+	if err := swtypes.ValidateSwitchConfigDelivery(d); err != nil {
 		return nil, err
 	}
 	d.Ownership = ownership(spec, d.Entries, confirmedOwnership)
-	return d, agent.ValidateSwitchConfigDelivery(d)
+	return d, swtypes.ValidateSwitchConfigDelivery(d)
 }
 
 // appendEntry adds the request of one object to d.
-func appendEntry(d *agent.SwitchConfigDelivery, kind, target, owner string, spec any) error {
+func appendEntry(d *swtypes.SwitchConfigDelivery, kind, target, owner string, spec any) error {
 	raw, err := json.Marshal(spec)
 	if err != nil {
 		return err
 	}
-	d.Entries = append(d.Entries, agent.SwitchConfigEntry{
+	d.Entries = append(d.Entries, swtypes.SwitchConfigEntry{
 		Source:  kind + "/" + target,
-		Network: &agent.NetworkRequest{Kind: kind, OwnerID: owner, Spec: raw},
+		Network: &swtypes.NetworkRequest{Kind: kind, OwnerID: owner, Spec: raw},
 	})
 	return nil
 }
@@ -272,7 +272,7 @@ func addHostAndPorts(sc *api.SwitchConfig, common api.NetworkResourceSpec, secre
 	return nil
 }
 
-// portRequest is the spec of a Port network request, without the fields the agent
+// portRequest is the spec of a Port network request, without the fields the switchlet
 // does not write (handle, and adminState when it is not managed).
 type portRequest struct {
 	api.NetworkResourceSpec `json:",inline"`
@@ -553,14 +553,14 @@ func unsupportedParts(spec *api.SwitchConfigSpec) []string {
 // ownership builds the ownership section: a claim per entry, the kind claim
 // of every delivered kind the switchlet does not derive, and the observed
 // and shared keys of spec.ownership.
-func ownership(spec *api.SwitchConfigSpec, entries []agent.SwitchConfigEntry, confirmed int64) *agent.SwitchConfigOwnership {
+func ownership(spec *api.SwitchConfigSpec, entries []swtypes.SwitchConfigEntry, confirmed int64) *swtypes.SwitchConfigOwnership {
 	claims := map[string]bool{}
 	for _, e := range entries {
-		claims[agent.ClaimID(e.Network.Kind, e.Network.OwnerID)] = true
+		claims[swtypes.ClaimID(e.Network.Kind, e.Network.OwnerID)] = true
 	}
 	for _, kind := range deliveredKinds() {
 		if !SupportedKind(kind) {
-			claims[agent.KindClaim(kind)] = true
+			claims[swtypes.KindClaim(kind)] = true
 		}
 	}
 	for _, c := range heldVLANClaims(spec) {
@@ -569,9 +569,9 @@ func ownership(spec *api.SwitchConfigSpec, entries []agent.SwitchConfigEntry, co
 	if checkedMLAGClaim(spec) != "" {
 		// Nothing of a section that is only checked is claimed as owned, but
 		// MLAG configuration the switch has must not count as dropped.
-		claims[agent.KindClaim(kindMLAG)] = true
+		claims[swtypes.KindClaim(kindMLAG)] = true
 	}
-	out := &agent.SwitchConfigOwnership{ConfirmedGeneration: confirmed}
+	out := &swtypes.SwitchConfigOwnership{ConfirmedGeneration: confirmed}
 	for c := range claims {
 		out.Claims = append(out.Claims, c)
 	}
@@ -581,14 +581,14 @@ func ownership(spec *api.SwitchConfigSpec, entries []agent.SwitchConfigEntry, co
 			if ownershipFieldShared[string(t.Table)] {
 				continue
 			}
-			table := agent.SwitchConfigObservedTable{Table: string(t.Table)}
+			table := swtypes.SwitchConfigObservedTable{Table: string(t.Table)}
 			for _, k := range t.Keys {
 				table.Keys = append(table.Keys, string(k))
 			}
 			out.Observed = append(out.Observed, table)
 		}
 		for _, k := range o.Shared {
-			out.Shared = append(out.Shared, agent.SwitchConfigSharedKey{Table: string(k.Table), Key: string(k.Key), Fields: append([]string(nil), k.Fields...)})
+			out.Shared = append(out.Shared, swtypes.SwitchConfigSharedKey{Table: string(k.Table), Key: string(k.Key), Fields: append([]string(nil), k.Fields...)})
 		}
 	}
 	return out
@@ -602,7 +602,7 @@ func deliveredKinds() []string {
 		"Port", "EVPN", "EVPNPeer", kindMLAG, "Management", "System"}
 	out := all[:0:0]
 	for _, k := range all {
-		if agent.SwitchConfigDeliveredKind(k) {
+		if swtypes.SwitchConfigDeliveredKind(k) {
 			out = append(out, k)
 		}
 	}

@@ -17,8 +17,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 func mlagSwitchConfig(mode api.SwitchConfigMLAGMode, checkID string) *api.SwitchConfig {
@@ -30,7 +30,7 @@ func mlagSwitchConfig(mode api.SwitchConfigMLAGMode, checkID string) *api.Switch
 	}}
 }
 
-var mlagClaim = agent.ClaimID("MLAG", OwnerID("MLAG", "1"))
+var mlagClaim = swtypes.ClaimID("MLAG", OwnerID("MLAG", "1"))
 
 func TestTranslateMLAG(t *testing.T) {
 	for _, mode := range []api.SwitchConfigMLAGMode{"", api.SwitchConfigMLAGCheckOnly} {
@@ -43,7 +43,7 @@ func TestTranslateMLAG(t *testing.T) {
 		if len(d.Entries) != 1 || d.Entries[0].Network.Kind != "VRF" {
 			t.Fatalf("mode %q gives the entries %+v, want the VRF only", mode, d.Entries)
 		}
-		if slices.Contains(d.Ownership.Claims, mlagClaim) || !slices.Contains(d.Ownership.Claims, agent.KindClaim("MLAG")) {
+		if slices.Contains(d.Ownership.Claims, mlagClaim) || !slices.Contains(d.Ownership.Claims, swtypes.KindClaim("MLAG")) {
 			t.Fatalf("mode %q: claims %v; the section must not be owned, and MLAG on the switch must not count as dropped", mode, d.Ownership.Claims)
 		}
 		wanted, err := (&Switchlet{}).wantedClaims(t.Context(), sc)
@@ -68,7 +68,7 @@ func TestTranslateMLAG(t *testing.T) {
 	if e.Source != "MLAG/1" || string(a) != string(b) {
 		t.Fatalf("entry %s %s\nwant %s", e.Source, a, b)
 	}
-	if !slices.Contains(d.Ownership.Claims, mlagClaim) || slices.Contains(d.Ownership.Claims, agent.KindClaim("MLAG")) {
+	if !slices.Contains(d.Ownership.Claims, mlagClaim) || slices.Contains(d.Ownership.Claims, swtypes.KindClaim("MLAG")) {
 		t.Fatalf("claims %v", d.Ownership.Claims)
 	}
 
@@ -101,7 +101,7 @@ func (a *mlagApplier) EngineStatus(context.Context) (txn.Status, error) {
 	return txn.Status{}, nil
 }
 
-func (a *mlagApplier) CheckMLAG(_ context.Context, r *agent.NetworkRequest) (MLAGCheck, error) {
+func (a *mlagApplier) CheckMLAG(_ context.Context, r *swtypes.NetworkRequest) (MLAGCheck, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.checks++

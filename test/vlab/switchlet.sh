@@ -7,8 +7,8 @@
 # after lib.sh.
 #
 # Every switch runs the switchlet its generated ZTP script installed as a
-# systemd service (up.sh enrolls them). sl::run_agent changes the flags with a
-# systemd drop-in, which sl::restore_agent removes again, and sl::first_boot
+# systemd service (up.sh enrolls them). sl::run_switchlet changes the flags with a
+# systemd drop-in, which sl::restore_switchlet removes again, and sl::first_boot
 # emulates a reinstallation: what the ZTP script installed is removed first
 # (sl::uninstall).
 #
@@ -27,8 +27,8 @@
 #   has no ZTP service of ours, and the switch is not reinstalled: its
 #   configuration stays.
 # - The switch's serial number is a lab value (SONiC-VS has none), given to
-#   the agent with --switchlet-serial-number; its MAC address is read from
-#   eth0 by the agent, as in production.
+#   the switchlet with --switchlet-serial-number; its MAC address is read from
+#   eth0 by the switchlet, as in production.
 #
 # Nothing here prints a join token, a private key or a bearer token. The
 # token is read into a shell variable only where a scenario uses it, and
@@ -42,14 +42,14 @@ SL_CREDENTIALS_DIR="/var/lib/sonic-operator/switchlet"
 # shellcheck disable=SC2034
 SL_GROUP="sonic-operator:switches"
 # What the generated ZTP script installs.
-SL_UNIT="sonic-operator-agent.service"
-SL_BINARY="/usr/local/sbin/sonic-operator-agent"
+SL_UNIT="sonic-operator-switchlet.service"
+SL_BINARY="/usr/local/sbin/sonic-operator-switchlet"
 SL_UNIT_FILE="/etc/systemd/system/${SL_UNIT}"
 SL_DROPIN_DIR="${SL_UNIT_FILE}.d"
 # Everything a reinstallation takes away: the files the script writes, its
 # records, the drop-in, and the state of the switchlet, the watchdog and, with
 # VLAB_SWITCHLET_UPGRADE=1, the artifact supervisor.
-: "${SL_INSTALLED_FILES:=${SL_BINARY} ${SL_UNIT_FILE} ${SL_DROPIN_DIR} /usr/local/sbin/sonic-operator-host-recovery /etc/systemd/system/sonic-operator-host-recovery.service /etc/systemd/system/sonic-operator-host-recovery.timer /etc/sonic/sonic-operator-host-recovery.json ${SL_BOOTSTRAP} ${SL_CREDENTIALS_DIR} /var/lib/sonic-operator/ztp-installed /var/lib/sonic-operator/ztp-restart-switchlet /usr/local/sbin/sonic-operator-artifact-supervisor /etc/systemd/system/sonic-operator-artifact-supervisor.service /etc/sonic-operator-agent/artifact-baseline.json /var/lib/sonic-operator/ztp-restart-supervisor}"
+: "${SL_INSTALLED_FILES:=${SL_BINARY} ${SL_UNIT_FILE} ${SL_DROPIN_DIR} /usr/local/sbin/sonic-operator-host-recovery /etc/systemd/system/sonic-operator-host-recovery.service /etc/systemd/system/sonic-operator-host-recovery.timer /etc/sonic/sonic-operator-host-recovery.json ${SL_BOOTSTRAP} ${SL_CREDENTIALS_DIR} /var/lib/sonic-operator/ztp-installed /var/lib/sonic-operator/ztp-restart-switchlet /usr/local/sbin/sonic-operator-artifact-supervisor /etc/systemd/system/sonic-operator-artifact-supervisor.service /etc/sonic-operator-switchlet/artifact-baseline.json /var/lib/sonic-operator/ztp-restart-supervisor}"
 : "${SL_INSTALLED_STATE:=/host/sonic-operator-transaction-journal /host/sonic-operator-network-journal /host/sonic-operator-vlan-journal /host/sonic-operator-breakout-journal /host/sonic-operator-host-journal /host/sonic-operator-switchconfig-ownership /host/sonic-operator-artifacts}"
 
 # Prints the lab serial number in place of the program SONiC-VS lacks.
@@ -123,11 +123,11 @@ sl::args_value() {
   printf '%s\n' "${value}"
 }
 
-# sl::flag_value FLAG prints the value of the flag of the agent on SL_IP;
+# sl::flag_value FLAG prints the value of the flag of the switchlet on SL_IP;
 # sl::has_flag FLAG succeeds if it has the flag.
 sl::flag_value() {
   local -a args
-  mapfile -t args < <(sl::agent_args)
+  mapfile -t args < <(sl::switchlet_args)
   sl::args_value "$1" "${args[@]}"
 }
 sl::has_flag() { sl::flag_value "$1" >/dev/null; }
@@ -153,9 +153,9 @@ sl::ceiling_args() {
   done
 }
 
-# sl::agent_ok succeeds while the switchlet on SL_IP runs and is enrolled and
+# sl::switchlet_ok succeeds while the switchlet on SL_IP runs and is enrolled and
 # connected.
-sl::agent_ok() {
+sl::switchlet_ok() {
   vlab::ssh "${SL_IP}" "systemctl is-active --quiet ${SL_UNIT}" && sl::enrolled
 }
 
@@ -224,8 +224,8 @@ sl::raw_args() {
     tr -d '\r' | sed '/^$/d'
 }
 
-# sl::agent_args prints the same without the flags sl::run_own adds.
-sl::agent_args() {
+# sl::switchlet_args prints the same without the flags sl::run_own adds.
+sl::switchlet_args() {
   local -a args
   mapfile -t args < <(sl::raw_args)
   local i
@@ -238,10 +238,10 @@ sl::agent_args() {
   done
 }
 
-# sl::run_agent [ARGS...] restarts the installed switchlet on SL_IP with
+# sl::run_switchlet [ARGS...] restarts the installed switchlet on SL_IP with
 # ARGS instead of the flags of its unit, through a drop-in; without ARGS it
 # removes the drop-in, so that the unit runs as the ZTP script installed it.
-sl::run_agent() {
+sl::run_switchlet() {
   local a
   for a in "$@"; do
     # Neither systemd nor the shell may read anything into them.
@@ -275,21 +275,21 @@ sl::serial() { printf 'VLAB-%s\n' "${SL_SW}"; }
 # sl::run_own ARGS... restarts the switchlet on SL_IP with ARGS and the lab
 # serial number, and waits until it is back.
 sl::run_own() {
-  sl::run_agent "$@" -switchlet "-switchlet-serial-number=$(sl::serial)" || return 1
-  vlab::wait_for 120 3 "the switchlet on ${SL_SW}" sl::agent_ok
+  sl::run_switchlet "$@" -switchlet "-switchlet-serial-number=$(sl::serial)" || return 1
+  vlab::wait_for 120 3 "the switchlet on ${SL_SW}" sl::switchlet_ok
 }
 
-# sl::restore_agent restarts the switchlet on SL_IP as its ZTP script installed
+# sl::restore_switchlet restarts the switchlet on SL_IP as its ZTP script installed
 # it, and waits until it is back.
-sl::restore_agent() {
+sl::restore_switchlet() {
   vlab::log "${SL_SW}: restarting the switchlet as its ZTP script installed it"
-  sl::run_agent || return 1
-  vlab::wait_for 120 3 "the switchlet on ${SL_SW}" sl::agent_ok
+  sl::run_switchlet || return 1
+  vlab::wait_for 120 3 "the switchlet on ${SL_SW}" sl::switchlet_ok
 }
 
-# sl::agent_log [SINCE] prints the agent's log on SL_IP.
+# sl::switchlet_log [SINCE] prints the switchlet's log on SL_IP.
 # shellcheck disable=SC2120 # the scenarios pass SINCE
-sl::agent_log() {
+sl::switchlet_log() {
   vlab::ssh "${SL_IP}" "sudo journalctl --no-pager -o cat -u ${SL_UNIT} ${1:+--since @$(date -u -d "$1" +%s)}" | tr -d '\r'
 }
 
@@ -412,7 +412,7 @@ sl::device_reported() { [[ "$(sl::condition "${SL_SW}" DeviceReported status)" =
 
 # sl::is_switchlet succeeds if SL_SW runs an enrolled switchlet.
 sl::is_switchlet() {
-  sl::agent_ok
+  sl::switchlet_ok
 }
 
 # sl::open_window opens a provisioning window for the next generation of
@@ -537,7 +537,7 @@ sl::wait_enrolled() {
   if ! vlab::wait_for 300 5 "${SL_SW} to enroll and renew its Lease" sl::enrolled; then
     kubectl get switch "${SL_SW}" -o yaml >&2 || true
     kubectl get csr >&2 || true
-    sl::agent_log "" | tail -n 40 >&2
+    sl::switchlet_log "" | tail -n 40 >&2
     vlab::die "${SL_SW} did not enroll"
   fi
   vlab::log "${SL_SW}: enrolled as $(sl::identity) ($(sl::cert_field -enddate)); SwitchletConnected $(sl::condition "${SL_SW}" SwitchletConnected reason)"
@@ -603,7 +603,7 @@ sl::wait_sc_generation_after() {
 }
 
 # sl::check_no_secrets TOKEN fails if the join token TOKEN or a private key
-# shows in the manager's or the approver's log, the events, or the agent's
+# shows in the manager's or the approver's log, the events, or the switchlet's
 # log on SL_IP.
 sl::check_no_secrets() {
   local token="$1" where=()
@@ -617,11 +617,11 @@ sl::check_no_secrets() {
   local events log
   events="$(kubectl get events -A -o json)"
   has_token <<<"${events}" && where+=("events")
-  log="$(sl::agent_log "")"
-  has_token <<<"${log}" && where+=("agent log")
-  grep -q -- "PRIVATE KEY" <<<"${log}" && where+=("a private key in the agent log")
+  log="$(sl::switchlet_log "")"
+  has_token <<<"${log}" && where+=("switchlet log")
+  grep -q -- "PRIVATE KEY" <<<"${log}" && where+=("a private key in the switchlet log")
   if ((${#where[@]} > 0)); then
     vlab::die "a credential leaked into: ${where[*]}"
   fi
-  vlab::log "no join token or private key in the manager, approver and agent logs or the events"
+  vlab::log "no join token or private key in the manager, approver and switchlet logs or the events"
 }

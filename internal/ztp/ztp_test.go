@@ -62,7 +62,7 @@ func TestGeneratedHandlerRendersCompleteSwitchScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	wireletUID := int64(65532)
-	agentUID := int64(0)
+	switchletUID := int64(0)
 
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
 		&networkingv1alpha1.Switch{
@@ -87,12 +87,12 @@ func TestGeneratedHandlerRendersCompleteSwitchScript(t *testing.T) {
 						InjectControlKubeconfig: true,
 					},
 					{
-						Name:    "sonic-agent",
-						Image:   "ghcr.io/giluerre/sonic-agent:latest",
-						Command: []string{"/switch-agent-server"},
+						Name:    "sonic-switchlet",
+						Image:   "ghcr.io/giluerre/sonic-switchlet:latest",
+						Command: []string{"/switchlet"},
 						Args:    []string{"-port", "57400", "-host-unit-dir", "/var/lib/sonic-operator-host-units"},
 						SecurityContext: &networkingv1alpha1.ContainerSecurityContext{
-							RunAsUser: &agentUID,
+							RunAsUser: &switchletUID,
 						},
 						VolumeMounts: []networkingv1alpha1.VolumeMount{
 							{Name: "dbus", MountPath: "/var/run/dbus"},
@@ -137,7 +137,7 @@ func TestGeneratedHandlerRendersCompleteSwitchScript(t *testing.T) {
 		"-e KUBECONFIG=/var/run/sonic-operator/control-kubeconfig",
 		"-v '/etc/sonic-operator/credentials/wirelet/control-kubeconfig:/var/run/sonic-operator/control-kubeconfig:ro'",
 		"'--name=switch-1' '--interface=Ethernet0'",
-		"docker run -d --name 'sonic-agent' --network host --restart unless-stopped --user '0' -v '/var/run/dbus:/var/run/dbus:rw' -v '/etc/sonic/sonic_version.yml:/etc/sonic/sonic_version.yml:ro' -v '/var/lib/sonic-operator-host-units:/var/lib/sonic-operator-host-units:rw' --entrypoint '/switch-agent-server' 'ghcr.io/giluerre/sonic-agent:latest' '-port' '57400' '-host-unit-dir' '/var/lib/sonic-operator-host-units'",
+		"docker run -d --name 'sonic-switchlet' --network host --restart unless-stopped --user '0' -v '/var/run/dbus:/var/run/dbus:rw' -v '/etc/sonic/sonic_version.yml:/etc/sonic/sonic_version.yml:ro' -v '/var/lib/sonic-operator-host-units:/var/lib/sonic-operator-host-units:rw' --entrypoint '/switchlet' 'ghcr.io/giluerre/sonic-switchlet:latest' '-port' '57400' '-host-unit-dir' '/var/lib/sonic-operator-host-units'",
 		"sonic_operator_host_unit_dir '/var/lib/sonic-operator-host-units' &&",
 		"install -d -m 0700 -o root -g root -- \"$1\"",
 		"if [ -e '/var/lib/sonic-operator/ztp-host-unit-refused' ]; then",

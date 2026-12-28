@@ -82,7 +82,7 @@ JSON types are rejected.
 
 The controller requires reciprocal peer resources, distinct switch UIDs and
 endpoints, symmetric domain, addresses and timers, both policies set to `Manage`, and
-the manager and agent redundancy write gates. Each agent validates only its own
+the manager and switchlet redundancy write gates. Each switchlet validates only its own
 switch; there is no cross-switch atomic transaction.
 
 ## Native mapping
@@ -134,13 +134,13 @@ evidence are type-checked; unrelated iproute2 fields are tolerated.
 
 ### Trusted build manifest
 
-Set `SONIC_MLAG_CONSUMER_MANIFEST=/etc/sonic-mlag-build.json` in the **agent's**
+Set `SONIC_MLAG_CONSUMER_MANIFEST=/etc/sonic-mlag-build.json` in the **switchlet's**
 environment. There is no command-line flag for this.
 
 - The path must be absolute and clean.
 - The file and every parent directory must be root-owned, not group- or
   world-writable, and not symlinks.
-- Mount the manifest into the agent separately from the `iccpd` image. A manifest
+- Mount the manifest into the switchlet separately from the `iccpd` image. A manifest
   inside the image being measured cannot approve that image.
 
 Produce the manifest with the actual hashes of your build. The placeholders below
@@ -162,7 +162,7 @@ are intentionally invalid:
 - All four paths are required, each with a lowercase 64-digit SHA-256 value.
 - Source/version, the path set, duplicate/null/unknown fields and file size are
   validated.
-- The agent passes only validated fingerprints to the fixed probe, which hashes the
+- The switchlet passes only validated fingerprints to the fixed probe, which hashes the
   container files and checks running executables via `/proc`.
 - `source` is a compatibility selector, not cryptographic provenance. Verify the
   build provenance and the hashes together.
@@ -196,7 +196,7 @@ dependency during initial staging.
 
 ### Native runtime evidence
 
-After preflight passes, the agent collects `observed.native` with:
+After preflight passes, the switchlet collects `observed.native` with:
 
 ```text
 docker exec iccpd timeout 4 /usr/bin/mclagdctl -i <domainID> dump state
@@ -303,8 +303,8 @@ and on the downstream switch.
 ## Testing
 
 ```sh
-go test ./internal/agent/sonic -run TestNetworkMLAG -count=1
-go test -tags=integration ./internal/agent/sonic -run TestNetworkMLAG -count=1
+go test ./internal/switchlet/sonic -run TestNetworkMLAG -count=1
+go test -tags=integration ./internal/switchlet/sonic -run TestNetworkMLAG -count=1
 go test ./internal/controller -run TestMLAG -count=1
 ```
 

@@ -10,10 +10,10 @@
 # exactly as it was; an adopted key keeps its foreign fields and survives the
 # delete of its object. Then:
 #
-# - Wipe the agent's ownership record: the switch reports OwnershipUnknown and
+# - Wipe the switchlet's ownership record: the switch reports OwnershipUnknown and
 #   a dropped object is not deleted. With the record back, the delete runs;
 #   after another wipe, an operator's confirmation rebuilds the record.
-# - Restart the agent with the local write ceiling at observe-only: a
+# - Restart the switchlet with the local write ceiling at observe-only: a
 #   generation with owned keys is refused, writes nothing and is reported.
 #
 # Needs the manager with --enable-switchconfig-compiler; skipped otherwise.
@@ -30,10 +30,10 @@ P="vlab-040"
 
 sl::require_leaf
 sw="${SL_SW}" ip="${SL_IP}"
-mapfile -t agent_args < <(sl::agent_args)
-ownership_file="$(sl::args_value switchconfig-ownership-file "${agent_args[@]}")" ||
+mapfile -t switchlet_args < <(sl::switchlet_args)
+ownership_file="$(sl::args_value switchconfig-ownership-file "${switchlet_args[@]}")" ||
   vlab::die "${sw}: the switchlet runs without -switchconfig-ownership-file"
-vlab::log "${sw} (${ip}): agent with ${agent_args[*]}"
+vlab::log "${sw} (${ip}): switchlet with ${switchlet_args[*]}"
 
 # configdb prints CONFIG_DB as sorted JSON: {"KEY": {"field": "value"}}.
 configdb() {
@@ -94,18 +94,18 @@ spec:
 EOF
 }
 
-agent_restarted=0
+switchlet_restarted=0
 seeded=0
 ownership_backup=""
 cleanup() {
   set +e
-  # The record and the agent's own ceiling come back first, so that the
+  # The record and the switchlet's own ceiling come back first, so that the
   # generation without the scenario's objects deletes them.
   if [[ -n "${ownership_backup:-}" ]]; then
     vlab::ssh "${ip}" "sudo test -s '${ownership_file}' || sudo cp -p '${ownership_backup}' '${ownership_file}'; sudo rm -f '${ownership_backup}'"
   fi
-  if ((agent_restarted)); then
-    sl::restore_agent || vlab::log "ERROR: the agent on ${sw} did not come back with its own ceiling"
+  if ((switchlet_restarted)); then
+    sl::restore_switchlet || vlab::log "ERROR: the switchlet on ${sw} did not come back with its own ceiling"
   fi
   kubectl annotate switchconfig -n "${SC_NAMESPACE}" "${sw}" "sonic.k8c.io/confirm-ownership-" >/dev/null 2>&1
   kubectl delete switchvrf "${P}-adopt" "${P}-new" "${P}-wipe" "${P}-tail" "${P}-ro" --ignore-not-found --wait=false >/dev/null 2>&1
@@ -133,7 +133,7 @@ ownership_present || vlab::die "${sw}: no ownership record at ${ownership_file}"
 # Foreign configuration: a VRF the operator never manages and a VRF that it
 # adopts. Ethernet124 and its lab address are foreign too: the owned address
 # is added next to them. (A VRF cannot carry a foreign field here: the
-# agent refuses VRF fields other than NULL as interface dependencies.)
+# switchlet refuses VRF fields other than NULL as interface dependencies.)
 cdb HSET "'VRF|Vrf040foreign'" NULL NULL >/dev/null
 cdb HSET "'VRF|Vrf040adopt'" NULL NULL >/dev/null
 seeded=1
@@ -201,7 +201,7 @@ unknown() { [[ "$(configured_reason)" == "OwnershipUnknown" ]]; }
 vlab::wait_for 120 5 "Configured reason OwnershipUnknown" unknown || vlab::die "Configured reason is $(configured_reason), want OwnershipUnknown"
 sleep 30
 key_exists "VRF|Vrf040wipe" || vlab::die "VRF|Vrf040wipe was deleted without an ownership record"
-! ownership_present || vlab::die "the agent wrote an ownership record without a confirmation"
+! ownership_present || vlab::die "the switchlet wrote an ownership record without a confirmation"
 vlab::log "without the record: OwnershipUnknown, VRF|Vrf040wipe kept"
 
 # With the record back, the next generation deletes the dropped claim.
@@ -229,9 +229,9 @@ unchanged_except || vlab::die "the ownership steps changed a key the operator di
 vlab::log "with the record back and after a confirmation, dropped claims are deleted"
 
 # 5. Local write ceiling observe-only: owned keys are refused and reported.
-mapfile -t ro_args < <(sl::ceiling_args observe-only "${agent_args[@]}")
-agent_restarted=1
-sl::run_own "${ro_args[@]}" || vlab::die "the agent on ${sw} did not come back with an observe-only ceiling"
+mapfile -t ro_args < <(sl::ceiling_args observe-only "${switchlet_args[@]}")
+switchlet_restarted=1
+sl::run_own "${ro_args[@]}" || vlab::die "the switchlet on ${sw} did not come back with an observe-only ceiling"
 generation="$(sc_field '{.metadata.generation}')"
 vrf ro Vrf040ro
 refused() {
@@ -249,15 +249,15 @@ if ! vlab::wait_for 300 5 "the generation to be refused by the write ceiling" re
 fi
 vlab::log "observe-only: SwitchConfig $(sc_field '{.status.conditions[?(@.type=="Configured")].message}'); ${P}-ro: $(kubectl get switchvrf "${P}-ro" -o jsonpath='{.status.conditions[?(@.type=="Applied")].message}')"
 ! key_exists "VRF|Vrf040ro" || vlab::die "VRF|Vrf040ro written under an observe-only ceiling"
-# The object's finalizer needs the agent: delete it without waiting and
-# restore the agent's own ceiling first.
+# The object's finalizer needs the switchlet: delete it without waiting and
+# restore the switchlet's own ceiling first.
 kubectl delete switchvrf "${P}-ro" --wait=false >/dev/null
-sl::restore_agent || vlab::die "the agent on ${sw} did not come back with its own ceiling"
-agent_restarted=0
+sl::restore_switchlet || vlab::die "the switchlet on ${sw} did not come back with its own ceiling"
+switchlet_restarted=0
 ro_gone() { ! kubectl get switchvrf "${P}-ro" >/dev/null 2>&1; }
 vlab::wait_for 300 5 "${P}-ro to be deleted" ro_gone || vlab::die "${P}-ro was not deleted"
 converged() { [[ "$(sc_field '{.status.appliedGeneration}')" == "$(sc_field '{.metadata.generation}')" ]]; }
-vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 5 "convergence with the agent's own ceiling" converged ||
+vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 5 "convergence with the switchlet's own ceiling" converged ||
   vlab::die "${sw}: no convergence after the observe-only ceiling"
 unchanged_except || vlab::die "CONFIG_DB differs from the seeded state at the end (diff above)"
 vlab::log "${sw}: brownfield adoption kept every foreign key; ownership and ceiling enforced"

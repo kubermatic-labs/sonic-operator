@@ -57,11 +57,11 @@ for sw in "${switches[@]}"; do
   switch_ips["${sw}"]="${ip}"
 done
 
-# A lab of an older checkout runs the agent in a container, whose journals a
+# A lab of an older checkout runs the switchlet in a container, whose journals a
 # switchlet does not take over.
 for sw in "${switches[@]}"; do
   container="$(vlab::ssh "${switch_ips[${sw}]}" "docker ps -aq -f name='^switch-operator-agent\$'")" ||
-    vlab::die "${sw}: cannot tell which agent it runs"
+    vlab::die "${sw}: cannot tell which switchlet it runs"
   [[ -z "${container}" ]] || vlab::die "${sw} runs the agent container of an older lab; tear the lab down first (down.sh)"
 done
 
@@ -159,7 +159,7 @@ vlab::log "building the switchlet and the rollback watchdog for the generated ZT
 artifacts="${VLAB_WORK_DIR}/ztp-artifacts"
 mkdir -p "${artifacts}"
 (cd "${REPO_ROOT}" &&
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/switchlet" ./cmd/agent &&
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/switchlet" ./cmd/switchlet &&
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/watchdog" ./cmd/host-recovery)
 nohup python3 -m http.server --bind "${gateway}" --directory "${artifacts}" "${VLAB_ARTIFACT_PORT}" \
   >"${VLAB_WORK_DIR}/ztp-artifacts.log" 2>&1 </dev/null &
@@ -171,7 +171,7 @@ if [[ "${VLAB_SWITCHLET_UPGRADE}" == 1 ]]; then
   (cd "${REPO_ROOT}" &&
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/supervisor" ./cmd/artifact-supervisor &&
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-X github.com/kubermatic-labs/sonic-operator/internal/version.version=vlab-next" \
-      -o "${artifacts}/switchlet-next" ./cmd/agent &&
+      -o "${artifacts}/switchlet-next" ./cmd/switchlet &&
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/switchlet-bad" ./test/vlab/badswitchlet)
 fi
 for a in "${binaries[@]}"; do

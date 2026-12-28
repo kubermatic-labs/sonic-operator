@@ -43,10 +43,10 @@ enrolled switch, a SwitchConfig generation may be applied but not confirmed,
 and saving the whole running configuration would make it survive its rollback
 after a reboot.
 
-When a container runs the agent with `--host-unit-dir`, the hostname save holds
-the agent's save lock (`.config-save.lock` in that directory, as the host sees
-it) around its read and rewrite of `config_db.json`. The agent saves the running
-configuration only while it holds the same lock, so a save by an agent that is
+When a container runs the switchlet with `--host-unit-dir`, the hostname save holds
+the switchlet's save lock (`.config-save.lock` in that directory, as the host sees
+it) around its read and rewrite of `config_db.json`. The switchlet saves the running
+configuration only while it holds the same lock, so a save by a switchlet that is
 still running cannot be overwritten with the content from before it. The
 script waits up to 120 seconds for the lock. A `config_db.json` that is not a
 JSON object stops the script with a message that says so; the file is not
@@ -165,9 +165,9 @@ spec:
       path: /var/run/dbus
       type: Directory
   containers:
-  - name: sonic-agent
-    image: registry.example.com/sonic-agent:v0.2.0
-    command: ["/switch-agent-server"]
+  - name: sonic-switchlet
+    image: registry.example.com/sonic-switchlet:v0.2.0
+    command: ["/switchlet"]
     args: ["--switchlet"]
     securityContext:
       runAsUser: 0
@@ -180,7 +180,7 @@ This renders a Docker mount before the image, for example
 `-v /var/run/dbus:/var/run/dbus:rw`. The volume and mount names must match;
 host paths and mount paths must be absolute.
 
-An agent that runs in a container keeps state that must survive a reboot and a
+A switchlet that runs in a container keeps state that must survive a reboot and a
 replacement of its container: its credentials and the record of the
 `Reboot` requests it started (see [The switchlet](switchlet.md)). Mount
 both directories from the host, each as a `hostPath` volume at the same
@@ -275,7 +275,7 @@ script stops with "This run changed nothing", before it sets the hostname, if:
   QoS rows, or a changed `PORT` row such as a description. SONiC's `t1` and
   `l2` presets contain such rows;
 - a port has an address that is not in CONFIG_DB. ZTP itself may run over it;
-- the switch has run its switchlet or an agent already;
+- the switch has run its switchlet already;
 - the ports are in no known layout, or not created yet by `orchagent`.
 
 A breakout that fails later is reported, and `config_db.json` stays as it was:
@@ -330,7 +330,7 @@ that is to be reinstalled once.
    ```
 
 An installation from ONIE is expected to create `/host` again, and with it the
-agent's journals are gone. That is up to the installer of the platform: check
+switchlet's journals are gone. That is up to the installer of the platform: check
 `sudo ls -la /host/sonic-operator-*` on the first switch of each platform.
 `sonic-installer install` from a running SONiC keeps `/host` and does not replace
 a reinstall.
@@ -373,13 +373,13 @@ delivery is protected by HTTPS and a short-lived bootstrap flow.
 ## Installing the switchlet
 
 With the four artifact flags below, the script installs the switchlet
-(`cmd/agent`) and the independent rollback watchdog (`cmd/host-recovery`),
+(`cmd/switchlet`) and the independent rollback watchdog (`cmd/host-recovery`),
 without which the switchlet refuses to apply. It does so on every `Switch` with
 `spec.provisioningGeneration` above 0. On a switch that runs SONiC already, run
 the script [over SSH](/installation/existing-switch).
 
 ```sh
---switchlet-artifact-url=https://files.example/v0.2.0/host-artifact-agent-linux-amd64
+--switchlet-artifact-url=https://files.example/v0.2.0/host-artifact-switchlet-linux-amd64
 --switchlet-artifact-digest=sha256:<hex>
 --watchdog-artifact-url=https://files.example/v0.2.0/host-artifact-watchdog-linux-amd64
 --watchdog-artifact-digest=sha256:<hex>
@@ -404,15 +404,15 @@ saved configuration, after the last step):
 2. downloads both binaries and checks their digests. A binary with another
    digest is neither installed nor run;
 3. looks at every file it is about to install. A file with other content that
-   an earlier run did not write stops it, and is left unchanged. So does an installation of the agent
+   an earlier run did not write stops it, and is left unchanged. So does an installation of the switchlet
    that this script did not make (`/host/sonic-operator-host-bootstrap`);
 4. creates the journal directories on `/host`, private to
    root. An existing one must be so already;
 5. installs the watchdog, its configuration and its systemd units, and the
    host profile of the switch's SONiC image if this release has one
-   (`config/agent/profiles`). It runs one watchdog pass, which must succeed,
+   (`config/switchlet/profiles`). It runs one watchdog pass, which must succeed,
    and enables the timer;
-6. installs the switchlet as `sonic-operator-agent.service`;
+6. installs the switchlet as `sonic-operator-switchlet.service`;
 7. writes the enrollment bootstrap and starts the switchlet.
 
 If a step fails, the script exits non-zero with a message that names the cause.
@@ -431,7 +431,7 @@ not rolled back (an [upgrade from the
 cluster](../site-artifacts.md#switchlet-upgrade) is): if the new watchdog fails its pass, the
 old switchlet stays, and applies nothing until the script succeeds.
 
-A `Switch` whose `spec.containers` already runs the agent with `--switchlet`
+A `Switch` whose `spec.containers` already runs the switchlet with `--switchlet`
 gets neither the switchlet nor the watchdog, and the script says so. Remove the
 container to let the script install them.
 
@@ -453,7 +453,7 @@ with the four flags above.
 ```
 
 Installing it is a decision about trust: the policy that the script writes
-(`/etc/sonic-operator-agent/artifact-baseline.json`) lets the switch run, as
+(`/etc/sonic-operator-switchlet/artifact-baseline.json`) lets the switch run, as
 root, any switchlet that its `SwitchArtifact` declares. Read [who may declare a
 release](../site-artifacts.md#who-may-declare-a-release) first.
 

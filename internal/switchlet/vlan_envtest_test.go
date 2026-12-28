@@ -12,21 +12,21 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 // recordingApplier applies every generation and keeps the deliveries.
 type recordingApplier struct {
 	mu   sync.Mutex
-	sent []*agent.SwitchConfigDelivery
+	sent []*swtypes.SwitchConfigDelivery
 }
 
-func (a *recordingApplier) ApplySwitchConfig(_ context.Context, d *agent.SwitchConfigDelivery) (ApplyResult, error) {
+func (a *recordingApplier) ApplySwitchConfig(_ context.Context, d *swtypes.SwitchConfigDelivery) (ApplyResult, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.sent = append(a.sent, d)
-	return ApplyResult{Ownership: agent.OwnershipKnown}, nil
+	return ApplyResult{Ownership: swtypes.OwnershipKnown}, nil
 }
 func (a *recordingApplier) EngineStatus(context.Context) (txn.Status, error) {
 	return txn.Status{}, nil
@@ -35,10 +35,10 @@ func (a *recordingApplier) Claims(context.Context) ([]string, error)       { ret
 func (a *recordingApplier) OwnershipUnknown(context.Context) (bool, error) { return false, nil }
 func (a *recordingApplier) RoutingMode(context.Context) (string, error)    { return "Unified", nil }
 
-func (a *recordingApplier) deliveries() []*agent.SwitchConfigDelivery {
+func (a *recordingApplier) deliveries() []*swtypes.SwitchConfigDelivery {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return append([]*agent.SwitchConfigDelivery(nil), a.sent...)
+	return append([]*swtypes.SwitchConfigDelivery(nil), a.sent...)
 }
 
 // A SwitchConfig generation with VLANs, port and port channel membership is

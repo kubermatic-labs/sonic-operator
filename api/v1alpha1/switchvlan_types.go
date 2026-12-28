@@ -127,7 +127,7 @@ type SwitchVLANStatus struct {
 	// RuntimeVerified confirms CONFIG_DB only, not ASIC state or forwarding.
 	// +optional
 	RuntimeVerified bool `json:"runtimeVerified,omitempty"`
-	// PersistenceVerified confirms the agent's durable configuration save.
+	// PersistenceVerified confirms the switchlet's durable configuration save.
 	// +optional
 	PersistenceVerified bool `json:"persistenceVerified,omitempty"`
 	// Exists is unset when existence could not be determined in this attempt.

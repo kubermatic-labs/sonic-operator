@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/artifactstate"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/artifactstate"
 )
 
 func (e *Engine) reservationDir() string { return filepath.Join(e.root.Name(), e.state) }
@@ -34,10 +34,10 @@ func (e *Engine) release(j *journal) error {
 
 // Dependency restoration never changes CONFIG_DB or a foreign
 // journal. Its authority is the already-published reservation and validated old
-// Agent* content. The restored agent may then finish existing foreign recovery.
+// Switchlet* slot content. The restored switchlet may then finish existing foreign recovery.
 //
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
-func (e *Engine) restoreAgentDependencyContext(ctx context.Context, now time.Time) error {
+func (e *Engine) restoreSwitchletDependencyContext(ctx context.Context, now time.Time) error {
 	if err := e.mu.LockContext(ctx); err != nil {
 		return err
 	}
@@ -46,8 +46,8 @@ func (e *Engine) restoreAgentDependencyContext(ctx context.Context, now time.Tim
 	if err != nil || j == nil {
 		return err
 	}
-	if j.Reserved && (j.Phase == "Confirmed" || j.Phase == "RolledBack") && e.AgentRecoveryGuard != nil {
-		return e.AgentRecoveryGuard(ctx, j.Owner, j.Token, j.Identity, func() error {
+	if j.Reserved && (j.Phase == "Confirmed" || j.Phase == "RolledBack") && e.SwitchletRecoveryGuard != nil {
+		return e.SwitchletRecoveryGuard(ctx, j.Owner, j.Token, j.Identity, func() error {
 			if err := e.mu.LockContext(ctx); err != nil {
 				return err
 			}
@@ -55,35 +55,35 @@ func (e *Engine) restoreAgentDependencyContext(ctx context.Context, now time.Tim
 			return e.release(j)
 		})
 	}
-	if !j.Reserved || (!e.expired(j, now) && j.Phase != "WaitingForeign" && j.Phase != "RestoringAgent") {
+	if !j.Reserved || (!e.expired(j, now) && j.Phase != "WaitingForeign" && j.Phase != "RestoringSwitchlet") {
 		return fmt.Errorf("foreign recovery blocks artifact continuation")
 	}
 	r, err := artifactstate.Read(e.reservationDir())
 	if err != nil || r == nil || r.Owner != j.Owner || r.Token != j.Token || r.Manifest != j.Identity || r.Phase == "Idle" {
-		return fmt.Errorf("agent restoration has no valid reservation")
+		return fmt.Errorf("switchlet restoration has no valid reservation")
 	}
-	if e.AgentRecoveryGuard == nil || e.ActivateAgentRecovery == nil || e.AgentRecoveryHealth == nil {
-		return fmt.Errorf("agent dependency recovery unavailable")
+	if e.SwitchletRecoveryGuard == nil || e.ActivateSwitchletRecovery == nil || e.SwitchletRecoveryHealth == nil {
+		return fmt.Errorf("switchlet dependency recovery unavailable")
 	}
-	return e.AgentRecoveryGuard(ctx, j.Owner, j.Token, j.Identity, func() error {
+	return e.SwitchletRecoveryGuard(ctx, j.Owner, j.Token, j.Identity, func() error {
 		if err := e.mu.LockContext(ctx); err != nil {
 			return err
 		}
 		defer e.mu.Unlock()
 		current, err := e.load()
 		if err != nil || current == nil || current.Token != j.Token {
-			return fmt.Errorf("agent recovery identity changed")
+			return fmt.Errorf("switchlet recovery identity changed")
 		}
 		j = current
 		if j.Phase == "WaitingForeign" {
 			return nil
 		}
-		if j.Phase != "RestoringAgent" {
+		if j.Phase != "RestoringSwitchlet" {
 			j.RollbackPID = ""
 			if e.ProcessID != nil {
 				j.RollbackPID = e.ProcessID()
 			}
-			j.Phase = "RestoringAgent"
+			j.Phase = "RestoringSwitchlet"
 			j.Reason = "ForeignRecoveryDependency"
 			if err := e.save(j); err != nil {
 				return err
@@ -104,16 +104,16 @@ func (e *Engine) restoreAgentDependencyContext(ctx context.Context, now time.Tim
 			}
 		}
 		// Validate the complete restricted replay before touching any destination.
-		if err := e.validateProtectedAgent(&source, which, replay); err != nil {
+		if err := e.validateProtectedSwitchlet(&source, which, replay); err != nil {
 			return err
 		}
 		for i, f := range replay {
 			if !f.Existed {
-				return fmt.Errorf("no previous working agent input")
+				return fmt.Errorf("no previous working switchlet input")
 			}
 			data, _, err := e.read(e.storage(&source, which, i))
 			if err != nil || Digest(data) != f.PreviousHash {
-				return fmt.Errorf("agent recovery content invalid")
+				return fmt.Errorf("switchlet recovery content invalid")
 			}
 			if f.Slot == slotBinary {
 				if err := validateRelease(e.accepted(j), Digest(data)); err != nil {
@@ -123,7 +123,7 @@ func (e *Engine) restoreAgentDependencyContext(ctx context.Context, now time.Tim
 			}
 		}
 		if !found {
-			return fmt.Errorf("agent binary must be declared for dependency recovery")
+			return fmt.Errorf("switchlet binary must be declared for dependency recovery")
 		}
 		if !j.DependencyActivated {
 			for i, f := range replay {
@@ -132,7 +132,7 @@ func (e *Engine) restoreAgentDependencyContext(ctx context.Context, now time.Tim
 					return err
 				}
 			}
-			if err := e.ActivateAgentRecovery(); err != nil {
+			if err := e.ActivateSwitchletRecovery(); err != nil {
 				return err
 			}
 			j.DependencyActivated = true
@@ -140,7 +140,7 @@ func (e *Engine) restoreAgentDependencyContext(ctx context.Context, now time.Tim
 				return err
 			}
 		}
-		if err := e.AgentRecoveryHealth(); err != nil {
+		if err := e.SwitchletRecoveryHealth(); err != nil {
 			return err
 		}
 		j.Phase = "WaitingForeign"

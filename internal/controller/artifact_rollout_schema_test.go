@@ -101,7 +101,7 @@ func TestArtifactRolloutSchemaAndAPIServer(t *testing.T) {
 	}
 	_ = c.Delete(ctx, fromSample)
 
-	ro := rollout("agents", template(binA))
+	ro := rollout("switchlets", template(binA))
 	if err := c.Create(ctx, ro); err != nil {
 		t.Fatal(err)
 	}

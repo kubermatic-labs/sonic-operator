@@ -39,7 +39,7 @@ source "${VLAB_DIR}/switchlet.sh"
 sl::require
 sl::pick
 P="vlab-099"
-AGENT="/usr/local/sbin/sonic-operator-agent"
+SWITCHLET="/usr/local/sbin/sonic-operator-switchlet"
 
 cleanup() {
   set +e
@@ -47,13 +47,13 @@ cleanup() {
   mkdir -p "${VLAB_ARTIFACTS_DIR}/switches/${SL_SW}"
   kubectl get switchartifact -n "${SL_NAMESPACE}" "${SL_SW}" -o yaml >"${VLAB_ARTIFACTS_DIR}/switches/${SL_SW}/switchartifact.yaml" 2>&1
   kubectl delete switchartifact -n "${SL_NAMESPACE}" "${SL_SW}" --ignore-not-found --wait=false >/dev/null 2>&1
-  vlab::ssh "${SL_IP}" "sudo journalctl --no-pager -u sonic-operator-agent.service -u sonic-operator-host-recovery.service -u sonic-operator-artifact-supervisor.service" \
+  vlab::ssh "${SL_IP}" "sudo journalctl --no-pager -u sonic-operator-switchlet.service -u sonic-operator-host-recovery.service -u sonic-operator-artifact-supervisor.service" \
     >"${VLAB_ARTIFACTS_DIR}/switches/${SL_SW}/switchlet-upgrade.log" 2>&1
 }
 trap cleanup EXIT
 
 digest() { sha256sum "${VLAB_WORK_DIR}/ztp-artifacts/$1" | cut -d ' ' -f 1; }
-installed() { vlab::ssh "${SL_IP}" "sudo sha256sum ${AGENT}" | cut -d ' ' -f 1; }
+installed() { vlab::ssh "${SL_IP}" "sudo sha256sum ${SWITCHLET}" | cut -d ' ' -f 1; }
 sa_field() { kubectl get switchartifact -n "${SL_NAMESPACE}" "${SL_SW}" -o jsonpath="$1" 2>/dev/null || true; }
 
 # declare_release FILE SHA256 declares the lab's build FILE.

@@ -119,7 +119,7 @@ jobs:
       - name: Check that the build is reproducible
         run: |
           GOCACHE="${RUNNER_TEMP}/gocache-rebuild" make host-artifact-binaries HOST_ARTIFACT_DIR=bin/host-artifact-rebuild
-          for role in agent supervisor watchdog controller; do
+          for role in switchlet supervisor watchdog controller; do
             cmp "bin/host-artifact-release/${role}" "bin/host-artifact-rebuild/${role}"
           done
 
@@ -127,8 +127,8 @@ jobs:
         env:
           GO_VERSION: ${{ steps.go.outputs.version }}
         run: |
-          bin/host-artifact-release/agent --release-info
-          for pair in agent:agent supervisor:artifact-supervisor watchdog:host-recovery controller:manager; do
+          bin/host-artifact-release/switchlet --release-info
+          for pair in switchlet:switchlet supervisor:artifact-supervisor watchdog:host-recovery controller:manager; do
             role="${pair%%:*}"; name="sonic-operator-${pair#*:}"
             out="$("bin/host-artifact-release/${role}" --version)"
             echo "${out}"
@@ -145,7 +145,7 @@ jobs:
       - name: Stage the assets
         run: |
           mkdir -p dist
-          for role in agent supervisor watchdog controller; do
+          for role in switchlet supervisor watchdog controller; do
             cp "bin/host-artifact-release/${role}" "dist/host-artifact-${role}-linux-amd64"
           done
           shopt -s nullglob
@@ -253,7 +253,7 @@ jobs:
         run: |
           mkdir -p dist
           identity="https://github.com/${REPOSITORY}/.github/workflows/publish-docker.yml@refs/tags/${VERSION}"
-          for name in sonic-operator-controller-manager sonic-agent; do
+          for name in sonic-operator-controller-manager sonic-switchlet; do
             image="ghcr.io/${OWNER}/${name}"
             digest=""
             for _ in $(seq 1 80); do

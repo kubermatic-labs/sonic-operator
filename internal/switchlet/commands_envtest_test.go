@@ -30,9 +30,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchcommand"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 // fakeCommander records what runs and how many requests run at once.
@@ -82,8 +82,8 @@ func (f *fakeCommander) Run(ctx context.Context, req api.SwitchCommandRequest, o
 	return err
 }
 
-func (f *fakeCommander) Observe(context.Context, agent.SwitchConfigEntry) (*agent.NetworkResult, error) {
-	return &agent.NetworkResult{}, nil
+func (f *fakeCommander) Observe(context.Context, swtypes.SwitchConfigEntry) (*swtypes.NetworkResult, error) {
+	return &swtypes.NetworkResult{}, nil
 }
 
 func (f *fakeCommander) runs() []string {
@@ -95,7 +95,7 @@ func (f *fakeCommander) runs() []string {
 // commandEnv starts kube-apiserver and returns an admin client and a
 // function that builds a switchlet for switch leaf of the Switch with UID
 // switchUID. The switchlet's identity is a cluster admin: RBAC is tested
-// with the real per-switch Role in the agent's tests.
+// with the real per-switch Role in the switchlet's tests.
 type commandEnv struct {
 	t     *testing.T
 	env   *envtest.Environment
@@ -1371,7 +1371,7 @@ func TestRebootFoundRunningWithClockAheadIsReportedRebooted(t *testing.T) {
 	}
 }
 
-// A switch without a record (a new disk, an agent container without the
+// A switch without a record (a new disk, a switchlet container without the
 // host directory mounted, a removed directory) creates one, with
 // kube-apiserver's clock as its creation time, and refuses every Reboot
 // issued before it: such a Reboot may have run against the lost record. A

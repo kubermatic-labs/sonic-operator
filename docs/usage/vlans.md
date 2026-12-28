@@ -68,7 +68,7 @@ A VLAN is written if
 
 1. the object has `managementPolicy: Manage`, and
 2. the switchlet has both groups `base` and `network` in its
-   [write ceiling](/usage/agent), which is the default of a switch that ZTP
+   [write ceiling](/usage/switchlet-reference), which is the default of a switch that ZTP
    installs.
 
 VLANs are part of the switch's [SwitchConfig](/concepts/resources) generation,
@@ -97,7 +97,7 @@ generation is rolled back.
   then add it again. SONiC does not change the mode of an existing member.
 - To move an untagged port to another VLAN, drop it from one `Owned`
   `SwitchVLAN` and add it untagged to the other. A generation that carries both
-  changes is applied in order: the agent writes the removal first and adds the
+  changes is applied in order: the switchlet writes the removal first and adds the
   port to its new VLAN only once SONiC took it out of the old one (APPL_DB), and
   a rollback moves it back in the same order. If SONiC does not take it out
   within 15 seconds, the generation fails and is rolled back.
@@ -120,9 +120,9 @@ reports gets the condition `Downgraded=True`:
 | Reason | Missing capability | Not in effect |
 | --- | --- | --- |
 | `SwitchletAdditive` | `vlan-ownership`: a switchlet that predates this, or that never reported | `Owned`: a removed member stays on the switch. With `deletionPolicy: Delete`, so do the VLAN and its members |
-| `SwitchletNoDeletion` | `vlan-deletion`: the agent runs without `--switchconfig-ownership-file` | `deletionPolicy: Delete`: the VLAN and its members stay when the `SwitchVLAN` is deleted |
+| `SwitchletNoDeletion` | `vlan-deletion`: the switchlet runs without `--switchconfig-ownership-file` | `deletionPolicy: Delete`: the VLAN and its members stay when the `SwitchVLAN` is deleted |
 
-The message names the switch and the remedy: upgrade the agent, set the flag, or
+The message names the switch and the remedy: upgrade the switchlet, set the flag, or
 remove the members on the switch by hand.
 
 ```sh
@@ -136,7 +136,7 @@ otherwise.
 
 ### Deleting the VLAN: `deletionPolicy: Delete`
 
-`deletionPolicy: Delete` takes effect together with `Owned`, and needs the agent
+`deletionPolicy: Delete` takes effect together with `Owned`, and needs the switchlet
 flag `--switchconfig-ownership-file`, which the ZTP installation sets.
 
 When the `SwitchVLAN` is deleted, the next generation of the switch drops its
@@ -148,7 +148,7 @@ claim, and the switch removes, in that generation's transaction:
   `vlanid`.
 
 The VLAN is deleted only when every other row of CONFIG_DB that names it is a
-member that the same delete removes. The agent looks for the VLAN's name in any
+member that the same delete removes. The switchlet looks for the VLAN's name in any
 key, field name or value, in its usual forms (`Vlan100`, `intfVlan100`,
 `map_1010_Vlan100`, `vlan-100`, `vlan.100`, `vlan:100`, `vlan=100`), also as an
 end of a range (`Vlan50-Vlan200`, `Vlan50-200`). It looks for the bare number,
@@ -186,11 +186,11 @@ delete again.
 A VLAN that was there before the operator managed it is never deleted; only the
 members the operator added to it go.
 
-Before it writes anything, the agent also checks that SONiC has caught up with
+Before it writes anything, the switchlet also checks that SONiC has caught up with
 the VLAN: if APPL_DB still holds a member of it that CONFIG_DB no longer lists,
 the delete is blocked the same way. Then it removes the members, and deletes the
 VLAN only after SONiC took them out (APPL_DB). If SONiC does not within 15
-seconds, or a writer that does not take the agent's locks adds a reference in
+seconds, or a writer that does not take the switchlet's locks adds a reference in
 between, the generation is rolled back as not ready, which puts back everything
 the delete removed, and it is applied again (up to the transaction's
 `MaxNotReady` attempts, five by default). An attempt that then finds the new
@@ -211,11 +211,11 @@ the switch:
    data plane of the whole switch** until the service is back, and restarts the
    services that depend on it.
 
-Ownership of a row ends once the agent has seen it missing, in an observation
+Ownership of a row ends once the switchlet has seen it missing, in an observation
 outside a transaction in flight, while CONFIG_DB is initialized
 (`CONFIG_DB_INITIALIZED` is `1`: a config reload sets it only once CONFIG_DB is
 loaded again, so a reload does not end ownership). If someone deletes the VLAN
-or one of the operator's members and creates it again, and the agent saw it
+or one of the operator's members and creates it again, and the switchlet saw it
 missing that way in between, the row is theirs: a later delete leaves it. If
 the `SwitchVLAN` still lists it, the next generation that writes it owns it
 again. A row deleted and created again between two observations stays the
@@ -225,16 +225,16 @@ The `SwitchVLAN` itself is gone at once (it has no finalizer for this); the
 switch removes the VLAN with the generation after that. With `Additive`,
 `deletionPolicy: Delete` has no effect.
 
-### Downgrading the agent
+### Downgrading the switchlet
 
-An agent older than `deletionPolicy` cannot read a network journal or a
+A switchlet older than `deletionPolicy` cannot read a network journal or a
 transaction snapshot that records `deletion_policy`: it refuses it, and network
 operations and the rollback of a transaction in flight fail (closed, as for
 `port_layout`). To downgrade:
 
 1. Set `deletionPolicy: Orphan` on every `SwitchVLAN` of the switch. A change of the policy alone is a new generation, which records no policy.
 2. Wait until the switch's `SwitchConfig` reports that generation confirmed.
-3. Downgrade the agent while no transaction is in flight.
+3. Downgrade the switchlet while no transaction is in flight.
 
 ## Ownership and migration
 

@@ -73,9 +73,9 @@ kinds cluster-wide, so memory grows with the number of objects. Check
   IMG=<registry>/sonic-operator:<tag>`.
 - The switchlet and the rollback watchdog as files on an HTTP or HTTPS server
   that the switches reach while they run ZTP. They are the
-  [release assets](/development/releasing) `host-artifact-agent-linux-amd64` and
+  [release assets](/development/releasing) `host-artifact-switchlet-linux-amd64` and
   `host-artifact-watchdog-linux-amd64`; from a checkout, `make
-  host-artifact-binaries` builds `agent` and `watchdog` in
+  host-artifact-binaries` builds `switchlet` and `watchdog` in
   `bin/host-artifact-release`.
 - The switches reach kube-apiserver and the provisioning server. The manager
   needs no route to the switches.
@@ -87,7 +87,7 @@ kubectl create namespace sonic-operator-system --dry-run=client -o yaml | kubect
 kubectl -n sonic-operator-system create configmap sonic-operator-switchlet-install \
   --from-literal=enrollment-apiserver-url=https://api.example.com:6443 \
   --from-literal=enrollment-server-url=https://provisioning.example.com:8082 \
-  --from-literal=switchlet-artifact-url=https://files.example.com/host-artifact-agent-linux-amd64 \
+  --from-literal=switchlet-artifact-url=https://files.example.com/host-artifact-switchlet-linux-amd64 \
   --from-literal=switchlet-artifact-digest=sha256:<hex> \
   --from-literal=watchdog-artifact-url=https://files.example.com/host-artifact-watchdog-linux-amd64 \
   --from-literal=watchdog-artifact-digest=sha256:<hex>
@@ -251,7 +251,7 @@ configuration.
 2. Delete the installation: `kubectl delete -k site --ignore-not-found`. This
    removes the CRDs, the namespaces `sonic-operator-system`, `sonic-switches` and
    `sonic-enrollment`, and the cluster-wide RBAC and admission policies.
-3. On the switches, stop `sonic-operator-agent.service` if you no longer need
+3. On the switches, stop `sonic-operator-switchlet.service` if you no longer need
    it. Keep the journal directories under `/host` until you are sure: they
    record what the operator wrote.
 

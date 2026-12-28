@@ -317,7 +317,7 @@ func (p *switchletObjects) setVLANStatus(v *api.SwitchVLAN, verified bool) {
 }
 
 // rollbackPhase ends where the transaction engine's reason of a rollback goes
-// on with the error of the phase that failed. The agent starts that error
+// on with the error of the phase that failed. The switchlet starts that error
 // with the source of the entry that failed.
 var rollbackPhase = regexp.MustCompile(`\b(?:apply failed|verification failed|verification failed at confirmation): (?:out of time, [^:]*: )?(?:the switch is not ready for the generation yet: )?`)
 

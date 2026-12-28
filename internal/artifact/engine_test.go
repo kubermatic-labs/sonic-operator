@@ -15,7 +15,7 @@ import (
 func testEngine(t *testing.T) (*Engine, string) {
 	t.Helper()
 	root := t.TempDir()
-	for _, p := range []string{"usr/local/sbin", "etc/sonic-operator-agent", "etc/systemd/system", "host/artifacts"} {
+	for _, p := range []string{"usr/local/sbin", "etc/sonic-operator-switchlet", "etc/systemd/system", "host/artifacts"} {
 		if err := os.MkdirAll(filepath.Join(root, p), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -45,7 +45,7 @@ func testELF() []byte {
 
 func TestSymlinkDestinationIsRefused(t *testing.T) {
 	f := newFakeSwitch(t)
-	p := filepath.Join(f.root, agentBinaryPath)
+	p := filepath.Join(f.root, switchletBinaryPath)
 	if err := os.Rename(p, p+".real"); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestStagingConflictPreservesLocalEdit(t *testing.T) {
 	for _, expired := range []bool{false, true} {
 		f := newFakeSwitch(t)
 		f.stage()
-		f.write(agentBinaryPath, []byte("local-change"), 0755)
+		f.write(switchletBinaryPath, []byte("local-change"), 0755)
 		if expired {
 			f.uptime += 6 * time.Minute
 		}
@@ -113,7 +113,7 @@ func TestRollbackRestoresLastConfirmedVersion(t *testing.T) {
 	f.confirm()
 	confirmed := f.installed()
 	first := f.journal().Token
-	f.write(agentBinaryPath, append(bytes.Clone(confirmed), []byte("drift")...), 0755)
+	f.write(switchletBinaryPath, append(bytes.Clone(confirmed), []byte("drift")...), 0755)
 	f.next("v3")
 	f.stage()
 	if _, err := os.Stat(filepath.Join(f.root, "host/artifacts", first)); err != nil {
@@ -124,7 +124,7 @@ func TestRollbackRestoresLastConfirmedVersion(t *testing.T) {
 	if !bytes.Equal(f.installed(), confirmed) || f.journal().Phase != "RolledBack" {
 		t.Fatal("rollback restored drift instead of the last confirmed version")
 	}
-	if err := os.Remove(filepath.Join(f.root, agentBinaryPath)); err != nil {
+	if err := os.Remove(filepath.Join(f.root, switchletBinaryPath)); err != nil {
 		t.Fatal(err)
 	}
 	f.reboot()
@@ -164,7 +164,7 @@ func TestInstallModesIgnoreSupervisorUmask(t *testing.T) {
 	f := newFakeSwitch(t)
 	f.stage()
 	f.tick(1)
-	if info, err := os.Stat(filepath.Join(f.root, agentBinaryPath)); err != nil || info.Mode().Perm() != 0755 {
+	if info, err := os.Stat(filepath.Join(f.root, switchletBinaryPath)); err != nil || info.Mode().Perm() != 0755 {
 		t.Fatalf("wrong installed mode: %v %v", info, err)
 	}
 }

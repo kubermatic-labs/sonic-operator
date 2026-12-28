@@ -28,5 +28,5 @@ spec:
   template:
     managementPolicy: Manage
     switchlet:
-      url: https://files.example.com/host-artifact-agent-linux-amd64
+      url: https://files.example.com/host-artifact-switchlet-linux-amd64
       sha256: "4444444444444444444444444444444444444444444444444444444444444444"

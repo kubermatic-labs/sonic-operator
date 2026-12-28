@@ -12,7 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 // vlanSwitchConfig is what the manager's compiler writes for these
@@ -74,7 +74,7 @@ func TestTranslateVLANs(t *testing.T) {
 		if e.Network.OwnerID != OwnerID("VLAN", id) {
 			t.Errorf("VLAN %s owner %s", id, e.Network.OwnerID)
 		}
-		if !slices.Contains(d.Ownership.Claims, agent.ClaimID("VLAN", e.Network.OwnerID)) {
+		if !slices.Contains(d.Ownership.Claims, swtypes.ClaimID("VLAN", e.Network.OwnerID)) {
 			t.Errorf("VLAN %s is not claimed: %v", id, d.Ownership.Claims)
 		}
 	}
@@ -82,7 +82,7 @@ func TestTranslateVLANs(t *testing.T) {
 		t.Fatalf("VLAN entries %v", got)
 	}
 	// VLAN is derived, so its kind is not claimed as a whole.
-	if slices.Contains(d.Ownership.Claims, agent.KindClaim("VLAN")) {
+	if slices.Contains(d.Ownership.Claims, swtypes.KindClaim("VLAN")) {
 		t.Fatalf("claims %v", d.Ownership.Claims)
 	}
 	// The PortChannel entry comes first.
@@ -183,7 +183,7 @@ func TestForeignClaimsIncludeVLANs(t *testing.T) {
 	}
 }
 
-// The agent's BGP backend cannot write a password. A peer with one is refused
+// The switchlet's BGP backend cannot write a password. A peer with one is refused
 // with its name, and is never applied as a peer without a password.
 func TestTranslateRefusesABGPPassword(t *testing.T) {
 	sc := &api.SwitchConfig{Spec: api.SwitchConfigSpec{SchemaVersion: 1, BGPPeers: []api.SwitchConfigBGPPeer{

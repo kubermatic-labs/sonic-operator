@@ -20,7 +20,7 @@ type SubnetSpecApplyConfiguration struct {
 	Prefix *apiv1alpha1.NetworkPrefix `json:"prefix,omitempty"`
 	// Gateway is the anycast gateway address for the VLAN interface of every
 	// switch of the VPC. Defaults to the first address of the prefix. It is
-	// validated but not configured yet: the switch agent refuses a VLAN
+	// validated but not configured yet: the switchlet refuses a VLAN
 	// interface on a VLAN with an L2VNI (IRB is not supported), so the
 	// Subnet's Gateway condition is False with reason IRBNotSupported.
 	Gateway *apiv1alpha1.NetworkIP `json:"gateway,omitempty"`

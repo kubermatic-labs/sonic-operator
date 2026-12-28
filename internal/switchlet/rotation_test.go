@@ -23,8 +23,8 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 // fakeAPI is a kube-apiserver for the switchlet's own requests over HTTP/2
@@ -229,7 +229,7 @@ type countingApplier struct {
 	last    *txn.Generation
 }
 
-func (a *countingApplier) ApplySwitchConfig(_ context.Context, d *agent.SwitchConfigDelivery) (ApplyResult, error) {
+func (a *countingApplier) ApplySwitchConfig(_ context.Context, d *swtypes.SwitchConfigDelivery) (ApplyResult, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.applied = append(a.applied, d.Generation)

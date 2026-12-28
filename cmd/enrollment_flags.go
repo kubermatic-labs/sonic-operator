@@ -55,7 +55,7 @@ func (f *enrollmentFlags) bind(fs *flag.FlagSet) {
 	fs.StringVar(&f.apiServer, "enrollment-apiserver-url", "", "kube-apiserver https URL as switches reach it, written into the enrollment bootstrap. Required with --enable-enrollment.")
 	fs.StringVar(&f.apiServerCAFile, "enrollment-apiserver-ca-file", "", "PEM CA bundle that verifies --enrollment-apiserver-url. Defaults to the CA of the manager's own kube-apiserver connection.")
 	fs.StringVar(&f.serverURL, "enrollment-server-url", "", "Base URL of the provisioning server as switches reach it. Defaults to the scheme and host of each ZTP request.")
-	fs.StringVar(&f.switchletURL, "switchlet-artifact-url", "", "Download URL (http or https) of the switchlet binary (cmd/agent). The generated ZTP script then installs it, and the rollback watchdog, on every enrolling Switch. "+
+	fs.StringVar(&f.switchletURL, "switchlet-artifact-url", "", "Download URL (http or https) of the switchlet binary (cmd/switchlet). The generated ZTP script then installs it, and the rollback watchdog, on every enrolling Switch. "+
 		"Requires --switchlet-artifact-digest, --watchdog-artifact-url and --watchdog-artifact-digest.")
 	fs.StringVar(&f.switchletDigest, "switchlet-artifact-digest", "", "Digest (sha256:<hex>) of the switchlet binary. The script installs nothing whose digest differs.")
 	fs.StringVar(&f.switchletKeyFile, "switchlet-artifact-signing-key-file", "", "PEM public key that verifies the switchlet artifact signature, written into the enrollment bootstrap.")

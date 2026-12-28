@@ -74,7 +74,7 @@ func TestEnrollmentFlags(t *testing.T) {
 	}
 	digest := "sha256:" + strings.Repeat("a", 64)
 	install := []string{"--enrollment-apiserver-url=https://api.example:6443",
-		"--switchlet-artifact-url=https://files.example/agent", "--switchlet-artifact-digest=" + digest,
+		"--switchlet-artifact-url=https://files.example/switchlet", "--switchlet-artifact-digest=" + digest,
 		"--watchdog-artifact-url=https://files.example/watchdog", "--watchdog-artifact-digest=" + digest}
 	installOpts, err := parse(install...).ztpOptions(nil, ca, "")
 	if err != nil {

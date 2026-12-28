@@ -57,7 +57,7 @@ settled() { # the newest generation is applied
 }
 dump() {
   kubectl get switchconfig -n "${SL_NAMESPACE}" "${SL_SW}" -o yaml >&2 || true
-  sl::agent_log "" | tail -n 60 >&2 || true
+  sl::switchlet_log "" | tail -n 60 >&2 || true
 }
 fail() {
   dump
@@ -130,7 +130,7 @@ cleanup() {
     kubectl delete switchportchannel "${P}-lag" --ignore-not-found --timeout=60s >/dev/null 2>&1
     vlab::wait_for 120 5 "${SL_SW}: ${LAG} removed" gone "PORTCHANNEL|${LAG}"
     kubectl delete switchvlan "${P}-1" "${P}-2" --ignore-not-found --timeout=60s >/dev/null 2>&1
-    by_hand="read the agent's log and the SwitchConfig's status, delete the objects ${P}-*, wait until their generation is applied and check that Vlan${V1}, Vlan${V2} and ${LAG} are gone from CONFIG_DB; then put back the lab's addresses with 'sonic-db-cli CONFIG_DB HSET KEY NULL NULL' for each of: $(paste -sd' ' "${work}/interfaces"), and 'sudo config save -y'"
+    by_hand="read the switchlet's log and the SwitchConfig's status, delete the objects ${P}-*, wait until their generation is applied and check that Vlan${V1}, Vlan${V2} and ${LAG} are gone from CONFIG_DB; then put back the lab's addresses with 'sonic-db-cli CONFIG_DB HSET KEY NULL NULL' for each of: $(paste -sd' ' "${work}/interfaces"), and 'sudo config save -y'"
     if vlab::wait_for 300 5 "${SL_SW}: the scenario's VLANs and port channel removed" all_gone; then
       while read -r key; do
         cdb "HSET '${key}' NULL NULL" </dev/null >/dev/null

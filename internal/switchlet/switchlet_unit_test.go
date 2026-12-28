@@ -35,9 +35,9 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 const testUser = "switch:leaf1:0123456789ab:1"
@@ -440,7 +440,7 @@ func TestTranslate(t *testing.T) {
 		t.Fatal("peer owner must use the canonical address")
 	}
 	// Every delivered kind is derived now, so none is claimed as a whole.
-	if slices.Contains(d.Ownership.Claims, agent.KindClaim("MLAG")) || slices.Contains(d.Ownership.Claims, agent.KindClaim("VRF")) {
+	if slices.Contains(d.Ownership.Claims, swtypes.KindClaim("MLAG")) || slices.Contains(d.Ownership.Claims, swtypes.KindClaim("VRF")) {
 		t.Fatalf("claims: %v", d.Ownership.Claims)
 	}
 	// The owner IDs are stable.
@@ -510,7 +510,7 @@ func TestEnrollmentRequestIsStable(t *testing.T) {
 // nopApplier applies nothing; rotation does not use it.
 type nopApplier struct{}
 
-func (nopApplier) ApplySwitchConfig(context.Context, *agent.SwitchConfigDelivery) (ApplyResult, error) {
+func (nopApplier) ApplySwitchConfig(context.Context, *swtypes.SwitchConfigDelivery) (ApplyResult, error) {
 	return ApplyResult{}, errors.New("not used")
 }
 func (nopApplier) EngineStatus(context.Context) (txn.Status, error) { return txn.Status{}, nil }
@@ -620,7 +620,7 @@ func TestRenewalDeletedByTheApproverIsNotCreatedOnEveryAttempt(t *testing.T) {
 	}
 }
 
-// The agent can stop after InstallRenewal wrote client.pem and before it
+// The switchlet can stop after InstallRenewal wrote client.pem and before it
 // removed renewal.pem. The renewal key is then the key of the current
 // certificate, and the issued request is still under the renewal name: the
 // next renewal must not collect that request's certificate, the current
@@ -674,7 +674,7 @@ func TestRenewalAfterACrashDuringInstallRenewal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The agent restarts.
+	// The switchlet restarts.
 	creds, err = OpenCredentials(dir)
 	if err != nil {
 		t.Fatal(err)

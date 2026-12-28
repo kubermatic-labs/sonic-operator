@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// MaxReasonBytes bounds failure reasons passed between supervisor, agent and
+// MaxReasonBytes bounds failure reasons passed between supervisor, switchlet and
 // controller.
 const MaxReasonBytes = 200
 

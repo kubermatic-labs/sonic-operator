@@ -52,7 +52,7 @@ sl::pick
 ip="${SL_IP}"
 sl::ensure_switchlet
 
-mapfile -t args < <(sl::agent_args)
+mapfile -t args < <(sl::switchlet_args)
 HOST_JOURNAL="$(sl::args_value host-journal-dir "${args[@]}")" || true
 HOST_UNITS="$(sl::args_value host-unit-dir "${args[@]}")" || true
 [[ -n "${HOST_JOURNAL}" && -n "${HOST_UNITS}" ]] ||
@@ -71,7 +71,7 @@ failed_after() { # GENERATION
 }
 dump() {
   kubectl get switchconfig -n "${SL_NAMESPACE}" "${SL_SW}" -o yaml >&2 || true
-  sl::agent_log "" | tail -n 60 >&2 || true
+  sl::switchlet_log "" | tail -n 60 >&2 || true
 }
 manage() { # MTU
   kubectl patch switchinterface "${name}" --type merge -p "{\"spec\":{\"managementPolicy\":\"Manage\",\"mtu\":$1}}" >/dev/null
@@ -136,7 +136,7 @@ cleanup() {
       dump
       failed=1
     fi
-    sl::restore_agent || failed=1
+    sl::restore_switchlet || failed=1
   fi
   if ((ntp_sent)); then
     # Deleting the object leaves the server on the switch; the lab has none.

@@ -15,7 +15,7 @@
 #    Running and Persisted True. No batch lists more than one switch.
 # 2. A second change touches both switches again (another SwitchVRF on each)
 #    and also sets an MTU on a leaf port that differs from the configured one,
-#    which the agent refuses (as in 057-switchlet-port-system). The leaf rolls the
+#    which the switchlet refuses (as in 057-switchlet-port-system). The leaf rolls the
 #    generation back (status.failedGeneration), the rollout pauses with
 #    reason Failed and lists the leaf in status.rollout.failed. The spine
 #    keeps its previous SwitchConfig: its generation does not change, the

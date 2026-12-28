@@ -14,4 +14,4 @@
 !**/*.gotmpl
 
 # Re-include the host profiles embedded with go:embed
-!config/agent/profiles/*.json
+!config/switchlet/profiles/*.json

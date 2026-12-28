@@ -56,7 +56,7 @@ linters:
       # literals. goconst stays enabled for all other packages.
       - linters:
           - goconst
-        path: ^(internal/agent/artifactstate|internal/agent/host|internal/agent/sonic|internal/artifact|internal/controller)/
+        path: ^(internal/switchlet/artifactstate|internal/switchlet/host|internal/switchlet/sonic|internal/artifact|internal/controller)/
     paths:
       - third_party$
       - builtin$

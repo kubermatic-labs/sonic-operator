@@ -16,7 +16,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/ironcore-dev/controller-utils/clientutils"
 
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -134,7 +134,7 @@ func (r *SwitchReconciler) reconcile(ctx context.Context, log logr.Logger, s *ne
 	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 
-func (r *SwitchReconciler) EnsureInterface(ctx context.Context, log logr.Logger, s *networkingv1alpha1.Switch, iface agent.Interface) error {
+func (r *SwitchReconciler) EnsureInterface(ctx context.Context, log logr.Logger, s *networkingv1alpha1.Switch, iface swtypes.Interface) error {
 	log.Info("Ensuring Interface")
 
 	if iface.Status.Code != 0 {
@@ -149,7 +149,7 @@ func (r *SwitchReconciler) EnsureInterface(ctx context.Context, log logr.Logger,
 	err := r.Get(ctx, key, existing)
 	if apierrors.IsNotFound(err) {
 		// Seed desired state only at creation. Discovery must never overwrite user intent.
-		adminState, _ := agent.AgentDeviceStatusToAPIAdminState(iface.AdminStatus)
+		adminState, _ := swtypes.DeviceStatusToAPIAdminState(iface.AdminStatus)
 		discovered := &networkingv1alpha1.SwitchInterface{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:            key.Name,
@@ -187,14 +187,14 @@ func switchInterfaceName(switchName, handle string) string {
 
 // interfaceAdopted reports whether existing is the live SwitchInterface that
 // the manager created for iface of s.
-func interfaceAdopted(existing *networkingv1alpha1.SwitchInterface, s *networkingv1alpha1.Switch, iface agent.Interface) bool {
+func interfaceAdopted(existing *networkingv1alpha1.SwitchInterface, s *networkingv1alpha1.Switch, iface swtypes.Interface) bool {
 	owner := metav1.GetControllerOf(existing)
 	return owner != nil && owner.UID == s.UID && owner.Name == s.Name && owner.Kind == "Switch" && owner.APIVersion == networkingv1alpha1.GroupVersion.String() &&
 		interfaceIdentity(existing, s.Name, iface) && existing.DeletionTimestamp.IsZero()
 }
 
 // interfaceIdentity reports whether existing names iface of the switch.
-func interfaceIdentity(existing *networkingv1alpha1.SwitchInterface, switchName string, iface agent.Interface) bool {
+func interfaceIdentity(existing *networkingv1alpha1.SwitchInterface, switchName string, iface swtypes.Interface) bool {
 	return existing.Spec.SwitchRef != nil && existing.Spec.SwitchRef.Name == switchName && existing.Spec.NativeName == iface.NativeName && existing.Spec.Handle == iface.Name
 }
 

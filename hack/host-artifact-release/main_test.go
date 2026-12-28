@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 	"github.com/kubermatic-labs/sonic-operator/internal/releasebundle"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/releaseinfo"
 )
 
 func TestReleaseAncestryFloor(t *testing.T) {
@@ -35,13 +35,13 @@ func TestReleaseAncestryFloor(t *testing.T) {
 func TestReleaseRejectsUnknownBinaryAndBounds(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "binary")
 	_ = os.WriteFile(p, []byte("PRIVATE KEY must not appear in errors"), 0600)
-	if _, err := releasebundle.InspectBinary("../..", p, "agent"); err == nil {
+	if _, err := releasebundle.InspectBinary("../..", p, "switchlet"); err == nil {
 		t.Fatal("arbitrary bytes accepted")
 	}
 	f, _ := os.OpenFile(p, os.O_RDWR, 0600)
 	_ = f.Truncate((96 << 20) + 1)
 	_ = f.Close()
-	if _, err := releasebundle.InspectBinary("../..", p, "agent"); err == nil {
+	if _, err := releasebundle.InspectBinary("../..", p, "switchlet"); err == nil {
 		t.Fatal("oversize binary accepted")
 	}
 }

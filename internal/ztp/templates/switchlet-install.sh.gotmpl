@@ -38,7 +38,7 @@ if [ "${so_serial}" != {{ shellQuote .Serial }} ]; then
 fi
 
 if [ -e {{ shellQuote .BootstrapDir }} ] || [ -L {{ shellQuote .BootstrapDir }} ]; then
-  so_fail "{{ .BootstrapDir }} exists: a SwitchArtifact installed the agent and the watchdog on this switch; reinstall SONiC through ONIE to move it to the switchlet"
+  so_fail "{{ .BootstrapDir }} exists: a SwitchArtifact installed the switchlet and the watchdog on this switch; reinstall SONiC through ONIE"
 fi
 
 install -d -m 0700 "${so_state}" || so_fail "cannot create ${so_state}"
@@ -82,7 +82,7 @@ try:
         print("busy")
     elif j.get("active"):
         files = {f["slot"]: f["hash"] for f in j["active"]["files"]}
-        print("kept", files["AgentBinary"], files["AgentUnit"])
+        print("kept", files["SwitchletBinary"], files["SwitchletUnit"])
     else:
         print("none")
 except FileNotFoundError:

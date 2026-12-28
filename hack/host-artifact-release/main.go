@@ -13,14 +13,14 @@ import (
 
 func main() {
 	repo := flag.String("repo", ".", "Clean reviewed-source checkout")
-	out := flag.String("out", "config/agent/releases", "Content-addressed output directory")
-	agent := flag.String("agent", "", "Built Linux amd64 agent")
+	out := flag.String("out", "config/switchlet/releases", "Content-addressed output directory")
+	switchlet := flag.String("switchlet", "", "Built Linux amd64 switchlet")
 	supervisor := flag.String("supervisor", "", "Built Linux amd64 supervisor")
 	watchdog := flag.String("watchdog", "", "Built Linux amd64 host recovery")
 	controller := flag.String("controller", "", "Built Linux amd64 controller")
-	fallbacks := flag.String("fallbacks", "", "Comma-separated preapproved fallback agent paths (explicit; seed may equal candidate)")
+	fallbacks := flag.String("fallbacks", "", "Comma-separated preapproved fallback switchlet paths (explicit; seed may equal candidate)")
 	flag.Parse()
-	r, err := releasebundle.NewRelease(*repo, map[string]string{"agent": *agent, "supervisor": *supervisor, "watchdog": *watchdog, "controller": *controller}, strings.Split(*fallbacks, ","))
+	r, err := releasebundle.NewRelease(*repo, map[string]string{"switchlet": *switchlet, "supervisor": *supervisor, "watchdog": *watchdog, "controller": *controller}, strings.Split(*fallbacks, ","))
 	if err == nil {
 		var raw []byte
 		raw, err = releasebundle.JSON(r)

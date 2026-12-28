@@ -61,7 +61,7 @@ spec:
   switchName: leaf-01
   managementPolicy: Manage
   switchlet:
-    url: https://files.example/v0.3.0/host-artifact-agent-linux-amd64
+    url: https://files.example/v0.3.0/host-artifact-switchlet-linux-amd64
     sha256: <64 hex digits, without sha256:>
 ```
 
@@ -117,14 +117,14 @@ ZTP](usage/provisioning.md#installing-the-switchlet).
 the supervisor over its root-only socket whether a proof is wanted. It then
 reads its `SwitchConfig` and the transaction journal, renews its Lease over a
 new connection to kube-apiserver, and reports that. The supervisor accepts the
-report only from the main process of `sonic-operator-agent.service` (the
+report only from the main process of `sonic-operator-switchlet.service` (the
 kernel names the caller), only if that process was started after the
 installation, and only if it runs the installed binary with the command line
 of the installed unit. So neither the replaced version nor a manager can
 confirm the upgrade.
 
 **No proof within five minutes** of the installation restores the previous
-binary and unit and restarts the agent. What follows depends on why:
+binary and unit and restarts the switchlet. What follows depends on why:
 
 | Journal reason | Meaning | Installed again? |
 | --- | --- | --- |
@@ -183,7 +183,7 @@ spec:
   template:                     # a SwitchArtifact spec without switchName
     managementPolicy: Manage
     switchlet:
-      url: https://files.example/v0.3.0/host-artifact-agent-linux-amd64
+      url: https://files.example/v0.3.0/host-artifact-switchlet-linux-amd64
       sha256: <64 hex digits>
 ```
 

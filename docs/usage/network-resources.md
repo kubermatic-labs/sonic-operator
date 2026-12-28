@@ -15,7 +15,7 @@ Related APIs are documented in [traffic policy](traffic-policy.md) and
 
 ## Resource kinds
 
-| Kubernetes kind | Agent kind | Duplicate claim key within a switch |
+| Kubernetes kind | Switchlet kind | Duplicate claim key within a switch |
 | --- | --- | --- |
 | `SwitchPortChannel` | `PortChannel` | `name` |
 | `SwitchVRF` | `VRF` | `name` |
@@ -35,7 +35,7 @@ A resource is written when
 1. it sets `managementPolicy: Manage`,
 2. it is valid, and no older resource claims the same target, and
 3. the switchlet has the group of its kind in its
-   [write ceiling](agent.md#local-write-ceiling): `network` for the kinds on this
+   [write ceiling](switchlet-reference.md#local-write-ceiling): `network` for the kinds on this
    page. The ceiling is set when the switch is installed.
 
 The manager compiles it into the `SwitchConfig` of the switch, and the
@@ -47,7 +47,7 @@ confirmed over a new connection to kube-apiserver, saved, or rolled back.
 Deleting a resource drops it from the `SwitchConfig`. The switch then removes the
 configuration that it added for the resource, and leaves what was there before or
 what it cannot remove safely; `kubectl sonic diff` and the `Configured` condition
-name what stays. See [Ownership and deletes](agent.md#ownership-and-deletes).
+name what stays. See [Ownership and deletes](switchlet-reference.md#ownership-and-deletes).
 
 ## Fields and defaults
 
@@ -219,11 +219,11 @@ Loopbacks use native `LOOPBACK_INTERFACE` entries. Runtime verification
 requires matching APPL_DB address rows and non-tentative kernel addresses on
 the dummy interface, with the expected VRF binding. Saved-state readback is checked independently.
 
-### Downgrading the agent
+### Downgrading the switchlet
 
 Port records, `port_layout` and `LOOPBACK_INTERFACE` records are stored in the
-network journal of the switch. An agent that predates these record types cannot
-load the journal. Do not delete journals or drop records to make an older agent
+network journal of the switch. A switchlet that predates these record types cannot
+load the journal. Do not delete journals or drop records to make an older switchlet
 run.
 
 ## CONFIG_DB ownership reference

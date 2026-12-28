@@ -17,9 +17,9 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchcommand"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 func hostSwitchConfig() *api.SwitchConfig {
@@ -43,7 +43,7 @@ func hostSecrets() *SecretValues {
 	}}
 }
 
-func kindsOf(d *agent.SwitchConfigDelivery) []string {
+func kindsOf(d *swtypes.SwitchConfigDelivery) []string {
 	var out []string
 	for _, e := range d.Entries {
 		out = append(out, e.Network.Kind)
@@ -70,13 +70,13 @@ func TestTranslateHostOwnerIsStable(t *testing.T) {
 	for i, e := range d.Entries {
 		q, err := host.DecodeRequest(e.Network.Spec)
 		if err != nil {
-			t.Fatalf("%s: the agent refuses the request: %v", e.Source, err)
+			t.Fatalf("%s: the switchlet refuses the request: %v", e.Source, err)
 		}
 		q2, _ := host.DecodeRequest(d2.Entries[i].Network.Spec)
 		if q.Owner != e.Network.OwnerID || !strings.HasPrefix(q.Owner, OwnerPrefix) || q.Owner != q2.Owner || q.Target != q2.Target {
 			t.Fatalf("%s: owner %q/%q target %q/%q", e.Source, q.Owner, q2.Owner, q.Target, q2.Target)
 		}
-		if !slices.Contains(d.Ownership.Claims, agent.ClaimID(e.Network.Kind, q.Owner)) || slices.Contains(d.Ownership.Claims, agent.KindClaim(e.Network.Kind)) {
+		if !slices.Contains(d.Ownership.Claims, swtypes.ClaimID(e.Network.Kind, q.Owner)) || slices.Contains(d.Ownership.Claims, swtypes.KindClaim(e.Network.Kind)) {
 			t.Fatalf("%s: claims %v", e.Source, d.Ownership.Claims)
 		}
 		if q.Kind == "System" && q.Revision != "5-secret-rv-77" {
@@ -131,7 +131,7 @@ func TestTranslatedCredentialsAreRedactedInADiff(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(d.Entries[0].Network.Spec), "auth-marker-1") {
-		t.Fatal("the system entry does not carry the credentials the agent needs")
+		t.Fatal("the system entry does not carry the credentials the switchlet needs")
 	}
 	for _, e := range d.Entries {
 		if out := string(switchcommand.Redact(e.Network.Spec)); strings.Contains(out, "marker") {

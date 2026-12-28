@@ -40,8 +40,8 @@ USER 65532:65532
 ENTRYPOINT ["/manager"]
 
 
-# State 1: Build agent binaries
-FROM builder AS agent-builder
+# State 1: Build switchlet binaries
+FROM builder AS switchlet-builder
 # As for the manager: the version is passed in (see internal/version).
 ARG VERSION
 ARG COMMIT
@@ -49,19 +49,19 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a \
     -ldflags "-X github.com/kubermatic-labs/sonic-operator/internal/version.version=${VERSION} -X github.com/kubermatic-labs/sonic-operator/internal/version.commit=${COMMIT}" \
-    -o switch-agent-server cmd/agent/main.go
+    -o switchlet cmd/switchlet/main.go
 
-# Stage 2: Final agent image. It holds only the agent binaries: the agent
+# Stage 2: Final switchlet image. It holds only the switchlet binaries: the switchlet
 # starts no program on the switch. Kernel state comes from netlink, daemon
 # state from Redis, and checks inside SONiC containers use the Docker Engine
-# API when the agent has container access (docs/usage/agent.md).
-FROM gcr.io/distroless/static:nonroot AS sonic-agent
+# API when the switchlet has container access (docs/usage/switchlet-reference.md).
+FROM gcr.io/distroless/static:nonroot AS sonic-switchlet
 
 WORKDIR /
 
 # Copy the built binaries from builder stage
-COPY --from=agent-builder /workspace/switch-agent-server .
+COPY --from=switchlet-builder /workspace/switchlet .
 
-ENTRYPOINT ["/switch-agent-server"]
+ENTRYPOINT ["/switchlet"]
 
 

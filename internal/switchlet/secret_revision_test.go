@@ -12,7 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
 )
 
 // latchingApplier remembers the last applied generation, as the transaction

@@ -15,13 +15,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 // The policies of a VLAN are sent, and its owner follows the UID of the SwitchVLAN, not the VLAN ID.
 func TestTranslateVLANPoliciesAndOwner(t *testing.T) {
-	translate := func(owner string) map[string]*agent.NetworkRequest {
+	translate := func(owner string) map[string]*swtypes.NetworkRequest {
 		sc := vlanSwitchConfig()
 		sc.Spec.VLANs = []api.SwitchConfigVLAN{
 			{ID: 10, OwnerID: owner, ReconcilePolicy: api.SwitchConfigVLANReconcilePolicyOwned},
@@ -33,7 +33,7 @@ func TestTranslateVLANPoliciesAndOwner(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out := map[string]*agent.NetworkRequest{}
+		out := map[string]*swtypes.NetworkRequest{}
 		for _, e := range d.Entries {
 			if e.Network.Kind == "VLAN" {
 				out[e.Source] = e.Network
@@ -90,14 +90,14 @@ func TestTranslateHoldsTheClaimOfAnObservedVLAN(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if slices.ContainsFunc(d.Entries, func(e agent.SwitchConfigEntry) bool { return e.Source == "VLAN/99" }) {
+	if slices.ContainsFunc(d.Entries, func(e swtypes.SwitchConfigEntry) bool { return e.Source == "VLAN/99" }) {
 		t.Fatal("the observed VLAN is written")
 	}
 	wanted, err := (&Switchlet{}).wantedClaims(t.Context(), sc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []string{"VLAN/" + agent.SwitchletVLANOwnerID(99, "uid-99"), "VLAN/" + OwnerID("VLAN", "99")} {
+	for _, c := range []string{"VLAN/" + swtypes.SwitchletVLANOwnerID(99, "uid-99"), "VLAN/" + OwnerID("VLAN", "99")} {
 		if !slices.Contains(d.Ownership.Claims, c) || !slices.Contains(wanted, c) {
 			t.Fatalf("%s is not kept: %v", c, d.Ownership.Claims)
 		}
@@ -118,7 +118,7 @@ func TestWantedClaimsCoverRecordsWithoutAnOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []string{"VLAN/" + OwnerID("VLAN", "10"), "VLAN/" + agent.SwitchletVLANOwnerID(10, "uid-10")} {
+	for _, c := range []string{"VLAN/" + OwnerID("VLAN", "10"), "VLAN/" + swtypes.SwitchletVLANOwnerID(10, "uid-10")} {
 		if !slices.Contains(wanted, c) {
 			t.Fatalf("%s is not wanted: %v", c, wanted)
 		}
@@ -208,7 +208,7 @@ func TestStatusVLANsFollowsTheAppliedGeneration(t *testing.T) {
 	if !slices.Equal(vlans.ids, []uint32{10, 20, 21, 30}) {
 		t.Fatalf("read the VLANs %v", vlans.ids)
 	}
-	want := []VLANOwner{{ID: 10, Owner: agent.SwitchletVLANOwnerID(10, "uid-10")}, {ID: 20, Owner: agent.SwitchletVLANOwnerID(20, "uid-20"), Delete: true}, {ID: 99, Owner: agent.SwitchletVLANOwnerID(99, "uid-99")}}
+	want := []VLANOwner{{ID: 10, Owner: swtypes.SwitchletVLANOwnerID(10, "uid-10")}, {ID: 20, Owner: swtypes.SwitchletVLANOwnerID(20, "uid-20"), Delete: true}, {ID: 99, Owner: swtypes.SwitchletVLANOwnerID(99, "uid-99")}}
 	if !reflect.DeepEqual(vlans.owners, want) {
 		t.Fatalf("owners %+v", vlans.owners)
 	}

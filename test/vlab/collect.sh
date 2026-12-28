@@ -48,7 +48,7 @@ while read -r sw; do
   ip="$(vlab::switch_ip "${sw}")"
   [[ -n "${ip}" ]] || continue
   # The switchlet and the rollback watchdog that the ZTP script installed.
-  vlab::ssh "${ip}" "sudo journalctl --no-pager -n 5000 -u sonic-operator-agent.service" >"${dir}/agent.log" 2>&1
+  vlab::ssh "${ip}" "sudo journalctl --no-pager -n 5000 -u sonic-operator-switchlet.service" >"${dir}/switchlet.log" 2>&1
   vlab::ssh "${ip}" "sudo journalctl --no-pager -n 2000 -u sonic-operator-host-recovery.service" >"${dir}/watchdog.log" 2>&1
   if [[ "${VLAB_SWITCHLET_UPGRADE}" == 1 ]]; then
     vlab::ssh "${ip}" "sudo journalctl --no-pager -n 2000 -u sonic-operator-artifact-supervisor.service" >"${dir}/supervisor.log" 2>&1

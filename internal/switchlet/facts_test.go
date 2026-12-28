@@ -20,19 +20,19 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	swerrors "github.com/kubermatic-labs/sonic-operator/internal/switchlet/errors"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
-// fakeFacts is the read side of an agent.
+// fakeFacts is the read side of a switchlet.
 type fakeFacts struct {
 	mu        sync.Mutex
-	device    agent.SwitchDevice
-	ports     []agent.Interface
+	device    swtypes.SwitchDevice
+	ports     []swtypes.Interface
 	physical  []string
-	neighbors map[string]agent.InterfaceNeighbor
-	failed    *agent.Status
+	neighbors map[string]swtypes.InterfaceNeighbor
+	failed    *swtypes.Status
 	reads     int
 	// block, when set, is what ListInterfaces waits for besides ctx.
 	block   chan struct{}
@@ -41,14 +41,14 @@ type fakeFacts struct {
 
 func newFakeFacts() *fakeFacts {
 	return &fakeFacts{
-		device: agent.SwitchDevice{LocalMacAddress: "52:54:00:00:00:01", Hwsku: "Force10-S6000", SonicOSVersion: "202411.1"},
-		ports: []agent.Interface{ // in no order, as KEYS returns them
-			{NativeName: "Ethernet8", AdminStatus: agent.StatusDown, OperationStatus: agent.StatusDown},
-			{NativeName: "Ethernet1", AdminStatus: agent.StatusUp, OperationStatus: agent.StatusDown},
-			{NativeName: "Ethernet0", AliasName: "fortyGigE0/0", MacAddress: "52:54:00:00:00:02", AdminStatus: agent.StatusUp, OperationStatus: agent.StatusUp},
+		device: swtypes.SwitchDevice{LocalMacAddress: "52:54:00:00:00:01", Hwsku: "Force10-S6000", SonicOSVersion: "202411.1"},
+		ports: []swtypes.Interface{ // in no order, as KEYS returns them
+			{NativeName: "Ethernet8", AdminStatus: swtypes.StatusDown, OperationStatus: swtypes.StatusDown},
+			{NativeName: "Ethernet1", AdminStatus: swtypes.StatusUp, OperationStatus: swtypes.StatusDown},
+			{NativeName: "Ethernet0", AliasName: "fortyGigE0/0", MacAddress: "52:54:00:00:00:02", AdminStatus: swtypes.StatusUp, OperationStatus: swtypes.StatusUp},
 		},
 		physical:  []string{"Ethernet0", "Ethernet8"},
-		neighbors: map[string]agent.InterfaceNeighbor{"Ethernet0": {MacAddress: "52:54:00:00:01:01", SystemName: "spine-1", Handle: "eth4-0"}},
+		neighbors: map[string]swtypes.InterfaceNeighbor{"Ethernet0": {MacAddress: "52:54:00:00:01:01", SystemName: "spine-1", Handle: "eth4-0"}},
 	}
 }
 
@@ -64,49 +64,49 @@ func (f *fakeFacts) count() int {
 	return f.reads
 }
 
-func (f *fakeFacts) GetDeviceInfo(context.Context) (*agent.SwitchDevice, *agent.Status) {
+func (f *fakeFacts) GetDeviceInfo(context.Context) (*swtypes.SwitchDevice, *swtypes.Status) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	d := f.device
 	return &d, nil
 }
 
-func (f *fakeFacts) ListInterfaces(ctx context.Context) (*agent.InterfaceList, *agent.Status) {
+func (f *fakeFacts) ListInterfaces(ctx context.Context) (*swtypes.InterfaceList, *swtypes.Status) {
 	f.mu.Lock()
 	f.reads++
 	block, blocked, failed := f.block, f.blocked, f.failed
-	items := append([]agent.Interface(nil), f.ports...)
+	items := append([]swtypes.Interface(nil), f.ports...)
 	f.mu.Unlock()
 	if block != nil {
 		blocked <- struct{}{}
 		select {
 		case <-ctx.Done():
-			return nil, agent.NewErrorStatus(agenterrors.BAD_REQUEST, ctx.Err().Error())
+			return nil, swtypes.NewErrorStatus(swerrors.BAD_REQUEST, ctx.Err().Error())
 		case <-block:
 		}
 	}
 	if failed != nil {
 		return nil, failed
 	}
-	return &agent.InterfaceList{Items: items}, nil
+	return &swtypes.InterfaceList{Items: items}, nil
 }
 
-func (f *fakeFacts) ListPorts(context.Context) (*agent.PortList, *agent.Status) {
+func (f *fakeFacts) ListPorts(context.Context) (*swtypes.PortList, *swtypes.Status) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := &agent.PortList{}
+	out := &swtypes.PortList{}
 	for _, p := range f.physical {
-		out.Items = append(out.Items, agent.Port{Name: p})
+		out.Items = append(out.Items, swtypes.Port{Name: p})
 	}
 	return out, nil
 }
 
-func (f *fakeFacts) GetInterfaceNeighbor(_ context.Context, i *agent.Interface) (*agent.InterfaceNeighbor, *agent.Status) {
+func (f *fakeFacts) GetInterfaceNeighbor(_ context.Context, i *swtypes.Interface) (*swtypes.InterfaceNeighbor, *swtypes.Status) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	n, ok := f.neighbors[i.Name]
 	if !ok {
-		return nil, agent.NewErrorStatus(agenterrors.NOT_FOUND, "no LLDP neighbor")
+		return nil, swtypes.NewErrorStatus(swerrors.NOT_FOUND, "no LLDP neighbor")
 	}
 	return &n, nil
 }
@@ -126,7 +126,7 @@ func (a *factsApplier) EngineStatus(context.Context) (txn.Status, error) {
 	return txn.Status{}, nil
 }
 
-func (a *factsApplier) ApplySwitchConfig(ctx context.Context, d *agent.SwitchConfigDelivery) (ApplyResult, error) {
+func (a *factsApplier) ApplySwitchConfig(ctx context.Context, d *swtypes.SwitchConfigDelivery) (ApplyResult, error) {
 	a.calls.Add(1)
 	if a.onApply != nil {
 		return a.onApply(ctx)
@@ -246,9 +246,9 @@ func TestSwitchletReportsFacts(t *testing.T) {
 		reported := getSwitchConfig(t, e.admin).Status.Interfaces
 		for n := range 20 {
 			f.set(func(f *fakeFacts) {
-				f.ports[0].OperationStatus = agent.StatusUp
+				f.ports[0].OperationStatus = swtypes.StatusUp
 				if n%2 == 0 {
-					f.ports[0].OperationStatus = agent.StatusDown
+					f.ports[0].OperationStatus = swtypes.StatusDown
 				}
 			})
 			s.facts.poke()
@@ -274,7 +274,7 @@ func TestSwitchletReportsFacts(t *testing.T) {
 		a.onApply = func(ctx context.Context) (ApplyResult, error) {
 			applying <- struct{}{}
 			<-finish
-			return ApplyResult{Ownership: agent.OwnershipKnown}, nil
+			return ApplyResult{Ownership: swtypes.OwnershipKnown}, nil
 		}
 		// The engine answers the first pass only once a read is blocked.
 		slow := &gatedApplier{factsApplier: a, gate: started}
@@ -327,7 +327,7 @@ func TestSwitchletReportsFacts(t *testing.T) {
 		e.startFacts(&factsApplier{}, f, 100*time.Millisecond, time.Hour)
 		waitFor(t, "facts", func() bool { return len(getSwitchConfig(t, e.admin).Status.Interfaces) == 3 })
 		f.set(func(f *fakeFacts) {
-			f.failed = agent.NewErrorStatus(agenterrors.BAD_REQUEST, "redis is down")
+			f.failed = swtypes.NewErrorStatus(swerrors.BAD_REQUEST, "redis is down")
 			f.device.SonicOSVersion = "202505"
 		})
 		waitFor(t, "firmware", func() bool { return getSwitchConfig(t, e.admin).Status.Device.FirmwareVersion == "202505" })
@@ -340,11 +340,11 @@ func TestSwitchletReportsFacts(t *testing.T) {
 	t.Run("large chassis", func(t *testing.T) {
 		e := &commandEnv{t: t, admin: e.admin, ep: e.ep, creds: e.creds, user: e.user}
 		f := newFakeFacts()
-		f.ports, f.neighbors = nil, map[string]agent.InterfaceNeighbor{}
+		f.ports, f.neighbors = nil, map[string]swtypes.InterfaceNeighbor{}
 		for n := range api.SwitchConfigMaxInterfaces + 50 {
 			name := fmt.Sprintf("Ethernet%d", n)
-			f.ports = append(f.ports, agent.Interface{NativeName: name, AliasName: strings.Repeat("a", 200), MacAddress: "52:54:00:00:00:02", AdminStatus: agent.StatusUp, OperationStatus: agent.StatusUp})
-			f.neighbors[name] = agent.InterfaceNeighbor{MacAddress: "52:54:00:00:01:01", SystemName: strings.Repeat("<", 5000), Handle: strings.Repeat("\x00é", 5000)}
+			f.ports = append(f.ports, swtypes.Interface{NativeName: name, AliasName: strings.Repeat("a", 200), MacAddress: "52:54:00:00:00:02", AdminStatus: swtypes.StatusUp, OperationStatus: swtypes.StatusUp})
+			f.neighbors[name] = swtypes.InterfaceNeighbor{MacAddress: "52:54:00:00:01:01", SystemName: strings.Repeat("<", 5000), Handle: strings.Repeat("\x00é", 5000)}
 		}
 		e.resetSwitchConfig(empty)
 		e.startFacts(&factsApplier{}, f, 200*time.Millisecond, time.Hour)

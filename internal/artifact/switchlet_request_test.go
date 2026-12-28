@@ -179,11 +179,11 @@ func TestSwitchletRequestRefusals(t *testing.T) {
 		}, "invalid switchlet upgrade policy"},
 		"cannot upgrade itself": {func(p *provisionedSwitch) []byte { return append(bytes.Clone(p.oldBin), 'x') }, "cannot request upgrades"},
 		"foreign unit": {func(p *provisionedSwitch) []byte {
-			p.write(switchletUnitFile, []byte("[Service]\nExecStart=/usr/local/sbin/sonic-operator-agent --switchlet\n"), 0644)
+			p.write(switchletUnitFile, []byte("[Service]\nExecStart=/usr/local/sbin/sonic-operator-switchlet --switchlet\n"), 0644)
 			return release(p.fakeSwitch, "v2")
 		}, "not the generated one"},
 		"foreign binary": {func(p *provisionedSwitch) []byte {
-			p.write("usr/local/sbin/sonic-operator-agent", append(bytes.Clone(p.oldBin), 'x'), 0755)
+			p.write("usr/local/sbin/sonic-operator-switchlet", append(bytes.Clone(p.oldBin), 'x'), 0755)
 			return release(p.fakeSwitch, "v2")
 		}, "neither installed by ZTP nor confirmed"},
 		"SwitchArtifact bootstrap": {func(p *provisionedSwitch) []byte {

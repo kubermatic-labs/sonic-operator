@@ -81,7 +81,7 @@ generation is that of the switch's `SwitchConfig`, which is still empty.
 | Condition of the `Switch` | What to look at |
 | --- | --- |
 | `SwitchletConnected` `Unknown`, `LeaseMissing` | The switch did not enroll. `kubectl describe switch bench-01` shows the window and its events, `ztp status -v` on the switch the script. |
-| `SwitchletConnected` `False`, `LeaseExpired` | It enrolled and stopped renewing: `journalctl -u sonic-operator-agent` on the switch. |
+| `SwitchletConnected` `False`, `LeaseExpired` | It enrolled and stopped renewing: `journalctl -u sonic-operator-switchlet` on the switch. |
 | `DeviceReported` `Unknown`, `NotReported` | The report takes up to a minute after the enrollment. |
 
 See [The switchlet](/usage/switchlet) for every reason.
@@ -109,7 +109,7 @@ kubectl get switchconfig -n sonic-switches bench-01 -w
 `True` and `APPLIED` equals `GENERATION`. The switchlet applied the generation
 in one transaction, verified it, confirmed it over a new connection to
 kube-apiserver and only then saved it to `config_db.json`
-([Transactions](/usage/agent#transactions)).
+([Transactions](/usage/switchlet-reference#transactions)).
 
 ```sh
 kubectl get switchvrf bench-01-vrfbench -o wide     # Ready True

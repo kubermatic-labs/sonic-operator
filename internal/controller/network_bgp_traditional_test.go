@@ -18,7 +18,7 @@ func TestTraditionalBGPDefaultRetainsLegacyWire(t *testing.T) {
 			var wire map[string]json.RawMessage
 			_ = json.Unmarshal(r.Spec, &wire)
 			if _, exists := wire["mode"]; exists {
-				t.Fatal("default backend broke strict legacy agent decoding")
+				t.Fatal("default backend broke strict legacy switchlet decoding")
 			}
 		})
 	}

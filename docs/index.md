@@ -11,8 +11,8 @@ with Kubernetes resources.
 - **Declarative configuration.** Describe ports, VLANs, routing, overlays and
   policies as resources. The manager compiles them into one `SwitchConfig` per
   switch.
-- **The switch fetches its configuration.** An agent on each switch, the
-  [switchlet](usage/switchlet.md), watches kube-apiserver. Nothing in the cluster
+- **The switch fetches its configuration.** The
+  [switchlet](usage/switchlet.md) on each switch watches kube-apiserver. Nothing in the cluster
   connects to a switch.
 - **Transactions with rollback.** A change is saved only after the switch verified
   and confirmed it.

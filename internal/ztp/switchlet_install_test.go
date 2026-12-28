@@ -20,8 +20,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
 	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
 )
 
 const testJoinToken = "join-token-that-must-not-show"
@@ -87,7 +87,7 @@ func (h *ztpHost) missing(p string) bool {
 }
 
 func (h *ztpHost) setArtifacts(version string) {
-	h.switchlet, h.watchdog = h.artifact("sonic-operator-agent", version), h.artifact("sonic-operator-host-recovery", version)
+	h.switchlet, h.watchdog = h.artifact("sonic-operator-switchlet", version), h.artifact("sonic-operator-host-recovery", version)
 	h.served = map[string]string{"/switchlet": h.switchlet, "/watchdog": h.watchdog}
 	h.install.Switchlet = enrollment.SwitchletArtifact{URL: h.server.URL + "/switchlet?sig=url-secret", Digest: digestOf(h.switchlet)}
 	h.install.Watchdog = enrollment.SwitchletArtifact{URL: h.server.URL + "/watchdog?sig=url-secret", Digest: digestOf(h.watchdog)}
@@ -149,7 +149,7 @@ if [ "$*" = "start sonic-operator-host-recovery.service" ]; then
   [ ! -e `+h.path("watchdog-fails")+` ] || exit 1
   echo '{}' >`+h.path("host/sonic-operator-transaction-journal/watchdog.json")+`
 fi
-if [ "$*" = "enable sonic-operator-agent.service" ] && [ -e `+h.path("enable-fails")+` ]; then
+if [ "$*" = "enable sonic-operator-switchlet.service" ] && [ -e `+h.path("enable-fails")+` ]; then
   exit 1
 fi
 if [ "$1" = is-active ] && [ -e `+h.path("start-fails")+` ]; then
@@ -234,11 +234,11 @@ func (h *ztpHost) calls() string {
 }
 
 const (
-	testAgentPath    = "usr/local/sbin/sonic-operator-agent"
-	testWatchdogPath = "usr/local/sbin/sonic-operator-host-recovery"
-	testBootstrap    = "etc/sonic-operator/enrollment/bootstrap.json"
-	testUnitPath     = "etc/systemd/system/sonic-operator-agent.service"
-	testTxnDir       = "host/sonic-operator-transaction-journal"
+	testSwitchletPath = "usr/local/sbin/sonic-operator-switchlet"
+	testWatchdogPath  = "usr/local/sbin/sonic-operator-host-recovery"
+	testBootstrap     = "etc/sonic-operator/enrollment/bootstrap.json"
+	testUnitPath      = "etc/systemd/system/sonic-operator-switchlet.service"
+	testTxnDir        = "host/sonic-operator-transaction-journal"
 )
 
 // A fresh switch gets the watchdog, then the bootstrap, then the switchlet;
@@ -249,7 +249,7 @@ func TestGeneratedScriptInstallsSwitchletAndWatchdog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("script failed: %v: %s", err, out)
 	}
-	if h.read(testAgentPath) != h.switchlet || h.read(testWatchdogPath) != h.watchdog {
+	if h.read(testSwitchletPath) != h.switchlet || h.read(testWatchdogPath) != h.watchdog {
 		t.Error("the binaries are not the artifacts")
 	}
 	want, _ := host.EncodeFleetRecoveryConfig(host.FleetLayoutV2)
@@ -258,9 +258,9 @@ func TestGeneratedScriptInstallsSwitchletAndWatchdog(t *testing.T) {
 	}
 	if h.read("etc/systemd/system/sonic-operator-host-recovery.timer") != string(host.RecoveryTimerUnit()) ||
 		h.read("etc/systemd/system/sonic-operator-host-recovery.service") != string(host.RecoveryServiceUnit()) {
-		t.Error("the watchdog's units differ from the ones the agent expects")
+		t.Error("the watchdog's units differ from the ones the switchlet expects")
 	}
-	for p, mode := range map[string]os.FileMode{testAgentPath: 0o755, testWatchdogPath: 0o755, testUnitPath: 0o644,
+	for p, mode := range map[string]os.FileMode{testSwitchletPath: 0o755, testWatchdogPath: 0o755, testUnitPath: 0o644,
 		"etc/sonic/sonic-operator-host-recovery.json": 0o600, testTxnDir: 0o700, "var/lib/sonic-operator/switchlet": 0o700, "host/sonic-operator-network-journal": 0o700} {
 		if info, err := os.Stat(h.path(p)); err != nil || info.Mode().Perm() != mode {
 			t.Errorf("%s: %v %v, want mode %o", p, info, err, mode)
@@ -274,7 +274,7 @@ func TestGeneratedScriptInstallsSwitchletAndWatchdog(t *testing.T) {
 	}
 	calls := h.calls()
 	order := []string{"systemctl daemon-reload", "systemctl start sonic-operator-host-recovery.service",
-		"systemctl enable --now sonic-operator-host-recovery.timer", "systemctl restart sonic-operator-agent.service"}
+		"systemctl enable --now sonic-operator-host-recovery.timer", "systemctl restart sonic-operator-switchlet.service"}
 	last := -1
 	for _, c := range order {
 		at := strings.Index(calls, c)
@@ -284,7 +284,7 @@ func TestGeneratedScriptInstallsSwitchletAndWatchdog(t *testing.T) {
 		last = at
 	}
 
-	before, _ := os.Stat(h.path(testAgentPath))
+	before, _ := os.Stat(h.path(testSwitchletPath))
 	if err := os.Remove(h.path("calls")); err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestGeneratedScriptInstallsSwitchletAndWatchdog(t *testing.T) {
 	if out, err := h.run(); err != nil {
 		t.Fatalf("second run failed: %v: %s", err, out)
 	}
-	after, _ := os.Stat(h.path(testAgentPath))
+	after, _ := os.Stat(h.path(testSwitchletPath))
 	if !os.SameFile(before, after) || strings.Contains(h.calls(), "restart") {
 		t.Errorf("the second run replaced or restarted something:\n%s", h.calls())
 	}
@@ -338,8 +338,8 @@ func TestGeneratedScriptRefusals(t *testing.T) {
 		"other serial number": {prepare: func(h *ztpHost) { h.write("serial", "SN-2\n", 0o644) }, want: "the switch reports serial number SN-2"},
 		"no serial number":    {prepare: func(h *ztpHost) { h.write("serial", "", 0o644) }, want: "cannot read the switch's serial number"},
 		"SwitchArtifact installation": {prepare: func(h *ztpHost) { h.write("host/sonic-operator-host-bootstrap/owner.json", "{}", 0o600) },
-			want: "a SwitchArtifact installed the agent"},
-		"foreign agent": {prepare: func(h *ztpHost) { h.write(testAgentPath, "foreign", 0o755) }, want: "was not installed by this script", ran: true},
+			want: "a SwitchArtifact installed the switchlet"},
+		"foreign switchlet": {prepare: func(h *ztpHost) { h.write(testSwitchletPath, "foreign", 0o755) }, want: "was not installed by this script", ran: true},
 		"foreign recovery configuration": {prepare: func(h *ztpHost) { h.write("etc/sonic/sonic-operator-host-recovery.json", "{}", 0o600) },
 			want: "was not installed by this script", ran: true},
 		"journal that is not private": {prepare: func(h *ztpHost) {
@@ -350,13 +350,13 @@ func TestGeneratedScriptRefusals(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newZTPHost(t)
 			tc.prepare(h)
-			agent, _ := os.ReadFile(h.path(testAgentPath))
+			switchlet, _ := os.ReadFile(h.path(testSwitchletPath))
 			out, err := h.run()
 			if err == nil || !strings.Contains(out, tc.want) || !strings.Contains(out, "run the script again once fixed") {
 				t.Fatalf("error %v, want a refusal containing %q:\n%s", err, tc.want, out)
 			}
-			if got, _ := os.ReadFile(h.path(testAgentPath)); string(got) != string(agent) {
-				t.Error("the agent binary changed")
+			if got, _ := os.ReadFile(h.path(testSwitchletPath)); string(got) != string(switchlet) {
+				t.Error("the switchlet binary changed")
 			}
 			for _, p := range []string{testWatchdogPath, testUnitPath, testBootstrap} {
 				if !h.missing(p) {
@@ -366,7 +366,7 @@ func TestGeneratedScriptRefusals(t *testing.T) {
 			if h.missing("ran") == tc.ran {
 				t.Errorf("a downloaded program ran: %v, want %v", !tc.ran, tc.ran)
 			}
-			if data, _ := os.ReadFile(h.path("ran")); name == "wrong switchlet digest" && strings.Contains(string(data), "agent") {
+			if data, _ := os.ReadFile(h.path("ran")); name == "wrong switchlet digest" && strings.Contains(string(data), "switchlet") {
 				t.Error("the artifact with the wrong digest ran")
 			}
 		})
@@ -382,7 +382,7 @@ func TestGeneratedScriptStopsWithoutAWorkingWatchdog(t *testing.T) {
 	if err == nil || !strings.Contains(out, "does not complete a pass") {
 		t.Fatalf("error %v:\n%s", err, out)
 	}
-	if !h.missing(testAgentPath) || !h.missing(testUnitPath) || !h.missing(testBootstrap) || strings.Contains(h.calls(), "sonic-operator-agent.service") {
+	if !h.missing(testSwitchletPath) || !h.missing(testUnitPath) || !h.missing(testBootstrap) || strings.Contains(h.calls(), "sonic-operator-switchlet.service") {
 		t.Errorf("enrollment or the switchlet started:\n%s", h.calls())
 	}
 }
@@ -405,8 +405,8 @@ func TestGeneratedScriptReplacesItsOwnArtifacts(t *testing.T) {
 		if out, err := h.run(); err == nil || !strings.Contains(out, want) {
 			t.Fatalf("error %v, want %q:\n%s", err, want, out)
 		}
-		if h.read(testAgentPath) != old {
-			t.Fatal("the agent was replaced while a generation was in flight")
+		if h.read(testSwitchletPath) != old {
+			t.Fatal("the switchlet was replaced while a generation was in flight")
 		}
 	}
 	h.write(testTxnDir+"/journal.json", `{"version":1}`, 0o600)
@@ -423,10 +423,10 @@ func TestGeneratedScriptReplacesItsOwnArtifacts(t *testing.T) {
 	if out, err := h.run(); err != nil {
 		t.Fatalf("upgrade failed: %v: %s", err, out)
 	}
-	if !strings.Contains(h.calls(), "systemctl restart sonic-operator-agent.service") {
+	if !strings.Contains(h.calls(), "systemctl restart sonic-operator-switchlet.service") {
 		t.Errorf("the old switchlet keeps running after an interrupted upgrade:\n%s", h.calls())
 	}
-	if h.read(testAgentPath) != h.switchlet || h.read(testWatchdogPath) != h.watchdog {
+	if h.read(testSwitchletPath) != h.switchlet || h.read(testWatchdogPath) != h.watchdog {
 		t.Error("the artifacts were not replaced")
 	}
 }
@@ -479,8 +479,8 @@ func TestSwitchletInstallSelection(t *testing.T) {
 		t.Errorf("a switch that does not enroll gets the switchlet (%d)", code)
 	}
 	h.sw.Spec.ProvisioningGeneration = 1
-	h.sw.Spec.Containers = []networkingv1alpha1.Container{{Name: "agent", Image: "agent", Args: []string{"--switchlet"}}}
-	if code, body := h.script(); code != http.StatusOK || strings.Contains(body, marker) || !strings.Contains(body, "already runs the agent as switchlet") {
+	h.sw.Spec.Containers = []networkingv1alpha1.Container{{Name: "switchlet", Image: "switchlet", Args: []string{"--switchlet"}}}
+	if code, body := h.script(); code != http.StatusOK || strings.Contains(body, marker) || !strings.Contains(body, "already runs the switchlet") {
 		t.Errorf("a second switchlet is installed next to a container (%d)", code)
 	}
 	h.sw.Spec.Containers = nil

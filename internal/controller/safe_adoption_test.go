@@ -10,7 +10,7 @@ import (
 
 	"github.com/go-logr/logr"
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -19,7 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
-func adoptionFixture(t *testing.T) (*api.Switch, *api.SwitchInterface, *agent.Interface, *runtime.Scheme) {
+func adoptionFixture(t *testing.T) (*api.Switch, *api.SwitchInterface, *swtypes.Interface, *runtime.Scheme) {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := api.AddToScheme(scheme); err != nil {
@@ -31,7 +31,7 @@ func adoptionFixture(t *testing.T) (*api.Switch, *api.SwitchInterface, *agent.In
 		Spec:       api.SwitchInterfaceSpec{Handle: "eth0-0", NativeName: "Ethernet0", SwitchRef: &corev1.LocalObjectReference{Name: s.Name}, AdminState: api.AdminStateDown},
 		Status:     api.SwitchInterfaceStatus{State: api.SwitchInterfaceStateReady},
 	}
-	iface := agent.Interface{Name: "eth0-0", NativeName: "Ethernet0", AliasName: "customer-uplink", AdminStatus: agent.StatusUp, OperationStatus: agent.StatusUp}
+	iface := swtypes.Interface{Name: "eth0-0", NativeName: "Ethernet0", AliasName: "customer-uplink", AdminStatus: swtypes.StatusUp, OperationStatus: swtypes.StatusUp}
 	return s, i, &iface, scheme
 }
 
@@ -76,7 +76,7 @@ func TestSafeAdoptionExistingInterface(t *testing.T) {
 func TestSafeAdoptionDiscoveryUnknown(t *testing.T) {
 	t.Parallel()
 	s, _, iface, scheme := adoptionFixture(t)
-	iface.AdminStatus = agent.StatusUnknown
+	iface.AdminStatus = swtypes.StatusUnknown
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(s).Build()
 	r := SwitchReconciler{Client: c, Scheme: scheme}
 	if err := r.EnsureInterface(t.Context(), logr.Discard(), s, *iface); err != nil {

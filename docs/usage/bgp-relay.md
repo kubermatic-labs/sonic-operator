@@ -3,7 +3,7 @@
 Use `SwitchBGP`, `SwitchBGPPeer` and the DHCP relay resources to manage a minimal, explicit BGP configuration and DHCPv4/DHCPv6 relay on SONiC switches. The operator writes native CONFIG_DB entries and relies on the shared network writer for ownership, snapshot compare-and-swap (CAS), persistence and the activation journal.
 
 - **Observe** writes nothing.
-- **Manage** needs `network` in the [write ceiling](agent.md#local-write-ceiling) of the switchlet.
+- **Manage** needs `network` in the [write ceiling](switchlet-reference.md#local-write-ceiling) of the switchlet.
 
 ::: warning DHCP relay restarts
 Managing legacy IPv4 or IPv6 relay restarts the shared `dhcp_relay.service`. This interrupts **all** relay instances in that container, including VLANs the operator does not manage. There is no separate per-resource restart flag.
@@ -128,7 +128,7 @@ Transaction and runtime fingerprints have different scopes:
 
 ### Recovery
 
-- After a lost response or agent crash, the engine does not replay a dispatched restart.
+- After a lost response or switchlet crash, the engine does not replay a dispatched restart.
 - Runtime verification can bind a fresh launch to the pre-dispatch receipt and unchanged relay inputs, or use a completed receipt.
 - Failed or stale generation, missing processes, an unchanged container, or transaction DB drift keep the activation pending.
 - No-op runtime proof avoids restarting an already verified relay.

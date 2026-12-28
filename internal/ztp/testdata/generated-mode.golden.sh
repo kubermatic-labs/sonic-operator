@@ -127,7 +127,7 @@ config hostname 'switch-1.lab.example'
 # Persist only the hostname (and the FRR mode of the base configuration, if
 # declared). Saving the whole running configuration would also
 # write a SwitchConfig generation that is applied but not confirmed yet, and a
-# rollback would then not undo it after a reboot. A running agent saves the
+# rollback would then not undo it after a reboot. A running switchlet saves the
 # running configuration only while it holds the save lock in its host
 # unit directory; the script holds it too, so neither puts back what the other
 # just saved.
@@ -139,10 +139,10 @@ path, lock = "/etc/sonic/config_db.json", sys.argv[2]
 want = {"hostname": sys.argv[1], **dict(a.split("=", 1) for a in sys.argv[3:])}
 def fail(message):
     sys.exit("sonic-operator: " + message + "; the hostname is not saved and enrollment does not start; run the script again once fixed")
-def agents_own(dir_fd):
-    # The host unit directory as the agent leaves it: the script's user's
+def switchlet_owns(dir_fd):
+    # The host unit directory as the switchlet leaves it: the script's user's
     # (root's), no special bit, not writable by others, holding only the
-    # agent's files (only the lock unless it is 0700). The lock is never
+    # switchlet's files (only the lock unless it is 0700). The lock is never
     # created in another directory, nor through a link.
     st = os.fstat(dir_fd)
     mode = stat.S_IMODE(st.st_mode)
@@ -157,11 +157,11 @@ if lock:
     try:
         dir_fd = os.open(os.path.dirname(lock), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except FileNotFoundError:
-        pass  # Without the directory no agent that takes the lock has run.
+        pass  # Without the directory no switchlet that takes the lock has run.
     except OSError:
         print("sonic-operator: " + os.path.dirname(lock) + " is not a directory; the save lock is not taken", file=sys.stderr)
-if dir_fd >= 0 and not agents_own(dir_fd):
-    print("sonic-operator: " + os.path.dirname(lock) + " is not the agent's own directory; the save lock is not taken there", file=sys.stderr)
+if dir_fd >= 0 and not switchlet_owns(dir_fd):
+    print("sonic-operator: " + os.path.dirname(lock) + " is not the switchlet's own directory; the save lock is not taken there", file=sys.stderr)
     os.close(dir_fd)
     dir_fd = -1
 if dir_fd >= 0:
@@ -174,7 +174,7 @@ if dir_fd >= 0:
             break
         except BlockingIOError:
             if time.monotonic() > deadline:
-                fail("the agent's save lock " + lock + " is still held after 120s")
+                fail("the switchlet's save lock " + lock + " is still held after 120s")
             time.sleep(0.05)
 try:
     f = open(path)
@@ -242,9 +242,9 @@ fi
 # A host unit directory refused below is named in this file, and the script
 # exits non-zero at its end; other container failures only print a message.
 rm -f '/var/lib/sonic-operator/ztp-host-unit-refused'
-# The host unit directory must be the agent's own. A missing one is created
+# The host unit directory must be the switchlet's own. A missing one is created
 # root's and private. An existing one is used only when it is a directory (not
-# a link) of the script's user (root) and holds only the agent's files; one
+# a link) of the script's user (root) and holds only the switchlet's files; one
 # with another mode is made private only when it is empty (but for the save
 # lock the hostname save above took) and has no special bit, as a container
 # runtime creates a missing bind-mount source. Anything
@@ -260,13 +260,13 @@ sonic_operator_host_unit_dir() {
 sonic_operator_check_host_unit_dir() {
   local dir="$1" owner mode entry
   if [ -L "${dir}" ] || { [ -e "${dir}" ] && [ ! -d "${dir}" ]; }; then
-    echo "sonic-operator: host unit directory ${dir} exists and is not a directory; give the agent a directory of its own" >&2
+    echo "sonic-operator: host unit directory ${dir} exists and is not a directory; give the switchlet a directory of its own" >&2
     return 1
   fi
   if [ -d "${dir}" ]; then
     owner="$(stat -c %u -- "${dir}")" && mode="$(stat -c %a -- "${dir}")" || return 1
     if [ "${owner}" != "$(id -u)" ]; then
-      echo "sonic-operator: host unit directory ${dir} is owned by uid ${owner}, not by root; give the agent a directory of its own (left unchanged)" >&2
+      echo "sonic-operator: host unit directory ${dir} is owned by uid ${owner}, not by root; give the switchlet a directory of its own (left unchanged)" >&2
       return 1
     fi
     for entry in "${dir}"/* "${dir}"/.[!.]* "${dir}"/..?*; do
@@ -276,13 +276,13 @@ sonic_operator_check_host_unit_dir() {
       case "${mode}:${entry##*/}" in
         *:.config-save.lock | 700:.input-* | 700:sonic-operator-host-*) ;;
         *)
-          echo "sonic-operator: host unit directory ${dir} (mode ${mode}) holds ${entry##*/}, which is not the agent's; give the agent a directory of its own (left unchanged)" >&2
+          echo "sonic-operator: host unit directory ${dir} (mode ${mode}) holds ${entry##*/}, which is not the switchlet's; give the switchlet a directory of its own (left unchanged)" >&2
           return 1
           ;;
       esac
     done
     if [ "${#mode}" -gt 3 ]; then
-      echo "sonic-operator: host unit directory ${dir} has mode ${mode}; give the agent a directory of its own (left unchanged)" >&2
+      echo "sonic-operator: host unit directory ${dir} has mode ${mode}; give the switchlet a directory of its own (left unchanged)" >&2
       return 1
     fi
   fi
@@ -301,11 +301,11 @@ docker run -d --name 'wirelet' --network host --pid host --privileged --restart 
 fi
 if ! (
 sonic_operator_host_unit_dir '/var/lib/sonic-operator-host-units' &&
-docker pull 'ghcr.io/giluerre/sonic-agent:latest' &&
-(docker rm -f 'sonic-agent' >/dev/null 2>&1 || true) &&
-docker run -d --name 'sonic-agent' --network host --restart unless-stopped --user '0' -v '/var/run/dbus:/var/run/dbus:rw' -v '/etc/sonic/sonic_version.yml:/etc/sonic/sonic_version.yml:ro' -v '/var/lib/sonic-operator-host-units:/var/lib/sonic-operator-host-units:rw' --entrypoint '/switch-agent-server' 'ghcr.io/giluerre/sonic-agent:latest' '-port' '57400' '-host-unit-dir' '/var/lib/sonic-operator-host-units'
+docker pull 'ghcr.io/giluerre/sonic-switchlet:latest' &&
+(docker rm -f 'sonic-switchlet' >/dev/null 2>&1 || true) &&
+docker run -d --name 'sonic-switchlet' --network host --restart unless-stopped --user '0' -v '/var/run/dbus:/var/run/dbus:rw' -v '/etc/sonic/sonic_version.yml:/etc/sonic/sonic_version.yml:ro' -v '/var/lib/sonic-operator-host-units:/var/lib/sonic-operator-host-units:rw' --entrypoint '/switchlet' 'ghcr.io/giluerre/sonic-switchlet:latest' '-port' '57400' '-host-unit-dir' '/var/lib/sonic-operator-host-units'
 ); then
-  echo 'sonic-operator: container sonic-agent failed; continuing' >&2
+  echo 'sonic-operator: container sonic-switchlet failed; continuing' >&2
 fi
 sync
 if [ -e '/var/lib/sonic-operator/ztp-host-unit-refused' ]; then
@@ -322,10 +322,10 @@ path, lock = "/etc/sonic/config_db.json", sys.argv[1]
 staged = path + ".sonic-operator-first-boot"
 def fail(message):
     sys.exit("sonic-operator: " + message + "; the saved configuration is not written")
-def agents_own(dir_fd):
-    # The host unit directory as the agent leaves it: the script's user's
+def switchlet_owns(dir_fd):
+    # The host unit directory as the switchlet leaves it: the script's user's
     # (root's), no special bit, not writable by others, holding only the
-    # agent's files (only the lock unless it is 0700). The lock is never
+    # switchlet's files (only the lock unless it is 0700). The lock is never
     # created in another directory, nor through a link.
     st = os.fstat(dir_fd)
     mode = stat.S_IMODE(st.st_mode)
@@ -340,11 +340,11 @@ if lock:
     try:
         dir_fd = os.open(os.path.dirname(lock), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except FileNotFoundError:
-        pass  # Without the directory no agent that takes the lock has run.
+        pass  # Without the directory no switchlet that takes the lock has run.
     except OSError:
         print("sonic-operator: " + os.path.dirname(lock) + " is not a directory; the save lock is not taken", file=sys.stderr)
-if dir_fd >= 0 and not agents_own(dir_fd):
-    print("sonic-operator: " + os.path.dirname(lock) + " is not the agent's own directory; the save lock is not taken there", file=sys.stderr)
+if dir_fd >= 0 and not switchlet_owns(dir_fd):
+    print("sonic-operator: " + os.path.dirname(lock) + " is not the switchlet's own directory; the save lock is not taken there", file=sys.stderr)
     os.close(dir_fd)
     dir_fd = -1
 if dir_fd >= 0:
@@ -357,7 +357,7 @@ if dir_fd >= 0:
             break
         except BlockingIOError:
             if time.monotonic() > deadline:
-                fail("the agent's save lock " + lock + " is still held after 120s")
+                fail("the switchlet's save lock " + lock + " is still held after 120s")
             time.sleep(0.05)
 try:
     os.link(staged, path)

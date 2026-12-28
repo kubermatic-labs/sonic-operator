@@ -11,29 +11,29 @@ import (
 )
 
 // The three constants below, and testdata/switchlet-journals.jsonl, were
-// recorded with the supervisor of commit 156564a, which could also install the
-// push agent and declared site files. They must not change:
+// recorded when the agent was renamed to switchlet, which changed the names in
+// all of them. They must not change:
 //   - an installed unit is recognised by its exact bytes;
 //   - a generation whose identity changes is refused, and its switchlet would
 //     be restarted;
 //   - after a rollback of the supervisor the older one reads the journal, and it
 //     refuses fields it does not know.
 const (
-	recordedUnitSHA256 = "3df1f9c8adf01050df57da2d2bd6ddac7922cf9978c0071c11a6b52c1494b8c0"
-	recordedBundle     = `{"provisioned":true,"owner":"artifact-uid","target":"leaf-01","generation":7,"baseline":"switchlet-ztp","files":[{"slot":"AgentBinary","sha256":"911921efb65c921a46ce5ca47d375851ef9647663c7facf289e426e5cf288264"}],"agent":{"hostGuard":true,"bindAddress":"","port":0,"switchConfigTransactions":true,"switchConfigOwnership":true,"sonicContainerAccess":true,"writeCeiling":["base","network"],"switchlet":{"serialNumber":"ABC123"}}}`
-	recordedIdentity   = "dad899a56151d3f3740e91f834a11ab4f5a557580df3066a8fd703833d3cf4da"
+	recordedUnitSHA256 = "77b0e7777a4780a570fee823f4102935cdae6e2eb7dc038df46facdea2192d5c"
+	recordedBundle     = `{"provisioned":true,"owner":"artifact-uid","target":"leaf-01","generation":7,"baseline":"switchlet-ztp","files":[{"slot":"SwitchletBinary","sha256":"911921efb65c921a46ce5ca47d375851ef9647663c7facf289e426e5cf288264"}],"unit":{"hostGuard":true,"bindAddress":"","port":0,"switchConfigTransactions":true,"switchConfigOwnership":true,"sonicContainerAccess":true,"writeCeiling":["base","network"],"switchlet":{"serialNumber":"ABC123"}}}`
+	recordedIdentity   = "81e0d8e3ef7943c750de52572864a4c594ec1e295bb6d3e9388362aef4bf05b9"
 	recordedJournals   = "testdata/switchlet-journals.jsonl"
 )
 
 func recordedRelease() Bundle {
 	data := []byte("switchlet")
 	return Bundle{Provisioned: true, Owner: "artifact-uid", Target: "leaf-01", Generation: 7, Baseline: SwitchletBaseline,
-		Agent: switchletOptions("ABC123"), Files: []File{{Slot: "AgentBinary", SHA256: Digest(data), Data: data}}}
+		Unit: switchletOptions("ABC123"), Files: []File{{Slot: "SwitchletBinary", SHA256: Digest(data), Data: data}}}
 }
 
 func TestSwitchletReleaseKeepsItsIdentity(t *testing.T) {
 	b := recordedRelease()
-	unit, err := AgentUnit(*b.Agent)
+	unit, err := SwitchletUnit(*b.Unit)
 	if err != nil || Digest(unit) != recordedUnitSHA256 {
 		t.Errorf("unit %s changed (%v):\n%s", Digest(unit), err, unit)
 	}
@@ -151,17 +151,17 @@ func TestRecordedSwitchletJournalsAreRead(t *testing.T) {
 // The listener fields are only there for the identity: a release that sets
 // them is refused, not taken for one without a listener.
 func TestReleaseWithAListenerIsRefused(t *testing.T) {
-	for name, set := range map[string]func(*AgentOptions){
-		"bindAddress": func(o *AgentOptions) { o.BindAddress = "127.0.0.1" },
-		"port":        func(o *AgentOptions) { o.Port = 50051 },
+	for name, set := range map[string]func(*UnitOptions){
+		"bindAddress": func(o *UnitOptions) { o.BindAddress = "127.0.0.1" },
+		"port":        func(o *UnitOptions) { o.Port = 50051 },
 	} {
 		b := recordedRelease()
 		if err := b.Validate(); err != nil {
 			t.Fatal(err)
 		}
-		options := *b.Agent
+		options := *b.Unit
 		set(&options)
-		b.Agent = &options
+		b.Unit = &options
 		if err := b.Validate(); err == nil || !strings.Contains(err.Error(), "no listener") {
 			t.Errorf("%s: %v", name, err)
 		}

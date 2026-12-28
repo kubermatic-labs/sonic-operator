@@ -16,7 +16,7 @@
 # but the SwitchCommand, reports that the switch did not answer, and removes its
 # request again when it gives up, so that a switchlet started later does not run
 # it. Diff against a switchlet that answers is covered by the envtest
-# TestSwitchCommandThroughKubeAPIServer in internal/agent/agent_server.
+# TestSwitchCommandThroughKubeAPIServer in internal/switchlet/server.
 #
 # Needs the manager with --enable-switchconfig-compiler; skipped otherwise.
 

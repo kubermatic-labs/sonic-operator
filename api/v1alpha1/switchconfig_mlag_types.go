@@ -32,7 +32,7 @@ const SwitchConfigCapabilityMLAG = "mlag"
 // Reasons of status.mlag. Eligible is the only one with eligible true.
 const (
 	SwitchConfigMLAGReasonEligible = "Eligible"
-	// SwitchConfigMLAGReasonWriteCeiling: the agent's local write ceiling does
+	// SwitchConfigMLAGReasonWriteCeiling: the switchlet's local write ceiling does
 	// not allow MLAG.
 	SwitchConfigMLAGReasonWriteCeiling = "OutsideWriteCeiling"
 	// SwitchConfigMLAGReasonConsumer: the trusted, running iccpd and mclagsyncd
@@ -45,7 +45,7 @@ const (
 	// the local address over a data-plane interface.
 	SwitchConfigMLAGReasonUnreachable = "PeerUnreachable"
 	// SwitchConfigMLAGReasonConflict: the section would change or remove MLAG
-	// configuration that the switch has, which the agent never does.
+	// configuration that the switch has, which the switchlet never does.
 	SwitchConfigMLAGReasonConflict = "ConfigurationConflict"
 	// SwitchConfigMLAGReasonCheckFailed: the check itself failed.
 	SwitchConfigMLAGReasonCheckFailed = "CheckFailed"

@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -136,7 +136,7 @@ var (
 // documented defaults on a copy. Never use a normalized copy for freshness CAS.
 //
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
-func networkDesired(kind string, obj client.Object) (*agent.NetworkRequest, string, error) {
+func networkDesired(kind string, obj client.Object) (*swtypes.NetworkRequest, string, error) {
 	copy := obj.DeepCopyObject().(client.Object)
 	spec, _, common := networkFields(copy)
 	if obj.GetUID() == "" || len(validation.IsDNS1123Subdomain(common.SwitchRef.Name)) != 0 {
@@ -373,7 +373,7 @@ func networkDesired(kind string, obj client.Object) (*agent.NetworkRequest, stri
 		if s.Mode == "Traditional" && (s.VRF != "default" || len(s.Prefixes) != 1 || string(s.Prefixes[0]) != s.RouterID+"/32") {
 			return nil, "", fmt.Errorf("traditional BGP requires default VRF and the router-ID /32 prefix")
 		}
-		// Legacy agents reject unknown JSON fields. The default backend retains
+		// Legacy switchlets reject unknown JSON fields. The default backend retains
 		// its original wire shape; only the opt-in backend sends a discriminator.
 		if s.Mode == "Unified" {
 			s.Mode = ""
@@ -457,5 +457,5 @@ func networkDesired(kind string, obj client.Object) (*agent.NetworkRequest, stri
 	if err != nil {
 		return nil, "", err
 	}
-	return &agent.NetworkRequest{Kind: kind, OwnerID: string(obj.GetUID()), Spec: raw}, target, nil
+	return &swtypes.NetworkRequest{Kind: kind, OwnerID: string(obj.GetUID()), Spec: raw}, target, nil
 }
