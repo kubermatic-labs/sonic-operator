@@ -18,6 +18,7 @@ SPDX-PackageDownloadLocation = "https://github.com/ironcore-dev/sonic-operator"
 	    "go.sum",
 	    "internal/ztp/templates/**",
 	    "internal/ztp/testdata/**",
+	    "internal/artifact/testdata/**",
 	    "internal/controller/testdata/**",
 	    "REUSE.toml",
 	    "hack/**",

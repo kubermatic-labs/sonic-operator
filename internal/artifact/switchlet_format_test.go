@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0
+package artifact
+
+import (
+	"encoding/json"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The three constants below, and testdata/switchlet-journals.jsonl, were
+// recorded with the supervisor of commit 156564a, which could also install the
+// push agent and declared site files. They must not change:
+//   - an installed unit is recognised by its exact bytes;
+//   - a generation whose identity changes is refused, and its switchlet would
+//     be restarted;
+//   - after a rollback of the supervisor the older one reads the journal, and it
+//     refuses fields it does not know.
+const (
+	recordedUnitSHA256 = "3df1f9c8adf01050df57da2d2bd6ddac7922cf9978c0071c11a6b52c1494b8c0"
+	recordedBundle     = `{"provisioned":true,"owner":"artifact-uid","target":"leaf-01","generation":7,"baseline":"switchlet-ztp","files":[{"slot":"AgentBinary","sha256":"911921efb65c921a46ce5ca47d375851ef9647663c7facf289e426e5cf288264"}],"agent":{"hostGuard":true,"bindAddress":"","port":0,"switchConfigTransactions":true,"switchConfigOwnership":true,"sonicContainerAccess":true,"writeCeiling":["base","network"],"switchlet":{"serialNumber":"ABC123"}}}`
+	recordedIdentity   = "dad899a56151d3f3740e91f834a11ab4f5a557580df3066a8fd703833d3cf4da"
+	recordedJournals   = "testdata/switchlet-journals.jsonl"
+)
+
+func recordedRelease() Bundle {
+	data := []byte("switchlet")
+	return Bundle{Provisioned: true, Owner: "artifact-uid", Target: "leaf-01", Generation: 7, Baseline: SwitchletBaseline,
+		Agent: switchletOptions("ABC123"), Files: []File{{Slot: "AgentBinary", SHA256: Digest(data), Data: data}}}
+}
+
+func TestSwitchletReleaseKeepsItsIdentity(t *testing.T) {
+	b := recordedRelease()
+	unit, err := AgentUnit(*b.Agent)
+	if err != nil || Digest(unit) != recordedUnitSHA256 {
+		t.Errorf("unit %s changed (%v):\n%s", Digest(unit), err, unit)
+	}
+	if raw, err := json.Marshal(b.WithoutContent()); err != nil || string(raw) != recordedBundle {
+		t.Errorf("hashed bundle changed (%v):\n%s", err, raw)
+	}
+	if b.Identity() != recordedIdentity {
+		t.Errorf("identity changed: %s", b.Identity())
+	}
+}
+
+// volatile are the fields of a journal that differ between two runs.
+var volatile = regexp.MustCompile(`"(token|deadline)":"[^"]*"`)
+
+// journalLifecycle takes a switch through a confirmed release, a reboot and a
+// release that is rolled back, and returns the journal after every step.
+func journalLifecycle(t *testing.T) []string {
+	t.Helper()
+	p := newProvisionedSwitch(t)
+	var journals []string
+	record := func() {
+		t.Helper()
+		raw, err := os.ReadFile(p.root + "/host/artifacts/journal.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		journals = append(journals, volatile.ReplaceAllStringFunc(string(raw), func(s string) string {
+			if strings.HasPrefix(s, `"token"`) {
+				return `"token":"` + strings.Repeat("0", 32) + `"`
+			}
+			return `"deadline":"2026-12-28T00:00:00Z"`
+		}))
+	}
+	step := func(do func()) { t.Helper(); do(); record() }
+	request := func(name string) {
+		t.Helper()
+		data := release(p.fakeSwitch, name)
+		p.store(data)
+		if _, err := p.request(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prove := func() {
+		t.Helper()
+		if _, err := p.report(p.pid, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step(func() { request("v2") })
+	step(func() { p.tick(1) })
+	step(func() { p.tick(1) })
+	step(prove)
+	step(func() {
+		p.reboot()
+		p.e.BootRuntimeRestore = func() error { return nil }
+		if err := p.e.RestoreBoot(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	step(func() { p.restart(); p.tick(1) })
+	p.gen = 2
+	step(func() { request("v3") })
+	step(func() { p.tick(2) })
+	step(func() {
+		p.uptime += 6 * time.Minute
+		activate := p.e.Activate
+		p.e.Activate = func() error { return os.ErrInvalid }
+		if err := p.e.Tick(time.Now()); err == nil {
+			t.Fatal("the rollback was not interrupted")
+		}
+		p.e.Activate = activate
+	})
+	step(func() { p.tick(1) })
+	step(prove)
+	return journals
+}
+
+func TestSwitchletJournalKeepsItsFormat(t *testing.T) {
+	got := journalLifecycle(t)
+	raw, err := os.ReadFile(recordedJournals)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(got) != len(want) {
+		t.Fatalf("%d journals, recorded %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("journal %d:\n%s\nrecorded:\n%s", i, got[i], want[i])
+		}
+	}
+}
+
+// Every journal an earlier supervisor left is read, and written back unchanged.
+func TestRecordedSwitchletJournalsAreRead(t *testing.T) {
+	raw, err := os.ReadFile(recordedJournals)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newProvisionedSwitch(t)
+	for line := range strings.Lines(string(raw)) {
+		line = strings.TrimSpace(line)
+		p.write("host/artifacts/journal.json", []byte(line), 0600)
+		j, err := p.e.load()
+		if err != nil {
+			t.Fatalf("%v: %s", err, line)
+		}
+		if again, err := json.Marshal(j); err != nil || string(again) != line {
+			t.Errorf("rewritten as (%v)\n%s\nread:\n%s", err, again, line)
+		}
+	}
+}
