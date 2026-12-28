@@ -118,7 +118,19 @@ with open(path + ".vlab", "w") as f:
 os.replace(path + ".vlab", path)
 PY
   fi
-  timeout -k 30 300 config reload -y >/dev/null 2>&1
+  # SONiC refuses a reload ("Retry later") until swss is up for 120 seconds,
+  # which it may not be yet after the reload before.
+  local out rc end=$((SECONDS + 180))
+  while :; do
+    rc=0
+    out="$(timeout -k 30 300 config reload -y 2>&1)" || rc=$?
+    [ "${rc}" != 0 ] || break
+    if [[ "${out}" != *"Retry later"* ]] || [ "${SECONDS}" -ge "${end}" ]; then
+      echo "config reload failed (exit ${rc}): $(tail -n 3 <<<"${out}")" >&2
+      return 1
+    fi
+    sleep 5
+  done
   # The reload sets the hostname of DEVICE_METADATA; keep the VM's own.
   echo "${name}" >/etc/hostname
   hostname "${name}"
