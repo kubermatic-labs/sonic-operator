@@ -186,8 +186,12 @@ else
   done
 
   # Build the agent from this checkout and start it on every switch with the
-  # lab's TLS material.
-  "${SCRIPT_DIR}/redeploy_agent.sh"
+  # lab's TLS material. CLOS_AGENT=none leaves the switches without an agent:
+  # the VLAB (test/vlab, VLAB_DELIVERY=switchlet) installs the switchlet with
+  # the generated ZTP script instead.
+  if [ "${CLOS_AGENT:-container}" != none ]; then
+    "${SCRIPT_DIR}/redeploy_agent.sh"
+  fi
 
 fi
 
@@ -202,6 +206,8 @@ for service in $(kubectl get -n c9s-clos svc -o jsonpath='{.items[*].metadata.na
     echo "$service -> $ip"
 
     if [[ "$service" == *sonic* ]]; then
+      # An enrolled switch has its real MAC address in its Switch object.
+      mac=$(kubectl get switch "$service" -o jsonpath='{.spec.macAddress}' 2>/dev/null || true)
       cat <<EOF | kubectl apply -f -
       apiVersion: sonic.k8c.io/v1alpha1
       kind: Switch
@@ -217,19 +223,21 @@ for service in $(kubectl get -n c9s-clos svc -o jsonpath='{.items[*].metadata.na
           port: "57400"
           credentials:
             name: switchcredentials-sample
-        macAddress: "aa:bb:cc:dd:ee:ff"
+        macAddress: "${mac:-aa:bb:cc:dd:ee:ff}"
 EOF
     fi
   fi
   
 done
 
-echo ""
-echo "The agents require mutual TLS. Run the operator with:"
-echo "  export SONIC_AGENT_TLS_CERT_FILE=${SCRIPT_DIR}/.lab-tls/client.crt"
-echo "  export SONIC_AGENT_TLS_KEY_FILE=${SCRIPT_DIR}/.lab-tls/client.key"
-echo "  export SONIC_AGENT_TLS_CA_FILE=${SCRIPT_DIR}/.lab-tls/ca.crt"
-echo "  export SONIC_AGENT_TLS_SERVER_NAME=sonic-agent"
+if [ "${CLOS_AGENT:-container}" != none ]; then
+  echo ""
+  echo "The agents require mutual TLS. Run the operator with:"
+  echo "  export SONIC_AGENT_TLS_CERT_FILE=${SCRIPT_DIR}/.lab-tls/client.crt"
+  echo "  export SONIC_AGENT_TLS_KEY_FILE=${SCRIPT_DIR}/.lab-tls/client.key"
+  echo "  export SONIC_AGENT_TLS_CA_FILE=${SCRIPT_DIR}/.lab-tls/ca.crt"
+  echo "  export SONIC_AGENT_TLS_SERVER_NAME=sonic-agent"
+fi
 
 echo ""
 echo "Script ended successfully"

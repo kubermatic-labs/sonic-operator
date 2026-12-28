@@ -4,8 +4,19 @@ name: VLAB
 # test/emulation/clos: kind, Clabernetes and SONiC VMs under KVM. It runs on
 # pull requests to main that are ready for review (not drafts; a new push
 # cancels the run of the older head), on demand, and every night against main.
-# A run takes about 95 minutes, so pull requests that change only
+# The longest job takes about 95 minutes, so pull requests that change only
 # documentation skip it.
+#
+# Every lab is a job of its own, and they run in parallel:
+#
+# - push: the switches run the agent container and the manager dials them;
+# - switchlet: the switches run the switchlet their generated ZTP script
+#   installed, and the manager has no flag of push delivery
+#   (VLAB_DELIVERY=switchlet);
+# - reprovision: 097 alone, which moves a push-managed switch to the switchlet.
+#   Not on pull requests.
+#
+# push and reprovision go away with push delivery.
 #
 # Nightly: GitHub runs a schedule only from the workflow files of the default
 # branch (main). A failed nightly run fails, and the report job opens an
@@ -25,7 +36,7 @@ on:
       - 'docs/**'
       - '**/*.md'
   schedule:
-    # 02:17 UTC; the run takes about 95 minutes.
+    # 02:17 UTC; the longest job takes about 95 minutes.
     - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
@@ -44,6 +55,16 @@ on:
         required: false
         default: ''
         type: string
+      lab:
+        description: 'The lab to run. all: every lab, without reprovision if scenarios are named.'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - push
+          - switchlet
+          - reprovision
       topology:
         description: 'small: one spine and one leaf. clos: two spines and two leaves (needs a larger runner).'
         required: false
@@ -79,12 +100,21 @@ env:
 
 jobs:
   vlab:
-    name: Virtual lab
+    name: Virtual lab (${{ matrix.lab }})
     # Draft pull requests do not run the lab; marking one ready for review does.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    strategy:
+      # The labs test different things: one that fails does not stop another.
+      fail-fast: false
+      matrix:
+        lab: >-
+          ${{ fromJSON(
+          (inputs.lab || 'all') != 'all' && format('["{0}"]', inputs.lab) ||
+          (github.event_name == 'pull_request' || inputs.scenarios) && '["push", "switchlet"]' ||
+          '["push", "switchlet", "reprovision"]') }}
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
-    # Setup takes about 22 minutes and the scenarios about 72 (December
-    # 2026). run.sh starts a scenario only if its timeout and kill grace fit
+    # In the push lab setup takes about 22 minutes and the scenarios about 72
+    # (December 2026). run.sh starts a scenario only if its timeout and kill grace fit
     # before VLAB_RUN_DEADLINE, which is this limit minus 15 minutes (set in
     # "Check the inputs"; keep both in step). 090, the last, may take 3600s
     # plus a 900s kill grace: started around minute 95 it fits by minute
@@ -122,6 +152,7 @@ jobs:
       - name: Set lab settings
         env:
           TOPOLOGY: ${{ inputs.topology || 'small' }}
+          LAB: ${{ matrix.lab }}
         run: |
           echo "VLAB_WORK_DIR=${RUNNER_TEMP}/vlab" >> "${GITHUB_ENV}"
           case "${TOPOLOGY}" in
@@ -129,7 +160,26 @@ jobs:
             clos) echo "VLAB_TOPOLOGY=clos.clab.yml" >> "${GITHUB_ENV}" ;;
             *) echo "unknown topology ${TOPOLOGY}"; exit 1 ;;
           esac
-          # The rollback and adoption scenarios (020, 030, 040, 042, 044, 046)
+          case "${LAB}" in
+            push) ;;
+            switchlet)
+              # The settings of this lab are the defaults in test/vlab/lib.sh.
+              echo "VLAB_DELIVERY=switchlet" >> "${GITHUB_ENV}"
+              exit 0
+              ;;
+            reprovision)
+              # Without --deliver-switchconfig, so that push delivery leaves
+              # the finalizer the scenario removes.
+              {
+                echo "VLAB_ENROLLMENT=1"
+                echo "VLAB_ZTP_INSTALL=1"
+                echo "VLAB_MANAGER_ARGS=--observe-only=false --allow-network-config --enable-switchconfig-compiler"
+              } >> "${GITHUB_ENV}"
+              exit 0
+              ;;
+            *) echo "unknown lab ${LAB}"; exit 1 ;;
+          esac
+          # The push lab. The rollback and adoption scenarios (020, 030, 040, 042, 044, 046)
           # skip unless the agent runs its transaction engine with an ownership
           # record and the manager delivers SwitchConfig with network writes;
           # 046 also needs host writes in the manager (it restarts the agent
@@ -195,14 +245,16 @@ jobs:
         run: test/vlab/up.sh
 
       # With -switchconfig-transactions the agent refuses to apply unless the
-      # independent rollback watchdog has run recently.
+      # independent rollback watchdog has run recently. In the switchlet lab
+      # the ZTP script installs it.
       - name: Install the rollback watchdog
+        if: matrix.lab == 'push'
         run: test/emulation/clos/install_watchdog.sh
 
       - name: Run scenarios
         env:
           # The nightly schedule runs every scenario.
-          SCENARIOS: ${{ inputs.scenarios }}
+          SCENARIOS: ${{ matrix.lab == 'reprovision' && '097-reprovision' || inputs.scenarios }}
         # SCENARIOS is split into words on purpose; run.sh validates each name.
         run: |
           # shellcheck disable=SC2086
@@ -216,7 +268,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vlab-${{ github.run_id }}-${{ github.run_attempt }}
+          name: vlab-${{ matrix.lab }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/vlab/artifacts
           if-no-files-found: warn
           retention-days: 14

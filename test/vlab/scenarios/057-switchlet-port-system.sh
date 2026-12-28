@@ -19,17 +19,27 @@
 #    the second is nowhere, the saved configuration is unchanged, and the
 #    switchlet reconnects and reports the rollback.
 #
-# A management change itself cannot be applied in the lab: the agent's
-# /etc/sonic is read-only there (see sl::run_agent).
+# The objects say the same as the SwitchConfig: SwitchInterface and
+# SwitchSystem are Applied with an applied generation, and RolledBack with a
+# rolled back one. The save goes through the config save lock in the
+# switchlet's private host unit directory.
+#
+# A management change itself is not applied in the lab: the agent container's
+# /etc/sonic is read-only (see sl::run_agent), and the scenario must not take
+# the lab's own access to the switch away.
 #
 # The switchlet is restarted with host added to its write ceiling and with an
 # empty host journal, as on a reprovisioned switch: 046 left the record of
 # its push-delivered SwitchSystem there, which the switchlet does not take
 # over. At the end the journal of before is put back and the switchlet is
-# restarted as 050 left it.
+# restarted as 050 left it. With VLAB_DELIVERY=switchlet nothing was delivered
+# by push, and the host journal stays where it is. No host profile is known
+# for the lab's SONiC image, so the ZTP script installs none and the
+# switchlet's write ceiling does not have host; the scenario adds both.
 #
-# Needs VLAB_ENROLLMENT=1 (see 050), the manager with --allow-host-config and
-# the agent with -host-journal-dir and -host-unit-dir; skipped otherwise.
+# Needs VLAB_ENROLLMENT=1 (see 050), the manager with --allow-host-config
+# (VLAB_DELIVERY=push) and the agent with -host-journal-dir and
+# -host-unit-dir; skipped otherwise.
 
 # A && B || vlab::die is meant: vlab::die exits.
 # shellcheck disable=SC2015
@@ -45,28 +55,22 @@ source "${VLAB_DIR}/hostconfig.sh"
 
 NTP_SERVER="192.0.2.125"
 NTP_SERVER_2="192.0.2.126"
-HOST_JOURNAL="/var/lib/sonic-operator-host-journal"
 P="vlab-057"
 
 sl::require
-[[ " ${VLAB_MANAGER_ARGS} " == *" --allow-host-config "* ]] || vlab::skip "needs VLAB_MANAGER_ARGS with --allow-host-config"
+vlab::switchlet_lab || [[ " ${VLAB_MANAGER_ARGS} " == *" --allow-host-config "* ]] || vlab::skip "needs VLAB_MANAGER_ARGS with --allow-host-config"
 sl::pick
 # The helpers of hostconfig.sh use it.
 ip="${SL_IP}"
 sl::ensure_switchlet
 
 mapfile -t args < <(sl::agent_args)
-[[ " ${args[*]} " == *" -host-journal-dir ${HOST_JOURNAL} "* && " ${args[*]} " == *" -host-unit-dir "* ]] ||
-  vlab::skip "the agent on ${SL_SW} runs without -host-journal-dir ${HOST_JOURNAL} or -host-unit-dir (set AGENT_ARGS for redeploy_agent.sh)"
-host_args=()
-for a in "${args[@]}"; do
-  case "${a}" in
-  -write-ceiling=*host*) host_args+=("${a}") ;;
-  -write-ceiling=*) host_args+=("${a},host") ;;
-  *) host_args+=("${a}") ;;
-  esac
-done
-[[ "${host_args[*]}" == *"-write-ceiling="* ]] || vlab::skip "the agent on ${SL_SW} runs without -write-ceiling"
+HOST_JOURNAL="$(sl::args_value host-journal-dir "${args[@]}")" || true
+HOST_UNITS="$(sl::args_value host-unit-dir "${args[@]}")" || true
+[[ -n "${HOST_JOURNAL}" && -n "${HOST_UNITS}" ]] ||
+  vlab::skip "the agent on ${SL_SW} runs without -host-journal-dir or -host-unit-dir (set AGENT_ARGS for redeploy_agent.sh)"
+mapfile -t host_args < <(sl::ceiling_args +host "${args[@]}")
+((${#host_args[@]} > 0)) || vlab::skip "the agent on ${SL_SW} runs without -write-ceiling"
 
 cdb() { sl::cdb "${SL_IP}" "$1"; }
 row() { cdb "HGETALL 'PORT|${port}'"; }
@@ -110,6 +114,16 @@ no_objects() {
   [[ -z "${cut_addr}" || "$(sc '{.spec.l3Interfaces[*].addresses[*]}')" != *"${cut_addr}"* ]]
 }
 connected() { sl::enrolled; }
+# object KIND NAME STATUS/REASON: the object's Applied condition.
+object() {
+  [[ "$(kubectl get "$1" "$2" -o jsonpath='{.status.conditions[?(@.type=="Applied")].status}/{.status.conditions[?(@.type=="Applied")].reason}' 2>/dev/null)" == "$3" ]]
+}
+check_object() {
+  vlab::wait_for 60 2 "$1 $2: Applied $3" object "$@" || {
+    kubectl get "$1" "$2" -o yaml >&2 || true
+    vlab::die "$1 $2 does not report Applied $3"
+  }
+}
 
 name=""
 port=""
@@ -177,11 +191,13 @@ esac
 
 # The flags sl::start_switchlet restarts with at the end.
 [[ -s "${SL_ARGS_FILE}" ]] || printf '%s\n' "${args[@]}" >"${SL_ARGS_FILE}"
-vlab::log "${SL_SW}: restarting the switchlet with ${host_args[*]} and an empty host journal"
+vlab::log "${SL_SW}: restarting the switchlet with ${host_args[*]}"
 restarted=1
-journal_moved=1
-vlab::ssh "${SL_IP}" "sudo mv ${HOST_JOURNAL} ${HOST_JOURNAL}.vlab-057 && sudo install -d -m 0700 -o root -g root ${HOST_JOURNAL}"
-sl::run_agent "${host_args[@]}" -switchlet -switchlet-serial-number "$(sl::serial)"
+if ! vlab::switchlet_lab; then
+  journal_moved=1
+  vlab::ssh "${SL_IP}" "sudo mv ${HOST_JOURNAL} ${HOST_JOURNAL}.vlab-057 && sudo install -d -m 0700 -o root -g root ${HOST_JOURNAL}"
+fi
+sl::run_agent "${host_args[@]}" -switchlet "-switchlet-serial-number=$(sl::serial)"
 vlab::wait_for 120 3 "${SL_SW}: the switchlet to reconnect" connected || { dump; vlab::die "${SL_SW}: the switchlet did not reconnect with host writes"; }
 
 vlab::sync_saved_config "${SL_IP}"
@@ -192,6 +208,7 @@ gen="$(sl::sc_generation "${SL_SW}")"
 manage "${mtu}"
 sl::wait_applied "${SL_SW}" "${gen}" "${SL_SW}: ${port} adopted with MTU ${mtu} by its switchlet"
 [[ "$(row)" == "${before}" ]] || vlab::die "adopting ${port} changed it: $(row)"
+check_object switchinterface "${name}" True/Applied
 
 saved="$(vlab::keep_saved_config "${SL_IP}")"
 [[ -n "${saved}" ]] || vlab::die "${SL_SW}: cannot read the saved configuration"
@@ -201,6 +218,7 @@ vlab::wait_for 180 5 "MTU ${other} to be refused" failed_after "${gen}" || { dum
 [[ "$(configured reason)" == "RolledBack" ]] || { dump; vlab::die "MTU ${other}: Configured reason $(configured reason), want RolledBack"; }
 [[ "$(row)" == "${before}" ]] || vlab::die "the refused generation changed ${port}: $(row)"
 vlab::check_saved_config "${SL_IP}" "${saved}" || vlab::die "the refused generation changed the saved configuration"
+check_object switchinterface "${name}" False/RolledBack
 vlab::log "MTU ${other} refused: $(configured message)"
 
 gen="$(sl::sc_generation "${SL_SW}")"
@@ -217,6 +235,10 @@ sl::wait_applied "${SL_SW}" "${gen}" "${SL_SW}: NTP server ${NTP_SERVER} from it
 found="$(ntp_server_in "${NTP_SERVER}")"
 [[ "${found}" == "db conf daemon saved" ]] || { dump; vlab::die "${SL_SW}: NTP server ${NTP_SERVER} applied, but found only in: ${found}"; }
 check_running_config NTP_SERVER || vlab::die "the system generation changed CONFIG_DB beyond NTP_SERVER"
+check_object switchsystem "${P}-system" True/Applied
+units="$(vlab::ssh "${SL_IP}" "sudo stat -c '%a %U %F' ${HOST_UNITS} ${HOST_UNITS}/.config-save.lock" | tr -d '\r' | tr '\n' ';')"
+[[ "${units}" == "700 root directory;600 root regular empty file;" ]] ||
+  { dump; vlab::die "${SL_SW}: host unit directory and config save lock: ${units}"; }
 
 # 3. A change of the server that cannot be confirmed: a front-panel address
 # whose subnet covers kube-apiserver is more specific than eth0's route.
@@ -276,6 +298,7 @@ found="$(ntp_server_in "${NTP_SERVER}")"
 found="$(ntp_server_in "${NTP_SERVER_2}")"
 [[ "${found}" == "- - - -" ]] || { dump; vlab::die "${SL_SW}: the rolled-back NTP server ${NTP_SERVER_2} is in: ${found}"; }
 check_running_config || { dump; vlab::die "the rollback did not restore CONFIG_DB"; }
+check_object switchsystem "${P}-system" False/RolledBack
 vlab::check_saved_config "${SL_IP}" "${saved}" || { dump; vlab::die "the rolled-back generation changed the saved configuration"; }
 
 vlab::log "PASS: ${SL_SW} adopts port fields and applies system settings from its switchlet, and rolls back an NTP change that cuts its path to kube-apiserver"

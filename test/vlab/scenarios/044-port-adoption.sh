@@ -18,6 +18,7 @@ set -euo pipefail
 
 # shellcheck source=test/vlab/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
+vlab::push_only "057-switchlet-port-system proves the same for a switchlet"
 
 SC_NAMESPACE="sonic-switches"
 

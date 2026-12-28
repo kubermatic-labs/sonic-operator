@@ -80,6 +80,7 @@ set -euo pipefail
 
 # shellcheck source=test/vlab/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
+vlab::push_only "a SwitchArtifact is delivered by push only; the generated ZTP script installs the switchlet and the watchdog (095-ztp-install)"
 
 NS="vlab-fleet-install"
 NAME="vlab-fleet-install"

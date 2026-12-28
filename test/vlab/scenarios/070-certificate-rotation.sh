@@ -17,8 +17,9 @@
 # renewal, kubermatic-labs/sonic-operator#162), and the switchlet still
 # applies a new generation after the old certificate expired.
 #
-# At the end the leaf goes back to push delivery and its switchlet identity
-# is revoked, so the lab ends as it started.
+# With VLAB_DELIVERY=push the leaf goes back to push delivery at the end and
+# its switchlet identity is revoked, so the lab ends as it started. With
+# VLAB_DELIVERY=switchlet it stays as it is.
 #
 # Needs VLAB_ENROLLMENT=1 (see 050); skipped otherwise, and skipped if the
 # certificates are longer than an hour.
@@ -145,9 +146,11 @@ sl::wait_applied "${SL_SW}" "${gen}" "${SL_SW}: generation without ${VRF}"
 vlab::wait_for 60 2 "VRF|${VRF} to go from ${SL_SW}" sl::vrf_absent "${SL_IP}" "${VRF}" ||
   vlab::die "${SL_SW}: VRF|${VRF} is still in CONFIG_DB"
 
-old_identity="${identity}"
-sl::to_push
-[[ "$(kubectl auth can-i get "switchconfigs.sonic.k8c.io/${SL_SW}" -n "${SL_NAMESPACE}" --as "${old_identity}" --as-group "${SL_GROUP}" 2>/dev/null || true)" == no ]] ||
-  vlab::die "${SL_SW}: ${old_identity} keeps its access after the switch went back to push delivery"
+if ! vlab::switchlet_lab; then
+  old_identity="${identity}"
+  sl::to_push
+  [[ "$(kubectl auth can-i get "switchconfigs.sonic.k8c.io/${SL_SW}" -n "${SL_NAMESPACE}" --as "${old_identity}" --as-group "${SL_GROUP}" 2>/dev/null || true)" == no ]] ||
+    vlab::die "${SL_SW}: ${old_identity} keeps its access after the switch went back to push delivery"
+fi
 
 vlab::log "PASS: ${SL_SW} renewed its certificate $((na0 - rotated_at))s before expiry without a gap"

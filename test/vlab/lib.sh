@@ -23,9 +23,40 @@ VLAB_TLS_DIR="${VLAB_LAB_DIR}/.lab-tls"
 # Scratch directory for the manager binary, its kubeconfig and log, and the
 # collected artifacts.
 : "${VLAB_WORK_DIR:=${TMPDIR:-/tmp}/sonic-vlab}"
+# How the lab's switches get their SwitchConfig. up.sh and run.sh need the same
+# value.
+#   push       the manager dials an agent container on every switch
+#              (redeploy_agent.sh).
+#   switchlet  every switch enrolls and gets the switchlet and the rollback
+#              watchdog from its generated ZTP script. No agent container, no
+#              lab TLS material, and no manager flag of push delivery.
+# "push" goes away with push delivery.
+: "${VLAB_DELIVERY:=push}"
+case "${VLAB_DELIVERY}" in
+push) ;;
+switchlet)
+  VLAB_ENROLLMENT=1
+  VLAB_ZTP_INSTALL=1
+  : "${VLAB_MANAGER_ARGS:=--observe-only=false --enable-switchconfig-compiler --switchconfig-staged-rollout}"
+  ;;
+*)
+  printf 'VLAB_DELIVERY must be push or switchlet: %s\n' "${VLAB_DELIVERY}" >&2
+  exit 1
+  ;;
+esac
 # Extra flags for the manager. The default is the manager's own default,
-# observe-only.
+# observe-only; with VLAB_DELIVERY=switchlet it is what the scenarios need.
 : "${VLAB_MANAGER_ARGS:=}"
+# The manager flags that only act on switches it dials.
+VLAB_PUSH_FLAGS="--deliver-switchconfig --switchconfig-ownership --switchconfig-recovery-on-switch --allow-network-config --allow-host-config --allow-breakout --allow-frr-migration --allow-artifacts --allow-authoritative-vlans --allow-traffic-policy --allow-redundancy"
+if [[ "${VLAB_DELIVERY}" == switchlet ]]; then
+  for _vlab_flag in ${VLAB_PUSH_FLAGS}; do
+    if [[ " ${VLAB_MANAGER_ARGS} " == *" ${_vlab_flag} "* || " ${VLAB_MANAGER_ARGS} " == *" ${_vlab_flag}="* ]]; then
+      printf 'VLAB_DELIVERY=switchlet runs the manager without push delivery: remove %s from VLAB_MANAGER_ARGS\n' "${_vlab_flag}" >&2
+      exit 1
+    fi
+  done
+fi
 
 : "${VLAB_SSH_USER:=admin}"
 : "${VLAB_SSH_PASSWORD:=admin}"
@@ -42,10 +73,11 @@ VLAB_TLS_DIR="${VLAB_LAB_DIR}/.lab-tls"
 # Port of the provisioning server (ZTP and enrollment) with VLAB_ENROLLMENT=1.
 : "${VLAB_PROVISIONING_PORT:=18090}"
 # 1 makes the generated ZTP script install the switchlet and the rollback
-# watchdog, built from this checkout (095-ztp-install, 096-first-boot,
-# 097-reprovision and 099-switchlet-upgrade, each run alone). Needs
-# VLAB_ENROLLMENT=1. up.sh serves the binaries on the kind network's gateway
-# address at VLAB_ARTIFACT_PORT.
+# watchdog, built from this checkout. Needs VLAB_ENROLLMENT=1. Set by
+# VLAB_DELIVERY=switchlet; with VLAB_DELIVERY=push only 095-ztp-install,
+# 096-first-boot, 097-reprovision and 099-switchlet-upgrade use it, each run
+# alone. up.sh serves the binaries on the kind network's gateway address at
+# VLAB_ARTIFACT_PORT.
 : "${VLAB_ZTP_INSTALL:=}"
 : "${VLAB_ARTIFACT_PORT:=18091}"
 # 1, with VLAB_ZTP_INSTALL=1, also installs the artifact supervisor and lets
@@ -58,8 +90,9 @@ VLAB_TLS_DIR="${VLAB_LAB_DIR}/.lab-tls"
 
 # The transaction journal directories vlab::sync_saved_config checks and locks
 # before it saves: the lab agents' (redeploy_agent.sh, install_watchdog.sh)
-# and the native install's of 082. One that does not exist on a switch is
-# skipped; add the directory of an agent that keeps its journal elsewhere.
+# and that of the switchlet its ZTP script installs, and of 082. One that does
+# not exist on a switch is skipped; add the directory of an agent that keeps its
+# journal elsewhere.
 : "${VLAB_TXN_DIRS:=/var/lib/sonic-operator-txn /host/sonic-operator-transaction-journal}"
 # Seconds it waits for a transaction in flight to be confirmed or rolled back.
 # A transaction's deadline is 60 s by default.
@@ -94,6 +127,8 @@ VLAB_SWITCH_LABEL="vlab.sonic.k8c.io/lab=clos"
   VLAB_APPROVER_HEALTH_ADDR="127.0.0.1:18083"
   VLAB_ENROLLMENT_ENV="${VLAB_WORK_DIR}/enrollment.env"
   VLAB_ARTIFACT_PID="${VLAB_WORK_DIR}/ztp-artifacts.pid"
+  # The VLAB_DELIVERY the lab was brought up with; run.sh compares.
+  VLAB_DELIVERY_FILE="${VLAB_WORK_DIR}/delivery"
 }
 
 # Exit code a scenario uses to report that it was skipped.
@@ -130,6 +165,15 @@ vlab::die() {
 vlab::skip() {
   vlab::log "SKIP: $*"
   exit "${VLAB_SKIP_CODE}"
+}
+
+# vlab::switchlet_lab succeeds if every switch of the lab runs the switchlet
+# that its ZTP script installed.
+vlab::switchlet_lab() { [[ "${VLAB_DELIVERY}" == switchlet ]]; }
+
+# vlab::push_only REASON skips a scenario that only push delivery can run.
+vlab::push_only() {
+  ! vlab::switchlet_lab || vlab::skip "VLAB_DELIVERY=switchlet: $*"
 }
 
 vlab::require() {

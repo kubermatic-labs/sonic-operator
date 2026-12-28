@@ -56,6 +56,7 @@ set -euo pipefail
 
 # shellcheck source=test/vlab/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
+vlab::push_only "a breakout (SwitchPortBreakout) is delivered by push only"
 
 grep -q -- '--allow-breakout' <<<"${VLAB_MANAGER_ARGS}" && grep -q -- '--observe-only=false' <<<"${VLAB_MANAGER_ARGS}" ||
   vlab::skip "needs VLAB_MANAGER_ARGS with --observe-only=false --allow-breakout"

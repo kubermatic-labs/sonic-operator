@@ -16,7 +16,8 @@
 # - Restart the agent with the local write ceiling at observe-only: a
 #   generation with owned keys is refused, writes nothing and is reported.
 #
-# Needs the agent with transactions and an ownership record, and the manager
+# Needs VLAB_DELIVERY=switchlet. With VLAB_DELIVERY=push it needs
+# the agent with transactions and an ownership record, and the manager
 # with SwitchConfig delivery, network writes and ownership:
 #
 #   AGENT_ARGS="-write-ceiling=base,network \
@@ -33,92 +34,18 @@ set -euo pipefail
 
 # shellcheck source=test/vlab/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
+# shellcheck source=test/vlab/switchlet.sh
+source "${VLAB_DIR}/switchlet.sh"
 
 SC_NAMESPACE="sonic-switches"
 P="vlab-040"
 
-grep -q -- '--switchconfig-ownership' <<<"${VLAB_MANAGER_ARGS}" ||
-  vlab::skip "needs VLAB_MANAGER_ARGS with --enable-switchconfig-compiler --deliver-switchconfig --switchconfig-ownership --observe-only=false --allow-network-config"
-
-mapfile -t switches < <(kubectl get switches -l "${VLAB_SWITCH_LABEL}" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
-((${#switches[@]} > 0)) || vlab::die "no lab Switch objects found (label ${VLAB_SWITCH_LABEL})"
-sw="${switches[0]}"
-for s in "${switches[@]}"; do
-  if [[ "${s}" == *leaf* ]]; then
-    sw="${s}"
-    break
-  fi
-done
-ip="$(kubectl get switch "${sw}" -o jsonpath='{.spec.management.host}')"
-[[ -n "${ip}" ]] || vlab::die "${sw}: no management host"
-
-# The agent's own flags, without the ones redeploy_agent.sh always passes.
-mapfile -t container_args < <(vlab::ssh "${ip}" "docker inspect -f '{{range .Args}}{{println .}}{{end}}' ${VLAB_AGENT_CONTAINER}" | tr -d '\r' | sed '/^$/d')
-agent_args=()
-for ((i = 0; i < ${#container_args[@]}; i++)); do
-  case "${container_args[i]}" in
-  -port | -bind-address | -tls-cert-file | -tls-key-file | -tls-client-ca-file) i=$((i + 1)) ;;
-  *) agent_args+=("${container_args[i]}") ;;
-  esac
-done
-ownership_file=""
-for ((i = 0; i < ${#agent_args[@]}; i++)); do
-  case "${agent_args[i]}" in
-  -switchconfig-ownership-file | --switchconfig-ownership-file) ownership_file="${agent_args[i + 1]:-}" ;;
-  -switchconfig-ownership-file=* | --switchconfig-ownership-file=*) ownership_file="${agent_args[i]#*=}" ;;
-  esac
-done
-[[ -n "${ownership_file}" ]] ||
+sl::require_delivery --switchconfig-ownership
+sw="${SL_SW}" ip="${SL_IP}"
+mapfile -t agent_args < <(sl::agent_args)
+ownership_file="$(sl::args_value switchconfig-ownership-file "${agent_args[@]}")" ||
   vlab::skip "the agent on ${sw} runs without -switchconfig-ownership-file (set AGENT_ARGS for redeploy_agent.sh)"
-image="$(vlab::ssh "${ip}" "docker inspect -f '{{.Config.Image}}' ${VLAB_AGENT_CONTAINER}" | tr -d '\r')"
-vlab::log "${sw} (${ip}): agent ${image} with ${agent_args[*]}"
-
-# restart_agent ARGS... restarts the agent on the switch with other flags,
-# with the mounts and fixed flags of redeploy_agent.sh.
-restart_agent() {
-  vlab::ssh "${ip}" "bash -s -- $(printf '%q ' "${VLAB_AGENT_CONTAINER}" "${image}" "$@")" <<'EOF'
-set -eu
-name="$1" image="$2"
-shift 2
-tls=/etc/sonic-operator-agent-lab
-# The Docker socket only for an agent with SONiC container access, as in
-# redeploy_agent.sh.
-sock=""
-case " $* " in
-*" -sonic-container-socket "* | *" --sonic-container-socket "*) sock="-v /var/run/docker.sock:/var/run/docker.sock" ;;
-esac
-# Host units: their directory and the host files of the host write path,
-# as in redeploy_agent.sh.
-units=""
-case " $* " in
-*" -host-unit-dir "* | *" --host-unit-dir "*)
-  for m in /var/lib/sonic-operator-host-units:rw /etc/chrony:rw /etc/network:rw /etc/systemd/system/interfaces-config.service.d:rw \
-    /usr/share/sonic/templates:ro /usr/bin/chrony-config.sh:ro /usr/local/sbin/chronyd-starter.sh:ro /usr/sbin/chronyd:ro /usr/bin/interfaces-config.sh:ro; do
-    if [ -e "${m%:*}" ]; then units="${units} -v ${m%:*}:${m}"; fi
-  done
-  ;;
-esac
-# /etc/sonic stays read-only: the lab sends only NTP to the host write path,
-# which writes /etc/chrony. A management or SNMP change writes into
-# /etc/sonic itself (a new file renamed over the old one, so a mount of the
-# single file does not do), and the agent refuses it, naming /etc/sonic,
-# before anything is written.
-docker rm -f "${name}" >/dev/null
-# shellcheck disable=SC2086 # sock and units are lists of mount flags
-docker run -d --user 0 ${sock} ${units} --name "${name}" --entrypoint /switch-agent-server --network host --restart unless-stopped \
-  -v /var/run/dbus:/var/run/dbus:rw -v /etc/sonic:/etc/sonic:ro -v /usr/share/sonic/device:/usr/share/sonic/device:ro -v "${tls}:${tls}:ro" \
-  -v /var/lib/sonic-operator-network:/var/lib/sonic-operator-network:rw \
-  -v /var/lib/sonic-operator-txn:/var/lib/sonic-operator-txn:rw \
-  -v /var/lib/sonic-operator-host-journal:/var/lib/sonic-operator-host-journal:rw \
-  -v /var/lib/sonic-operator:/var/lib/sonic-operator:rw \
-  "${image}" -port 57400 -bind-address 0.0.0.0 \
-  -tls-cert-file "${tls}/server.crt" -tls-key-file "${tls}/server.key" -tls-client-ca-file "${tls}/ca.crt" \
-  "$@" >/dev/null
-sleep 3
-[ "$(docker inspect -f '{{.State.Running}}' "${name}")" = true ] || { docker logs --tail 20 "${name}"; exit 1; }
-EOF
-  vlab::wait_for 60 2 "the agent on ${sw}" vlab::agent_tls_ok "${ip}" || vlab::die "the agent on ${sw} did not come back"
-}
+vlab::log "${sw} (${ip}): agent with ${agent_args[*]}"
 
 # configdb prints CONFIG_DB as sorted JSON: {"KEY": {"field": "value"}}.
 configdb() {
@@ -190,7 +117,7 @@ cleanup() {
     vlab::ssh "${ip}" "sudo test -s '${ownership_file}' || sudo cp -p '${ownership_backup}' '${ownership_file}'; sudo rm -f '${ownership_backup}'"
   fi
   if ((agent_restarted)); then
-    restart_agent "${agent_args[@]}"
+    sl::restore_agent "${agent_args[@]}" || vlab::log "ERROR: the agent on ${sw} did not come back with its own ceiling"
   fi
   kubectl annotate switchconfig -n "${SC_NAMESPACE}" "${sw}" "sonic.k8c.io/confirm-ownership-" >/dev/null 2>&1
   kubectl delete switchvrf "${P}-adopt" "${P}-new" "${P}-wipe" "${P}-tail" "${P}-ro" --ignore-not-found --wait=false >/dev/null 2>&1
@@ -314,23 +241,23 @@ unchanged_except || vlab::die "the ownership steps changed a key the operator di
 vlab::log "with the record back and after a confirmation, dropped claims are deleted"
 
 # 5. Local write ceiling observe-only: owned keys are refused and reported.
-ro_args=()
-for a in "${agent_args[@]}"; do
-  case "${a}" in
-  -write-ceiling=* | --write-ceiling=*) ;;
-  *) ro_args+=("${a}") ;;
-  esac
-done
+mapfile -t ro_args < <(sl::ceiling_args observe-only "${agent_args[@]}")
 agent_restarted=1
-restart_agent -write-ceiling=observe-only "${ro_args[@]}"
+sl::run_own "${ro_args[@]}" || vlab::die "the agent on ${sw} did not come back with an observe-only ceiling"
 generation="$(sc_field '{.metadata.generation}')"
 vrf ro Vrf040ro
 refused() {
   local g
   g="$(sc_field '{.metadata.generation}')"
   [[ "${g}" != "${generation}" ]] &&
-    [[ "$(sc_field '{.status.conditions[?(@.type=="Configured")].status}')" == "False" ]] &&
-    grep -q "vlab-040-ro" <<<"$(sc_field '{.status.conditions[?(@.type=="Configured")].message}')" &&
+    [[ "$(sc_field '{.status.conditions[?(@.type=="Configured")].status}')" == "False" ]] || return 1
+  # The switchlet reports the refusal on its SwitchConfig only: nothing was
+  # attempted, so the objects of the generation stay Pending.
+  if vlab::switchlet_lab; then
+    grep -q "write ceiling" <<<"$(sc_field '{.status.conditions[?(@.type=="Configured")].message}')"
+    return
+  fi
+  grep -q "vlab-040-ro" <<<"$(sc_field '{.status.conditions[?(@.type=="Configured")].message}')" &&
     grep -q "write ceiling" <<<"$(kubectl get switchvrf "${P}-ro" -o jsonpath='{.status.conditions[*].message}' 2>/dev/null)"
 }
 if ! vlab::wait_for 300 5 "the generation to be refused by the write ceiling" refused; then
@@ -342,7 +269,7 @@ vlab::log "observe-only: SwitchConfig $(sc_field '{.status.conditions[?(@.type==
 # The object's finalizer needs the agent: delete it without waiting and
 # restore the agent's own ceiling first.
 kubectl delete switchvrf "${P}-ro" --wait=false >/dev/null
-restart_agent "${agent_args[@]}"
+sl::restore_agent "${agent_args[@]}" || vlab::die "the agent on ${sw} did not come back with its own ceiling"
 agent_restarted=0
 ro_gone() { ! kubectl get switchvrf "${P}-ro" >/dev/null 2>&1; }
 vlab::wait_for 300 5 "${P}-ro to be deleted" ro_gone || vlab::die "${P}-ro was not deleted"

@@ -11,7 +11,9 @@
 # `kubectl sonic show SWITCH bgp-summary` and `ip-route` succeed only if
 # vtysh in the bgp container runs through the Docker Engine API. Their output
 # is FRR's JSON. The agent is then restarted as the switchlet it was, so 060
-# and 070 find it as 050 left it.
+# and 070 find it as 050 left it. With VLAB_DELIVERY=switchlet the switchlet is
+# a program on the switch and has container access already; the scenario adds
+# --switchlet-commands, and the image is not checked.
 #
 # First, a VLAN through the switchlet (#140, slice 1): a SwitchVLAN on the
 # switchlet leaf is compiled into its SwitchConfig, and the switchlet applies
@@ -178,23 +180,31 @@ vlab::log "${SL_SW}: the switchlet applied and persisted Vlan${V}${port:+ with $
 
 # The flags the switchlet is restarted with afterwards: those of push
 # delivery, which sl::start_switchlet keeps the first time.
-if [[ ! -s "${SL_ARGS_FILE}" ]]; then
-  sl::agent_args >"${SL_ARGS_FILE}"
+if vlab::switchlet_lab; then
+  mapfile -t args < <(sl::agent_args)
+  sl::args_value sonic-container-socket "${args[@]}" >/dev/null ||
+    vlab::die "${SL_SW}: its ZTP script installed the switchlet without SONiC container access"
+  access=()
+else
+  if [[ ! -s "${SL_ARGS_FILE}" ]]; then
+    sl::agent_args >"${SL_ARGS_FILE}"
+  fi
+  mapfile -t args <"${SL_ARGS_FILE}"
+  access=(-sonic-container-socket /var/run/docker.sock)
+  image="$(vlab::ssh "${SL_IP}" "docker inspect -f '{{.Config.Image}}' ${VLAB_AGENT_CONTAINER}" | tr -d '\r')"
+  # docker exec exits 126 or 127 when the program cannot be started.
+  rc=0
+  vlab::ssh "${SL_IP}" "docker exec ${VLAB_AGENT_CONTAINER} docker" >/dev/null 2>&1 || rc=$?
+  ((rc == 126 || rc == 127)) || vlab::skip "the agent image ${image} on ${SL_SW} has a docker CLI (exit ${rc}); this scenario needs the published image"
 fi
-mapfile -t args <"${SL_ARGS_FILE}"
-image="$(vlab::ssh "${SL_IP}" "docker inspect -f '{{.Config.Image}}' ${VLAB_AGENT_CONTAINER}" | tr -d '\r')"
-# docker exec exits 126 or 127 when the program cannot be started.
-rc=0
-vlab::ssh "${SL_IP}" "docker exec ${VLAB_AGENT_CONTAINER} docker" >/dev/null 2>&1 || rc=$?
-((rc == 126 || rc == 127)) || vlab::skip "the agent image ${image} on ${SL_SW} has a docker CLI (exit ${rc}); this scenario needs the published image"
 
 vlab::log "${SL_SW}: restarting the switchlet with --switchlet-commands and SONiC container access"
 restarted=1
-sl::run_agent "${args[@]}" -switchlet -switchlet-serial-number "$(sl::serial)" \
-  -switchlet-commands -sonic-container-socket /var/run/docker.sock
+since="$(vlab::ssh "${SL_IP}" "date -u +%Y-%m-%dT%H:%M:%SZ" | tr -d '\r')"
+sl::run_agent "${args[@]}" -switchlet "-switchlet-serial-number=$(sl::serial)" -switchlet-commands "${access[@]}"
 vlab::wait_for 120 3 "${SL_SW}: the switchlet to reconnect" sl::enrolled ||
   vlab::die "${SL_SW}: the switchlet did not reconnect with --switchlet-commands"
-vlab::ssh "${SL_IP}" "docker logs ${VLAB_AGENT_CONTAINER} 2>&1 | grep -q 'SONiC container access on'" ||
+grep -q 'SONiC container access on' <<<"$(sl::agent_log "${since}")" ||
   vlab::die "${SL_SW}: the agent does not report SONiC container access"
 
 # show_json WHAT: the command succeeds and its output is one JSON object.
@@ -217,4 +227,4 @@ show_json() {
 show_json bgp-summary || vlab::die "${SL_SW}: ShowBGPSummary did not run in the bgp container"
 show_json ip-route || vlab::die "${SL_SW}: ShowIPRoute did not run in the bgp container"
 
-vlab::log "PASS: ${SL_SW} applies Vlan${V} from its switchlet, and runs ShowBGPSummary and ShowIPRoute in the bgp container through the Docker Engine API from the published agent image"
+vlab::log "PASS: ${SL_SW} applies Vlan${V} from its switchlet, and runs ShowBGPSummary and ShowIPRoute in the bgp container through the Docker Engine API"

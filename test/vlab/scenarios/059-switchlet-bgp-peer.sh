@@ -15,7 +15,8 @@
 # 2. While the leaf's agent is stopped, a SwitchL3Interface, a SwitchBGP with
 #    a prefix and a SwitchBGPPeer with adminState Up are compiled into its
 #    SwitchConfig. Then the leaf boots for the first time (sl::first_boot),
-#    with SONiC container access for the FRR checks.
+#    with SONiC container access for the FRR checks, which the switchlet of
+#    VLAB_DELIVERY=switchlet has as its ZTP script installed it.
 # 3. That generation is applied at the first try: no failed generation, the
 #    peer is enabled in CONFIG_DB and config_db.json, FRR has its filter and
 #    its prefix limit, and the session to the spine is established.
@@ -24,7 +25,7 @@
 #
 # At the end, also on failure, the objects are deleted, the leaf's
 # config_db.json from before the scenario is reloaded and the leaf enrolls
-# once more with the agent's own flags, so 060 finds it as 050 left it. The
+# once more, with the agent's own flags, so 060 finds it as 050 left it. The
 # spine's neighbor and address are removed. What cannot be cleaned up is named
 # in LEFT ON lines of scenarios/switchlet-bgp-peer-cleanup.log in the
 # artifacts, and the scenario exits VLAB_UNCLEAN_CODE.
@@ -88,7 +89,12 @@ fail() {
 # "backup" the copy from before the scenario. A transaction that is in flight
 # is rolled back first, by the rollback watchdog.
 reload_config() {
-  vlab::ssh "${SL_IP}" "docker stop ${VLAB_AGENT_CONTAINER}" >/dev/null || return 1
+  if vlab::switchlet_lab; then
+    # The unit is gone if a first boot failed after it was taken away.
+    vlab::ssh "${SL_IP}" "sudo systemctl stop ${SL_UNIT} 2>/dev/null || ! systemctl is-active --quiet ${SL_UNIT}" || return 1
+  else
+    vlab::ssh "${SL_IP}" "docker stop ${VLAB_AGENT_CONTAINER}" >/dev/null || return 1
+  fi
   vlab::sync_saved_config "${SL_IP}" || return 1
   vlab::ssh "${SL_IP}" "sudo bash -s -- $1 ${BACKUP}" <<'EOF' || return 1
 trap '' HUP PIPE
@@ -155,7 +161,8 @@ settled() { # the newest generation is applied and has no BGP
   [[ -n "${g}" && "$(sc '{.status.appliedGeneration}')" == "${g}" && -z "$(sc '{.spec.bgpPeers[*].address}')" ]]
 }
 cleanup() {
-  local rc=$? restore
+  local rc=$? restore agent="the agent container ${VLAB_AGENT_CONTAINER}"
+  ! vlab::switchlet_lab || agent="${SL_UNIT}"
   trap '' TERM INT HUP PIPE
   set +e
   if [[ -n "${leaf_changed}" ]]; then
@@ -163,7 +170,7 @@ cleanup() {
     vlab::wait_for 120 5 "the scenario's objects to go" objects_gone ||
       left "${SL_SW}" "the objects ${P} in the cluster. Manual step: find out what holds their finalizers and delete switchbgppeer, switchbgp and switchl3interface ${P}"
     SL_ARGS_FILE="${own_args}"
-    restore="Manual step: on the switch, stop the agent container ${VLAB_AGENT_CONTAINER}, wait until its transaction journal has no \"entry\", copy ${BACKUP} to /etc/sonic/config_db.json, run 'sudo config reload -y' and remove ${BACKUP}; then enroll the leaf again with 050"
+    restore="Manual step: on the switch, stop ${agent}, wait until its transaction journal has no \"entry\", copy ${BACKUP} to /etc/sonic/config_db.json, run 'sudo config reload -y' and remove ${BACKUP}; then enroll the leaf again with 050"
     if ! reload_config backup; then
       left "${SL_SW}" "the configuration of the scenario (unified FRR mode, no preset BGP). ${restore}"
     elif ! vlab::wait_for 300 10 "bgpcfgd on ${SL_SW}" daemon_runs bgpcfgd; then
@@ -206,10 +213,15 @@ spine_port="$(first_port "${SPINE_IP}")"
 objects_gone || vlab::die "objects ${P} exist before the scenario"
 [[ -z "$(sc '{.spec.bgp[*].localASN}')" ]] || vlab::die "${SL_SW}: its SwitchConfig has BGP before the scenario"
 
-# The agent's own flags, and the ones for the scenario.
-[[ -s "${own_args}" ]] || sl::agent_args >"${own_args}"
-grep -vx -- '-sonic-container-socket' "${own_args}" | grep -vx -- '/var/run/docker.sock' >"${work}/args"
-printf '%s\n' -sonic-container-socket /var/run/docker.sock >>"${work}/args"
+# The agent's own flags, and the ones for the scenario. An installed switchlet
+# runs with those of its ZTP script, which must have the container access.
+if vlab::switchlet_lab; then
+  sl::has_flag sonic-container-socket || vlab::die "${SL_SW}: the installed switchlet has no access to the SONiC containers"
+else
+  [[ -s "${own_args}" ]] || sl::agent_args >"${own_args}"
+  grep -vx -- '-sonic-container-socket' "${own_args}" | grep -vx -- '/var/run/docker.sock' >"${work}/args"
+  printf '%s\n' -sonic-container-socket /var/run/docker.sock >>"${work}/args"
+fi
 
 # 1. The two ends of the link.
 vlab::log "1. ${SPINE}: ${SPINE_ADDR}/30 on ${spine_port} and the neighbor ${LEAF_ADDR}"

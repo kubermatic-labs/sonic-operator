@@ -18,6 +18,13 @@
 #      process under its own ServiceAccount, and the manager under its
 #      ServiceAccount with enrollment and the provisioning server.
 #
+# With VLAB_DELIVERY=switchlet there is no agent container and no lab TLS
+# material (step 2 and the agents of step 1 are left out). Once the manager
+# runs, every switch enrolls and gets the switchlet and the rollback watchdog
+# from its generated ZTP script, as 095-ztp-install does it. A switch whose
+# installed switchlet is enrolled and connected is left as it is; to install a
+# switchlet built from changed code, bring the lab up again.
+#
 # Running it against a lab that is already up only does what is missing, so it
 # can also be used to restart the manager after a code change.
 #
@@ -28,6 +35,8 @@ set -euo pipefail
 
 # shellcheck source=test/vlab/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=test/vlab/switchlet.sh
+source "${VLAB_DIR}/switchlet.sh"
 
 vlab::require docker kind kubectl sshpass openssl jq curl git make go
 
@@ -40,7 +49,9 @@ fi
 
 vlab::log "deploying the lab with ${VLAB_LAB_DIR}/deploy.sh (topology ${VLAB_TOPOLOGY})"
 start=${SECONDS}
-(cd "${VLAB_LAB_DIR}" && CLOS_TOPOLOGY="${VLAB_TOPOLOGY}" ./deploy.sh </dev/null)
+clos_agent=container
+if vlab::switchlet_lab; then clos_agent=none; fi
+(cd "${VLAB_LAB_DIR}" && CLOS_AGENT="${clos_agent}" CLOS_TOPOLOGY="${VLAB_TOPOLOGY}" ./deploy.sh </dev/null)
 vlab::log "deploy.sh finished in $((SECONDS - start))s"
 
 mapfile -t switches < <(vlab::switch_services)
@@ -54,11 +65,24 @@ for sw in "${switches[@]}"; do
   switch_ips["${sw}"]="${ip}"
 done
 
+# A lab brought up with the other delivery holds that delivery's agents and
+# journals.
+for sw in "${switches[@]}"; do
+  container="$(vlab::ssh "${switch_ips[${sw}]}" "docker ps -aq -f name=^${VLAB_AGENT_CONTAINER}\$")" ||
+    vlab::die "${sw}: cannot tell which agent it runs"
+  if vlab::switchlet_lab && [[ -n "${container}" ]]; then
+    vlab::die "${sw} runs the agent container of VLAB_DELIVERY=push; tear the lab down first (down.sh)"
+  fi
+  if ! vlab::switchlet_lab && [[ "$(cat "${VLAB_DELIVERY_FILE}" 2>/dev/null)" == switchlet ]]; then
+    vlab::die "the lab was brought up with VLAB_DELIVERY=switchlet; tear it down first (down.sh)"
+  fi
+done
+
 # deploy.sh only starts the agents when it changes the topology. On a lab that
 # was already running they may come from another checkout, with another CA.
 redeploy=""
 for sw in "${switches[@]}"; do
-  if ! vlab::agent_tls_ok "${switch_ips[${sw}]}"; then
+  if ! vlab::switchlet_lab && ! vlab::agent_tls_ok "${switch_ips[${sw}]}"; then
     vlab::log "${sw}: agent does not present a certificate from ${VLAB_TLS_DIR}/ca.crt"
     redeploy=yes
   fi
@@ -71,7 +95,8 @@ if [[ -n "${redeploy}" ]]; then
       vlab::die "${sw}: agent still does not answer with the lab certificate"
   done
 fi
-vlab::log "every agent answers with the lab certificate"
+vlab::switchlet_lab || vlab::log "every agent answers with the lab certificate"
+printf '%s\n' "${VLAB_DELIVERY}" >"${VLAB_DELIVERY_FILE}"
 
 # deploy.sh installs the CRDs too, but only through its own path; installing
 # them here keeps a reused lab in step with this checkout.
@@ -221,13 +246,18 @@ if [[ "${VLAB_ENROLLMENT}" == 1 ]]; then
   fi
 fi
 
+# A manager that only talks to switchlets dials no agent.
+manager_env=(KUBECONFIG="${manager_kubeconfig}")
+if ! vlab::switchlet_lab; then
+  manager_env+=(
+    SONIC_AGENT_TLS_CERT_FILE="${VLAB_TLS_DIR}/client.crt"
+    SONIC_AGENT_TLS_KEY_FILE="${VLAB_TLS_DIR}/client.key"
+    SONIC_AGENT_TLS_CA_FILE="${VLAB_TLS_DIR}/ca.crt"
+    SONIC_AGENT_TLS_SERVER_NAME="${VLAB_TLS_SERVER_NAME}"
+  )
+fi
 vlab::log "starting the manager, log in ${VLAB_MANAGER_LOG}"
-KUBECONFIG="${manager_kubeconfig}" \
-  SONIC_AGENT_TLS_CERT_FILE="${VLAB_TLS_DIR}/client.crt" \
-  SONIC_AGENT_TLS_KEY_FILE="${VLAB_TLS_DIR}/client.key" \
-  SONIC_AGENT_TLS_CA_FILE="${VLAB_TLS_DIR}/ca.crt" \
-  SONIC_AGENT_TLS_SERVER_NAME="${VLAB_TLS_SERVER_NAME}" \
-  nohup "${VLAB_MANAGER_BIN}" \
+env "${manager_env[@]}" nohup "${VLAB_MANAGER_BIN}" \
   --leader-elect=false \
   --metrics-bind-address=0 \
   --health-probe-bind-address="${VLAB_MANAGER_HEALTH_ADDR}" \
@@ -241,6 +271,25 @@ manager_healthy() {
 if ! vlab::wait_for 120 2 "the manager to become healthy" manager_healthy; then
   tail -n 50 "${VLAB_MANAGER_LOG}" >&2
   vlab::die "the manager did not become healthy"
+fi
+
+# The leaf of the switchlet scenarios enrolls last: only the switch that
+# provisioned last keeps spec.ztp (see sl::open_window), and they run its ZTP
+# script again.
+if vlab::switchlet_lab; then
+  rm -f "${VLAB_WORK_DIR}"/ztp-source-*
+  sl::require
+  sl::pick
+  leaf="${SL_SW}"
+  for sw in "${SL_OTHERS[@]}" "${leaf}"; do
+    sl::use "${sw}"
+    start=${SECONDS}
+    sl::ensure_switchlet
+    # The report also brings the SwitchInterface objects the scenarios use.
+    vlab::wait_for 180 5 "${sw}: the switchlet to report the device" sl::device_reported ||
+      vlab::die "${sw}: no device facts from the switchlet: $(sl::condition "${sw}" DeviceReported message)"
+    vlab::log "${sw}: runs the switchlet its ZTP script installed ($((SECONDS - start))s)"
+  done
 fi
 
 vlab::log "lab is up: ${#switches[@]} switches, manager pid $(cat "${VLAB_MANAGER_PID}")"
