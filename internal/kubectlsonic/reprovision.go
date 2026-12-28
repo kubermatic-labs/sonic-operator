@@ -372,10 +372,7 @@ func checkObjects(f *findings, sw *api.Switch, objs []*deviceObject) {
 				f.warn("%s: the MLAG of the pair with %s is down from the reinstall of the first switch until both switches run their switchlets and are released. Hosts and switches attached through the pair then have no redundancy", d, o.Spec.PeerSwitchRef.Name)
 			}
 		case *api.SwitchPortBreakout:
-			// The compiler leaves out an observed one.
-			if d.policy != string(api.NetworkManagementPolicyObserve) {
-				block("%s: the switchlet does not change port breakouts. Delete it, and set the breakout on the reinstalled switch before the first SwitchConfig that uses the new ports", d)
-			}
+			reported = checkBreakout(f, sw, d, o)
 		case *api.SwitchFRRMigration:
 			block("%s: the switchlet does not run FRR migrations. Delete it while the switch is still delivered by push, and set spec.baseConfiguration.frrMode of the Switch instead", d)
 		default:
@@ -399,6 +396,48 @@ func checkObjects(f *findings, sw *api.Switch, objs []*deviceObject) {
 	if finalized > 0 {
 		f.warn("%d objects carry a finalizer of push delivery. After the reinstall, remove them with: kubectl sonic reprovision finalizers %s", finalized, sw.Name)
 	}
+}
+
+// checkBreakout compares a SwitchPortBreakout with the breakouts the
+// reinstalled switch gets at first boot. It reports whether it is a blocker:
+// the compiler puts a managed one into the SwitchConfig, which the switchlet
+// then refuses.
+func checkBreakout(f *findings, sw *api.Switch, d *deviceObject, b *api.SwitchPortBreakout) bool {
+	const field = "spec.baseConfiguration.breakouts of the Switch"
+	base := ""
+	if sw.Spec.BaseConfiguration != nil {
+		for _, e := range sw.Spec.BaseConfiguration.Breakouts {
+			if e.Port == b.Spec.Port {
+				base = e.Mode
+			}
+		}
+	}
+	if d.policy == string(api.NetworkManagementPolicyObserve) {
+		mode := b.Status.Mode
+		if mode == "" {
+			mode = b.Spec.Mode
+		}
+		switch base {
+		case mode:
+		case "":
+			f.warn("%s observes %s in mode %s, but %s does not list the port: the reinstalled switch has the default ports of its platform there. Add {port: %s, mode: %s} if that is not the same", d, b.Spec.Port, mode, field, b.Spec.Port, mode)
+		default:
+			f.warn("%s observes %s in mode %s, but %s sets %s: the reinstalled switch gets other ports", d, b.Spec.Port, mode, field, base)
+		}
+		return false
+	}
+	switch base {
+	case b.Spec.Mode:
+		f.block("%s: the switchlet does not change port breakouts, and %s sets %s to %s already. Delete the object; the ports stay as they are until the reinstall", d, field, b.Spec.Port, base)
+	case "":
+		f.block("%s: the switchlet does not change port breakouts. Add {port: %s, mode: %s} to %s, which breaks out the port at first boot, and then delete the object", d, b.Spec.Port, b.Spec.Mode, field)
+	default:
+		f.block("%s sets %s to mode %s, but %s sets it to %s: the reinstalled switch would get other ports. Correct the one that is wrong, and then delete the object", d, b.Spec.Port, b.Spec.Mode, field, base)
+	}
+	if b.Status.Mode != "" && b.Status.Mode != b.Spec.Mode {
+		f.warn("%s: %s is in mode %s on the switch, not in mode %s", d, b.Spec.Port, b.Status.Mode, b.Spec.Mode)
+	}
+	return true
 }
 
 // authoritativeVLAN reports whether push delivery still holds, or is to

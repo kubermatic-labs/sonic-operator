@@ -310,3 +310,38 @@ func TestDeviceObjectsListErrors(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// The check moves the layout of a SwitchPortBreakout into the base
+// configuration and names one that differs.
+func TestReprovisionCheckBreakouts(t *testing.T) {
+	for name, tc := range map[string]struct {
+		policy             api.BreakoutManagementPolicy
+		base, status, want string
+		blocker            bool
+	}{
+		"missing":           {"Manage", "", "4x25G", "Add {port: Ethernet0, mode: 4x25G} to spec.baseConfiguration.breakouts of the Switch", true},
+		"moved":             {"Manage", "4x25G", "4x25G", "sets Ethernet0 to 4x25G already. Delete the object", true},
+		"mismatch":          {"Manage", "2x50G", "", "sets Ethernet0 to mode 4x25G, but spec.baseConfiguration.breakouts of the Switch sets it to 2x50G", true},
+		"not on the switch": {"Manage", "4x25G", "1x100G", "Ethernet0 is in mode 1x100G on the switch, not in mode 4x25G", true},
+		"observed":          {"Observe", "", "2x50G", "Add {port: Ethernet0, mode: 2x50G}", false},
+		"observed mismatch": {"Observe", "4x25G", "2x50G", "observes Ethernet0 in mode 2x50G, but spec.baseConfiguration.breakouts of the Switch sets 4x25G", false},
+		"observed moved":    {"Observe", "4x25G", "4x25G", "1 objects are only observed", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sw, sc := movedSwitch()
+			if tc.base != "" {
+				sw.Spec.BaseConfiguration = &api.BaseConfiguration{Breakouts: []api.BaseBreakout{{Port: "Ethernet4", Mode: "1x40G"}, {Port: "Ethernet0", Mode: tc.base}}}
+			}
+			b := &api.SwitchPortBreakout{ObjectMeta: metav1.ObjectMeta{Name: "b"}, Spec: api.SwitchPortBreakoutSpec{
+				SwitchRef: api.SwitchPortBreakoutReference{Name: "leaf"}, Port: "Ethernet0", Mode: "4x25G", ManagementPolicy: tc.policy}}
+			b.Status.Mode = tc.status
+			out, err := plugin(t.Context(), fakeClient(t, sw, sc, b), enrolledAt, false, "reprovision", "check", "leaf")
+			if !strings.Contains(out, tc.want) || errors.Is(err, ErrNotReady) != tc.blocker {
+				t.Fatalf("no %q: %v\n%s", tc.want, err, out)
+			}
+			if name == "observed moved" && strings.Contains(out, "SwitchPortBreakout b") {
+				t.Errorf("a layout that is moved is reported:\n%s", out)
+			}
+		})
+	}
+}

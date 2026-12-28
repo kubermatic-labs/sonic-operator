@@ -40,6 +40,9 @@ type generatedModeTemplateData struct {
 	SaveLock string
 	// UnifiedFRR sets FRR mode Unified (spec.baseConfiguration.frrMode).
 	UnifiedFRR bool
+	// Breakouts is the JSON list of spec.baseConfiguration.breakouts; empty
+	// without any.
+	Breakouts string
 	// Install installs the switchlet and its rollback watchdog.
 	Install *generatedInstallData
 	// InstallSkipped says why a switch delivered by its switchlet gets no
@@ -123,6 +126,10 @@ func buildGeneratedModeTemplateData(
 			data.UnifiedFRR = true
 		default:
 			return nil, fmt.Errorf("unsupported base configuration FRR mode %q", base.FRRMode)
+		}
+		var err error
+		if data.Breakouts, err = baseBreakouts(base.Breakouts); err != nil {
+			return nil, err
 		}
 	}
 

@@ -47,6 +47,8 @@ type ztpHost struct {
 	switchlet, watchdog string
 	install             SwitchletInstall
 	sw                  *networkingv1alpha1.Switch
+	// edit changes the script before it runs, if set.
+	edit func(string) string
 }
 
 // artifact is a program that notes every run and prints its version.
@@ -202,6 +204,9 @@ func (h *ztpHost) run(bashArgs ...string) (string, error) {
 	code, script := h.script()
 	if code != http.StatusOK {
 		h.t.Fatalf("GET /ztp: %d: %s", code, script)
+	}
+	if h.edit != nil {
+		script = h.edit(script)
 	}
 	h.write("ztp.sh", script, 0o600)
 	cmd := exec.Command("bash", append(bashArgs, h.path("ztp.sh"))...)

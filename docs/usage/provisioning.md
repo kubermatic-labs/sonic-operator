@@ -36,7 +36,7 @@ configures the hostname and the [base configuration](#base-configuration),
 installs the switchlet and its rollback watchdog [if
 configured](#installing-the-switchlet), writes any requested global
 credential, and starts declared Docker containers. It saves only the hostname
-and the FRR mode of the base configuration to
+and the base configuration (the FRR mode and the ports it broke out) to
 `/etc/sonic/config_db.json`, and leaves the file alone when the hostname is
 already saved. It never runs `config save`: when the script runs again on an
 enrolled switch, a SwitchConfig generation may be applied but not confirmed,
@@ -136,7 +136,16 @@ generation. The script applies these at first boot:
 spec:
   baseConfiguration:
     frrMode: Unified
+    breakouts:
+    - port: Ethernet0
+      mode: 4x25G
 ```
+
+It checks both before it changes anything. Then it breaks out the ports, sets
+the hostname, saves all of it to `config_db.json` in one write, switches the
+FRR mode, and installs and starts the switchlet.
+
+#### FRR mode
 
 `frrMode: Unified` runs `frrcfgd`, which the default BGP backend needs. The
 script sets `frr_mgmt_framework_config` to `true` and
@@ -158,9 +167,51 @@ and names what it found:
 
 Reinstall the switch, start it without a routing preset, or remove `frrMode`.
 
-Port breakouts are not part of the base configuration yet. Set them on the
-switch by hand before the first `SwitchConfig` generation that uses the new
-ports.
+#### Port breakouts
+
+`breakouts` sets the mode of parent ports. `mode` is a key of `breakout_modes`
+for that port in the `platform.json` of the switch, spelled exactly as there
+(`1x100G[40G]`, not `1x100G`). The cluster checks only the form of the names
+and modes and that no port is listed twice; whether the platform has the mode
+is known on the switch. Modes that use only some of the lanes work if SONiC
+offers them. A port that is not listed keeps its layout, also when an entry is
+removed later.
+
+The script runs SONiC's own `config interface breakout`, without `-f`,
+for each port that does not have its mode yet. Then it checks that CONFIG_DB
+holds exactly the ports SONiC computes for the mode and that nothing else
+changed, and waits up to 90 seconds until the new ports exist in `APPL_DB`,
+`STATE_DB` and the kernel. Only then are they saved. New ports are admin down
+until a `SwitchConfig` says otherwise.
+
+A port that has its mode, running and saved, is left alone, whatever is
+configured on it: running the script again changes nothing. Otherwise the
+script stops with "This run changed nothing", before it sets the hostname, if:
+
+- the platform has no `platform.json` and `hwsku.json`, or not this port or mode;
+- the running or the saved configuration refers to a port the breakout deletes
+  or creates: an IP address, a VLAN or port channel member, an ACL, buffer or
+  QoS rows, or a changed `PORT` row such as a description. SONiC's `t1` and
+  `l2` presets contain such rows;
+- a port has an address that is not in CONFIG_DB. ZTP itself may run over it;
+- the switch has run its switchlet or an agent already;
+- the ports are in no known layout, or not created yet by `orchagent`.
+
+A breakout that fails later is reported, and `config_db.json` stays as it was:
+
+| The message ends with | What to do |
+| --- | --- |
+| Reboot the switch to return to the previous ports | Reboot, solve the reason, and run the script again. It refuses to work on half-changed ports. |
+| Run `systemctl restart swss` | CONFIG_DB is right, but a new port does not work. After the restart the next run checks the ports and saves them. |
+
+The script does not undo a breakout by itself.
+
+The base configuration is for the first boot. Changing `breakouts` does
+nothing on a switch that runs its switchlet, and the script then refuses
+instead of changing the ports. Changing a breakout on a running switchlet
+switch is not supported yet
+([#158](https://github.com/kubermatic-labs/sonic-operator/issues/158)); it
+needs a reinstall.
 
 ### ONIE boot discovery
 

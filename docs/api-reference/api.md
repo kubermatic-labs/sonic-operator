@@ -291,6 +291,23 @@ _Appears in:_
 
 
 
+#### BaseBreakout
+
+
+
+BaseBreakout is the layout of one parent port at first boot.
+
+
+
+_Appears in:_
+- [BaseConfiguration](#baseconfiguration)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `port` _string_ | Port is the parent port, for example Ethernet0. |  | MaxLength: 32 <br />Pattern: `^Ethernet(0\|[1-9][0-9]*)$` <br /> |
+| `mode` _string_ | Mode is a breakout mode exactly as the platform.json of the switch<br />names it for the port, for example 4x25G or 1x100G[40G]. |  | MaxLength: 64 <br />Pattern: `^[1-9][0-9]\{0,5\}x[1-9][0-9]\{0,5\}G?(\[[1-9][0-9]\{0,5\}G?(,[1-9][0-9]\{0,5\}G?)*\])?(\([1-9][0-9]\{0,5\}\))?(\+[1-9][0-9]\{0,5\}x[1-9][0-9]\{0,5\}G?(\[[1-9][0-9]\{0,5\}G?(,[1-9][0-9]\{0,5\}G?)*\])?(\([1-9][0-9]\{0,5\}\))?)*$` <br /> |
+
+
 #### BaseConfiguration
 
 
@@ -306,6 +323,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `frrMode` _[FRRMode](#frrmode)_ | FRRMode sets the FRR mode at first boot. Unified runs frrcfgd, which the<br />default BGP backend needs. A switch that is not in this mode and already<br />has routing configuration, or has run its switchlet, is refused and left<br />unchanged. If omitted, the mode is left as it is. |  | Enum: [Unified] <br /> |
+| `breakouts` _[BaseBreakout](#basebreakout) array_ | Breakouts sets the layout of parent ports at first boot. The switch<br />refuses a mode its platform does not have, and a parent port that is<br />already configured or not in this layout once its switchlet has run, and<br />is left unchanged. A port that is not listed keeps its layout. |  | MaxItems: 256 <br /> |
 
 
 #### BreakoutManagementPolicy
