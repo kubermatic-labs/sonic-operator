@@ -231,10 +231,14 @@ left() {
   vlab::log "LEFT ON ${sw}: $1"
   printf 'LEFT ON %s: %s\n' "${sw}" "$1" >>"${REPORT}"
 }
-settled() { # the newest generation is applied
+# settled succeeds once the running switchlet applied and saved the newest
+# generation. The status alone does not say that: after a reinstallation it still
+# holds what the switchlet before reported for the same generation.
+settled() {
   local g
   g="$(sl::sc_field "${sw}" '{.metadata.generation}')"
-  [[ -n "${g}" && "$(sl::sc_field "${sw}" '{.status.appliedGeneration}')" == "${g}" ]]
+  [[ -n "${g}" && "$(sl::sc_field "${sw}" '{.status.appliedGeneration}')" == "${g}" ]] || return 1
+  [[ "$(vlab::ssh "${ip}" 'sudo journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value sonic-operator-agent.service)"')" == *"generation ${g} applied, confirmed and persisted"* ]]
 }
 # children_gone succeeds once the switchlet's report lists the parent and none of
 # the ports the breakout added.
