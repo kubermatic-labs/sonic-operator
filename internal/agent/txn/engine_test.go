@@ -685,6 +685,36 @@ func TestSynchronousConfirm(t *testing.T) {
 	}
 }
 
+// A confirmation that hangs, as over a path the generation cut, must not hold
+// up the rollback past the deadline.
+func TestSynchronousConfirmEndsAtDeadline(t *testing.T) {
+	f := newFixture(t)
+	calls := 0
+	f.e = f.open(t, Options{Confirm: func(ctx context.Context, _ Generation) error {
+		calls++
+		if calls == 1 {
+			f.clock.advance(DefaultDeadline - 100*time.Millisecond)
+			return errors.New("API unreachable")
+		}
+		select {
+		case <-ctx.Done():
+			f.clock.advance(time.Second)
+			return ctx.Err()
+		case <-time.After(10 * time.Second):
+			t.Error("the confirmation is not bounded by the deadline")
+			f.clock.advance(time.Second)
+			return errors.New("API unreachable")
+		}
+	}})
+	r, err := f.e.Apply(t.Context(), f.plan(1, "a"), "c1")
+	if err != nil || r.Outcome != OutcomeRolledBack || calls != 2 {
+		t.Fatalf("%+v %v calls=%d", r, err, calls)
+	}
+	if v, ok := f.dev.get("VRF"); ok {
+		t.Fatalf("not restored: %q", v)
+	}
+}
+
 func TestSlowGroupExtendsDeadline(t *testing.T) {
 	f := newFixture(t)
 	f.group.deadline = 5 * time.Minute

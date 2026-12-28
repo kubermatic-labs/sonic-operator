@@ -758,7 +758,12 @@ func (e *Engine) Apply(ctx context.Context, plan Plan, conn string) (Report, err
 			}
 			continue
 		}
-		err := e.opts.Confirm(inner, plan.Generation)
+		// One attempt can hang on a path the generation cut. It ends at the
+		// deadline, so that it does not hold up the rollback.
+		left, _ = e.remaining(ent)
+		confirmCtx, cancel := context.WithTimeout(inner, left)
+		err := e.opts.Confirm(confirmCtx, plan.Generation)
+		cancel()
 		if err == nil {
 			break
 		}
