@@ -586,7 +586,8 @@ Schema version 1, these sections only:
 - `buffers`
 - `mlag`, once it is released (see [MLAG](#mlag))
 
-A generation with any other section (`breakouts`), with
+A generation with any other section (`breakouts`, which the [base
+configuration](provisioning.md#port-breakouts) sets at first boot), with
 `system.hostname`, or an ACL table with another stage
 (`aclTables[<name>].stage Egress`) is refused as a whole with
 reason `NotSupportedBySwitchlet`, and nothing of it is applied. The message

@@ -1,0 +1,291 @@
+{{ define "breakouts" }}
+# Base configuration: port breakouts, with SONiC's own `config interface
+# breakout`. "check" only reads. "apply" changes the running configuration,
+# verifies it and prints what the save below has to put into config_db.json,
+# together with the hostname: until then a reboot returns to the ports the
+# switch had. A parent port that already has its layout, running and saved, is
+# left alone, whatever else the switch is configured with.
+so_breakouts() {
+  python3 - "$1" {{ shellQuote .Breakouts }} <<'EOF'
+import hashlib, json, os, re, subprocess, sys, tempfile, time
+phase, wanted = sys.argv[1], json.loads(sys.argv[2])
+SAVED = "/etc/sonic/config_db.json"
+# Exist once a switchlet, or an agent that manages breakouts, has run.
+JOURNALS = ("/host/sonic-operator-transaction-journal/journal.json", "/host/sonic-operator-breakout-journal/breakout.json")
+AGENT = "sonic-operator-agent.service"
+NETDEVS = "/sys/class/net/"
+WAIT = 90  # seconds, for orchagent
+# What SONiC's own port defaults add to a PORT row; admin_status with any value.
+FACTORY = {"mtu": "9100", "tpid": "0x8100", "pfc_asym": "off", "dhcp_rate_limit": "300"}
+touched = []
+
+def stop(message, runtime=False):
+    text = "sonic-operator: spec.baseConfiguration.breakouts: " + message + ". "
+    if not touched:
+        sys.exit(text + "This run changed nothing")
+    text += ("The running configuration was changed for " + ", ".join(touched) + ", but nothing is saved: " + SAVED +
+             " is unchanged, the hostname is not set and enrollment does not start. ")
+    if runtime:
+        sys.exit(text + "Run 'systemctl restart swss', wait until the ports are back, and run the script again; or reboot to return to the previous ports")
+    sys.exit(text + "Reboot the switch to return to the previous ports, and run the script again")
+
+def output(*command):
+    return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True, check=True).stdout.strip()
+
+def running():
+    try:
+        db = json.loads(output("sonic-cfggen", "-d", "--print-data"))
+        assert isinstance(db, dict)
+        return db
+    except Exception:
+        stop("cannot read the running configuration (sonic-cfggen -d --print-data)")
+
+def saved_config():
+    try:
+        with open(SAVED, "rb") as f:
+            raw = f.read()
+        db = json.loads(raw)
+        assert isinstance(db, dict)
+    except FileNotFoundError:
+        stop(SAVED + " does not exist: the switch has no saved configuration to add the breakouts to")
+    except Exception:
+        stop(SAVED + " is not a saved configuration (not a JSON object)")
+    return db, hashlib.sha256(raw).hexdigest()
+
+try:
+    from portconfig import get_child_ports
+    from sonic_py_common import device_info
+    platform_file = device_info.get_path_to_port_config_file()
+    hwsku_dir = device_info.get_paths_to_platform_and_hwsku_dirs()[1]
+except Exception as e:
+    stop("cannot find the platform files with SONiC's own libraries (" + str(e) + ")")
+if not platform_file or not platform_file.endswith(".json"):
+    stop("this platform and HwSKU have no platform.json and hwsku.json: SONiC offers no breakout on them")
+try:
+    with open(platform_file) as f:
+        platform = json.load(f)["interfaces"]
+    with open(os.path.join(hwsku_dir, "hwsku.json")) as f:
+        hwsku = json.load(f)["interfaces"]
+except Exception as e:
+    stop("cannot read " + platform_file + " or its hwsku.json (" + str(e) + ")")
+
+def children(parent, mode):
+    # The PORT rows `config interface breakout` writes for the mode.
+    try:
+        return get_child_ports(parent, mode, platform_file)
+    except Exception as e:
+        stop("SONiC cannot compute the ports of " + parent + " in mode " + mode + " from " + platform_file + " (" + repr(e) + ")")
+
+def lanes(row):
+    return [lane.strip() for lane in str(row.get("lanes", "")).split(",") if lane.strip()]
+
+def differs(rows, parent, want):
+    # The rows on the parent's lanes are not exactly want.
+    own = set(lanes(platform[parent]))
+    have = {name for name, row in rows.items() if own & set(lanes(row))}
+    return have != set(want) or any(lanes(rows[name]) != lanes(want[name]) for name in want)
+
+def layout(where, db, parent, mode):
+    """The breakout mode of the parent in db, once its ports match it."""
+    current = ((db.get("BREAKOUT_CFG") or {}).get(parent) or {}).get("brkout_mode")
+    rows = db.get("PORT") or {}
+    if not current:
+        stop("the " + where + " has no BREAKOUT_CFG|" + parent + ", so SONiC cannot change its breakout")
+    if current not in platform[parent]["breakout_modes"]:
+        stop("the " + where + " sets BREAKOUT_CFG|" + parent + " to " + repr(current) + ", which " + platform_file + " does not have")
+    if differs(rows, parent, children(parent, current)) or (current != mode and any(
+            name in rows for name in children(parent, mode) if name not in children(parent, current))):
+        own = set(lanes(platform[parent]))
+        have = sorted(name for name, row in rows.items() if name in children(parent, mode) or own & set(lanes(row)))
+        hint = "" if where.startswith("saved") else "; if an earlier breakout was interrupted, reboot the switch to return to the saved ports, and run the script again"
+        stop("the ports of " + parent + " in the " + where + " (" + (", ".join(have) or "none") + ") are not those of its mode " + current + hint)
+    return current
+
+def texts(value):
+    return [str(v) for v in value] if isinstance(value, list) else [str(value)]
+
+def configured(db, parent, current, mode):
+    """What db configures on the ports the breakout deletes or creates."""
+    old, new, found = children(parent, current), children(parent, mode), []
+    names = sorted({parent, *old, *new})
+    for name, row in sorted(old.items()):
+        have = db["PORT"][name]
+        for field, value in sorted(have.items()):
+            if field == "admin_status" or value in (row.get(field), FACTORY.get(field)):
+                continue
+            if field in ("fec", "autoneg", "role") and value == (hwsku.get(parent) or {}).get(field):
+                continue
+            found.append("PORT|" + name + " " + field + "=" + str(value))
+    words = names + ["Eth" + name[len("Ethernet"):] for name in names]
+    words += [p["alias"] for p in [*old.values(), *new.values()]] + [db["PORT"][name].get("alias", "") for name in old]
+    ref = re.compile("(^|[^a-zA-Z0-9])(" + "|".join(sorted({re.escape(w) for w in words if w})) + ")([^a-zA-Z0-9]|$)")
+    for table, rows in sorted(db.items()):
+        if table == "BREAKOUT_CFG" or not isinstance(rows, dict):
+            continue
+        for key, row in sorted(rows.items()):
+            if table == "PORT" and key in old:
+                continue
+            fields = row if isinstance(row, dict) else {}
+            # "all" may include the port, as an ACL table's ports.
+            every = "all" in key.lower().split("|") or any(
+                v.strip().lower() == "all" for f, value in fields.items() if "port" in f.lower() or "member" in f.lower() for v in texts(value))
+            if every or ref.search(key) or any(ref.search(f) or any(ref.search(v) for v in texts(value)) for f, value in fields.items()):
+                found.append(table + "|" + key)
+    return found
+
+def refuse_configured(where, db, parent, current, mode):
+    found = configured(db, parent, current, mode)
+    if found:
+        more = " and %d more" % (len(found) - 10) if len(found) > 10 else ""
+        stop("the " + where + " already configures ports the breakout of " + parent + " deletes or creates (" + ", ".join(found[:10]) + more +
+             "); remove that, reinstall SONiC without a configuration preset, or remove the breakout from the Switch")
+
+def ready(names):
+    # The CLI finds a deleted port in ASIC_DB by this OID; without one it
+    # deletes the port and then fails.
+    return [n for n in names if not output("sonic-db-cli", "COUNTERS_DB", "HGET", "COUNTERS_PORT_NAME_MAP", n).startswith("oid:")
+            or not os.path.exists(NETDEVS + n)]
+
+def wait_for(remaining):
+    deadline = time.monotonic() + WAIT
+    while True:
+        left = remaining()
+        if not left or time.monotonic() > deadline:
+            return left
+        time.sleep(1)
+
+def refuse_unready(parent, current):
+    names = sorted(children(parent, current))
+    left = wait_for(lambda: ready(names))
+    if left:
+        stop("orchagent has not created " + ", ".join(left) + " after %ds (no OID in COUNTERS_DB or no kernel interface); run the script again once the switch has started" % WAIT)
+    for name in names:
+        # ZTP itself may run over a front-panel port.
+        address = output("ip", "-o", "addr", "show", "dev", name, "scope", "global")
+        if address:
+            stop(name + " has an address (" + " ".join(address.split()[2:4]) + "), so the breakout of " + parent + " would cut it off; a port that ZTP itself uses cannot be broken out")
+
+def check():
+    """The parents that are not running and saved as wanted yet."""
+    names, open_ = {}, []
+    live = running()
+    saved, digest = saved_config()
+    for w in wanted:
+        parent, mode = w["port"], w["mode"]
+        if parent not in platform:
+            stop(parent + " is not a parent port in " + platform_file)
+        if mode not in platform[parent]["breakout_modes"]:
+            stop(platform_file + " has no breakout mode " + mode + " for " + parent + "; it has " + ", ".join(platform[parent]["breakout_modes"]))
+        for name in children(parent, mode):
+            if names.setdefault(name, parent) != parent:
+                stop("the breakouts of " + names[name] + " and " + parent + " both create " + name)
+        have, kept = layout("running configuration", live, parent, mode), layout("saved configuration", saved, parent, mode)
+        if have == kept == mode:
+            continue
+        ran = [j + " exists" for j in JOURNALS if os.path.lexists(j)]
+        if subprocess.run(["systemctl", "is-active", "--quiet", AGENT], stdin=subprocess.DEVNULL).returncode == 0:
+            ran.append(AGENT + " runs")
+        if ran:
+            stop(parent + " is not in mode " + mode + ", and the switch has run its switchlet or agent already (" + ran[0] +
+                 "); the base configuration is applied only at first boot. Reinstall SONiC through ONIE, or set the breakout in the Switch back to what the switch has")
+        if have != mode and have != kept:
+            stop(parent + " is in mode " + have + " in the running and in mode " + kept + " in the saved configuration; reboot the switch or save the running configuration first")
+        refuse_configured("saved configuration", saved, parent, kept, mode)
+        if have != mode:
+            refuse_configured("running configuration", live, parent, have, mode)
+            refuse_unready(parent, have)
+        open_.append((parent, mode, have, kept))
+    return open_, digest
+
+def others(db, parent, names):
+    return {(table, key): row for table, rows in db.items() if isinstance(rows, dict) for key, row in rows.items()
+            if (table, key) != ("BREAKOUT_CFG", parent) and not (table == "PORT" and key in names)}
+
+def break_out(parent, mode, current):
+    # Read again right before the change.
+    before = running()
+    if layout("running configuration", before, parent, mode) != current:
+        stop("the breakout of " + parent + " changed while the script ran")
+    refuse_configured("running configuration", before, parent, current, mode)
+    print("sonic-operator: breaking out " + parent + " from " + current + " to " + mode, file=sys.stderr)
+    touched.append(parent)
+    # Without -f: SONiC refuses by itself if anything depends on the ports.
+    # -y does not answer its question about tables without a YANG model; the
+    # check above looked at those tables. The CLI leaves a file behind in its
+    # working directory.
+    with tempfile.TemporaryDirectory() as cwd:
+        try:
+            r = subprocess.run(["config", "interface", "breakout", parent, mode, "-y"], input="y\n", cwd=cwd, timeout=600,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+            failed, log = r.returncode != 0 and "exit status %d" % r.returncode, r.stdout
+        except (OSError, subprocess.TimeoutExpired) as e:
+            failed, log = str(e), ""
+    if failed:
+        print("\n".join(log.splitlines()[-20:]), file=sys.stderr)
+        if running() == before:
+            touched.remove(parent)
+        stop("'config interface breakout " + parent + " " + mode + "' failed (" + failed + ")")
+    after, want = running(), children(parent, mode)
+    rows = after.get("PORT") or {}
+    wrong = sorted("PORT|" + n + " " + f for n, row in want.items() for f, v in row.items() if (rows.get(n) or {}).get(f) != v)
+    if wrong or differs(rows, parent, want) or ((after.get("BREAKOUT_CFG") or {}).get(parent) or {}).get("brkout_mode") != mode:
+        stop("after the breakout of " + parent + " the running configuration does not hold the ports of mode " + mode + (" (" + ", ".join(wrong[:10]) + ")" if wrong else ""))
+    names = {*want, *children(parent, current)}
+    kept = others(after, parent, names)
+    lost = sorted("|".join(k) for k, row in others(before, parent, names).items() if kept.get(k) != row)
+    if lost:
+        stop("the breakout of " + parent + " also changed " + ", ".join(lost[:10]))
+
+def missing(open_):
+    left = []
+    for parent, mode, _, kept in open_:
+        new = children(parent, mode)
+        for n in new:
+            for db, key in (("APPL_DB", "PORT_TABLE:" + n), ("STATE_DB", "PORT_TABLE|" + n)):
+                if output("sonic-db-cli", db, "EXISTS", key) != "1":
+                    left.append(n + " is not in " + db)
+            if not os.path.exists(NETDEVS + n):
+                left.append(n + " has no kernel interface")
+        for n in children(parent, kept):
+            if n not in new and (output("sonic-db-cli", "APPL_DB", "EXISTS", "PORT_TABLE:" + n) != "0" or os.path.exists(NETDEVS + n)):
+                left.append(n + " still exists")
+    return left
+
+try:
+    open_, digest = check()
+    if phase == "apply":
+        for parent, mode, have, _ in open_:
+            if have != mode:
+                break_out(parent, mode, have)
+        # A run that stopped before its save is finished here as well.
+        touched = [p[0] for p in open_]
+        left = wait_for(lambda: missing(open_))
+        if left:
+            stop("the new ports do not work after %ds (" % WAIT + ", ".join(left[:10]) + ")", runtime=True)
+        print(json.dumps({"saved": digest, "breakouts": [
+            {"parent": parent, "mode": mode, "remove": sorted(children(parent, kept)), "ports": children(parent, mode)}
+            for parent, mode, _, kept in open_]}))
+except (subprocess.CalledProcessError, OSError, KeyError, TypeError, AttributeError, ValueError) as e:
+    stop("unexpected state (" + repr(e) + ")")
+EOF
+}
+# Checked before anything is changed, the hostname included.
+so_breakouts check || exit 1
+# The ports change before the hostname and the FRR mode, so that a failure
+# leaves both alone and no service is restarted for a switch that stops here.
+so_breakout_save="$(so_breakouts apply)" || exit 1
+{{ end }}
+{{ define "breakouts-save" }}# The breakouts verified above, in the same write as the hostname.
+moved = json.loads(os.environ["SO_BREAKOUTS"])
+if moved["breakouts"]:
+    import hashlib
+    with open(path, "rb") as f:
+        if hashlib.sha256(f.read()).hexdigest() != moved["saved"]:
+            fail(path + " changed after the port breakouts were checked against it; they are in the running configuration only")
+for b in moved["breakouts"]:
+    ports = data.setdefault("PORT", {})
+    for name in b["remove"]:
+        ports.pop(name, None)
+    ports.update(b["ports"])
+    data["BREAKOUT_CFG"][b["parent"]]["brkout_mode"] = b["mode"]
+{{ end }}

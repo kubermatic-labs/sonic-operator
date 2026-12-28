@@ -95,6 +95,37 @@ spec:
                   BaseConfiguration is applied once by --ztp-mode=generated, at first boot.
                   Changing it later does not change a configured switch.
                 properties:
+                  breakouts:
+                    description: |-
+                      Breakouts sets the layout of parent ports at first boot. The switch
+                      refuses a mode its platform does not have, and a parent port that is
+                      already configured or not in this layout once its switchlet has run, and
+                      is left unchanged. A port that is not listed keeps its layout.
+                    items:
+                      description: BaseBreakout is the layout of one parent port at
+                        first boot.
+                      properties:
+                        mode:
+                          description: |-
+                            Mode is a breakout mode exactly as the platform.json of the switch
+                            names it for the port, for example 4x25G or 1x100G[40G].
+                          maxLength: 64
+                          pattern: ^[1-9][0-9]{0,5}x[1-9][0-9]{0,5}G?(\[[1-9][0-9]{0,5}G?(,[1-9][0-9]{0,5}G?)*\])?(\([1-9][0-9]{0,5}\))?(\+[1-9][0-9]{0,5}x[1-9][0-9]{0,5}G?(\[[1-9][0-9]{0,5}G?(,[1-9][0-9]{0,5}G?)*\])?(\([1-9][0-9]{0,5}\))?)*$
+                          type: string
+                        port:
+                          description: Port is the parent port, for example Ethernet0.
+                          maxLength: 32
+                          pattern: ^Ethernet(0|[1-9][0-9]*)$
+                          type: string
+                      required:
+                      - mode
+                      - port
+                      type: object
+                    maxItems: 256
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - port
+                    x-kubernetes-list-type: map
                   frrMode:
                     description: |-
                       FRRMode sets the FRR mode at first boot. Unified runs frrcfgd, which the

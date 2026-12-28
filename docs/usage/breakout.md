@@ -8,6 +8,13 @@ port, such as `Ethernet0`. `switchRef.name` and `port` are immutable. `mode` is
 an exact platform capability string, not a speed inferred from port numbering.
 Read `status.supportedModes` before enabling management.
 
+`SwitchPortBreakout` needs push delivery. A switch delivered by its
+[switchlet](switchlet.md) gets its breakouts at first boot, from
+[`spec.baseConfiguration.breakouts`](provisioning.md#port-breakouts) of its
+`Switch`. Changing a breakout later on a running switchlet switch is not
+supported yet
+([#158](https://github.com/kubermatic-labs/sonic-operator/issues/158)).
+
 ## Observe first
 
 The API defaults `managementPolicy` to `Observe` and `childAdminState` to `Down`.
@@ -321,7 +328,8 @@ ships no `platform.json` and no `BREAKOUT_CFG`. Lab scenario
 `047-port-breakout` installs both for one port, then checks the refusal of a
 routed port, a rollback after the agent is killed between deletion and
 addition, a split and a merge from the published image, and that
-`config interface breakout` writes the same PORT entries.
+`config interface breakout` writes the same PORT entries. `049-ztp-breakout`
+does the same for the breakout at first boot.
 
 ## Development verification
 

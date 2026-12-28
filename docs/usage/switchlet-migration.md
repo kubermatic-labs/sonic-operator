@@ -37,7 +37,7 @@ push**: afterwards the manager no longer dials it.
 | Found | What to do |
 | --- | --- |
 | `Authoritative` SwitchVLAN | Set `deletionPolicy: Orphan`, delete it, wait until it is gone, and create a SwitchVLAN with `reconcilePolicy: Owned` for the same VLAN. The policy cannot be changed in place. |
-| `SwitchPortBreakout` | Delete it; the layout stays. Set the breakout on the reinstalled switch by hand before the first SwitchConfig that uses the new ports: port breakouts are not in the [base configuration](provisioning.md#base-configuration) yet. |
+| `SwitchPortBreakout` | Add its port and mode to `spec.baseConfiguration.breakouts` of the Switch, which [breaks out the port at first boot](provisioning.md#port-breakouts), and delete the object; the ports stay until the reinstall. The check names an entry that differs from the object. |
 | `SwitchFRRMigration` | Delete it, wait until it is gone, and set `spec.baseConfiguration.frrMode: Unified` on the Switch. |
 | Egress ACLs, BGP passwords, more EVPN peers or L2VNIs than the [limits](switchlet.md#vxlan-evpn-and-dhcp-relay) | The switch cannot move while it needs them. |
 | An object that is not in the SwitchConfig | Solve the reason its `Compiled` condition gives, or the reinstalled switch does not get it. |
@@ -86,7 +86,11 @@ kubectl patch switch leaf-01 --type=merge -p '{"spec": {
 }}'
 ```
 
-Leave `baseConfiguration` out if the switch runs no BGP. Remove the push agent
+Leave `frrMode` out if the switch runs no BGP. The patch keeps the `breakouts`
+you added in step 1. Without them the reinstalled switch has the default ports
+of its platform, and a SwitchConfig that uses other ports is refused. They
+cannot be changed later without another reinstall
+([#158](https://github.com/kubermatic-labs/sonic-operator/issues/158)). Remove the push agent
 from `spec.containers`, or ZTP starts it again. Do not set
 `nextBootMode: InstallOS`: every later reboot would install SONiC again.
 
