@@ -83,7 +83,7 @@ func newRolloutLab(t *testing.T, objs ...client.Object) *rolloutLab {
 				return c.Update(ctx, obj, opts...)
 			},
 		}).Build()
-	l.r = &ArtifactRolloutReconciler{Client: l.c, APIReader: l.c, Now: func() time.Time { return l.now }}
+	l.r = &ArtifactRolloutReconciler{AllowArtifacts: true, Client: l.c, APIReader: l.c, Now: func() time.Time { return l.now }}
 	return l
 }
 
@@ -728,7 +728,7 @@ func TestArtifactRolloutEmitsAnEventWhenTheStatusIsRejected(t *testing.T) {
 			return apierrors.NewInvalid(schema.GroupKind{Group: api.GroupVersion.Group, Kind: "SwitchArtifactRollout"}, obj.GetName(), nil)
 		}}).Build()
 	recorder := events.NewFakeRecorder(10)
-	r := &ArtifactRolloutReconciler{Client: c, APIReader: c, Recorder: recorder}
+	r := &ArtifactRolloutReconciler{AllowArtifacts: true, Client: c, APIReader: c, Recorder: recorder}
 	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(ro)}); err == nil {
 		t.Fatal("rejected status write not returned")
 	}

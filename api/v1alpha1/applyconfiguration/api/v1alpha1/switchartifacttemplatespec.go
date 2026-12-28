@@ -12,24 +12,37 @@ package v1alpha1
 // The rollout writes it, with spec.switchName set, to the SwitchArtifact of
 // each switch it releases.
 type SwitchArtifactTemplateSpecApplyConfiguration struct {
-	Bootstrap *ArtifactBootstrapSpecApplyConfiguration `json:"bootstrap,omitempty"`
+	// Switchlet declares a switchlet release. The rollout must then live in
+	// the sonic-switches namespace; it names each SwitchArtifact after its
+	// switch.
+	Switchlet *ArtifactSwitchletReleaseApplyConfiguration `json:"switchlet,omitempty"`
+	Bootstrap *ArtifactBootstrapSpecApplyConfiguration    `json:"bootstrap,omitempty"`
 	// BootstrapMigrationFrom is written to each SwitchArtifact as
 	// spec.bootstrapMigrationFrom. The SwitchArtifact's own rules apply: a
 	// SwitchArtifact whose bootstrap would change without it is refused by the
 	// API server, and the rollout records that switch as failed.
-	BootstrapMigrationFrom *string                                 `json:"bootstrapMigrationFrom,omitempty"`
-	RetireLegacyHook       *bool                                   `json:"retireLegacyHook,omitempty"`
-	Activation             *string                                 `json:"activation,omitempty"`
-	Baseline               *string                                 `json:"baseline,omitempty"`
-	ManagementPolicy       *string                                 `json:"managementPolicy,omitempty"`
-	Files                  []ArtifactFileApplyConfiguration        `json:"files,omitempty"`
-	Agent                  *ArtifactAgentOptionsApplyConfiguration `json:"agent,omitempty"`
+	BootstrapMigrationFrom *string `json:"bootstrapMigrationFrom,omitempty"`
+	RetireLegacyHook       *bool   `json:"retireLegacyHook,omitempty"`
+	Activation             *string `json:"activation,omitempty"`
+	// Required with files.
+	Baseline         *string                                 `json:"baseline,omitempty"`
+	ManagementPolicy *string                                 `json:"managementPolicy,omitempty"`
+	Files            []ArtifactFileApplyConfiguration        `json:"files,omitempty"`
+	Agent            *ArtifactAgentOptionsApplyConfiguration `json:"agent,omitempty"`
 }
 
 // SwitchArtifactTemplateSpecApplyConfiguration constructs a declarative configuration of the SwitchArtifactTemplateSpec type for use with
 // apply.
 func SwitchArtifactTemplateSpec() *SwitchArtifactTemplateSpecApplyConfiguration {
 	return &SwitchArtifactTemplateSpecApplyConfiguration{}
+}
+
+// WithSwitchlet sets the Switchlet field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Switchlet field is set to the value of the last call.
+func (b *SwitchArtifactTemplateSpecApplyConfiguration) WithSwitchlet(value *ArtifactSwitchletReleaseApplyConfiguration) *SwitchArtifactTemplateSpecApplyConfiguration {
+	b.Switchlet = value
+	return b
 }
 
 // WithBootstrap sets the Bootstrap field in the declarative configuration to the given value

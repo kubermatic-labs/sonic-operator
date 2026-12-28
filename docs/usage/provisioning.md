@@ -399,8 +399,8 @@ nothing is restarted. With new digests it replaces the files it installed,
 the watchdog first, after it waited up to 5 minutes for a SwitchConfig
 generation in flight. The digests it installed are recorded in
 `/var/lib/sonic-operator/ztp-installed`. A new version that does not work is
-not rolled back ([Switchlet upgrade](../site-artifacts.md#switchlet-upgrade)
-says what is still missing for that): if the new watchdog fails its pass, the
+not rolled back (an [upgrade from the
+cluster](../site-artifacts.md#switchlet-upgrade) is): if the new watchdog fails its pass, the
 old switchlet stays, and applies nothing until the script succeeds.
 
 A `Switch` whose `spec.containers` already runs the agent with `--switchlet`
@@ -410,6 +410,50 @@ container to let the script install them.
 The artifact's signature is not verified, only its digest. The signing key
 would arrive with the same script as the digest, so it adds nothing on first
 boot.
+
+### Installing the artifact supervisor
+
+With two more flags the script also installs the artifact supervisor
+(`cmd/artifact-supervisor`). It lets the cluster [upgrade the
+switchlet](../site-artifacts.md#switchlet-upgrade) without another ZTP run, and
+rolls back a version that does not work. Both are needed together, and only
+with the four flags above.
+
+```sh
+--supervisor-artifact-url=https://files.example/v0.2.0/host-artifact-supervisor-linux-amd64
+--supervisor-artifact-digest=sha256:<hex>
+```
+
+Installing it is a decision about trust: the policy that the script writes
+(`/etc/sonic-operator-agent/artifact-baseline.json`) lets the switch run, as
+root, any switchlet that its `SwitchArtifact` declares. Read [who may declare a
+release](../site-artifacts.md#who-may-declare-a-release) first.
+
+The script checks the supervisor's digest like the others and starts it as
+`sonic-operator-artifact-supervisor.service` between the watchdog and the
+switchlet. The switchlet then runs with the unit that the supervisor
+generates, because it replaces no other. Without the flags the script installs
+what it did before; it does not remove a supervisor of an earlier run.
+
+When the script runs again:
+
+- It waits up to 5 minutes for an upgrade in flight, as for a SwitchConfig
+  generation, and stops if the upgrade has not ended by then.
+- **A switchlet that an upgrade from the cluster confirmed is kept**, also if
+  the manager's flags name another version. The script says so. To change it,
+  declare a release in the `SwitchArtifact` of the switch.
+- It stops if the kept switchlet runs with another write ceiling than
+  `--switchlet-write-ceiling`. The ceiling of such a switch changes only with a
+  reinstallation of SONiC.
+- It stops if that switchlet is not the installed one (`the switchlet that an
+  upgrade from the cluster confirmed on this switch is not the installed one`):
+  reboot the switch, so that the supervisor restores it, or reinstall SONiC.
+- It stops if it cannot read the supervisor's journal
+  (`/host/sonic-operator-artifacts/journal.json`).
+
+Use a supervisor of the same release as the manager: it refuses a policy with
+fields it does not know. After a change of the SONiC image, run ZTP again: the
+supervisor works only with the image that its policy names.
 
 ## Enrollment
 
@@ -718,6 +762,13 @@ Enrollment flags:
   `--switchlet-write-ceiling`: with the switchlet's URL and digest, the script
   installs both programs; see [Installing the
   switchlet](#installing-the-switchlet).
+- `--supervisor-artifact-url`, `--supervisor-artifact-digest`: with the flags
+  above, the script also installs the artifact supervisor; see [Installing the
+  artifact supervisor](#installing-the-artifact-supervisor).
+- `--allow-switchlet-upgrades`: release the switchlet versions that
+  `SwitchArtifact` objects declare. Off by default; needs
+  `--enable-switchlet-delivery`. See [Switchlet
+  upgrade](../site-artifacts.md#switchlet-upgrade).
 - `--enable-csr-approver`: run the process as the CSR approver and nothing
   else; see below. It is a separate Deployment (`config/switch-access`), not
   a flag of the manager that runs enrollment.
@@ -1026,6 +1077,8 @@ name:
 | `leases` | get, update |
 | `switchcommands` | get, list, watch |
 | `switchcommands/status` | get, update, patch |
+| `switchartifacts` | get, list, watch |
+| `switchartifacts/status` | get, update, patch |
 
 `list` and `watch` work only with the field selector `metadata.name=<name>`.
 The approver creates the Lease, because `create` cannot be restricted by name.
@@ -1181,7 +1234,7 @@ someone removed, which still gives its subjects what the old role grants,
 or objects of someone else's that happen to have the switch's name. Check
 them, and delete them if they are left over.
 
-The switch's own writes are confined by two more ValidatingAdmissionPolicies
+The switch's own writes are confined by three more ValidatingAdmissionPolicies
 in `config/switch-access/switch_policy.yaml`, for the group
 `sonic-operator:switches`, failing closed:
 
@@ -1199,6 +1252,11 @@ in `config/switch-access/switch_policy.yaml`, for the group
   create another switch's renewal request again and again, and although
   the approver deletes it, the other switch's renewal fails with
   `AlreadyExists` meanwhile.
+- `sonic-operator-switch-artifact`: a switch may change only
+  `status.switchlet` of its `SwitchArtifact`. It can neither declare, change
+  or delete a release, nor release one itself
+  (`status.releasedGeneration`), nor write the conditions that hold back its
+  spine or MLAG peer.
 
 CSRs are cluster-scoped, so the switch's renewal request is read through a
 ClusterRole and ClusterRoleBinding per switch identity, both named
@@ -1242,7 +1300,7 @@ in exactly the shape the controller writes:
   or release of an object that carries the per-switch labels needs only the
   prefix `sonic-switch:<name>:` (`sonic-switch-renewal:<name>:`), so that an
   object of the switch under a name that does not parse is revoked with it;
-- a ClusterRole has exactly the renewal rule above, a Role exactly the six
+- a ClusterRole has exactly the renewal rule above, a Role exactly the eight
   rules in the table, each restricted to the switch's own objects;
 - a binding binds the role of its own name to exactly one subject, the user
   its name stands for, `switch:<name>:<tag>:<generation>`;

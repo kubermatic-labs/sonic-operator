@@ -35,7 +35,9 @@ type ArtifactReconciler struct {
 	APIReader      client.Reader
 	ObserveOnly    bool
 	AllowArtifacts bool
-	NewClient      func(context.Context, client.Reader, *api.Switch) (artifactRPC, io.Closer, error)
+	// AllowSwitchletUpgrades releases SwitchArtifacts with spec.switchlet.
+	AllowSwitchletUpgrades bool
+	NewClient              func(context.Context, client.Reader, *api.Switch) (artifactRPC, io.Closer, error)
 	// MaxConcurrentReconciles bounds parallel switches. A single worker serializes
 	// every switch, so with several switches staging at once a confirmation can
 	// miss the switch-local five-minute deadline. controller-runtime never
@@ -123,6 +125,13 @@ func (r *ArtifactReconciler) Reconcile(ctx context.Context, req ctrl.Request) (r
 			dropArtifactMarker(req.NamespacedName)
 		}
 		return result, client.IgnoreNotFound(err)
+	}
+	if obj.Spec.Switchlet != nil {
+		result, err := r.reconcileSwitchlet(ctx, obj)
+		if errors.Is(err, errArtifactChanged) {
+			return ctrl.Result{Requeue: true}, nil
+		}
+		return result, err
 	}
 	// Orphan deletion: an unconfirmed update is still reverted by the supervisor;
 	// confirmed files and durable owner binding remain after resource deletion.

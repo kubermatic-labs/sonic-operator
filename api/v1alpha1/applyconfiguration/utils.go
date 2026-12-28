@@ -33,6 +33,10 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.ArtifactHostRecoverySpecApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("ArtifactMACHookSpec"):
 		return &apiv1alpha1.ArtifactMACHookSpecApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("ArtifactSwitchletRelease"):
+		return &apiv1alpha1.ArtifactSwitchletReleaseApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("ArtifactSwitchletStatus"):
+		return &apiv1alpha1.ArtifactSwitchletStatusApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("External"):
 		return &apiv1alpha1.ExternalApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("ExternalPeer"):

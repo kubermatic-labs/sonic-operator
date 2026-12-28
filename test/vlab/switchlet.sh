@@ -62,7 +62,7 @@ SL_FIXED_FLAGS=" -port -bind-address -tls-cert-file -tls-key-file -tls-client-ca
 # scenarios that pass "install" run then.
 sl::require() {
   [[ "${VLAB_ZTP_INSTALL}" != 1 || "${1:-}" == install ]] ||
-    vlab::skip "VLAB_ZTP_INSTALL=1: the generated ZTP script installs the switchlet, which 095, 096 and 097 cover"
+    vlab::skip "VLAB_ZTP_INSTALL=1: the generated ZTP script installs the switchlet, which 095, 096, 097 and 099 cover"
   [[ "${VLAB_ENROLLMENT}" == 1 && -s "${VLAB_ENROLLMENT_ENV}" ]] ||
     vlab::skip "needs VLAB_ENROLLMENT=1 for up.sh (the CSR approver, and the manager under its ServiceAccount with --enable-enrollment and the provisioning server)"
   [[ " ${VLAB_MANAGER_ARGS} " == *" --enable-switchconfig-compiler "* ]] ||

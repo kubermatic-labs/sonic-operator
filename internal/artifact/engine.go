@@ -35,6 +35,11 @@ type Policy struct {
 	Platform       map[string]string       `json:"platform,omitempty"`
 	ImageSHA256    string                  `json:"imageSHA256,omitempty"`
 	Runtime        map[string]RuntimeFile  `json:"runtime,omitempty"`
+	// SwitchletUpgrades lets the switchlet request releases for itself. Only
+	// ZTP writes it; see switchlet_request.go.
+	SwitchletUpgrades *SwitchletUpgradePolicy `json:"switchletUpgrades,omitempty"`
+	// accepted are the binaries a journal accepted under SwitchletUpgrades.
+	accepted []string
 }
 type RuntimeFile struct {
 	Container string `json:"container"`
@@ -94,6 +99,10 @@ type journal struct {
 	Unproven bool `json:"unproven,omitempty"`
 	// RestoredReached says that kube-apiserver was reached again after it.
 	RestoredReached bool `json:"restoredReached,omitempty"`
+	// Provisioned marks a release that the switchlet of a switch installed
+	// by ZTP requested; Accepted are the binaries it may install and restore.
+	Provisioned bool     `json:"provisioned,omitempty"`
+	Accepted    []string `json:"accepted,omitempty"`
 }
 type bootManifest struct {
 	Packages         []packageRecovery `json:"packages,omitempty"`
@@ -356,7 +365,7 @@ func (e *Engine) load() (*journal, error) {
 		return nil, err
 	}
 	j := &journal{}
-	if Decode(b, j) != nil || j.Version != 1 || j.Owner == "" || len(j.Token) != 32 || j.Baseline != e.Policy.Baseline || !validPhase(j.Phase) || !validReason(j.Reason) {
+	if Decode(b, j) != nil || j.Version != 1 || j.Owner == "" || len(j.Token) != 32 || j.Baseline != e.Policy.Baseline || !validPhase(j.Phase) || !validReason(j.Reason) || !validAccepted(j.Accepted) {
 		return nil, fmt.Errorf("invalid or incompatible recovery journal")
 	}
 	if _, err := hex.DecodeString(j.Token); err != nil {
@@ -473,13 +482,18 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 	}()
 	runtimeDrift := false
 	if old != nil {
+		if err := old.supersedable(b); err != nil {
+			return nil, err
+		}
+	}
+	if old != nil && !(b.Provisioned && old.settled() && old.Owner != b.Owner) {
 		if old.Owner != b.Owner || old.Target != b.Target || old.Generation > b.Generation {
 			return nil, fmt.Errorf("artifact ownership conflict")
 		}
 		if old.Generation == b.Generation && old.Identity != b.Identity() {
 			return nil, fmt.Errorf("artifact identity changed without a new generation")
 		}
-		if old.Phase != "Confirmed" && old.Phase != "RolledBack" {
+		if old.Phase != "Confirmed" && old.Phase != "RolledBack" && !(b.Provisioned && old.Phase == "Conflict") {
 			if old.Identity != b.Identity() {
 				return nil, fmt.Errorf("artifact recovery pending")
 			}
@@ -543,7 +557,7 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 	if _, err := rand.Read(token); err != nil {
 		return nil, err
 	}
-	j := &journal{Version: 1, Owner: b.Owner, Target: b.Target, Baseline: b.Baseline, Generation: b.Generation, Identity: b.Identity(), Token: hex.EncodeToString(token), Phase: "Staged", Deadline: now.Add(5 * time.Minute)}
+	j := &journal{Version: 1, Owner: b.Owner, Target: b.Target, Baseline: b.Baseline, Generation: b.Generation, Identity: b.Identity(), Token: hex.EncodeToString(token), Phase: "Staged", Deadline: now.Add(5 * time.Minute), Provisioned: b.Provisioned}
 	j.Changed = runtimeDrift
 	j.RuntimePlatformDrift = forcePlatform
 	j.RuntimeAgentDrift = runtimeDrift && !forcePlatform
@@ -624,7 +638,10 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 		j.Changed = j.Changed || (!retirementSlot(f.Slot) && (!exists || sf.ObservedHash != sf.Hash || mode != m))
 		j.Files = append(j.Files, sf)
 	}
-	if err := validateAgentPlans(e.Policy, plans); err != nil {
+	if err := e.acceptRelease(j, plans); err != nil {
+		return nil, err
+	}
+	if err := validateAgentPlans(e.policyFor(j), plans); err != nil {
 		return nil, err
 	}
 	if err := e.stageSwitchlet(j, old, b); err != nil {

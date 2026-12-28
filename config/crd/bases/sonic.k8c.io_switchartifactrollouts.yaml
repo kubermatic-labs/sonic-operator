@@ -443,6 +443,7 @@ spec:
                         && has(self.hostConfig) && self.hostConfig) || (g == ''artifacts''
                         && has(self.artifacts) && self.artifacts)))'
                   baseline:
+                    description: Required with files.
                     minLength: 1
                     type: string
                   bootstrap:
@@ -808,14 +809,35 @@ spec:
                     type: string
                   retireLegacyHook:
                     type: boolean
-                required:
-                - baseline
-                - files
+                  switchlet:
+                    description: |-
+                      Switchlet declares a switchlet release. The rollout must then live in
+                      the sonic-switches namespace; it names each SwitchArtifact after its
+                      switch.
+                    properties:
+                      sha256:
+                        description: |-
+                          SHA256 of the binary. The switch checks it before the binary is
+                          staged and again before it is installed.
+                        pattern: ^[a-f0-9]{64}$
+                        type: string
+                      url:
+                        description: |-
+                          URL is where the switch downloads the binary (http or https). Every
+                          reader of this object sees it: it must not hold a user name or a
+                          password.
+                        maxLength: 2048
+                        pattern: ^https?://[^/?#@\s]+(/[^\s]*)?$
+                        type: string
+                    required:
+                    - sha256
+                    - url
+                    type: object
                 type: object
                 x-kubernetes-validations:
                 - message: Manage requires a declared immutable bootstrap baseline
                   rule: '!has(self.managementPolicy) || self.managementPolicy != ''Manage''
-                    || has(self.bootstrap)'
+                    || has(self.bootstrap) || has(self.switchlet)'
                 - message: HostConfig requires a complete host baseline and HostGuard
                   rule: '!has(self.agent) || !has(self.agent.hostConfig) || !self.agent.hostConfig
                     || (has(self.bootstrap) && has(self.bootstrap.hostRecovery) &&
@@ -832,6 +854,15 @@ spec:
                     || !self.agent.switchConfigTransactions || (has(self.bootstrap)
                     && has(self.bootstrap.hostRecovery) && self.bootstrap.hostRecovery.journalLayout
                     == ''FleetHostV2'')'
+                - message: declare switchlet, or files and baseline
+                  rule: has(self.switchlet) || (has(self.files) && size(self.files)
+                    > 0 && has(self.baseline))
+                - message: 'switchlet stands alone: remove files, baseline, agent,
+                    bootstrap, bootstrapMigrationFrom, retireLegacyHook and activation'
+                  rule: '!has(self.switchlet) || !(has(self.files) || has(self.baseline)
+                    || has(self.agent) || has(self.bootstrap) || has(self.bootstrapMigrationFrom)
+                    || (has(self.retireLegacyHook) && self.retireLegacyHook) || (has(self.activation)
+                    && self.activation != ''AgentRestart''))'
             required:
             - selector
             - spineSelector
@@ -839,12 +870,15 @@ spec:
             type: object
             x-kubernetes-validations:
             - message: a retained slot cannot be declared in the template
-              rule: '!has(self.retainSlots) || self.template.files.all(f, !(f.slot
-                in self.retainSlots))'
+              rule: '!has(self.retainSlots) || !has(self.template.files) || self.template.files.all(f,
+                !(f.slot in self.retainSlots))'
             - message: 'the agent''s TLS pair is per switch: retain AgentCertificate
                 and AgentKey (retainSlots) instead of declaring them in the template'
-              rule: self.template.files.all(f, f.slot != 'AgentCertificate' && f.slot
-                != 'AgentKey')
+              rule: '!has(self.template.files) || self.template.files.all(f, f.slot
+                != ''AgentCertificate'' && f.slot != ''AgentKey'')'
+            - message: a switchlet release has no slots to retain
+              rule: '!has(self.template.switchlet) || !has(self.retainSlots) || size(self.retainSlots)
+                == 0'
           status:
             properties:
               aborted:

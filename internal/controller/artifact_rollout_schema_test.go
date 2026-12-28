@@ -142,7 +142,7 @@ func TestArtifactRolloutSchemaAndAPIServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := &ArtifactRolloutReconciler{Client: c, APIReader: c}
+	r := &ArtifactRolloutReconciler{AllowArtifacts: true, Client: c, APIReader: c}
 	step := func() *api.SwitchArtifactRollout {
 		t.Helper()
 		for range 3 {

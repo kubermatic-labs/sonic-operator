@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package ztp
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
+	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
+)
+
+const (
+	testSupervisorPath = "usr/local/sbin/sonic-operator-artifact-supervisor"
+	testPolicyPath     = "etc/sonic-operator-agent/artifact-baseline.json"
+	testUpgradeJournal = "host/sonic-operator-artifacts/journal.json"
+)
+
+func newSupervisedHost(t *testing.T) *ztpHost {
+	h := newZTPHost(t)
+	h.addSupervisor()
+	return h
+}
+
+func (h *ztpHost) addSupervisor() {
+	program := h.artifact("sonic-operator-artifact-supervisor", "v1")
+	h.served["/supervisor"] = program
+	h.install.Supervisor = enrollment.SwitchletArtifact{URL: h.server.URL + "/supervisor?sig=url-secret", Digest: digestOf(program)}
+}
+
+// upgraded is what the supervisor leaves behind after a confirmed upgrade.
+func (h *ztpHost) upgraded(phase string) {
+	h.t.Helper()
+	h.write(testAgentPath, "#!/bin/sh\necho upgraded\n", 0o755)
+	files := []map[string]string{}
+	for slot, p := range map[string]string{"AgentBinary": testAgentPath, "AgentUnit": testUnitPath} {
+		files = append(files, map[string]string{"slot": slot, "hash": strings.TrimPrefix(digestOf(h.read(p)), "sha256:")})
+	}
+	data, err := json.Marshal(map[string]any{"phase": phase, "active": map[string]any{"files": files}})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.write(testUpgradeJournal, string(data), 0o600)
+}
+
+func TestGeneratedScriptInstallsTheSupervisor(t *testing.T) {
+	h := newSupervisedHost(t)
+	if out, err := h.run(); err != nil {
+		t.Fatalf("script failed: %v: %s", err, out)
+	}
+	if h.read(testSupervisorPath) != h.served["/supervisor"] || h.read("etc/systemd/system/sonic-operator-artifact-supervisor.service") != artifact.SupervisorUnit {
+		t.Error("the supervisor or its unit is not the declared one")
+	}
+	// The supervisor reads exactly this file, and accepts exactly this unit.
+	image := strings.TrimPrefix(digestOf(h.read("etc/sonic/sonic_version.yml")), "sha256:")
+	want, err := artifact.ProvisionedPolicy(image, strings.TrimPrefix(h.install.Switchlet.Digest, "sha256:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy artifact.Policy
+	if got := h.read(testPolicyPath); got != string(want) || artifact.Decode([]byte(got), &policy) != nil {
+		t.Errorf("policy %s, want %s", got, want)
+	}
+	unit, err := artifact.AgentUnit(artifact.AgentOptions{HostGuard: true, Transactions: true, Ownership: true, ContainerAccess: true,
+		WriteCeiling: []string{"base", "network"}, Switchlet: &artifact.SwitchletOptions{SerialNumber: "SN-1"}})
+	if err != nil || h.read(testUnitPath) != string(unit) {
+		t.Errorf("the switchlet's unit is not the one an upgrade can replace (%v):\n%s", err, h.read(testUnitPath))
+	}
+	if info, err := os.Stat(h.path(testPolicyPath)); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("policy mode: %v %v", info, err)
+	}
+	last := -1
+	for _, c := range []string{"systemctl enable --now sonic-operator-host-recovery.timer", "systemctl restart sonic-operator-artifact-supervisor.service", "systemctl restart sonic-operator-agent.service"} {
+		at := strings.Index(h.calls(), c)
+		if at <= last {
+			t.Fatalf("%q is missing or out of order:\n%s", c, h.calls())
+		}
+		last = at
+	}
+	h.write("calls", "", 0o600)
+	h.served = nil
+	if out, err := h.run(); err != nil || strings.Contains(h.calls(), "restart") {
+		t.Fatalf("the second run changed something: %v: %s\n%s", err, out, h.calls())
+	}
+}
+
+func TestGeneratedScriptRefusesAWrongSupervisor(t *testing.T) {
+	h := newSupervisedHost(t)
+	h.served["/supervisor"] += "# changed\n"
+	out, err := h.run()
+	if err == nil || !strings.Contains(out, "it is not installed and was not run") {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for _, p := range []string{testSupervisorPath, testPolicyPath, testAgentPath, testWatchdogPath, testBootstrap} {
+		if !h.missing(p) {
+			t.Errorf("%s was written", p)
+		}
+	}
+}
+
+// A switch installed without the supervisor gets it with the next run.
+func TestGeneratedScriptAddsTheSupervisorLater(t *testing.T) {
+	h := newZTPHost(t)
+	if out, err := h.run(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	h.addSupervisor()
+	h.write("calls", "", 0o600)
+	if out, err := h.run(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if h.missing(testSupervisorPath) || !strings.Contains(h.read(testUnitPath), "--artifact-reservation-v1=true") || !strings.Contains(h.calls(), "systemctl restart sonic-operator-agent.service") {
+		t.Errorf("the switchlet does not run with the supervisor:\n%s", h.calls())
+	}
+}
+
+// Another run neither undoes an upgrade from the cluster nor gets into one.
+func TestGeneratedScriptKeepsAnUpgradedSwitchlet(t *testing.T) {
+	for name, supervised := range map[string]bool{"supervisor configured": true, "supervisor no longer configured": false} {
+		t.Run(name, func(t *testing.T) {
+			h := newSupervisedHost(t)
+			if out, err := h.run(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			h.upgraded("RolledBack")
+			upgraded := h.read(testAgentPath)
+			h.setArtifacts("v2")
+			if h.addSupervisor(); !supervised {
+				h.install.Supervisor = enrollment.SwitchletArtifact{}
+			}
+			out, err := h.run()
+			if err != nil || !strings.Contains(out, "keeping the switchlet") || h.read(testAgentPath) != upgraded {
+				t.Fatalf("the upgraded switchlet was not kept: %v: %s", err, out)
+			}
+			if h.read(testWatchdogPath) != h.watchdog {
+				t.Error("the watchdog was not updated")
+			}
+			h.install.WriteCeiling = "base"
+			if out, err := h.run(); err == nil || !strings.Contains(out, "--write-ceiling=base,network, and the manager now asks for --write-ceiling=base,") {
+				t.Fatalf("another write ceiling was ignored: %v: %s", err, out)
+			}
+			h.install.WriteCeiling = "base,network"
+			// Changed by hand since: neither kept nor overwritten.
+			h.write(testAgentPath, "foreign", 0o755)
+			if out, err := h.run(); err == nil || !strings.Contains(out, "is not the installed one") || h.read(testAgentPath) != "foreign" {
+				t.Fatalf("%v: %s", err, out)
+			}
+			for journal, want := range map[string]string{`{"phase":"AwaitingConfirmation"}`: "an upgrade is still in flight", "not json": "cannot be read"} {
+				h.write(testUpgradeJournal, journal, 0o600)
+				h.setArtifacts("v3")
+				watchdog := h.read(testWatchdogPath)
+				if out, err := h.run(); err == nil || !strings.Contains(out, want) || h.read(testWatchdogPath) != watchdog {
+					t.Fatalf("%s: %v: %s", journal, err, out)
+				}
+			}
+		})
+	}
+}

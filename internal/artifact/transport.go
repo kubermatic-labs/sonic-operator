@@ -44,6 +44,9 @@ func (e *Engine) Execute(ctx context.Context, r Request) (*Result, error) {
 	if err := MetadataOnly(r.Bundle); err != nil {
 		return nil, err
 	}
+	if r.Bundle.Provisioned {
+		return nil, fmt.Errorf("unsupported artifact operation")
+	}
 	switch r.Operation {
 	case "observe":
 		return e.ObserveContext(ctx, r.Bundle)
@@ -72,6 +75,10 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPost && r.URL.Path == switchletProofPath {
 		e.serveSwitchlet(w, r)
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == switchletUpgradePath {
+		e.serveSwitchletRequest(w, r)
 		return
 	}
 	if r.Method != http.MethodPost || r.URL.Path != "/artifact" {

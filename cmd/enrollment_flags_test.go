@@ -90,6 +90,18 @@ func TestEnrollmentFlags(t *testing.T) {
 			t.Errorf("accepted %v", args)
 		}
 	}
+	if installOpts.Install.Supervisor.URL != "" {
+		t.Error("the supervisor is installed by default")
+	}
+	supervisor := []string{"--supervisor-artifact-url=https://files.example/supervisor", "--supervisor-artifact-digest=" + digest}
+	if o, err := parse(append(install, supervisor...)...).ztpOptions(nil, ca, ""); err != nil || o.Install.Supervisor.Digest != digest {
+		t.Errorf("supervisor: %+v %v", o, err)
+	}
+	for _, args := range [][]string{append(install[:5:5], supervisor[0]), append(install[:5:5], supervisor[1]), append(install[:1:1], supervisor...)} {
+		if _, err := parse(args...).ztpOptions(nil, ca, ""); err == nil {
+			t.Errorf("accepted %v", args)
+		}
+	}
 	if opts.Switchlet == nil || opts.Switchlet.Digest == "" {
 		t.Errorf("switchlet artifact missing: %+v", opts)
 	}

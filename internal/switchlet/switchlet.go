@@ -143,6 +143,11 @@ type Config struct {
 	// Commander runs the requests of the switch's SwitchCommand; nil does
 	// not watch SwitchCommand at all.
 	Commander Commander
+	// Upgrader replaces this switchlet as the switch's SwitchArtifact
+	// declares; nil does not watch SwitchArtifact at all.
+	Upgrader Upgrader
+	// UpgradePoll is how often a running upgrade is looked at. Default 5s.
+	UpgradePoll time.Duration
 	// Releaser reports the claims that a generation dropped and the switch
 	// kept, and releases them (ReleaseClaims). nil reports only those of the
 	// last applied generation, and refuses ReleaseClaims.
@@ -211,6 +216,8 @@ type Switchlet struct {
 	wake     chan struct{}
 	// commands serves SwitchCommand; nil without a Commander.
 	commands *commandRunner
+	// upgrades serves SwitchArtifact; nil without an Upgrader.
+	upgrades *upgradeRunner
 	// applying is held while a generation is applied, through its
 	// commit-confirm window, and while a Reboot runs and the switch shuts
 	// down after it (Config.RebootApplyHold): the two never overlap.
@@ -290,6 +297,9 @@ func New(cfg Config) (*Switchlet, error) {
 	if cfg.FactsInterval <= 0 {
 		cfg.FactsInterval = DefaultFactsInterval
 	}
+	if cfg.UpgradePoll <= 0 {
+		cfg.UpgradePoll = defaultUpgradePoll
+	}
 	if cfg.RebootApplyHold <= 0 {
 		cfg.RebootApplyHold = DefaultRebootApplyHold
 	}
@@ -341,6 +351,11 @@ func New(cfg Config) (*Switchlet, error) {
 			return nil, err
 		}
 	}
+	if cfg.Upgrader != nil {
+		if err := s.newUpgradeRunner(); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
@@ -369,6 +384,10 @@ func (s *Switchlet) Run(ctx context.Context) {
 	if s.commands != nil {
 		wg.Add(1)
 		go func() { defer wg.Done(); s.runCommands(ctx) }()
+	}
+	if s.upgrades != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); s.runUpgrades(ctx) }()
 	}
 	backoff := s.cfg.MinBackoff
 	timer := time.NewTimer(time.Hour)
@@ -677,6 +696,9 @@ func (s *Switchlet) base(st *api.SwitchConfigStatus) {
 			drv.Capabilities = append(drv.Capabilities, api.SwitchConfigCapabilityVLANDeletion)
 		}
 		drv.Capabilities = append(drv.Capabilities, api.SwitchConfigCapabilityVLANOwnership)
+	}
+	if s.upgradesEnabled() {
+		drv.Capabilities = append(drv.Capabilities, api.SwitchConfigCapabilitySwitchletUpgrade)
 	}
 	drv.Version = s.cfg.DriverVersion
 	st.Driver = &drv

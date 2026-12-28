@@ -12,12 +12,19 @@ import (
 // SwitchArtifactStatusApplyConfiguration represents a declarative configuration of the SwitchArtifactStatus type for use
 // with apply.
 type SwitchArtifactStatusApplyConfiguration struct {
-	RecoveryReason        *string `json:"recoveryReason,omitempty"`
-	ObservedGeneration    *int64  `json:"observedGeneration,omitempty"`
-	ConfigurationVerified *bool   `json:"configurationVerified,omitempty"`
-	RuntimeVerified       *bool   `json:"runtimeVerified,omitempty"`
-	PersistenceVerified   *bool   `json:"persistenceVerified,omitempty"`
-	RecoveryPhase         *string `json:"recoveryPhase,omitempty"`
+	// ReleasedGeneration is the generation of a switchlet release that the
+	// manager let go: its checks passed. The switch installs no other
+	// generation. Written by the manager only.
+	ReleasedGeneration *int64 `json:"releasedGeneration,omitempty"`
+	// Switchlet is what the switch reports about a switchlet release. It is
+	// the only status field a switch may write.
+	Switchlet             *ArtifactSwitchletStatusApplyConfiguration `json:"switchlet,omitempty"`
+	RecoveryReason        *string                                    `json:"recoveryReason,omitempty"`
+	ObservedGeneration    *int64                                     `json:"observedGeneration,omitempty"`
+	ConfigurationVerified *bool                                      `json:"configurationVerified,omitempty"`
+	RuntimeVerified       *bool                                      `json:"runtimeVerified,omitempty"`
+	PersistenceVerified   *bool                                      `json:"persistenceVerified,omitempty"`
+	RecoveryPhase         *string                                    `json:"recoveryPhase,omitempty"`
 	// Target binds UID, endpoint and credential reference across retries.
 	Target   *string `json:"target,omitempty"`
 	Identity *string `json:"identity,omitempty"`
@@ -36,6 +43,22 @@ type SwitchArtifactStatusApplyConfiguration struct {
 // apply.
 func SwitchArtifactStatus() *SwitchArtifactStatusApplyConfiguration {
 	return &SwitchArtifactStatusApplyConfiguration{}
+}
+
+// WithReleasedGeneration sets the ReleasedGeneration field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the ReleasedGeneration field is set to the value of the last call.
+func (b *SwitchArtifactStatusApplyConfiguration) WithReleasedGeneration(value int64) *SwitchArtifactStatusApplyConfiguration {
+	b.ReleasedGeneration = &value
+	return b
+}
+
+// WithSwitchlet sets the Switchlet field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Switchlet field is set to the value of the last call.
+func (b *SwitchArtifactStatusApplyConfiguration) WithSwitchlet(value *ArtifactSwitchletStatusApplyConfiguration) *SwitchArtifactStatusApplyConfiguration {
+	b.Switchlet = value
+	return b
 }
 
 // WithRecoveryReason sets the RecoveryReason field in the declarative configuration to the given value

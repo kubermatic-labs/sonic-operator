@@ -61,10 +61,13 @@ func runtimePath(slot string, r RuntimeFile) bool {
 
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
 func (n *Native) Preflight(b Bundle) error {
-	if b.Bootstrap == nil {
+	if b.Provisioned {
+		if err := n.Engine.verifyProvisioned(); err != nil {
+			return err
+		}
+	} else if b.Bootstrap == nil {
 		return fmt.Errorf("bootstrap declaration must be Kubernetes-owned")
-	}
-	if err := n.Engine.verifyBootstrap(b.Owner, b.Target, b.Bootstrap); err != nil {
+	} else if err := n.Engine.verifyBootstrap(b.Owner, b.Target, b.Bootstrap); err != nil {
 		return err
 	}
 	if err := n.Baseline(); err != nil {
@@ -277,7 +280,12 @@ func (n *Native) health(agentOnly bool) error {
 		}
 		j = &copy
 	}
-	if err := e.verifyBootstrap(j.Owner, j.Target, nil); err != nil {
+	if j.Provisioned {
+		err = e.verifyProvisioned()
+	} else {
+		err = e.verifyBootstrap(j.Owner, j.Target, nil)
+	}
+	if err != nil {
 		return err
 	}
 	for _, service := range []string{"sonic-operator-agent.service", "sonic-operator-artifact-supervisor.service"} {
@@ -306,7 +314,7 @@ func (n *Native) health(agentOnly bool) error {
 	if err != nil || Digest(data) != Digest(installed) {
 		return fmt.Errorf("running and installed agent executables differ")
 	}
-	if err := ValidateAgentRelease(e.Policy, Digest(data)); err != nil {
+	if err := ValidateAgentRelease(e.policyFor(j), Digest(data)); err != nil {
 		return err
 	}
 	for _, f := range j.Files {
