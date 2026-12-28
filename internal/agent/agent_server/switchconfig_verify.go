@@ -104,8 +104,8 @@ func (s *proxyServer) observeBaseline(ctx context.Context, request *pb.ApplySwit
 // where that is expected, at runtime, and that the core daemons still run.
 // It waits a bounded time for the switch to converge. It always looks twice
 // if the context allows, because one look at a large generation can take
-// longer than the wait.
-func (s *proxyServer) verifyGeneration(ctx context.Context, request *pb.ApplySwitchConfigRequest, baseline runtimeBaseline) (*pb.ApplySwitchConfigResponse, error) {
+// longer than the wait. Each of checks must pass on the result too.
+func (s *proxyServer) verifyGeneration(ctx context.Context, request *pb.ApplySwitchConfigRequest, baseline runtimeBaseline, checks ...func(*pb.ApplySwitchConfigResponse) error) (*pb.ApplySwitchConfigResponse, error) {
 	var out *pb.ApplySwitchConfigResponse
 	var failed error
 	start := time.Now()
@@ -113,6 +113,11 @@ func (s *proxyServer) verifyGeneration(ctx context.Context, request *pb.ApplySwi
 		current, err := s.verifySwitchConfig(ctx, request)
 		if err == nil {
 			err = requireRuntime(request, current, baseline)
+		}
+		for _, check := range checks {
+			if err == nil {
+				err = check(current)
+			}
 		}
 		if err == nil {
 			err = s.requireDaemons(ctx, baseline)

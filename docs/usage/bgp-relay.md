@@ -40,7 +40,7 @@ The [FRR migration workflow](./frr-migration.md) moves a switch with empty routi
 
 ## Staged peer activation
 
-Peers are activated in two separate requests:
+A [switchlet](switchlet.md#vxlan-evpn-and-dhcp-relay) does the steps below itself: a SwitchConfig generation can create a peer with `adminState: Up`. With push delivery, peers are activated in two separate requests:
 
 1. Create `SwitchBGP` with the desired explicit prefixes (default: empty).
 2. Create the peer with `adminState: Down` and its complete address-family, limit and filter policy.
@@ -54,7 +54,7 @@ Rules for policy changes:
 - Global BGP policy changes require all CONFIG_DB peers to be Down, no dynamic groups, **and** all runtime neighbors in the target instance to be shut down in FRR. Runtime-only neighbors count too.
 - Peer policy writes also check actual FRR shutdown.
 - You cannot shut down an Up peer and edit its policy in the same request.
-- New peers created as Up, and requests that change policy and set Up together, are rejected.
+- New peers created as Up, and requests that change policy and set Up together, are rejected. A switchlet stages them instead if the peer has no enabled session.
 
 ```yaml
 # SwitchBGP spec (switchRef and managementPolicy omitted)

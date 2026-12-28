@@ -347,21 +347,6 @@ func checkConfig(f *findings, sw *api.Switch, sc *api.SwitchConfig) {
 			f.block("SwitchConfig: the switchlet refuses it: %v", err)
 		}
 	}
-	const upWarning = "%s is Up: a reinstalled switch refuses a peer that is created as Up, and rolls the whole generation back. Set it to Down before the reinstall, and to Up once the generation with it Down is applied"
-	for _, p := range sc.Spec.BGPPeers {
-		if p.AdminState == api.AdminStateUp {
-			vrf := string(p.VRF)
-			if vrf == "" {
-				vrf = "default"
-			}
-			f.warn(upWarning, "BGP peer "+string(p.Address)+" (VRF "+vrf+")")
-		}
-	}
-	for _, p := range sc.Spec.EVPNPeers {
-		if p.AdminState == api.AdminStateUp {
-			f.warn(upWarning, "EVPN peer "+string(p.Address))
-		}
-	}
 	unifiedBase := sw.Spec.BaseConfiguration != nil && sw.Spec.BaseConfiguration.FRRMode == api.FRRModeUnified
 	if len(sc.Spec.BGP) > 0 && !unifiedBase {
 		f.warn("the switch runs BGP, but spec.baseConfiguration.frrMode of the Switch is not Unified: unless the new image starts in unified mode, the switchlet refuses the SwitchConfig (RoutingModeMismatch)")

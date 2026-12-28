@@ -271,12 +271,12 @@ func TestCheckReprovision(t *testing.T) {
 			t.Errorf("no blocker %q in %s", want, blockers)
 		}
 	}
-	for _, want := range []string{"BGP peer 192.0.2.2 (VRF default) is Up", "EVPN peer 192.0.2.4 is Up", "SwitchMLAG mlag: the MLAG of the pair with spine is down", "InstallOS", "container sonic-agent", "baseConfiguration.frrMode", "1 objects are only observed", "1 objects carry a finalizer"} {
+	for _, want := range []string{"SwitchMLAG mlag: the MLAG of the pair with spine is down", "InstallOS", "container sonic-agent", "baseConfiguration.frrMode", "1 objects are only observed", "1 objects carry a finalizer"} {
 		if !strings.Contains(warnings, want) {
 			t.Errorf("no warning %q in %s", want, warnings)
 		}
 	}
-	for _, not := range []string{"192.0.2.3", "others", "SwitchVLAN v20"} {
+	for _, not := range []string{"192.0.2.3", "192.0.2.4", "is Up", "others", "SwitchVLAN v20"} {
 		if strings.Contains(out, not) {
 			t.Errorf("%q in %s", not, out)
 		}

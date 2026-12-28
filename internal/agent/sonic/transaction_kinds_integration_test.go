@@ -26,6 +26,7 @@ type kindTransaction struct {
 	engine *txn.Engine
 	clock  *transactionClock
 	saves  *int
+	dir    string
 	// refusals is how many preflights fail before one passes; preflights
 	// counts them all.
 	refusals, preflights int
@@ -68,6 +69,7 @@ func newKindTransaction(t *testing.T, seed vlanChangeDB) *kindTransaction {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	k.dir = dir
 	k.engine, err = txn.Open(dir, []txn.Group{group}, txn.Options{Clock: k.clock, Logf: t.Logf, ConfirmSettle: -1})
 	if err != nil {
 		t.Fatal(err)

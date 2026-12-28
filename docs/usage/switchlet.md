@@ -852,12 +852,44 @@ requests that push delivery sends for a `SwitchVXLANTunnel`, `SwitchVLANVNI`,
 `redundancy` in `--write-ceiling` for all but the relay. The checks and the
 order of [EVPN/VXLAN](/usage/evpn-vxlan#deployment-order) apply.
 
-**Bring an overlay up in several generations.** The agent enables a BGP or
-EVPN peer only after it was saved `Down`. A generation that creates peers as
-`Up` is rolled back and not tried again until the SwitchConfig changes. That
-also holds for a reprovisioned switch: set the peers to `Down` first, then to
-`Up` as the deployment order says. `kubectl sonic reprovision check` lists the
-peers that are `Up`.
+**Peers come up last.** A generation can create BGP and EVPN peers with
+`adminState: Up`, also the first one of a new or reinstalled switch. A session
+must never run without its filters and limits, so the agent applies such a
+generation in steps, inside one transaction:
+
+1. It writes everything, with the peers that have no session yet shut down.
+   These are the peers that CONFIG_DB does not have or has shut down.
+2. It checks that the generation is in effect: FRR runs those peers shut down
+   with their complete policy and, for EVPN, the L2VNIs are in FRR and in the
+   switch hardware. If that does not hold within 15 seconds, no peer is
+   enabled.
+3. It enables the EVPN address families, then the BGP peers.
+4. It verifies the whole generation and confirms it over a new connection to
+   kube-apiserver, as always.
+
+A failure at any point rolls everything back, and nothing is saved before the
+confirmation. The rollback first shuts down the sessions that the generation
+started and waits up to 3 seconds for FRR, then removes the configuration.
+
+A generation is verified without waiting for a session to be established. If
+the path to kube-apiserver uses routes of the new peers, the confirmation is
+tried until the deadline of the transaction; a session that needs longer than
+that means a rollback.
+
+A session that is already enabled is never shut down to get a change through.
+The generation is refused and rolled back, and the message names what to do.
+Set the BGP peers to `Down` in a generation of their own, and the EVPN peer too
+if its policy changes. Then make the change; the same generation can set the
+peers to `Up` again. This applies to:
+
+- a change to the policy of an enabled peer (address families, prefixes,
+  limits, remote ASN, local address), or an EVPN peer added to an enabled BGP
+  peer;
+- a change to `bgp`, such as `prefixes`, while a peer of the instance is
+  enabled;
+- a first `SwitchEVPN` in state `Up`, or a new L2VNI once EVPN is advertised,
+  while any BGP peer is enabled. A new L2VNI must also be one of the mappings
+  that the advertisement was applied with.
 
 The SwitchConfig does not carry everything the device objects hold. The
 switchlet recovers it, or refuses the generation with reason `InvalidSpec` and
@@ -885,6 +917,12 @@ switchlet sends the whole generation. It therefore refuses, with reason
   which is 6 EVPN peers on a switch that advertises L2VNIs and 7 on a spine
   that does not;
 - more than 64 L2VNIs, which are checked together.
+
+Enabling new peers takes about 12 more commands in SONiC's containers, whatever
+the number of peers. That is about 3 seconds in the estimate the limits are
+based on, plus the time until FRR and the hardware have the generation. The
+estimate leaves little room at the limit: about 40 of the 45 seconds for a first
+generation with one L2VNI and 6 BGP and EVPN peers.
 
 The limits come from an estimate and were not measured on switch hardware. DHCP
 relays are checked one at a time too, but have no limit, as in push delivery. A
