@@ -120,6 +120,9 @@ type generatedInstallData struct {
 	// stages them as, and Unit is the switchlet's.
 	Files []generatedFile
 	Unit  generatedFile
+	// DownloadCA is a base64-encoded PEM CA bundle that the downloads trust
+	// in addition to the switch's system trust store. Empty adds none.
+	DownloadCA string
 	// Supervisor is nil when none is installed.
 	Supervisor *generatedSupervisor
 	// SupervisorJournal is read whether or not this run installs one.

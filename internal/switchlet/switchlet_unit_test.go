@@ -14,6 +14,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -235,6 +237,90 @@ func TestEnrollRedeemsTheJoinTokenAndPollsForTheCertificate(t *testing.T) {
 	b.JoinToken = "spent"
 	if _, err := e.Enroll(t.Context(), &b, Device{SerialNumber: "SN1", MACAddress: "x"}, mustCSR(t, key, testUser)); !errors.Is(err, ErrEnrollmentRefused) {
 		t.Fatalf("spent token: %v", err)
+	}
+}
+
+// A provisioning server with a certificate of a private CA is trusted through
+// the bootstrap, for enrollment only, and nothing else is.
+func TestEnrollTrustsTheServerCAOfTheBootstrap(t *testing.T) {
+	signer := newTestCA(t)
+	var requests atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(enrollment.EnrollResponse{CertificateSigningRequestName: "csr-1", Username: testUser})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(enrollment.CertificateResponse{Status: "Issued", Certificate: "issued"})
+	}))
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
+	defer srv.Close()
+	toPEM := func(c *x509.Certificate) string {
+		return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
+	}
+	// The certificate of httptest signs itself.
+	serverCA, otherCA := toPEM(srv.Certificate()), toPEM(signer.cert)
+	for name, tc := range map[string]struct {
+		enrollCA, apiCA, url, want string
+	}{
+		"CA of the server":            {enrollCA: serverCA, apiCA: otherCA},
+		"old and new CA":              {enrollCA: otherCA + serverCA, apiCA: otherCA},
+		"unrelated CA":                {enrollCA: otherCA, apiCA: otherCA, want: "unknown authority"},
+		"no CA":                       {apiCA: otherCA, want: "unknown authority"},
+		"the API server's CA is none": {apiCA: serverCA, want: "unknown authority"},
+		"unreadable CA":               {enrollCA: "x", apiCA: otherCA, want: "--enrollment-server-ca-file"},
+		"CA without https":            {enrollCA: serverCA, apiCA: otherCA, url: "http://127.0.0.1:1", want: "not https"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			requests.Store(0)
+			base := srv.URL
+			if tc.url != "" {
+				base = tc.url
+			}
+			b, err := LoadBootstrap(writeBootstrap(t, enrollment.Bootstrap{Switch: "leaf1", Username: testUser, JoinToken: "tok",
+				EnrollURL: base + "/enroll", CertificateURL: base + "/enroll/certificate/",
+				APIServer: "https://api.example:6443", APIServerCABundle: tc.apiCA, EnrollCABundle: tc.enrollCA}, 0o600))
+			if err != nil {
+				t.Fatal(err)
+			}
+			block, _ := pem.Decode([]byte(tc.apiCA))
+			want := x509.NewCertPool()
+			apiCert, err := x509.ParseCertificate(block.Bytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want.AddCert(apiCert)
+			if !EndpointOf(b).CA.Equal(want) {
+				t.Error("the enrollment CA changed the trust for kube-apiserver")
+			}
+			cert, err := (&Enroller{Poll: time.Millisecond, Logf: t.Logf}).Enroll(t.Context(), b, Device{SerialNumber: "SN1", MACAddress: "x"}, []byte("csr"))
+			if tc.want == "" {
+				if err != nil || string(cert) != "issued" {
+					t.Fatalf("certificate %q, error %v", cert, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) || errors.Is(err, ErrEnrollmentRefused) {
+				t.Fatalf("error %v, want %q and not a refused token", err, tc.want)
+			}
+			if requests.Load() != 0 {
+				t.Error("the join token was sent to a server that is not trusted")
+			}
+		})
+	}
+}
+
+// A field of a newer manager does not keep the switchlet from starting.
+func TestLoadBootstrapIgnoresUnknownFields(t *testing.T) {
+	caPEM, _ := json.Marshal(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: newTestCA(t).cert.Raw})))
+	path := filepath.Join(t.TempDir(), "bootstrap.json")
+	if err := os.WriteFile(path, fmt.Appendf(nil, `{"switch":"leaf1","username":%q,"apiServer":"https://10.0.0.1:6443","apiServerCABundle":%s,"future":{"a":1}}`, testUser, caPEM), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := LoadBootstrap(path); err != nil || b.EnrollCABundle != "" {
+		t.Fatalf("load: %+v %v", b, err)
 	}
 }
 

@@ -112,7 +112,16 @@ so_check() {
   so_fail "$1 (sha256 ${have}) was not installed by this script (left unchanged); if it is not needed, stop the service that uses it and remove it, or reinstall SONiC through ONIE"
 }
 
-# so_fetch URL DISPLAY SHA256 PATH PROGRAM NAME stages the artifact as NAME,
+{{ with .DownloadCA }}# The downloads trust the CA of the provisioning server in addition to the
+# system's: the files may come from either kind of server, and their digests
+# are checked whoever serves them. The system's trust store is not changed.
+{
+  cat /etc/ssl/certs/ca-certificates.crt 2>/dev/null || true
+  echo
+  printf '%s' {{ shellQuote . }} | base64 -d
+} >"${so_tmp}/download-ca.pem" || so_fail "cannot write the CA bundle for the downloads"
+
+{{ end }}# so_fetch URL DISPLAY SHA256 PATH PROGRAM NAME stages the artifact as NAME,
 # unless PATH already is that artifact.
 so_fetch() {
   local have code
@@ -121,9 +130,9 @@ so_fetch() {
   else
     # Only the status is printed: curl's own message can hold the URL, which
     # may carry a credential.
-    if ! code="$(curl -fsL --proto '=http,https' --connect-timeout 15 --max-time 900 --max-filesize 268435456 \
+    if ! code="$(curl -fsL {{ if .DownloadCA }}--cacert "${so_tmp}/download-ca.pem" {{ end }}--proto '=http,https' --connect-timeout 15 --max-time 900 --max-filesize 268435456 \
       --retry 3 --retry-delay 5 -o "${so_tmp}/$6" -w '%{http_code}' "$1" 2>/dev/null)"; then
-      so_fail "cannot download $5 from $2 (HTTP status ${code:-none}; 000 means that the server was not reached)"
+      so_fail "cannot download $5 from $2 (HTTP status ${code:-none}; 000 means that the server was not reached or its certificate is not trusted)"
     fi
   fi
   have="$(so_sha "${so_tmp}/$6")" || so_fail "cannot read the download of $5"

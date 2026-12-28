@@ -3,6 +3,7 @@
 package enrollment
 
 import (
+	"bytes"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
@@ -42,6 +43,10 @@ type Bootstrap struct {
 	APIServer string `json:"apiServer"`
 	// APIServerCABundle is the PEM CA bundle that verifies APIServer.
 	APIServerCABundle string `json:"apiServerCABundle"`
+	// EnrollCABundle is the PEM CA bundle that verifies EnrollURL and
+	// CertificateURL, in place of the switch's system trust store. Empty
+	// means the system trust store. It is never used for APIServer.
+	EnrollCABundle string `json:"enrollCABundle,omitempty"`
 	// Switchlet identifies the switchlet artifact to install.
 	Switchlet *SwitchletArtifact `json:"switchlet,omitempty"`
 }
@@ -78,6 +83,35 @@ func (a *SwitchletArtifact) Validate() error {
 		}
 	}
 	return nil
+}
+
+// ParseCABundle returns the certificates of a PEM CA bundle. The bundle is
+// handed to switches, so a block that is not a certificate, such as a private
+// key, is refused, and so is one that cannot be read.
+func ParseCABundle(bundle []byte) ([]*x509.Certificate, error) {
+	var certs []*x509.Certificate
+	blocks := bytes.Count(bundle, []byte("-----BEGIN "))
+	for rest := bundle; ; {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			return nil, fmt.Errorf("the CA bundle holds a PEM block %q; it must hold certificates only", block.Type)
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("certificate %d of the CA bundle: %w", len(certs)+1, err)
+		}
+		certs = append(certs, cert)
+	}
+	if len(certs) == 0 {
+		return nil, fmt.Errorf("the CA bundle contains no PEM certificate")
+	}
+	if len(certs) != blocks {
+		return nil, fmt.Errorf("the CA bundle has %d PEM blocks, but only %d can be read", blocks, len(certs))
+	}
+	return certs, nil
 }
 
 // ValidateAPIServer checks the API server URL and CA bundle.

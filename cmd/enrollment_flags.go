@@ -5,6 +5,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -23,6 +24,7 @@ type enrollmentFlags struct {
 	apiServer         string
 	apiServerCAFile   string
 	serverURL         string
+	serverCAFile      string
 	switchletURL      string
 	switchletDigest   string
 	switchletKeyFile  string
@@ -56,6 +58,9 @@ func (f *enrollmentFlags) bind(fs *flag.FlagSet) {
 	fs.StringVar(&f.apiServer, "enrollment-apiserver-url", "", "kube-apiserver https URL as switches reach it, written into the enrollment bootstrap. Required with --enable-enrollment.")
 	fs.StringVar(&f.apiServerCAFile, "enrollment-apiserver-ca-file", "", "PEM CA bundle that verifies --enrollment-apiserver-url. Defaults to the CA of the manager's own kube-apiserver connection.")
 	fs.StringVar(&f.serverURL, "enrollment-server-url", "", "Base URL of the provisioning server as switches reach it. Defaults to the scheme and host of each ZTP request.")
+	fs.StringVar(&f.serverCAFile, "enrollment-server-ca-file", "", "PEM CA bundle that verifies --enrollment-server-url, for a certificate of a private CA. Requires that flag with an https URL. Written into the enrollment bootstrap: "+
+		"the switchlet then trusts only this bundle for enrollment, and the generated ZTP script trusts it in addition to the switch's system trust store when it downloads the artifacts. "+
+		"It is not used for kube-apiserver. Defaults to the switch's system trust store.")
 	fs.StringVar(&f.switchletURL, "switchlet-artifact-url", "", "Download URL (http or https) of the switchlet binary (cmd/switchlet). The generated ZTP script then installs it, and the rollback watchdog, on every enrolling Switch. "+
 		"Requires --switchlet-artifact-digest, --watchdog-artifact-url and --watchdog-artifact-digest.")
 	fs.StringVar(&f.switchletDigest, "switchlet-artifact-digest", "", "Digest (sha256:<hex>) of the switchlet binary. The script installs nothing whose digest differs.")
@@ -150,6 +155,9 @@ func (f *enrollmentFlags) ztpOptions(issuer ztp.TokenIssuer, restCAData []byte, 
 		return nil, err
 	}
 	opts := &ztp.EnrollmentOptions{Issuer: issuer, APIServer: f.apiServer, APIServerCABundle: ca, ServerURL: f.serverURL}
+	if opts.ServerCABundle, err = f.serverCABundle(read); err != nil {
+		return nil, err
+	}
 	if f.switchletDigest != "" || f.switchletURL != "" || f.switchletKeyFile != "" {
 		artifact := &enrollment.SwitchletArtifact{URL: f.switchletURL, Digest: f.switchletDigest}
 		if f.switchletKeyFile != "" {
@@ -168,6 +176,25 @@ func (f *enrollmentFlags) ztpOptions(issuer ztp.TokenIssuer, restCAData []byte, 
 		return nil, err
 	}
 	return opts, nil
+}
+
+// serverCABundle returns the checked content of --enrollment-server-ca-file,
+// or nil without that flag.
+func (f *enrollmentFlags) serverCABundle(read func(string) ([]byte, error)) ([]byte, error) {
+	if f.serverCAFile == "" {
+		return nil, nil
+	}
+	if u, err := url.Parse(f.serverURL); err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, fmt.Errorf("--enrollment-server-ca-file requires --enrollment-server-url with an https URL: the bundle verifies that server")
+	}
+	ca, err := read(f.serverCAFile)
+	if err != nil {
+		return nil, fmt.Errorf("reading --enrollment-server-ca-file: %w", err)
+	}
+	if _, err := enrollment.ParseCABundle(ca); err != nil {
+		return nil, fmt.Errorf("--enrollment-server-ca-file %s: %w", f.serverCAFile, err)
+	}
+	return ca, nil
 }
 
 // switchletInstall returns what the generated ZTP script installs, or nil

@@ -63,6 +63,11 @@ type EnrollmentOptions struct {
 	// ServerURL is the provisioning server's base URL as switches reach it.
 	// When empty it is derived from the ZTP request.
 	ServerURL string
+	// ServerCABundle is the PEM CA bundle that verifies ServerURL, which
+	// must then be https. The switchlet enrolls with it in place of its
+	// system trust store, and the script's downloads trust it in addition.
+	// Empty means the switch's system trust store for both.
+	ServerCABundle []byte
 	// Switchlet optionally identifies the switchlet artifact.
 	Switchlet *enrollment.SwitchletArtifact
 	// Install, when set, makes the script install the switchlet and its
@@ -101,6 +106,9 @@ func (h *generatedHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			handleErr(w, fmt.Errorf("switchlet installation for switch %q: %w", matched.Name, err))
 			return
+		}
+		if data.Install != nil && len(h.enrollment.ServerCABundle) != 0 {
+			data.Install.DownloadCA = base64.StdEncoding.EncodeToString(h.enrollment.ServerCABundle)
 		}
 		if data.Install != nil && data.SaveLock == "" {
 			data.SaveLock = switchletSaveLock
@@ -204,6 +212,7 @@ func (h *generatedHandler) enrollmentData(r *http.Request, sw *networkingv1alpha
 		RenewalCertificateSigningRequest: enrollment.RenewalCSRName(sw.Name),
 		APIServer:                        h.enrollment.APIServer,
 		APIServerCABundle:                string(h.enrollment.APIServerCABundle),
+		EnrollCABundle:                   string(h.enrollment.ServerCABundle),
 		Switchlet:                        h.enrollment.Switchlet,
 	}
 	encoded, err := json.Marshal(bootstrap)

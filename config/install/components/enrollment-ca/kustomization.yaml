@@ -1,0 +1,36 @@
+# Optional: the CA of the provisioning server, for a certificate that the
+# switches' system trust store does not cover, such as one of a private CA.
+# The manager writes it into the ZTP script, and the switchlet enrolls with it
+# (--enrollment-server-ca-file, see docs/usage/provisioning.md). It needs an
+# https URL in the key enrollment-server-url of the ConfigMap
+# sonic-operator-switchlet-install.
+#
+# Before you apply, create the ConfigMap sonic-operator-enrollment-ca in
+# sonic-operator-system with the PEM bundle in the key ca.crt. The manager's
+# pod does not start until it exists. Certificates only: every switch gets it.
+# The manager reads it at start; restart it after a change.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+- target:
+    kind: Deployment
+    name: sonic-operator-controller-manager
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --enrollment-server-ca-file=/etc/sonic-operator/enrollment-ca/ca.crt
+    - op: add
+      path: /spec/template/spec/containers/0/volumeMounts/-
+      value:
+        name: enrollment-ca
+        mountPath: /etc/sonic-operator/enrollment-ca
+        readOnly: true
+    - op: add
+      path: /spec/template/spec/volumes/-
+      value:
+        name: enrollment-ca
+        configMap:
+          name: sonic-operator-enrollment-ca
+          items:
+          - key: ca.crt
+            path: ca.crt

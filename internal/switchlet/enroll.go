@@ -5,6 +5,7 @@ package switchlet
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -114,7 +115,6 @@ func parseRetryAfter(h string, now time.Time) time.Duration {
 
 // Enroller redeems the join token of a bootstrap for a client certificate.
 type Enroller struct {
-	HTTP *http.Client
 	// Poll is the interval between certificate polls. Default
 	// DefaultEnrollPoll. A 429 answer with Retry-After makes the next poll
 	// wait at least that long.
@@ -134,8 +134,13 @@ func (e *Enroller) Enroll(ctx context.Context, b *enrollment.Bootstrap, dev Devi
 	if err != nil {
 		return nil, err
 	}
+	client, err := enrollClient(b)
+	if err != nil {
+		return nil, err
+	}
+	defer client.CloseIdleConnections()
 	var resp enrollment.EnrollResponse
-	status, raw, retryAfter, err := e.do(ctx, http.MethodPost, b.EnrollURL, body, &resp)
+	status, raw, retryAfter, err := e.do(ctx, client, http.MethodPost, b.EnrollURL, body, &resp)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +164,7 @@ func (e *Enroller) Enroll(ctx context.Context, b *enrollment.Bootstrap, dev Devi
 	}
 	for {
 		var cr enrollment.CertificateResponse
-		status, raw, retryAfter, err := e.do(ctx, http.MethodGet, certURL, nil, &cr)
+		status, raw, retryAfter, err := e.do(ctx, client, http.MethodGet, certURL, nil, &cr)
 		wait := poll
 		switch {
 		case err != nil:
@@ -185,9 +190,34 @@ func (e *Enroller) Enroll(ctx context.Context, b *enrollment.Bootstrap, dev Devi
 	}
 }
 
+// enrollClient returns the client for the enrollment endpoints of b. With a
+// CA bundle in the bootstrap it trusts that bundle only, not the system trust
+// store, and requires https: the first request carries the join token. The
+// connection to kube-apiserver does not use this client.
+func enrollClient(b *enrollment.Bootstrap) (*http.Client, error) {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	if b.EnrollCABundle != "" {
+		certs, err := enrollment.ParseCABundle([]byte(b.EnrollCABundle))
+		if err != nil {
+			return nil, fmt.Errorf("enrollCABundle of the bootstrap: %w; correct the manager's --enrollment-server-ca-file and run ZTP on the switch again", err)
+		}
+		for _, target := range []string{b.EnrollURL, b.CertificateURL} {
+			if u, err := url.Parse(target); err != nil || u.Scheme != "https" {
+				return nil, errors.New("the bootstrap has an enrollCABundle, but its enrollment URLs are not https; correct the manager's --enrollment-server-url and run ZTP on the switch again")
+			}
+		}
+		pool := x509.NewCertPool()
+		for _, cert := range certs {
+			pool.AddCert(cert)
+		}
+		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	}
+	return &http.Client{Transport: tr, Timeout: 30 * time.Second}, nil
+}
+
 // do sends one request. It returns the status, the body and, for a 429
 // answer, the Retry-After the server asked for.
-func (e *Enroller) do(ctx context.Context, method, target string, body []byte, out any) (int, string, time.Duration, error) {
+func (e *Enroller) do(ctx context.Context, c *http.Client, method, target string, body []byte, out any) (int, string, time.Duration, error) {
 	var r io.Reader
 	if body != nil {
 		r = bytes.NewReader(body)
@@ -198,10 +228,6 @@ func (e *Enroller) do(ctx context.Context, method, target string, body []byte, o
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
-	}
-	c := e.HTTP
-	if c == nil {
-		c = &http.Client{Timeout: 30 * time.Second}
 	}
 	resp, err := c.Do(req)
 	if err != nil {

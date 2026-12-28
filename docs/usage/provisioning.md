@@ -448,6 +448,44 @@ The artifact's signature is not verified, only its digest. The signing key
 would arrive with the same script as the digest, so it adds nothing on first
 boot.
 
+### Private CA for the provisioning server
+
+If the certificate of the provisioning server comes from a CA that SONiC does not
+trust, give the manager that CA as a PEM bundle:
+
+```sh
+--enrollment-server-url=https://provisioning.example.com:8082
+--enrollment-server-ca-file=/etc/sonic-operator/enrollment-ca/ca.crt
+```
+
+The manager does not start if the URL is not `https`, or if the file holds
+anything but readable certificates. The bundle goes to every switch with its ZTP
+script:
+
+- **Enrollment.** The switchlet trusts only this bundle when it redeems the join
+  token and fetches the certificate, not the switch's trust store. Whoever holds a
+  certificate of some other CA cannot get the token.
+- **Downloads of the script** (switchlet, watchdog, supervisor). They trust the
+  bundle in addition to the switch's trust store, because the files can be on a
+  server with a public certificate. Their digests are checked in any case.
+  If they are on a server with another private CA, add that CA to the file.
+- **kube-apiserver** is not affected; its CA is `--enrollment-apiserver-ca-file`.
+  The switch's trust store is not changed.
+
+To replace the CA, put the old and the new one into the file, restart the manager,
+and change the server's certificate afterwards. A switch gets the new bundle when
+it runs the script again; an enrolled one does not need it, because it renews its
+certificate at kube-apiserver.
+
+It does not cover the download of the script itself, which happens before, nor the
+download of a [switchlet upgrade](../site-artifacts.md#switchlet-upgrade), which
+uses the switch's trust store. A switchlet of v0.2.0-beta.1 or earlier ignores the
+bundle; add the CA to the switch's trust store there, see [Private
+CA](/installation/existing-switch#private-ca).
+
+With the install profile, use the component
+[`enrollment-ca`](/installation/kustomize#optional-components).
+
 ### Installing the artifact supervisor
 
 With two more flags the script also installs the artifact supervisor
@@ -798,6 +836,9 @@ Enrollment flags:
   of the manager's own connection.
 - `--enrollment-server-url`: provisioning server URL as switches reach it;
   defaults to the scheme and host of the ZTP request.
+- `--enrollment-server-ca-file`: CA bundle for that URL, which must then be
+  `https`; defaults to the switch's own trust store. See [Private CA for the
+  provisioning server](#private-ca-for-the-provisioning-server).
 - `--switchlet-artifact-url`, `--switchlet-artifact-digest`,
   `--switchlet-artifact-signing-key-file`: the switchlet artifact written into
   the bootstrap. A digest (`sha256:<hex>`) is required when any of them is set.
