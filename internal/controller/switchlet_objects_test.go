@@ -351,6 +351,49 @@ var _ = Describe("Objects of a switchlet switch", Serial, func() {
 		Expect(condition(changed, "Ready")).To(be(metav1.ConditionFalse, compiledReasonRolloutPending, fabric.Name))
 	})
 
+	It("are not disturbed by the FRR mode of the base configuration, a source without an outcome", func() {
+		bgp := &api.SwitchBGP{ObjectMeta: metav1.ObjectMeta{Name: name + "-bgp"}, Spec: api.SwitchBGPSpec{
+			NetworkResourceSpec: vrf.Spec.NetworkResourceSpec, VRF: "default", LocalASN: 65101, RouterID: "192.0.2.1"}}
+		Expect(k8sClient.Create(ctx, bgp)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, bgp) })
+		update := func(change func()) {
+			GinkgoHelper()
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(sw), sw)).To(Succeed())
+			change()
+			Expect(k8sClient.Update(ctx, sw)).To(Succeed())
+		}
+		compile()
+		report(applied)
+		compile()
+		Expect(condition(bgp, "Ready").Status).To(Equal(metav1.ConditionTrue))
+
+		By("keeping the objects ready while the mode is held back")
+		update(func() {
+			sw.Spec.Paused, sw.Spec.BaseConfiguration = true, &api.BaseConfiguration{FRRMode: api.FRRModeUnified}
+		})
+		compile()
+		Expect(sc.Spec.System).To(BeNil())
+		Expect(condition(bgp, "Ready").Status).To(Equal(metav1.ConditionTrue))
+		Expect(condition(vrf, "Ready").Status).To(Equal(metav1.ConditionTrue))
+
+		By("following the generation that names the mode")
+		update(func() { sw.Spec.Paused = false })
+		compile()
+		Expect(sc.Spec.System).To(HaveValue(HaveField("FRRMode", "Unified")))
+		Expect(condition(bgp, "Ready")).To(be(metav1.ConditionUnknown, appliedReasonPending, "Waiting for the switch"))
+		report(rolledBack("apply failed: BGP/default failed: redis: connection refused"))
+		compile()
+		Expect(condition(bgp, "Ready")).To(be(metav1.ConditionFalse, appliedReasonRolledBack, "because this object failed: BGP/default failed"))
+		Expect(condition(vrf, "Ready")).To(be(metav1.ConditionFalse, appliedReasonRolledBack, "because another object failed (BGP/"+bgp.Name+")"))
+
+		report(func(st *api.SwitchConfigStatus, gen int64) { st.FailedGeneration = 0; applied(st, gen) })
+		compile()
+		Expect(condition(bgp, "Ready").Status).To(Equal(metav1.ConditionTrue))
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(sw), sw)).To(Succeed())
+		Expect(meta.FindStatusCondition(sw.Status.Conditions, "Ready")).To(BeNil(), "the Switch gets no status of an object")
+		Expect(meta.FindStatusCondition(sw.Status.Conditions, ConditionApplied)).To(BeNil())
+	})
+
 	It("cover VLANs, ports, breakouts and host objects", func() {
 		vlan := &api.SwitchVLAN{ObjectMeta: metav1.ObjectMeta{Name: name + "-v10"}, Spec: api.SwitchVLANSpec{SwitchRef: api.SwitchVLANReference{Name: name}, VLANID: 10,
 			ManagementPolicy: api.VLANManagementPolicyManage, ReconcilePolicy: api.VLANReconcilePolicyAdditive,
