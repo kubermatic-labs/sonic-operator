@@ -198,6 +198,15 @@ func (r *NetworkReconciler) reconcileNetwork(ctx context.Context, req ctrl.Reque
 	if err := r.APIReader.Get(ctx, req.NamespacedName, obj); err != nil {
 		return result, client.IgnoreNotFound(err)
 	}
+	if out == nil && !controllerutil.ContainsFinalizer(obj, networkRecoveryFinalizer) {
+		// The compiler reports the objects of a switchlet switch (see
+		// switchlet_objects.go). One that push delivery left a recovery
+		// finalizer on is reported below.
+		_, _, common := networkFields(obj)
+		if switchlet, err := deliveredBySwitchlet(ctx, r.APIReader, common.SwitchRef.Name); err != nil || switchlet {
+			return result, err
+		}
+	}
 	if port, ok := obj.(*api.SwitchInterface); ok && port.Spec.Speed == nil && port.Spec.MTU == nil && port.Spec.FEC == "" && !controllerutil.ContainsFinalizer(obj, networkRecoveryFinalizer) && (stage == nil || !portAdminManaged(obj)) {
 		return result, nil
 	}

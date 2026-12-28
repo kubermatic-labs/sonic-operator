@@ -53,6 +53,14 @@ func (r *SwitchVLANReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err := r.Get(ctx, req.NamespacedName, v); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if !holdsPushFinalizer(v) {
+		// The compiler reports the VLANs of a switchlet switch (see
+		// switchlet_objects.go), except for one with the authority that push
+		// delivery took.
+		if switchlet, err := deliveredBySwitchlet(ctx, r.pauseReader(), v.Spec.SwitchRef.Name); err != nil || switchlet {
+			return ctrl.Result{}, err
+		}
+	}
 	if vlanHoldsAuthority(v) {
 		return r.reconcileVLANAuthority(ctx, req)
 	}
@@ -211,8 +219,8 @@ func vlanDesired(v *api.SwitchVLAN) (*agent.VLAN, error) {
 	return desired, nil
 }
 
-// pauseReader reads the Switch's pause without the cache when an APIReader
-// is set.
+// pauseReader reads the Switch's pause and delivery without the cache when
+// an APIReader is set.
 func (r *SwitchVLANReconciler) pauseReader() client.Reader {
 	if r.APIReader != nil {
 		return r.APIReader
@@ -298,13 +306,16 @@ func (r *SwitchVLANReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.APIReader == nil {
 		r.APIReader = mgr.GetAPIReader()
 	}
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&api.SwitchVLAN{}).
 		WithEventFilter(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}, predicate.Funcs{
 			UpdateFunc: func(e event.UpdateEvent) bool {
 				return !reflect.DeepEqual(e.ObjectOld.GetFinalizers(), e.ObjectNew.GetFinalizers()) || !reflect.DeepEqual(e.ObjectOld.GetDeletionTimestamp(), e.ObjectNew.GetDeletionTimestamp()) || vlanDeliveryChanged(e.ObjectOld, e.ObjectNew)
 			},
 		})).
-		Named("switchvlan").
-		Complete(r)
+		Named("switchvlan")
+	if switchUtil.SwitchletDeliveryEnabled() {
+		b = b.Watches(&api.Switch{}, enqueueDeliveryChange(mgr.GetClient(), compileKindVLAN))
+	}
+	return b.Complete(r)
 }

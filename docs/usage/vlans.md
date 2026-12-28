@@ -75,6 +75,10 @@ kubectl get switchvlan switch-sample-vlan100 -o yaml
   missing members, mode conflicts, duplicate claims, and errors report
   `Synced=False`. Check condition reasons and messages for the cause.
 
+On a switch delivered by its switchlet nothing is observed per VLAN: the
+conditions, `exists` and `members` follow from [what the switchlet
+reports](switchlet.md#status-of-the-network-and-host-objects).
+
 Both conditions carry `observedGeneration`. Do not treat a condition from an
 older generation as confirmation of the current spec. A Kubernetes status-write
 failure can leave old status in place; the reconciler returns the failure.

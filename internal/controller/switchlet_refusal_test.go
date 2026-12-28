@@ -3,7 +3,6 @@
 package controller
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
-	switchUtil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 )
 
 // An agent that runs as switchlet refuses a per-kind write from a manager
@@ -69,8 +67,8 @@ func TestNetworkWriteRefusedBySwitchlet(t *testing.T) {
 }
 
 // With --enable-switchlet-delivery a per-kind object of a Switchlet switch
-// is not written: the manager does not dial the switch, and every
-// reconcile fails with ErrSwitchlet.
+// is not written: the manager does not dial the switch, and leaves the status
+// to the SwitchConfig compiler (see switchlet_objects.go).
 func TestNetworkObjectOfASwitchletSwitchIsNotWritten(t *testing.T) {
 	enableSwitchletDelivery(t, true)
 	obj, sw, a, c, r := networkFixture(t, "VRF", `{"name":"VrfBlue"}`)
@@ -81,9 +79,16 @@ func TestNetworkObjectOfASwitchletSwitchIsNotWritten(t *testing.T) {
 	r.NewAgentClient = nil
 	for range 3 {
 		_, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)})
-		if !errors.Is(err, switchUtil.ErrSwitchlet) {
+		if err != nil {
 			t.Fatalf("reconcile: %v", err)
 		}
+	}
+	after := obj.DeepCopyObject().(client.Object)
+	if err := c.Get(t.Context(), client.ObjectKeyFromObject(obj), after); err != nil {
+		t.Fatal(err)
+	}
+	if conditions := *compileSourceConditions(after); len(after.GetFinalizers()) != 0 || len(after.GetAnnotations()) != 0 || len(conditions) != 0 {
+		t.Fatalf("the per-kind reconciler wrote an object that the compiler reports: %v %v %+v", after.GetFinalizers(), after.GetAnnotations(), conditions)
 	}
 	if len(a.requests) != 0 {
 		t.Fatalf("written: %v", a.requests)

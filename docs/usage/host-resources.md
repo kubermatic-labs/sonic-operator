@@ -40,6 +40,9 @@ You also need:
 ## Status
 
 Status reports configuration, native runtime, persistence and recovery separately.
+On a switch delivered by its switchlet it follows from [what the switchlet
+reports](switchlet.md#status-of-the-network-and-host-objects), and the runtime
+is not reported.
 
 **Management runtime** checks:
 

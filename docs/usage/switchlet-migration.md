@@ -238,7 +238,10 @@ Before the next switch:
 - the neighbors see their sessions and port channels up, and traffic flows;
 - the saved copy of `config_db.json` holds nothing that you still need and that
   is missing now;
-- `kubectl sonic reprovision finalizers leaf-01` finds no object.
+- `kubectl sonic reprovision finalizers leaf-01` finds no object;
+- the objects of the switch have `Ready=True`, reason `Applied`. Another reason
+  is explained in [Status of the network and host
+  objects](switchlet.md#status-of-the-network-and-host-objects).
 
 ## Order in the fleet
 

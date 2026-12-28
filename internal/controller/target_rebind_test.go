@@ -310,7 +310,7 @@ func TestTargetRebindSwitchlet(t *testing.T) {
 				t.Error("dialed a switchlet")
 				return nil, errors.New("dialed")
 			})
-			if err := f.reconcile(); err == nil || !strings.Contains(err.Error(), "Set spec.configDelivery of Switch leaf to Push") {
+			if err := f.reconcile(); err != nil {
 				t.Fatalf("err %v", err)
 			}
 			f.get(t)

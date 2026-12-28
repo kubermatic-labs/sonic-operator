@@ -273,6 +273,7 @@ func (r *SwitchConfigReconciler) holdBack(ctx context.Context, sw *api.Switch, s
 		r.setSwitchCompiled(ctx, sw, metav1.ConditionTrue, compiledReasonRolloutPending,
 			fmt.Sprintf("The %s; SwitchConfig %s/%s keeps generation %d", held, current.Namespace, current.Name, current.Generation)),
 	}
+	objects := newSwitchletObjects(sw, current, &result.Spec, sources, result, compiledReasonRolloutPending, "The "+held)
 	for _, s := range sources {
 		outcome, ok := result.Outcomes[sourceID(s.Kind, s.Obj.GetName())]
 		if !ok {
@@ -282,7 +283,7 @@ func (r *SwitchConfigReconciler) holdBack(ctx context.Context, sw *api.Switch, s
 			outcome.Message = fmt.Sprintf("%s; the switch's %s", outcome.Message, held)
 		}
 		// Applied keeps describing the SwitchConfig the switch has.
-		errs = append(errs, r.setSourceConditions(ctx, sw, s.Obj, compiledCondition(outcome), nil))
+		errs = append(errs, r.setSourceConditions(ctx, sw, s, outcome, compiledCondition(outcome), nil, objects))
 	}
 	return ctrl.Result{RequeueAfter: resyncAfter(result)}, errors.Join(errs...)
 }
@@ -346,6 +347,7 @@ func (r *SwitchConfigReconciler) pauseHold(ctx context.Context, sw *api.Switch, 
 	}
 	errs = append(errs, r.setSwitchCompiled(ctx, sw, metav1.ConditionTrue, reasonSwitchPaused,
 		truncateMessage(fmt.Sprintf("The compiled change is held, %s: %s", keeps, held))))
+	objects := newSwitchletObjects(sw, current, &desired.Spec, sources, result, reasonSwitchPaused, held)
 	for _, s := range sources {
 		id := sourceID(s.Kind, s.Obj.GetName())
 		outcome, ok := result.Outcomes[id]
@@ -366,7 +368,7 @@ func (r *SwitchConfigReconciler) pauseHold(ctx context.Context, sw *api.Switch, 
 				continue
 			}
 		}
-		errs = append(errs, r.setSourceConditions(ctx, sw, s.Obj, compiledCondition(outcome), applied))
+		errs = append(errs, r.setSourceConditions(ctx, sw, s, outcome, compiledCondition(outcome), applied, objects))
 	}
 	return ctrl.Result{RequeueAfter: requeue}, errors.Join(errs...)
 }

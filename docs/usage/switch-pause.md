@@ -33,7 +33,9 @@ in every message that reports the pause.
     `AdminPersistenceReady`) condition of per-kind objects: network
     resources, `SwitchVLAN`, authoritative VLANs, `SwitchPortBreakout`,
     `SwitchInterface` admin status, host resources and `SwitchArtifact`
-    candidates.
+    candidates. On a switch delivered by its switchlet, only objects with a
+    held change report it, as `False`; the others keep the status of the
+    generation the switch has.
 
 Held objects are retried every 30 seconds, so the resume takes effect within
 that time.

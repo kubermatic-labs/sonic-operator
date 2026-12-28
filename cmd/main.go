@@ -180,6 +180,9 @@ func main() {
 		os.Exit(1)
 	}
 	switchutil.EnableSwitchletDelivery(enableSwitchletDelivery)
+	if enableSwitchletDelivery && !enableSwitchConfigCompiler {
+		setupLog.Info("WARNING: --enable-switchlet-delivery without --enable-switchconfig-compiler: no SwitchConfig is written for a switch with spec.configDelivery Switchlet, and the status of its objects is not updated")
+	}
 	if enableIntentCompiler && !enableSwitchConfigCompiler {
 		setupLog.Error(nil, "--enable-intent-compiler requires --enable-switchconfig-compiler")
 		os.Exit(1)

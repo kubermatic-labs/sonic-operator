@@ -82,10 +82,9 @@ enrollment, and nothing else changed. The manager then connects to the agent at
   correct `spec.macAddress`. The manager tries again by itself. The MAC address
   in the Switch status is not used as evidence.
 - **The switch is delivered by its switchlet** (`spec.configDelivery:
-  Switchlet`). The manager never connects to it, so it cannot confirm the MAC
-  address and the object stays refused. The switchlet's own delivery does not
-  use this binding. To bind the object again, set `spec.configDelivery` to
-  `Push` until the object reports `TargetBound`.
+  Switchlet`). The switchlet does not use this binding. The annotation is
+  ignored and stays as it is; it is checked again when the switch goes back to
+  `Push`.
 
 Every other difference is refused: a changed or emptied MAC address, another
 Switch UID, a changed `spec.management` or a changed target, also together with
@@ -226,6 +225,11 @@ switchlet does both steps itself in one generation. See
   unverified.
 
 ## Status
+
+This section describes a switch that is delivered by push. On a switch with
+`spec.configDelivery: Switchlet` the same conditions follow from what the
+switchlet reports; see [Status of the network and host
+objects](switchlet.md#status-of-the-network-and-host-objects).
 
 `status.observed` holds the agent's JSON object, including unknown nested
 fields. `exists` is reported separately from configuration, runtime and

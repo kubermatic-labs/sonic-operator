@@ -125,6 +125,27 @@ func (r *SwitchVLANReconciler) reconcileVLANAuthority(ctx context.Context, req c
 	if v.UID == "" || v.Spec.SwitchRef.Name == "" || v.Spec.VLANID < 1 || v.Spec.VLANID > 4094 {
 		return result, fmt.Errorf("valid CR UID, switch reference and VLAN ID are required")
 	}
+	if controllerutil.ContainsFinalizer(v, vlanAuthorityFinalizer) {
+		switchlet, err := deliveredBySwitchlet(ctx, r.APIReader, v.Spec.SwitchRef.Name)
+		if err != nil {
+			return result, err
+		}
+		if switchlet {
+			// The authority was taken while the switch was delivered by push.
+			// Only the switch knows whether it still holds the ownership or a
+			// pending save, and the manager never dials a switchlet: the
+			// finalizer stays until the switch is delivered by push again, or an
+			// operator releases it after reprovisioning the switch. The spec
+			// does not matter: nothing is written.
+			reason = vlanReasonSwitchletAuthorityPending
+			message = fmt.Sprintf("The finalizer %s holds the VLAN authority the manager took on Switch %s while it delivered the switch by push. "+
+				"The switch is now delivered by its switchlet (spec.configDelivery: Switchlet), which the manager never dials, so it can neither confirm nor release that ownership, and the finalizer stays. "+
+				"To release it, set spec.configDelivery of Switch %s back to Push: the manager then releases the authority (or deletes the VLAN with deletionPolicy Delete) and removes the finalizer. "+
+				"Or reprovision the switch, which clears its journals (the switchlet refuses a switch holding push-delivery state with reason PushDeliveryState), and then remove the finalizer with kubectl sonic reprovision finalizers %s",
+				vlanAuthorityFinalizer, v.Spec.SwitchRef.Name, v.Spec.SwitchRef.Name, v.Spec.SwitchRef.Name)
+			return result, nil
+		}
+	}
 	if v.Spec.ReconcilePolicy != api.VLANReconcilePolicyAuthoritative {
 		return result, fmt.Errorf("cannot downshift an owned or finalized VLAN to Additive; restore Authoritative and use Orphan deletion to release ownership")
 	}
@@ -149,20 +170,6 @@ func (r *SwitchVLANReconciler) reconcileVLANAuthority(ctx context.Context, req c
 	s := &api.Switch{}
 	if err := r.APIReader.Get(ctx, client.ObjectKey{Name: v.Spec.SwitchRef.Name}, s); err != nil {
 		return result, err
-	}
-	if switchUtil.DeliveredBySwitchlet(s) && controllerutil.ContainsFinalizer(v, vlanAuthorityFinalizer) {
-		// The authority was taken while the switch was delivered by push.
-		// Only the switch knows whether it still holds the ownership or a
-		// pending save, and the manager never dials a switchlet: the
-		// finalizer stays until the switch is delivered by push again, or an
-		// operator releases it after reprovisioning the switch.
-		reason = vlanReasonSwitchletAuthorityPending
-		message = fmt.Sprintf("The finalizer %s holds the VLAN authority the manager took on Switch %s while it delivered the switch by push. "+
-			"The switch is now delivered by its switchlet (spec.configDelivery: Switchlet), which the manager never dials, so it can neither confirm nor release that ownership, and the finalizer stays. "+
-			"To release it, set spec.configDelivery of Switch %s back to Push: the manager then releases the authority (or deletes the VLAN with deletionPolicy Delete) and removes the finalizer. "+
-			"Or reprovision the switch, which clears its journals (the switchlet refuses a switch holding push-delivery state with reason PushDeliveryState), and then remove the finalizer with kubectl sonic reprovision finalizers %s",
-			vlanAuthorityFinalizer, s.Name, s.Name, s.Name)
-		return result, nil
 	}
 	port, portErr := strconv.Atoi(s.Spec.Management.Port)
 	if s.UID == "" || !s.DeletionTimestamp.IsZero() || s.Spec.Management.Host == "" || portErr != nil || port < 1 || port > 65535 {
