@@ -391,7 +391,7 @@ func (m *SonicAgent) ListInterfaces(ctx context.Context) (*agent.InterfaceList, 
 }
 
 func (m *SonicAgent) SaveConfig(ctx context.Context) *agent.Status {
-	unlock, status := m.lockOrdinaryConfig(ctx, 0)
+	unlock, status := m.lockOrdinaryConfig(ctx)
 	if status != nil {
 		return status
 	}
@@ -781,7 +781,7 @@ func (m *SonicAgent) setInterfaceField(ctx context.Context, iface *agent.Interfa
 	}
 	// SaveConfig persists the whole DB, so serialize setters and retain uncertain
 	// persistence across requests rather than treating matching Redis values as saved.
-	unlock, status := m.lockOrdinaryConfig(ctx, 0)
+	unlock, status := m.lockOrdinaryConfig(ctx)
 	if status != nil {
 		return nil, status
 	}

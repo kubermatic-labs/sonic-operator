@@ -112,9 +112,6 @@ else
 fi
 
 vlab::manager_running || vlab::die "the manager is not running; bring the lab up with up.sh first"
-lab_delivery="$(cat "${VLAB_DELIVERY_FILE}" 2>/dev/null || echo push)"
-[[ "${lab_delivery}" == "${VLAB_DELIVERY}" ]] ||
-  vlab::die "the lab was brought up with VLAB_DELIVERY=${lab_delivery}, this run has VLAB_DELIVERY=${VLAB_DELIVERY}"
 
 mkdir -p "${VLAB_ARTIFACTS_DIR}/scenarios"
 

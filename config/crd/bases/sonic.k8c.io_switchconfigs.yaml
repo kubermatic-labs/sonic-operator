@@ -715,7 +715,7 @@ spec:
                     description: |-
                       Mode says whether the switchlet only checks the section (CheckOnly) or
                       applies it (Apply). Missing means CheckOnly, so nothing is written
-                      without an explicit release. Push delivery does not read it.
+                      without an explicit release.
                     enum:
                     - CheckOnly
                     - Apply
@@ -1697,17 +1697,6 @@ spec:
                 description: |-
                   AttemptedGeneration is the generation the switch is applying or last
                   tried to apply. Writing it over a fresh connection confirms the apply.
-                  The manager's push delivery (--deliver-switchconfig) raises it to N
-                  only immediately before its first call for N that can change the
-                  switch (ApplySwitchConfig), after the agent answered a read-only call
-                  on the same connection, and persists it before that call goes out; it
-                  also raises it when it finds N applied without a send. It never lowers
-                  it. So attemptedGeneration >= N if and only if such a call for N may
-                  have been issued (or N is applied): a round that provably sent nothing
-                  (no connection, the agent did not answer the read-only call, the Switch
-                  could not be read, the switch is blocked as not transactional) leaves
-                  it unchanged, while a call the agent refused (it runs as switchlet, or
-                  does not serve ApplySwitchConfig) or whose outcome is unknown counts.
                 format: int64
                 type: integer
               conditions:
@@ -1920,13 +1909,10 @@ spec:
                 type: object
               ownershipAcceptedGeneration:
                 description: |-
-                  OwnershipAcceptedGeneration is the last generation whose ownership
-                  claims the switch's agent accepted in a push delivery with
-                  --switchconfig-ownership: it answered the delivery without a
-                  generation error and did not report its ownership record lost. Only a
-                  resend of the claims of a generation recorded here, after a manager
-                  restart, may fail without an answer and leave the generation reported
-                  applied.
+                  OwnershipAcceptedGeneration was written by the push delivery of earlier
+                  releases and is never written any more. It is kept because it tells
+                  "kubectl sonic reprovision finalizers" that the status comes from push
+                  delivery, not from the switchlet of a reinstalled switch.
                 format: int64
                 type: integer
               supportedSchemaVersions:

@@ -158,7 +158,7 @@ func (c Ceiling) Allows(g Group) bool {
 
 // ObserveOnly reports whether the ceiling permits no configuration writes.
 // Reboot is not a configuration write: a ceiling of only "reboot" stays
-// observe-only for every table and gRPC write path.
+// observe-only for every write path.
 func (c Ceiling) ObserveOnly() bool {
 	for _, g := range All {
 		if g != Reboot && c.Allows(g) {

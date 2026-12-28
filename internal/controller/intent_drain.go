@@ -166,19 +166,3 @@ const (
 	drainDone
 	drainFailed
 )
-
-// vlanDrainState reports how far the delivery is with the current
-// generation of a SwitchVLAN: done once it is applied and the VLAN was read
-// from the switch after that (Ready, see memberGone), failed when the
-// SwitchConfig compiler left that generation out, which waiting does not
-// change.
-func vlanDrainState(v *api.SwitchVLAN) vlanDrain {
-	if c := meta.FindStatusCondition(v.Status.Conditions, ConditionCompiled); c != nil && c.ObservedGeneration == v.Generation && c.Status == metav1.ConditionFalse {
-		return drainFailed
-	}
-	ready := meta.FindStatusCondition(v.Status.Conditions, "Ready")
-	if applied, _, _ := vlanDeliveryState(v); applied && v.Status.ObservedGeneration == v.Generation && ready != nil && ready.Status == metav1.ConditionTrue && ready.ObservedGeneration == v.Generation {
-		return drainDone
-	}
-	return drainPending
-}

@@ -7,7 +7,6 @@ import (
 	"log"
 
 	server "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_server"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/grpcserver"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 	"github.com/kubermatic-labs/sonic-operator/internal/version"
 )
@@ -17,5 +16,5 @@ func main() {
 		return
 	}
 	log.Printf("sonic-operator agent %s", version.Get())
-	server.StartServer(grpcserver.Open)
+	server.StartServer()
 }

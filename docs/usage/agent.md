@@ -1,28 +1,13 @@
 # Switch agent
 
-The switch agent runs on the switch and exposes device, interface and
-configuration operations over gRPC. The controller manager connects to the
-agent to observe device state and, when writes are enabled, to apply
-configuration.
-
-## Binaries
-
-- `cmd/agent/main.go`: gRPC server deployed on the switch.
-- `cmd/agent_cli/main.go`: CLI client for the agent API, useful for diagnostics.
-
-## Capabilities
-
-- Get device info (MAC address, HWSKU, SONiC OS version).
-- List ports and interfaces.
-- Get interface state and set interface admin state.
-- Get neighbor info, when available.
-- Observe and, when enabled, configure VLANs, port breakout, network resources,
-  FRR mode migration, ACL/QoS and redundancy features. See the respective
-  usage pages.
+The agent runs on the switch as [switchlet](switchlet.md): it fetches the
+`SwitchConfig` of its switch from kube-apiserver and applies it. It opens no
+port. This page describes its flags, what it needs on the switch, and its
+transaction engine. [Installing the
+switchlet](provisioning.md#installing-the-switchlet) describes how a switch gets it.
 
 The agent uses SONiC Redis (CONFIG_DB, APPL_DB, STATE_DB, ASIC_DB) and the
-kernel (netlink) as its data sources for switch state. The agent image holds
-only the two agent binaries: no shell, no `ip`, no `docker`, no `python3`.
+kernel (netlink) as its data sources for switch state. The agent image holds only the agent binary: no shell, no `ip`, no `docker`, no `python3`.
 Checks that must look into a SONiC container need [container
 access](#sonic-container-access).
 
@@ -30,27 +15,22 @@ access](#sonic-container-access).
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--port` | `50051` | gRPC server port. |
-| `--bind-address` | `127.0.0.1` | gRPC server bind address. |
 | `--redis-addr` | `127.0.0.1:6379` | SONiC Redis address. |
-| `--tls-cert-file` | | Required PEM server certificate file. |
-| `--tls-key-file` | | Required PEM server private key file. |
-| `--tls-client-ca-file` | | Required PEM CA bundle trusted to issue client certificates. |
 | `--write-ceiling` | unset | Local write ceiling, fixed on the switch: `observe-only`, or a comma-separated list of table groups (see [Local write ceiling](#local-write-ceiling)). Unset: the deprecated flags below apply, which default to observe-only. |
-| `--read-only` | `true` | Deprecated; use `--write-ceiling`. Serve only read RPCs; writes, streaming and unknown RPCs are rejected. |
-| `--allow-authoritative-vlans` | `false` | Deprecated; ceiling group `authoritative-vlans`. |
-| `--vlan-authority-journal-dir` | | Persistent, root-only VLAN authority journal directory. Required for authoritative writes. |
-| `--allow-breakout` | `false` | Deprecated; ceiling group `breakout`. |
-| `--breakout-journal-dir` | | Private, persistent, absolute breakout journal directory. Required for breakout writes. |
+| `--read-only` | `true` | Deprecated; use `--write-ceiling`. Write nothing. |
+| `--allow-authoritative-vlans` | `false` | Deprecated and without effect: authoritative VLANs are gone. |
+| `--vlan-authority-journal-dir` | | Persistent, root-only journal directory of the authoritative VLANs of earlier releases. Read, so that an old record is respected. |
+| `--allow-breakout` | `false` | Deprecated and without effect. |
+| `--breakout-journal-dir` | | Private, persistent, absolute breakout journal directory of earlier releases. Read, so that an unfinished breakout is respected. |
 | `--allow-network-config` | `false` | Deprecated; ceiling group `network`. |
-| `--allow-frr-migration` | `false` | Deprecated; ceiling group `frr-migration`. |
+| `--allow-frr-migration` | `false` | Deprecated and without effect. |
 | `--allow-traffic-policy` | `false` | Deprecated; ceiling group `traffic-policy`. |
 | `--allow-redundancy` | `false` | Deprecated; ceiling group `redundancy`. |
 | `--allow-host-config` | `false` | Deprecated; ceiling group `host`. |
-| `--allow-artifacts` | `false` | Deprecated; ceiling group `artifacts`. |
+| `--allow-artifacts` | `false` | Deprecated and without effect. |
 | `--network-journal-dir` | | Private, persistent, absolute network journal directory. Required for network writes and for all cooperating writers after first use. |
 | `--switchconfig-transactions` | `false` | Apply SwitchConfig generations through the transaction engine (see below). Requires `--transaction-journal-dir` and `--network-journal-dir`. |
-| `--transaction-journal-dir` | | Private (0700), persistent, absolute transaction journal directory, separate from the other journals. Required with `--switchconfig-transactions`. Must be the directory the installed rollback watchdog watches: `/host/sonic-operator-transaction-journal` with the fleet layout `FleetHostV2` (see [The fleet layouts](#the-fleet-layouts)). |
+| `--transaction-journal-dir` | | Private (0700), persistent, absolute transaction journal directory, separate from the other journals. Required with `--switchconfig-transactions`. Must be the directory the installed rollback watchdog watches; the ZTP installation uses `/host/sonic-operator-transaction-journal`. |
 | `--transaction-deadline` | `60s` | Commit-confirm deadline of a SwitchConfig generation, on the boot-relative clock. A quarter of it is kept for the confirmation. A generation with a management or system entry has at least 120 seconds. |
 | `--allow-transactions-without-watchdog` | `false` | Apply SwitchConfig generations although the independent rollback watchdog is not running. Lab use only: a crashed or hung agent then cannot roll back. |
 | `--transaction-confirm-settle` | `5s` | How long after verification a confirmation is refused as too early. Capped at half the confirm window (a quarter of the deadline). |
@@ -59,9 +39,7 @@ access](#sonic-container-access).
 | `--host-unit-host-dir` | `--host-unit-dir` | The host unit directory as the host sees it, when the agent container mounts it at another path. |
 | `--switchconfig-ownership-file` | | Private, absolute path of the local ownership record (see [Ownership and deletes](#ownership-and-deletes)). Requires `--switchconfig-transactions`. Unset: the agent never deletes. |
 
-The agent requires mTLS. The controller connects using the
-`SONIC_AGENT_TLS_CERT_FILE`, `SONIC_AGENT_TLS_KEY_FILE`,
-`SONIC_AGENT_TLS_CA_FILE` and optional `SONIC_AGENT_TLS_SERVER_NAME` settings.
+The `--switchlet` flags are described in [the agent](switchlet.md#the-agent).
 
 Keep journal directories across agent restarts. They are used to recover
 interrupted operations and to track ownership; never delete them to force
@@ -102,7 +80,6 @@ on container access to check it. The agent never waits for container access.
 | --- | --- |
 | `StaticRoute` | FRR route state: protocol, distance, tag, active next hop (`bgp`) |
 | `BGP`, `BGPPeer` | FRR configuration, daemons and sessions (`bgp`); traditional mode also renders and hashes its templates there |
-| `FRRMigration` | FRR configuration, daemons, routes and rendered startup files (`bgp`) |
 | `DHCPRelay` | relay processes and rendered configuration (`dhcp_relay`) |
 | `MLAG` | `iccpd`/`mclagsyncd` release and session state (`iccpd`) |
 | `EVPN`, `EVPNPeer`, `VXLANTunnel`, `VLANVNI` | FRR release and EVPN configuration (`bgp`, `swss`) |
@@ -122,7 +99,7 @@ container access:
   agent did not create is not adopted, because its `min_links` in CONFIG_DB
   may not be what teamd runs.
 
-Restarting the DHCP relay (`DHCPRelay`) and `bgp` (FRR migration) goes to
+Restarting the DHCP relay (`DHCPRelay`) goes to
 systemd over the system D-Bus, which the agent already uses to save the
 configuration. So does every `systemctl` the agent needed before: unit states,
 unit properties (the recovery units, `interfaces-config.service`), restarts
@@ -263,13 +240,10 @@ On the host, a MAC address change is one host unit: it takes `eth0` down, sets
 the address and brings `eth0` up again, also when a step failed, so a
 deadline cannot leave `eth0` down between the steps.
 
-Port breakout starts no program: it reads the platform files from
-`/usr/share/sonic/device` (see [Port breakout](breakout.md)).
-
 ## What the agent needs on the switch
 
 The published image (`Dockerfile`, target `sonic-agent`) is distroless: it
-holds the two agent binaries and nothing else. For the network kinds the
+holds the agent binary and nothing else. For the network kinds the
 agent starts no program; it uses Redis, netlink, the system D-Bus and the
 Docker Engine API instead, or refuses with a message that names the flag or
 mount. Only the host write path (management, NTP, SNMP) and traditional
@@ -280,22 +254,19 @@ programs are (the native unit) and is refused in the published image.
 The generated ZTP script ([Provisioning](provisioning.md#generated-ztp-mode))
 starts the agent with exactly the volumes and arguments of the `Switch`
 object's container, always with host networking; it adds nothing on its own.
-The native systemd unit of a `SwitchArtifact` runs the agent binary on the
-host as root, where every file and program is at its place, but it does not
-pass `--sonic-container-socket`, so the kinds that need container access are
-refused there.
+The systemd unit that ZTP installs runs the agent binary on the
+host as root, where every file and program is at its place.
 
 ### Mounts and flags
 
 | Need | Mount or flag | Used by | Without it |
 | --- | --- | --- | --- |
 | SONiC Redis on `127.0.0.1:6379` | host networking (always on in generated ZTP) | everything | the agent does not start |
-| Netlink (links, addresses, routes, rules, VRFs, team devices) | host networking | runtime checks of `VRF`, `L3Interface` (loopbacks too), `PortChannel`; FRR migration; management reads | checks fail, so a transaction rolls back |
-| System D-Bus | `-v /var/run/dbus:/var/run/dbus:rw`, root | saving the configuration (every write), unit states and restarts, daemon health, `DHCPRelay` and `bgp` restarts, host units, `Reboot` | a transaction of the network kinds is refused before it writes; daemon health is not checked (logged) |
+| Netlink (links, addresses, routes, rules, VRFs, team devices) | host networking | runtime checks of `VRF`, `L3Interface` (loopbacks too), `PortChannel`; management reads | checks fail, so a transaction rolls back |
+| System D-Bus | `-v /var/run/dbus:/var/run/dbus:rw`, root | saving the configuration (every write), unit states and restarts, daemon health, `DHCPRelay` restarts, host units, `Reboot` | a transaction of the network kinds is refused before it writes; daemon health is not checked (logged) |
 | Saved configuration | `-v /etc/sonic:/etc/sonic:ro` (read-write for management and SNMP) | transaction snapshots, persistence checks, device info (`sonic_version.yml`) | a transaction of the network kinds is refused before it writes |
 | Journals | `/host/sonic-operator-*-journal` from the host, the same path | every write | writes are refused, or the agent does not start |
 | Docker Engine API | `-v /var/run/docker.sock:/var/run/docker.sock` and `--sonic-container-socket /var/run/docker.sock` | see [container access](#sonic-container-access) | those kinds are refused before they write |
-| Platform files | `-v /usr/share/sonic/device:/usr/share/sonic/device:ro` | `SwitchPortBreakout` | breakout is refused before it writes |
 | Host units | `--host-unit-dir` and its mount | management, NTP, SNMP, traditional BGP | refused before they write |
 
 For a first rollout of ports, port channels, VLANs, VRFs, L3 interfaces,
@@ -304,34 +275,7 @@ needs host networking, root, `/var/run/dbus`, `/etc/sonic` (read-only), the
 journal directories under `/host`, and the Docker socket with
 `--sonic-container-socket` (static routes and BGP are refused without it).
 
-### Programs the agent used to start
-
-Each row is a program the code asks for, where, and how it is answered in the
-published image. "Refused" means refused before anything is written, with a
-message that names the flag or mount.
-
-| Program | Call sites | Kinds | Answered by | Published image | Native unit |
-| --- | --- | --- | --- | --- | --- |
-| `ip -j ... show` (address, route, rule, link) | `nativeprog/iproute.go`; `sonic/network_frr_migration_native.go`, `host/native.go`, `host/native_management.go`, `host/imported_mac.go` | `FRRMigration`, management | netlink | works | works |
-| runtime reads of links and addresses | `sonic/network_lag_l3_runtime.go`, `sonic/network_loopback.go` | `VRF`, `L3Interface`, `PortChannel` | netlink directly | works | works |
-| `ip` writes of `eth0` (`link set`, `address`, `route`, `rule`) | `host/native_management.go` | management | host unit | needs `--host-unit-dir`, else refused | started on the host |
-| `systemctl` (`show`, `is-active`, `restart`, `start`, `stop`, `daemon-reload`) | `nativeprog/systemd.go`; `host/*.go`, `sonic/network_frr_migration_native.go`, `sonic/systemd_restart.go`, `sonic/daemon_health.go` | `DHCPRelay`, `FRRMigration`, host kinds, daemon health | systemd over D-Bus | needs `/var/run/dbus` | works |
-| `config save` | `sonic/sonic_agent.go` (`saveConfigLocked`) | every write | `org.SONiC.HostService` over D-Bus | needs `/var/run/dbus`; transactions check it first | works |
-| `ping` | `host/native.go` | management (gateway check) | ICMP socket bound to `eth0` | needs root | works |
-| `docker exec bgp vtysh`, `supervisorctl` | `sonic/network_routing_relay_runtime.go`, `sonic/network_lag_l3_runtime.go`, `sonic/network_frr_migration_native.go`, `sonic/network_evpn_*.go` | `StaticRoute`, `BGP`, `BGPPeer`, `FRRMigration`, EVPN kinds | Docker Engine API | needs container access, else refused | refused (no flag) |
-| `docker exec bgp python3` | `sonic/network_frr_migration_native.go`, `sonic/network_bgp_traditional_native.go` | `FRRMigration`, traditional `BGP` | Docker Engine API (python3 of the container) | needs container access, else refused | refused (no flag) |
-| `docker exec teamd teamdctl ... config dump` | `sonic/network_lag_l3_runtime.go` | `PortChannel` (`min_links`) | Docker Engine API | optional: without it `STATE_DB` is used, and adopting an existing LAG is refused | `STATE_DB` (no flag) |
-| `docker exec`/`inspect` `dhcp_relay` | `sonic/network_routing_relay_runtime.go` | `DHCPRelay` | Docker Engine API | needs container access, else refused | refused (no flag) |
-| `docker exec iccpd` | `sonic/network_mlag_native.go`, `sonic/network_mlag_status.go` | `MLAG` | Docker Engine API | needs container access, else refused | refused (no flag) |
-| `docker exec swss python3` | `sonic/network_qos_staging.go`, `sonic/network_buffer_consumer.go` | `Scheduler`, buffer kinds | Docker Engine API | needs container access, else refused | refused (no flag) |
-| `docker exec`/`cp`/`inspect`/`start` `snmp` | `host/native_system.go`, `host/native_container.go`, `host/native_snmp_persistent.go`, `host/daemon_receipt.go` | SNMP | Docker Engine API | needs container access, else refused | started on the host |
-| `python3` on the host | `sonic/network_bgp_traditional_native.go`, `host/native_daemon.go`, `host/native_management.go` | traditional `BGP`, host kinds | host unit | needs `--host-unit-dir`, else refused (traditional BGP names the flag) | started on the host |
-| `sonic-cfggen`, `chronyd`, `chronyc`, `ntpq` | `host/native_management.go`, `host/native_container.go`, `nativeprog/hostunit.go` | management, NTP, SNMP | host unit | needs `--host-unit-dir`, else refused | started on the host |
-| `python3`, `config` (breakout) | none any more | `SwitchPortBreakout` | platform files | needs `/usr/share/sonic/device` | works |
-
-Out of the first rollout's scope (`EVPN` kinds, `MLAG`, breakout, buffers,
-QoS, `DHCPRelay`, traditional BGP, host kinds) these paths are unchanged;
-their missing programs or mounts are refused as listed. The read-only
+The read-only
 switch commands `ShowBGPSummary` and `ShowIPRoute` (`vtysh` in `bgp`) also
 use the Docker Engine API; without container access they fail with a
 message that names `--sonic-container-socket`, or, where a `docker`
@@ -339,9 +283,8 @@ CLI is on the agent's `PATH` (native unit), run it.
 
 ## Local write ceiling
 
-The ceiling bounds what the agent writes, whatever the controller asks. It
-is a switch-local setting: the controller cannot raise it. The manager's own
-write gates and observe-only mode can be stricter; they never widen it.
+The ceiling bounds what the agent writes, whatever the `SwitchConfig` asks. It is a
+switch-local setting: the cluster cannot raise it.
 
 | Group | Covers | Former flag |
 | --- | --- | --- |
@@ -349,14 +292,14 @@ write gates and observe-only mode can be stricter; they never widen it.
 | `network` | Network kinds and SwitchConfig generations | `--allow-network-config` |
 | `traffic-policy` | ACL, QoS and buffer kinds; requires `network` | `--allow-traffic-policy` |
 | `redundancy` | MLAG and EVPN/VXLAN kinds; requires `network` | `--allow-redundancy` |
-| `frr-migration` | FRR migration; requires `network` | `--allow-frr-migration` |
-| `authoritative-vlans` | Authoritative VLAN reconciliation and release | `--allow-authoritative-vlans` |
-| `breakout` | Port breakout | `--allow-breakout` |
 | `host` | Management and system configuration | `--allow-host-config` |
-| `artifacts` | Declared site artifacts | `--allow-artifacts` |
 | `reboot` | The `Reboot` command of a `SwitchCommand` ([Operator commands](switchcommand.md)). It is not a configuration write: a ceiling of only `reboot` stays observe-only for every table | none |
 
-`observe-only` serves read RPCs only, exactly as `--read-only=true` did.
+The groups `frr-migration`, `authoritative-vlans`, `breakout` and `artifacts` of
+earlier releases are still accepted and cover nothing. Take them
+out: some of them make the agent ask for their journal directory.
+
+`observe-only` writes nothing, exactly as `--read-only=true` did.
 
 The deprecated flags keep working and map onto a ceiling that permits
 exactly what they permitted; the agent logs the equivalent
@@ -368,10 +311,8 @@ ceiling to an existing unit can never widen it. For example,
 
 ## Ownership and deletes
 
-With `--switchconfig-ownership-file` and a manager running with
-`--switchconfig-ownership`, every SwitchConfig generation carries its
-ownership: the claims (`<kind>/<object UID>`) of every existing object of a
-delivered kind, the observed and shared keys of `spec.ownership`, and an
+With `--switchconfig-ownership-file`, every SwitchConfig generation carries its
+ownership: the claims (`<kind>/<object UID>`) of every existing object, the observed and shared keys of `spec.ownership`, and an
 operator's confirmation.
 
 - **Owned, observed, foreign.** The agent writes only the fields its
@@ -386,8 +327,7 @@ operator's confirmation.
   rollback restores it. A claim that was never recorded is never deleted.
   A delete removes only the fields the object's records created; fields
   that existed before (adopted) and foreign fields stay. It is blocked,
-  writes nothing and stays claimed when the kind is outside the write
-  ceiling or behind a closed manager write gate, an owned field drifted, or
+  writes nothing and stays claimed when the kind is outside the write ceiling, an owned field drifted, or
   a key it would remove is still referenced by other configuration. The
   `PORTCHANNEL` and `PORTCHANNEL_MEMBER` rows of a port channel do not keep its
   L3 interface, as long as they hold only fields of the LAG itself:
@@ -395,12 +335,8 @@ operator's confirmation.
   `min_links`, `lacp_key`, `fast_rate`, `fallback`, `system_mac` and
   `lag_type`. Any other field, such as `mode`, blocks the delete. BGP,
   DHCPRelay and buffer configuration is never deleted by the agent: the
-  dropped claim is reported as blocked and stays. MLAG, EVPN, EVPNPeer and
-  FRRMigration configuration is not deleted either; the manager does not ask
-  for it, so with push delivery the configuration of a deleted object stays
-  without a report. A switchlet reports kept MLAG, EVPN and EVPNPeer
-  configuration like the rest. Management and system configuration stays
-  without a report in both cases. A dropped Port claim only removes the agent's record; the
+  dropped claim is reported as blocked and stays. MLAG, EVPN and EVPNPeer configuration is not deleted either, and reported in the
+  same way. Management and system configuration stays without a report. A dropped Port claim only removes the agent's record; the
   port stays as it is. So does a dropped VLAN claim, unless its `SwitchVLAN`
   had `reconcilePolicy: Owned` with `deletionPolicy: Delete`: then the members
   and the VLAN that the operator added are removed. A delete of a VLAN that
@@ -419,11 +355,9 @@ operator's confirmation.
   before the confirmation stays on the switch.
 
 The SwitchConfig `Configured` condition reports `OwnershipUnknown` and
-blocked deletes (`DeleteBlocked`). On a switch in switchlet mode,
-`kubectl sonic release` ends the ownership of configuration that the switch
+blocked deletes (`DeleteBlocked`). `kubectl sonic release` ends the ownership of configuration that the switch
 kept, without deleting it (see
 [Releasing kept configuration](switchcommand.md#releasing-kept-configuration)).
-There is no such command for push delivery.
 
 ## Transactions
 
@@ -457,10 +391,7 @@ Apply and verify must finish within the deadline minus the confirm window
 - **Persist after confirm.** Writes inside a transaction do not save the
   configuration. It is saved once, after confirmation, so an unconfirmed
   generation does not reach `config_db.json` and does not come back after a
-  reboot during the confirm window. Until then the agent reports
-  `persistenceVerified=false` for every network resource, so the controller
-  neither skips an unconfirmed entry as in sync nor records the generation
-  as applied. The save goes to SONiC's host service
+  reboot during the confirm window.  The save goes to SONiC's host service
   (`org.SONiC.HostService`) over the system D-Bus. Before a transaction of
   the network kinds writes anything, the snapshot checks that the bus
   answers and that the host service is on it (or the bus can start it), and
@@ -475,86 +406,36 @@ Apply and verify must finish within the deadline minus the confirm window
   The files are written with mode 0600 in the 0700 journal directory and
   removed when the transaction is confirmed or rolled back.
 
-- **Commit-confirm.** The agent answers the first delivery of a generation
-  with status `CONFIRMATION_REQUIRED` (301). The controller confirms it by
-  sending the same generation again over a new connection. Without that
-  confirmation before the deadline, the agent restores the snapshot. A change
-  that cuts the management path is therefore rolled back. A confirmation
-  that arrives less than `--transaction-confirm-settle` after verification
-  is refused as too early, and the controller sends it again over a new
-  connection, so a cut that shows a few seconds late is not confirmed. A
-  cut that shows later than that is not detected. The controller sends only
-  the entries that are not in sync, so after a controller restart during the
-  confirm window it may send the same generation with more entries: a
-  request that contains every entry of the in-flight transaction unchanged
-  confirms it, and its additional entries are then applied as a new
-  transaction that needs its own confirmation.
-- **Confirm-only requests.** When the controller sends an entry of the
-  generation in flight again without repeating its own checks for it (for
-  example an MLAG entry whose peer's agent does not answer), it marks the
-  request `confirm_only`. Such a request only confirms the transaction in
-  flight that it matches or contains, and never starts one. When none is in
-  flight, for example because an agent restart rolled it back, the agent
-  answers `NOT_IN_FLIGHT` (307) and writes nothing; entries beyond the
-  confirmed transaction are not applied either. The agent reports
-  `confirm_only_supported`, and the controller sends such entries again only
-  to an agent that does.
-- **EVPN entries per delivery.** One delivery carries at most 8 entries of
-  the EVPN kinds (`VXLANTunnel`, `VLANVNI`, `EVPN`, `EVPNPeer`), because the
-  agent checks them one at a time within the transaction's deadline; the
-  rest of the generation follows in further rounds. An agent that checks and
-  writes the `VLANVNI` entries of a transaction together reports
-  `vlanvni_batch_supported`. The controller then sends it up to 256
-  `VLANVNI` entries in one delivery, with at least 4 entries of the other
-  EVPN kinds. It relies only on the agent's last answer, for at most 15
-  minutes: the first delivery, and the one after an agent did not answer or
-  the controller restarted, carry at most 8 EVPN entries again. If a larger
-  delivery still awaits its confirmation after a controller restart, the
-  agent refuses the smaller one, and the controller then sends every entry
-  of the round confirm-only, which confirms the larger one. This must happen
-  before the transaction's deadline. The controller first reads every entry
-  that is not in sync from the agent, so with hundreds of them on a slow
-  switch it can be too late, and the generation is rolled back and latched.
-  The limit of 256 is not measured on switch hardware yet.
+- **Commit-confirm.** The switchlet confirms a generation by writing its status
+  over a new connection to kube-apiserver. Without that confirmation before the
+  deadline, the agent restores the snapshot. A change that cuts the path to
+  kube-apiserver is therefore rolled back. The confirmation is not taken earlier
+  than `--transaction-confirm-settle` after verification, so a cut that shows a few
+  seconds late is not confirmed. A cut that shows later than that is not detected.
 - **Rollback restores the saved configuration.** Restore puts back the
   CONFIG_DB fields the generation wrote and leaves `config_db.json` alone
   when it is unchanged since the snapshot. Only when it changed (the
   generation reached persist and then failed, or something else saved) is
   the restored running configuration saved, because the agent cannot write
   `config_db.json` directly.
-- **Writes are frozen** while a generation is in flight, from before its
-  snapshot is taken: network, VLAN, breakout, interface, management and
-  system (NTP, SNMP) writes outside it are refused until it is confirmed or
-  rolled back. Management and system settings that are already in place are
-  still read back and reported.
+- **Writes are frozen** while a generation is in flight, from before its snapshot
+  is taken: nothing outside it is written until it is confirmed or rolled back.
 - **A generation waits for unfinished operations.** While a management
   change awaits its confirmation, or a network, VLAN, breakout or artifact
-  operation is pending, a generation is not attempted. It is not latched as
-  failed; the controller sends it again. An artifact operation that starts
+  operation is pending, a generation is not attempted. It is not latched as failed; the switchlet tries it again. An artifact operation that starts
   while a generation is being applied still fails that generation; its
   rollback finishes.
 - **Outside changes are kept.** A rollback does not touch resources the
   generation did not write, also when someone changes them meanwhile.
 - **Crash recovery.** On start, a journal entry that never reached persist
   is rolled back and counted as an attempt. Writes are refused until this
-  recovery has completed. A delivery request that ends while its generation
-  is applied (client timeout, controller restart) is counted the same way:
-  the generation is rolled back, and latched only on the second time.
-- **API outage (switchlet only).** An agent that runs as switchlet does not
-  latch a generation when kube-apiserver was unreachable also after the
+  recovery has completed.
+- **API outage.** The agent does not latch a generation when kube-apiserver was unreachable also after the
   rollback, up to 3 attempts; see
   [API outage during confirmation](/usage/switchlet#api-outage-during-confirmation).
 - **Failed-generation latch.** A generation that is rolled back, or that the
-  agent restarted on twice, is answered with `ROLLED_BACK` (302). The
-  controller records it in `status.failedGeneration` and neither side tries
-  it again until the generation changes. The latch holds for the generation
-  number with any entry set: a later request of that generation with other
-  entries, for example after a replacement object with the same content and
-  a different owner, or from a controller that restarted before it saw the
-  rollback, is answered `ROLLED_BACK` and applies nothing. A transaction
-  that is already in flight still confirms. The crash counter and a
-  confirmation use the generation with its exact entry set (the request
-  digest).
+  agent restarted on twice, is recorded in `status.failedGeneration` and not tried
+  again until the `SwitchConfig` changes.
 
 ### Independent rollback watchdog
 
@@ -592,183 +473,55 @@ killed.
 An agent started while a recovery configuration is installed refuses to
 start unless that configuration names exactly its own journals, including
 `transactionJournalDir` when it runs with `--switchconfig-transactions`
-(and therefore `--host-journal-dir` as well). On a switch with the fleet
-host bootstrap (below), an agent without `--switchconfig-transactions` also
-accepts a configuration that sets `transactionJournalDir`: it writes no
-transaction journal, and the watchdog's pass over the unused journal changes
-nothing.
+(and therefore `--host-journal-dir` as well).
 
 Before every generation the agent also checks the installed configuration
-itself, and refuses the generation, with status `SERVER_ERROR` and nothing
-written, when:
+itself, and refuses the generation, with nothing written, when:
 
 - `/etc/sonic/sonic-operator-host-recovery.json` does not exist (no watchdog
   is installed);
 - it cannot be read safely (not a valid JSON file owned by root with mode
   0600);
-- it sets no `transactionJournalDir`, for example on a switch bootstrapped
-  with the fleet layout `FleetHostV1`. The message names the layout;
+- it sets no `transactionJournalDir`, for example on a switch that an earlier
+  release set up with the layout `FleetHostV1`. The message names the layout;
+  install the switch again;
 - its `transactionJournalDir` is not the agent's `--transaction-journal-dir`.
   The message names both directories.
 
 Then the heartbeat is checked as described above.
 `--allow-transactions-without-watchdog` skips both checks (lab use only).
 
-#### The fleet layouts
+The generated ZTP script installs the watchdog together with the switchlet, with
+every journal on `/host`, which survives a change of the SONiC image (`/var/lib` is
+in the per-image overlay); see [Installing the
+switchlet](provisioning.md#installing-the-switchlet).
 
-A watchdog installed through `SwitchArtifact`
-`spec.bootstrap.hostRecovery` uses one of two fixed journal layouts, chosen
-with `journalLayout`. Both keep every journal on `/host`, which survives a
-change of the SONiC image (`/var/lib` is in the per-image overlay):
+### Unfinished operations of an earlier release
 
-| `journalLayout` | `transactionJournalDir` | SwitchConfig transactions |
-| --- | --- | --- |
-| `FleetHostV1` | not set | refused: the watchdog does not watch the transaction journal |
-| `FleetHostV2` | `/host/sonic-operator-transaction-journal` | accepted with an agent started with `--switchconfig-transactions --transaction-journal-dir=/host/sonic-operator-transaction-journal` |
-
-The `FleetHostV2` bootstrap creates the transaction journal as a private
-(0700) root-owned directory before it installs anything. An existing
-directory is adopted with its contents; one that is not private is refused
-("transaction journal ... must be a private (0700) directory owned by
-root"), and nothing is installed. Its watchdog binary must be from this
-release or later: an older one fails the installation check during
-activation, and the bootstrap stays unconfirmed.
-
-The artifact supervisor also refuses an artifact operation while a
-SwitchConfig transaction is in flight in
-`/host/sonic-operator-transaction-journal`, whenever that directory exists.
-
-An agent installed natively by a `SwitchArtifact` gets these flags from the
-typed option `agent.switchConfigTransactions`, which the API server accepts
-only together with `journalLayout: FleetHostV2`. The options
-`agent.switchConfigOwnership`, `agent.sonicContainerAccess` and
-`agent.writeCeiling` add `--switchconfig-ownership-file` (fixed record
-`/host/sonic-operator-switchconfig-ownership/ownership.json`),
-`--sonic-container-socket` and `--write-ceiling`. See [Transaction engine
-options](../site-artifacts.md#transaction-engine-options).
-
-#### Switches bootstrapped with `FleetHostV1`
-
-A switch keeps the layout it was bootstrapped with: the installation receipt
-pins the recovery configuration's bytes, and the `SwitchArtifact` API keeps
-`spec.bootstrap.hostRecovery` unchanged. On such a switch:
-
-- Nothing changes while the agent runs without `--switchconfig-transactions`.
-- An agent with `--switchconfig-transactions` refuses every generation with
-  "this switch's host recovery was bootstrapped with journalLayout
-  FleetHostV1, which has none; SwitchConfig transactions need journalLayout
-  FleetHostV2". Its host service is also disabled, because the installed
-  configuration does not name its transaction journal. Start it without
-  `--switchconfig-transactions` again.
-- A `SwitchArtifact` or rollout template that sets
-  `agent.switchConfigTransactions` with `journalLayout: FleetHostV1` is
-  refused by the API server ("switchConfigTransactions requires
-  bootstrap.hostRecovery with journalLayout FleetHostV2 ..."); the switch
-  refuses such a bundle as well.
-- A `SwitchArtifact` that declares `FleetHostV2` for it is refused by the
-  switch with "host recovery journal layout cannot change in place: the
-  switch was bootstrapped with FleetHostV1 and the artifact declares
-  FleetHostV2". Nothing on the switch changes. Declare `FleetHostV1` for that
-  switch.
-
-There is no supported in-place move from `FleetHostV1` to `FleetHostV2`
-yet; it needs the separate watchdog upgrade tracked in issue #168. Do not
-edit the recovery configuration or the receipt in
-`/host/sonic-operator-host-bootstrap` by hand: the agent and the watchdog
-refuse an installation whose files differ from its receipt, and host
-management stops on that switch. Use `FleetHostV2` for switches that are
-bootstrapped from now on and that will apply SwitchConfig transactions.
-
-The generated ZTP script installs the watchdog of a switchlet with the paths of
-`FleetHostV2`, but without a `SwitchArtifact` and its installation receipt; see
-[Installing the switchlet](provisioning.md#installing-the-switchlet).
-
-The lab installs its own watchdog with
-`test/emulation/clos/install_watchdog.sh`, with journals under `/var/lib`.
-It is not a fleet layout.
-
-### Recovery without the controller
-
-With the manager flag `--switchconfig-recovery-on-switch` (off by default,
-needs `--deliver-switchconfig`), the manager no longer drives recovery of the
-kinds that SwitchConfig delivers. The agent's transaction engine and the
-watchdog complete or roll back those writes:
-
-- The manager binds only the target of a delivered object. It adds no
-  `sonic.k8c.io/network-recovery` finalizer and no
-  `sonic.k8c.io/network-request` annotation, and it calls no
-  `RecoverNetworkResource` for these objects.
-- An object that still carries the finalizer from the per-kind path is
-  recovered once. Then the finalizer and the recorded request are removed.
-  A pending network journal record would otherwise block every transaction
-  on the switch ("network operation ... is pending").
-- Every delivery sets `require_transaction`. An agent without
-  `--switchconfig-transactions` refuses it with `TRANSACTION_REQUIRED` (304)
-  and writes nothing. The objects report `Applied=False`, reason
-  `NotTransactional`. An agent that answers without `transactional` (one
-  built before this field) has applied the generation without the engine.
-  The manager reports `NotTransactional` and sends nothing more to that
-  switch until it restarts. That block is kept in memory, so after a manager
-  restart such an agent gets one more generation without the engine.
-- Before a generation that sets `require_transaction`, an agent with
-  `--switchconfig-transactions` looks at its pending network journal
-  records. A record can be left by an earlier write that crashed, for example
-  one of an agent without the engine. The agent completes a record, with
-  `RecoverNetworkResource` and the request the record holds, only when the
-  delivery authorises it. Three conditions must all hold:
-  - the record's kind is delivered through SwitchConfig;
-  - the kind is inside the local write ceiling;
-  - the delivery carries an entry for the same kind, owner and target.
-
-  The manager stages an entry only when every manager and resource write gate
-  of its object is open (including `ManagementPolicy: Manage`), its recovery
-  finalizer is drained, and its target and claims are checked. So completing
-  that object's recorded operation needs no authority the manager did not
-  give. Every other record stays pending for its own recovery: the
-  controller's recovery finalizer, under the gates of the per-kind recovery,
-  or a later delivery that carries the object. Examples are a record of a
-  kind that is not delivered such as FRRMigration, or one of an object the
-  manager did not stage because of `--allow-redundancy=false` or `Observe`. In that case, or when
-  completion fails, the agent does not start the transaction and writes
-  nothing. It answers `NETWORK_OPERATION_PENDING` (305) and names each record
-  and why it stays. The objects report `Applied=False`, reason
-  `NetworkOperationPending`, and the manager sends the generation again on
-  its next round. A generation that is latched as failed is answered
-  `ROLLED_BACK` before pending records are looked at: no record is completed
-  for it.
-
-What stays on its own write path (FRRMigration, authoritative VLANs and
-breakout) and every per-kind
-`Ensure` write keep controller-driven recovery, finalizers and their own
-journals.
+Before a generation, the agent looks at pending records in its network journal, for
+example of a write that crashed. It completes a record only when its kind is inside
+the write ceiling and the generation carries an entry for the same kind, owner and
+target. Every other record stays, and the generation is not started: nothing is
+written, and the message names each record and why it stays. A pending FRR migration
+of an earlier release cannot be completed any more: install the switch again.
 
 ### Management and system in a generation
 
-`SwitchManagement` and `SwitchSystem` entries carry the host request and are
-applied only inside the transaction engine; an agent without
-`--switchconfig-transactions` refuses them. They need `host` in the write
+`SwitchManagement` and `SwitchSystem` are applied only inside the transaction
+engine. They need `host` in the write
 ceiling and `--host-journal-dir`. Each host kind has its own table group
 (`management`, `system`), listed after `network` in the plan, so its restore
 runs before the network group's, which decides whether the saved
 configuration has to be written again. The deadline of both groups is
 120 seconds and raises the generation's deadline; see
-[Delivery through SwitchConfig](host-resources.md#delivery-through-switchconfig).
+[How it is applied](host-resources.md#how-it-is-applied).
 The watchdog must restore every group of the generation: the agent arms a
 transaction only when the watchdog's heartbeat lists all its groups, so a
 watchdog of an older release refuses host entries instead of meeting a
-journal it cannot restore. A pending change of the host write path blocks
-the transaction until its own recovery has finished.
+journal it cannot restore.
 
 ### Ports, MLAG and EVPN in a generation
 
-- **Checks that depend on other objects.** Directly before the manager sends a
-  generation it repeats the checks of the MLAG peer, of the mappings an EVPN
-  object refers to and of the BGP neighbor an EVPN peer extends. An object
-  that fails is left out (`Applied` reports `DependencyChanged`) and is sent in
-  a later round of the same generation.
-- **Several rounds.** An MLAG waits until both agents report its LAGs and peer
-  address in place, and an EVPN peer until its BGP neighbor is saved. They
-  follow in a later round, so the generation is applied only after that.
 - **Waiting for SONiC.** Some of the agent's checks read FRR, the kernel and the
   ASIC database, which lag behind entries written a moment ago. Inside
   a transaction a failed check is repeated for up to 15 seconds, shared by all
@@ -777,14 +530,9 @@ the transaction until its own recovery has finished.
   `SwitchConfig` changes. That includes a port whose speed, MTU or FEC differs
   from the configured value: ports are adopted, not changed. It also includes
   an EVPN underlay that is down while the generation is applied.
-- **An unreachable MLAG peer** does not hold back a switch whose own MLAG
-  configuration is applied and saved. It shows on the `SwitchMLAG`
-  (`PeerNotReady`).
 - **Port admin state** of a `SwitchInterface` with the annotation
   `sonic.k8c.io/manage-admin-state: "true"` is part of its Port entry
   (`managedAdminState`), so it is verified, rolled back and staged with the
   generation and saved only after confirmation. It is set, not adopted: any
   value `up` or `down` may be replaced. Removing the annotation leaves the port
-  as it is. An agent without this support refuses the entry instead of
-  ignoring it. The `SwitchInterface` reconciler then only observes the port and
-  reports `AdminPersistenceReady=Unknown`, reason `DeliveredThroughSwitchConfig`.
+  as it is.

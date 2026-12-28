@@ -18,31 +18,22 @@ type SwitchVLANSpecApplyConfiguration struct {
 	SwitchRef *SwitchVLANReferenceApplyConfiguration `json:"switchRef,omitempty"`
 	// VLANID is immutable and excludes reserved VLAN IDs.
 	VLANID *uint32 `json:"vlanID,omitempty"`
-	// ManagementPolicy defaults to observation. Manage also requires both the
-	// controller's observe-only gate and the agent's read-only gate to be disabled.
+	// ManagementPolicy defaults to Observe, which leaves the VLAN alone. Manage
+	// also needs the write ceiling of the switchlet to allow it.
 	ManagementPolicy *apiv1alpha1.VLANManagementPolicy `json:"managementPolicy,omitempty"`
 	// ReconcilePolicy defaults to Additive, which never removes a member.
 	// Owned also removes members that the operator added itself and that are
 	// no longer declared; it never removes members that were there before or
-	// that others added. With push delivery it needs the manager flag
-	// --deliver-switchconfig.
-	// Authoritative owns the entire VLAN membership, pruning omitted members
-	// and replacing tagging modes.
+	// that others added.
 	ReconcilePolicy *apiv1alpha1.VLANReconcilePolicy `json:"reconcilePolicy,omitempty"`
 	// DeletionPolicy defaults to Orphan, which leaves the VLAN and its members
-	// on the switch. Delete under Authoritative deletes the VLAN, and applies
-	// only to agent-confirmed ownership by this CR UID, with all authoritative
-	// write gates enabled. Delete under Owned removes the members and the VLAN
+	// on the switch. Delete under Owned removes the members and the VLAN
 	// that the operator added, once the SwitchVLAN is gone, and keeps a VLAN
-	// that still has other members or is still used. With push delivery it
-	// needs the manager flags --deliver-switchconfig and
-	// --switchconfig-ownership. Under Additive it has no effect.
+	// that still has other members or is still used. Under Additive it has no
+	// effect.
 	DeletionPolicy *apiv1alpha1.VLANDeletionPolicy `json:"deletionPolicy,omitempty"`
-	// AdoptionDigest approves the exact agent snapshot for first takeover of an
-	// existing VLAN. Review status.adoptionDigest; newly created VLANs need none.
-	AdoptionDigest *string `json:"adoptionDigest,omitempty"`
-	// Members are the members the VLAN must have; the complete set under
-	// Authoritative. ReconcilePolicy says what happens to a removed one.
+	// Members are the members the VLAN must have. ReconcilePolicy says what
+	// happens to a removed one.
 	Members []SwitchVLANMemberApplyConfiguration `json:"members,omitempty"`
 }
 
@@ -89,14 +80,6 @@ func (b *SwitchVLANSpecApplyConfiguration) WithReconcilePolicy(value apiv1alpha1
 // If called multiple times, the DeletionPolicy field is set to the value of the last call.
 func (b *SwitchVLANSpecApplyConfiguration) WithDeletionPolicy(value apiv1alpha1.VLANDeletionPolicy) *SwitchVLANSpecApplyConfiguration {
 	b.DeletionPolicy = &value
-	return b
-}
-
-// WithAdoptionDigest sets the AdoptionDigest field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the AdoptionDigest field is set to the value of the last call.
-func (b *SwitchVLANSpecApplyConfiguration) WithAdoptionDigest(value string) *SwitchVLANSpecApplyConfiguration {
-	b.AdoptionDigest = &value
 	return b
 }
 

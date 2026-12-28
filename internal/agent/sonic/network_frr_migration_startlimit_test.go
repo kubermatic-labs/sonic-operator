@@ -92,40 +92,6 @@ func TestFRRMigrationRestartReportsTheStartLimit(t *testing.T) {
 	}
 }
 
-// A completed migration reports a bgp.service stopped by its start limit too.
-func TestFRRMigrationModeReadyReportsTheStartLimit(t *testing.T) {
-	f := newFRRMigrationFixture()
-	f.refused = "1"
-	if _, err := frrMigrationModeReady(f.ctx(t)); frrMigrationReason(err) != "BGPServiceStartLimitHit" {
-		t.Fatalf("%v", err)
-	}
-}
-
-// A preflight that finds bgp.service stopped by its start limit says so
-// instead of ServiceNotReady.
-func TestFRRMigrationPreflightReportsTheStartLimit(t *testing.T) {
-	f := newFRRMigrationFixture()
-	f.refused = "1"
-	_, err := inspectFRRMigration(f.ctx(t), frrMigrationTestDB())
-	if got := frrMigrationReason(err); got != "BGPServiceStartLimitHit" {
-		t.Fatalf("reason %q: %v", got, err)
-	}
-	f.refused = ""
-	// Without the start limit the reason stays ServiceNotReady.
-	ctx := context.WithValue(t.Context(), routingCommandRunnerKey{}, routingCommandRunner(func(cmd *exec.Cmd) ([]byte, error) {
-		switch args := strings.Join(cmd.Args, " "); {
-		case args == frrMigrationStartLimitArgs:
-			return []byte("Result=exit-code\nStartLimitBurst=3\nStartLimitIntervalUSec=20min\n"), nil
-		case strings.HasPrefix(args, "systemctl show bgp.service"):
-			return []byte("ActiveState=failed\nSubState=failed\nResult=exit-code\nInvocationID=\n"), nil
-		}
-		return f.run(cmd)
-	}))
-	if _, err := inspectFRRMigration(ctx, frrMigrationTestDB()); frrMigrationReason(err) != "ServiceNotReady" {
-		t.Fatalf("reason %q", frrMigrationReason(err))
-	}
-}
-
 func TestFRRMigrationTimespan(t *testing.T) {
 	for in, want := range map[string]time.Duration{
 		"20min": 20 * time.Minute, "1h 30min": 90 * time.Minute, "1.500000s": 1500 * time.Millisecond, "10s": 10 * time.Second,
@@ -136,4 +102,12 @@ func TestFRRMigrationTimespan(t *testing.T) {
 			t.Errorf("%q: %v %v, want %v", in, got, ok, want)
 		}
 	}
+}
+
+func frrMigrationReason(err error) string {
+	var reason frrMigrationDiagnostic
+	if errors.As(err, &reason) {
+		return string(reason)
+	}
+	return ""
 }

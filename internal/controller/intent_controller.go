@@ -123,9 +123,8 @@ const (
 // edited) is not reconstructed from device objects: see the documentation for
 // what happens and what to do.
 //
-// SwitchVLAN members are written by the per-kind VLAN reconciler, which only
-// adds members (reconcile policy Additive), or, with --deliver-switchconfig,
-// by the SwitchConfig delivery, which also removes those it added (Owned).
+// SwitchVLAN members are written by the switchlet, which only adds members
+// (reconcile policy Additive) or also removes those it added (Owned).
 // Neither deletes a VLAN (deletion policy Orphan). A member the intent layer
 // wrote therefore may stay on the switch until someone removes it there. The
 // intent layer keeps such a VLAN visible instead of losing track of it:
@@ -217,19 +216,11 @@ type IntentCompiler struct {
 	// released SwitchVLAN or a placeholder (see config/intent-products). It
 	// is only named in messages.
 	ReleaseGroup string
-	// DeliverThroughSwitchConfig tells that SwitchVLANs are written by the
-	// manager's SwitchConfig delivery, which can take a member off a switch.
-	// Produced SwitchVLANs then have the reconcile policy Owned, and a port
-	// that no attachment asks for any more leaves its SwitchVLAN. On a switch
-	// delivered by its switchlet, the switchlet's capability decides instead
-	// (see vlanDelivery).
-	DeliverThroughSwitchConfig bool
 }
 
 // sameVLANProductSpec compares two specs of a produced SwitchVLAN without
 // their members. The policies Additive and Owned are equal here: which one a
-// product has depends on a manager flag and on the switch's switchlet, and
-// the product is rewritten when that changes.
+// product has depends on the switch's switchlet, and the product is rewritten when that changes.
 func sameVLANProductSpec(a, b api.SwitchVLANSpec) bool {
 	for _, s := range []*api.SwitchVLANSpec{&a, &b} {
 		s.Members = nil
@@ -238,24 +229,6 @@ func sameVLANProductSpec(a, b api.SwitchVLANSpec) bool {
 		}
 	}
 	return equality.Semantic.DeepEqual(a, b)
-}
-
-// memberGone reports whether the port is proven to be off the switch's VLAN:
-// the SwitchVLAN does not list it, the SwitchConfig delivery confirmed that
-// generation of it, and the VLAN was read from the switch after that without
-// the port. Only Ready tells that the read came after the confirmation: an
-// earlier one may have missed a port that a delivery in flight was adding. An
-// unknown observation proves nothing. On a switch delivered by its switchlet,
-// see vlanDelivery.memberGone.
-func memberGone(v *api.SwitchVLAN, port string) bool {
-	if v == nil || !v.DeletionTimestamp.IsZero() || v.Status.ObservedGeneration != v.Generation || v.Status.Exists == nil ||
-		slices.ContainsFunc(v.Spec.Members, func(m api.SwitchVLANMember) bool { return m.InterfaceName == port }) ||
-		slices.ContainsFunc(v.Status.Members, func(m api.SwitchVLANObservedMember) bool { return m.InterfaceName == port }) {
-		return false
-	}
-	ready := meta.FindStatusCondition(v.Status.Conditions, "Ready")
-	applied, _, _ := vlanDeliveryState(v)
-	return applied && ready != nil && ready.Status == metav1.ConditionTrue && ready.ObservedGeneration == v.Generation
 }
 
 // releaseGroup is the release group named in messages.
@@ -842,11 +815,10 @@ type writeResult struct {
 
 // ownFinalizersOnly reports whether obj carries no finalizer but those the
 // manager's own controllers set on a product: intentVLANFinalizer, and
-// networkRecoveryFinalizer, which the per-kind NetworkReconciler adds (with
-// its annotations, which takeable does not look at) before it first writes
-// the object's target to the switch. Neither says anything about what the
-// object configures, and taking the object keeps both: writeProducts changes
-// only the spec, the intent labels and the controller reference.
+// networkRecoveryFinalizer, which earlier releases added before they first
+// wrote the object to the switch by push. Neither says anything about what
+// the object configures, and taking the object keeps both: writeProducts
+// changes only the spec, the intent labels and the controller reference.
 func ownFinalizersOnly(obj client.Object) bool {
 	for _, f := range obj.GetFinalizers() {
 		if f != intentVLANFinalizer && f != networkRecoveryFinalizer {
@@ -3374,7 +3346,7 @@ func (r *SubnetReconciler) checkMembers(ctx context.Context, subnet *api.Subnet,
 				}
 				if mode != m.TaggingMode {
 					problems = append(problems, intentProblem{intentReasonNotRepresentable, fmt.Sprintf(
-						"attachment %s/%s: %s cannot change a member's tagging mode; it stays %s", sw, m.InterfaceName, deliveries[sw].writePath(), mode)})
+						"attachment %s/%s: %s cannot change a member's tagging mode; it stays %s", sw, m.InterfaceName, vlanWritePath, mode)})
 					m.TaggingMode = mode
 				}
 				out[sw] = append(out[sw], m)
@@ -3427,7 +3399,7 @@ func (r *SubnetReconciler) checkMembers(ctx context.Context, subnet *api.Subnet,
 			}
 			out[sw] = append(out[sw], m)
 			problems = append(problems, intentProblem{intentReasonNotRepresentable, fmt.Sprintf(
-				"attachment %s/%s was removed, but %s cannot remove a VLAN member: the port stays in VLAN %d on the switch and in its SwitchVLAN", sw, m.InterfaceName, deliveries[sw].writePath(), subnet.Status.VLANID)})
+				"attachment %s/%s was removed, but %s cannot remove a VLAN member: the port stays in VLAN %d on the switch and in its SwitchVLAN", sw, m.InterfaceName, vlanWritePath, subnet.Status.VLANID)})
 		}
 		sort.Slice(out[sw], func(i, j int) bool { return out[sw][i].InterfaceName < out[sw][j].InterfaceName })
 	}

@@ -15,7 +15,6 @@ resources:
 - bases/sonic.k8c.io_switchinterfaces.yaml
 - bases/sonic.k8c.io_switchcredentials.yaml
 - bases/sonic.k8c.io_switchvlans.yaml
-- bases/sonic.k8c.io_switchportbreakouts.yaml
 - bases/sonic.k8c.io_switchportchannels.yaml
 - bases/sonic.k8c.io_switchvrfs.yaml
 - bases/sonic.k8c.io_switchl3interfaces.yaml
@@ -23,7 +22,6 @@ resources:
 - bases/sonic.k8c.io_switchbgps.yaml
 - bases/sonic.k8c.io_switchbgppeers.yaml
 - bases/sonic.k8c.io_switchdhcprelays.yaml
-- bases/sonic.k8c.io_switchfrrmigrations.yaml
 - bases/sonic.k8c.io_switchaclpolicies.yaml
 - bases/sonic.k8c.io_switchaclbindings.yaml
 - bases/sonic.k8c.io_switchqosmaps.yaml

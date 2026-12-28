@@ -14,7 +14,6 @@ import (
 	"sort"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,9 +34,7 @@ const compiledReasonRolloutPending = "RolloutPending"
 // depends on, other than the content of referenced Secrets (a change of it is
 // noticed when the compiler polls them, see secretRevisions): the schema
 // version and, for each source object, its identity, generation, whether it
-// is being deleted, the annotations the compiler reads and, for an
-// FRRMigration, the published evidence its approval gate reads. For a
-// SwitchVLANVNI that a mappingSelector of the switch may select, it also
+// is being deleted and the annotations the compiler reads. For a SwitchVLANVNI that a mappingSelector of the switch may select, it also
 // covers what selection reads besides the spec: whether the mapping is a
 // verified Subnet product (its owner reference, name and labels and the
 // Subnet's status, see verifySubnetMapping) and, for a verified one, its
@@ -71,11 +68,6 @@ func compileInputs(schemaVersion int32, sources []compileSource) string {
 		}
 		if sw, ok := s.Obj.(*api.Switch); ok {
 			in.Generation, in.Evidence = 0, string(sw.Spec.BaseConfiguration.FRRMode)
-		}
-		if m, ok := s.Obj.(*api.SwitchFRRMigration); ok {
-			st := m.Status
-			sum := sha256.Sum256(st.Observed.Raw)
-			in.Evidence = fmt.Sprintf("%d/%t/%t/%t/%t/%x", st.ObservedGeneration, st.Exists, st.ConfigurationVerified, st.RuntimeVerified, st.PersistenceVerified, sum[:8])
 		}
 		list = append(list, in)
 	}
@@ -127,13 +119,9 @@ func listCompileSources(ctx context.Context, c, verify client.Reader, keep func(
 // rolloutDecision returns the staged Fabric of the switch, or "", and the
 // revision the compiler must hold back, or "". Without StagedRollout both
 // are always empty. The first SwitchConfig of a switch has no previous
-// revision to keep, so only changes are staged. With Delivery, a written
-// generation that was never sent is staged like a change: it reaches the
-// switch only while it is released, or while the rollout lists the switch
-// as stalled, is not aborted and no agent of the switch refused a push as
-// switchlet (see rolloutReleases). While the rollout is aborted every change
-// and every unsent generation is held. Whether a revision is released, and the
-// current SwitchConfig it replaces, are read without the cache.
+// revision to keep, so only changes are staged. While the rollout is aborted
+// every change is held. Whether a revision is released, and the current
+// SwitchConfig it replaces, are read without the cache.
 func (r *SwitchConfigReconciler) rolloutDecision(ctx context.Context, sw *api.Switch, current *api.SwitchConfig, exists bool, desired *api.SwitchConfig) (string, string, error) {
 	if !r.StagedRollout {
 		return "", "", nil
@@ -143,9 +131,8 @@ func (r *SwitchConfigReconciler) rolloutDecision(ctx context.Context, sw *api.Sw
 		return "", "", nil
 	}
 	changed := exists && !specEqual(&current.Spec, &desired.Spec)
-	unsent := exists && r.unsentGeneration(sw, current)
 	var reader client.Reader = r.Client
-	if changed || unsent {
+	if changed {
 		reader = r.reader()
 	}
 	fabric := &api.Fabric{}
@@ -159,7 +146,7 @@ func (r *SwitchConfigReconciler) rolloutDecision(ctx context.Context, sw *api.Sw
 	if fabric.Spec.Rollout == nil || !fabric.DeletionTimestamp.IsZero() {
 		return "", "", nil
 	}
-	if !changed && !unsent {
+	if !changed {
 		return name, "", nil
 	}
 	// The cache may still serve an older SwitchConfig than the compiler
@@ -172,102 +159,35 @@ func (r *SwitchConfigReconciler) rolloutDecision(ctx context.Context, sw *api.Sw
 	}
 	*current = *fresh
 	changed = !specEqual(&current.Spec, &desired.Spec)
-	unsent = r.unsentGeneration(sw, current)
-	if !changed && !unsent {
+	if !changed {
 		return name, "", nil
 	}
-	// Unchanged, desired is the current spec.
 	revision := switchConfigRevision(&desired.Spec)
-	if rolloutReleases(fabric.Status.Rollout, sw.Name, revision, changed, current) {
+	if rolloutReleases(fabric.Status.Rollout, sw.Name, revision) {
 		return name, "", nil
 	}
 	return name, revision, nil
 }
 
 // rolloutReleases reports whether the rollout status st lets the compiler
-// write revision for the switch name, or, unless changed, send its written
-// generation sc that was never sent (see rolloutDecision). A switch that
-// joined the batch (see joinOutOfOrderApplies) was not released: the batch
-// tracks it because it may be applying its generation on its own, maybe next
-// to a changing member of its MLAG pair or of the spines. A stalled switch
-// whose agent refused a push as switchlet (see refusesPush) is not sent its
-// generation either: whether that agent still runs as switchlet is unknown,
-// and a push agent would apply it next to whatever else of its groups is
-// changing; the rollout releases it in a batch instead, after them (gate).
-func rolloutReleases(st *api.FabricRolloutStatus, name, revision string, changed bool, sc *api.SwitchConfig) bool {
-	if st == nil || st.Aborted {
-		return false
-	}
-	released := slices.ContainsFunc(st.Batch, func(r api.FabricRolloutRelease) bool {
+// write revision for the switch name. A switch that joined the batch (see
+// joinOutOfOrderApplies) was not released: the batch tracks it because it may
+// be applying its generation on its own, maybe next to a changing member of
+// its MLAG pair or of the spines.
+func rolloutReleases(st *api.FabricRolloutStatus, name, revision string) bool {
+	return st != nil && !st.Aborted && slices.ContainsFunc(st.Batch, func(r api.FabricRolloutRelease) bool {
 		return r.Switch == name && r.Revision == revision && !r.Joined
 	})
-	return released || (!changed && slices.Contains(st.Stalled, name) && !refusesPush(sc))
 }
 
-// rolloutHoldsSend says why the push delivery must not send the written
-// generation of sc now, or "": the compiler released it from a rollout
-// status it read before the delivery connected, and the rollout may have
-// withdrawn the release or aborted since. The Fabric and the SwitchConfig
-// are read again without the cache and decided as rolloutDecision would
-// decide a written generation that was never sent. A generation the
-// delivery may have sent already is retried, as by rolloutDecision. What
-// remains is the time between this read and the persisted attempt.
-func (r *SwitchConfigReconciler) rolloutHoldsSend(ctx context.Context, sw *api.Switch, sc *api.SwitchConfig) (string, error) {
-	name := sw.Labels[api.FabricLabel]
-	if !r.StagedRollout || name == "" {
-		return "", nil
-	}
-	fresh := &api.SwitchConfig{}
-	if err := r.reader().Get(ctx, client.ObjectKeyFromObject(sc), fresh); err != nil {
-		return "", fmt.Errorf("get SwitchConfig %s/%s: %w", sc.Namespace, sc.Name, err)
-	}
-	if fresh.Generation != sc.Generation || !r.unsentGeneration(sw, fresh) {
-		// A newer generation is delivered by its own round.
-		return "", nil
-	}
-	fabric := &api.Fabric{}
-	if err := r.reader().Get(ctx, client.ObjectKey{Name: name}, fabric); err != nil {
-		if apierrors.IsNotFound(err) {
-			return "", nil
-		}
-		return "", fmt.Errorf("get Fabric %s: %w", name, err)
-	}
-	if fabric.Spec.Rollout == nil || !fabric.DeletionTimestamp.IsZero() {
-		return "", nil
-	}
-	revision := switchConfigRevision(&fresh.Spec)
-	if rolloutReleases(fabric.Status.Rollout, sw.Name, revision, false, fresh) {
-		return "", nil
-	}
-	return fmt.Sprintf("the %s: the rollout withdrew the release or was aborted before the generation was sent, so generation %d was not sent", rolloutSummary(name, revision), sc.Generation), nil
-}
-
-// unsentGeneration reports whether the delivery never sent a changed
-// SwitchConfig generation, nor reported it applied. A switchlet switch
-// watches its SwitchConfig, so for it writing a generation is sending it.
-// The rollout uses the same predicate (see unsentPushGeneration).
-func (r *SwitchConfigReconciler) unsentGeneration(sw *api.Switch, sc *api.SwitchConfig) bool {
-	return unsentPushGeneration(r.Delivery != nil, sw, sc)
-}
-
-// holdBack keeps the switch's current SwitchConfig and Secret, sends nothing
-// to the switch, and reports the held revision. The delivery is skipped as
-// well: it stages the current source objects, which already carry the held
-// change.
+// holdBack keeps the switch's current SwitchConfig and Secret, and reports
+// the held revision.
 func (r *SwitchConfigReconciler) holdBack(ctx context.Context, sw *api.Switch, sources []compileSource, result compileResult, fabric, revision, inputs string, current *api.SwitchConfig) (ctrl.Result, error) {
 	pending := &api.PendingSwitchConfig{Revision: revision, Fabric: fabric, Since: metav1.Now()}
 	if p := sw.Status.PendingSwitchConfig; p != nil && p.Revision == revision && p.Fabric == fabric {
 		pending.Since = p.Since
 	}
 	held := rolloutSummary(fabric, revision)
-	if r.Delivery != nil {
-		// No delivery round runs while the generation is held, so a refusal
-		// as switchlet that a round recorded stays; it is cleared once the
-		// agent answers as a push agent (#120).
-		if err := r.Delivery.clearStaleRefusal(ctx, sw, current); err != nil {
-			ctrl.LoggerFrom(ctx).Info("could not ask the agent whether its refusal as switchlet is stale", "switch", sw.Name, "error", err.Error())
-		}
-	}
 	errs := []error{
 		r.setSwitchRollout(ctx, sw, fabric, switchConfigRevision(&current.Spec), inputs, pending),
 		r.setSwitchCompiled(ctx, sw, metav1.ConditionTrue, compiledReasonRolloutPending,
@@ -283,7 +203,7 @@ func (r *SwitchConfigReconciler) holdBack(ctx context.Context, sw *api.Switch, s
 			outcome.Message = fmt.Sprintf("%s; the switch's %s", outcome.Message, held)
 		}
 		// Applied keeps describing the SwitchConfig the switch has.
-		errs = append(errs, r.setSourceConditions(ctx, sw, s, outcome, compiledCondition(outcome), nil, objects))
+		errs = append(errs, r.setSourceConditions(ctx, sw, s, outcome, compiledCondition(outcome), objects))
 	}
 	return ctrl.Result{RequeueAfter: resyncAfter(result)}, errors.Join(errs...)
 }
@@ -292,8 +212,8 @@ func (r *SwitchConfigReconciler) holdBack(ctx context.Context, sw *api.Switch, s
 // desired because the switch is paused (spec.paused), or "". It asks only
 // when desired would be a new generation: a new SwitchConfig, or a spec
 // that differs from the current one. The Switch is read without the cache,
-// so that a pause set just before is honoured also for a switch in
-// switchlet delivery, which applies whatever generation is written.
+// so that a pause set just before is honoured: the switchlet applies whatever
+// generation is written.
 func (r *SwitchConfigReconciler) pauseHolds(ctx context.Context, sw *api.Switch, current *api.SwitchConfig, exists bool, desired *api.SwitchConfig) (string, error) {
 	if exists && specEqual(&current.Spec, &desired.Spec) {
 		return "", nil
@@ -308,9 +228,7 @@ func (r *SwitchConfigReconciler) pauseHolds(ctx context.Context, sw *api.Switch,
 // pauseHold keeps the switch's current SwitchConfig and Secret while the
 // switch is paused, and reports the held change with reason SwitchPaused.
 // Nothing new is written for the switch, so a switchlet gets no new
-// generation either. A push delivery round still runs for the current
-// generation: it sends nothing new (pauseLine), but confirms a generation
-// the switch applied and awaits confirmation for.
+// generation either.
 //
 // Inside a Fabric with a staged rollout the held revision is recorded as
 // pending, as holdBack does: the rollout releases the switch like any
@@ -330,20 +248,9 @@ func (r *SwitchConfigReconciler) pauseHold(ctx context.Context, sw *api.Switch, 
 			errs = append(errs, r.setSwitchRollout(ctx, sw, fabric, switchConfigRevision(&current.Spec), inputs, pending))
 		}
 	}
-	var report *deliveryReport
 	requeue := resyncAfter(result)
 	if requeue <= 0 || requeue > switchPausedRetry {
 		requeue = switchPausedRetry
-	}
-	if exists && r.Delivery != nil && !switchutil.DeliveredBySwitchlet(sw) {
-		var err error
-		report, err = r.Delivery.deliverGated(ctx, current, sources, result, func(ctx context.Context, sc *api.SwitchConfig) (string, error) {
-			return r.rolloutHoldsSend(ctx, sw, sc)
-		})
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		errs = append(errs, r.setSwitchGenerations(ctx, sw, current))
 	}
 	errs = append(errs, r.setSwitchCompiled(ctx, sw, metav1.ConditionTrue, reasonSwitchPaused,
 		truncateMessage(fmt.Sprintf("The compiled change is held, %s: %s", keeps, held))))
@@ -357,18 +264,7 @@ func (r *SwitchConfigReconciler) pauseHold(ctx context.Context, sw *api.Switch, 
 		if outcome.Compiled {
 			outcome.Message = truncateMessage(fmt.Sprintf("%s; held: Switch %s is paused (spec.paused), %s", outcome.Message, sw.Name, keeps))
 		}
-		var applied *metav1.Condition
-		if state, delivered := report.source(id); delivered {
-			applied = state.condition()
-		}
-		if report != nil {
-			// The delivery may have updated the object since it was listed.
-			if err := r.reader().Get(ctx, client.ObjectKeyFromObject(s.Obj), s.Obj); err != nil {
-				errs = append(errs, client.IgnoreNotFound(err))
-				continue
-			}
-		}
-		errs = append(errs, r.setSourceConditions(ctx, sw, s, outcome, compiledCondition(outcome), applied, objects))
+		errs = append(errs, r.setSourceConditions(ctx, sw, s, outcome, compiledCondition(outcome), objects))
 	}
 	return ctrl.Result{RequeueAfter: requeue}, errors.Join(errs...)
 }
@@ -466,10 +362,8 @@ func (r *SwitchConfigReconciler) deactivateRollout(ctx context.Context, name str
 
 // enqueueFabricSwitches maps Fabric events to the switches the compiler
 // must revisit: every member when the Fabric appears, disappears or its spec
-// changes, and otherwise the members of the released batch and the stalled
-// switches, before and after the change: a switch listed as stalled, or no
-// longer listed, may now be sent, or held, a written generation that was
-// never sent.
+// changes, and otherwise the members of the released batch, before and after
+// the change.
 func (r *SwitchConfigReconciler) enqueueFabricSwitches() handler.EventHandler {
 	members := func(ctx context.Context, fabric string, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
 		list := &api.SwitchList{}
@@ -487,9 +381,6 @@ func (r *SwitchConfigReconciler) enqueueFabricSwitches() handler.EventHandler {
 		}
 		for _, rel := range f.Status.Rollout.Batch {
 			q.Add(reconcile.Request{NamespacedName: client.ObjectKey{Name: rel.Switch}})
-		}
-		for _, name := range f.Status.Rollout.Stalled {
-			q.Add(reconcile.Request{NamespacedName: client.ObjectKey{Name: name}})
 		}
 	}
 	return handler.Funcs{

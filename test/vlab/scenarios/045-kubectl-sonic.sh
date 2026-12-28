@@ -10,21 +10,15 @@
 # objects say, and the per-switch view shows the SwitchConfig's conditions.
 #
 # kubectl sonic diff runs on the switch through its SwitchCommand, which only
-# a switchlet with --switchlet-commands serves. With VLAB_DELIVERY=push the
-# lab's switches are delivered by push until 050-enrollment brings a switchlet into the lab, so
-# this scenario checks that diff writes nothing but the SwitchCommand,
-# reports that the switch did not answer, and removes its request again when
-# it gives up, so that a switchlet started later does not run it.
-# Diff against a real switchlet is covered by the envtest
+# a switchlet with --switchlet-commands serves. Every row shows a connected
+# switchlet that does not answer commands: the generated ZTP script installs it
+# without --switchlet-commands. This scenario checks that diff writes nothing
+# but the SwitchCommand, reports that the switch did not answer, and removes its
+# request again when it gives up, so that a switchlet started later does not run
+# it. Diff against a switchlet that answers is covered by the envtest
 # TestSwitchCommandThroughKubeAPIServer in internal/agent/agent_server.
 #
-# With VLAB_DELIVERY=switchlet every row shows a connected switchlet, and the
-# diff is of a switchlet that does not answer commands: the generated ZTP
-# script installs it without --switchlet-commands. kubectl sonic says so, and
-# removes its request.
-#
-# Needs the manager with --enable-switchconfig-compiler, and with
-# --deliver-switchconfig for VLAB_DELIVERY=push; skipped otherwise.
+# Needs the manager with --enable-switchconfig-compiler; skipped otherwise.
 
 set -euo pipefail
 
@@ -33,10 +27,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 
 vlab::require go
 
-if [[ " ${VLAB_MANAGER_ARGS} " != *" --enable-switchconfig-compiler "* ]] ||
-  { ! vlab::switchlet_lab && [[ " ${VLAB_MANAGER_ARGS} " != *" --deliver-switchconfig "* ]]; }; then
-  vlab::skip "needs VLAB_MANAGER_ARGS with --enable-switchconfig-compiler --deliver-switchconfig"
-fi
+[[ " ${VLAB_MANAGER_ARGS} " == *" --enable-switchconfig-compiler "* ]] ||
+  vlab::skip "needs VLAB_MANAGER_ARGS with --enable-switchconfig-compiler"
 
 plugin="${VLAB_WORK_DIR}/kubectl-sonic"
 vlab::log "building kubectl-sonic"
@@ -94,8 +86,6 @@ fleet_column() {
     }
   }'
 }
-want_delivery=Push
-! vlab::switchlet_lab || want_delivery=Switchlet
 for sw in "${switches[@]}"; do
   row="$(awk -v sw="${sw}" '$1 == sw' <<<"${out}")"
   if [[ -z "${row}" ]]; then
@@ -110,8 +100,8 @@ for sw in "${switches[@]}"; do
   want_state="$(kubectl get switch "${sw}" -o jsonpath='{.status.state}')"
   want_config="$(sc_field "${sw}" '{.metadata.generation}')"
   want_applied="$(sc_field "${sw}" '{.status.appliedGeneration}')"
-  if [[ "${state}" != "${want_state}" || "${delivery}" != "${want_delivery}" || "${config}" != "${want_config}" || "${applied}" != "${want_applied}" ]]; then
-    vlab::log "${sw}: row '${row}' does not match state ${want_state}, delivery ${want_delivery}, config ${want_config}, applied ${want_applied}"
+  if [[ "${state}" != "${want_state}" || "${delivery}" != Switchlet || "${config}" != "${want_config}" || "${applied}" != "${want_applied}" ]]; then
+    vlab::log "${sw}: row '${row}' does not match state ${want_state}, delivery Switchlet, config ${want_config}, applied ${want_applied}"
     fail=1
   fi
   detail="$(sonic status "${sw}")"
@@ -122,39 +112,34 @@ for sw in "${switches[@]}"; do
   fi
 done
 
-# diff on a switch whose agent serves no commands (push delivery, or a
-# switchlet without --switchlet-commands, as its ZTP script installs it): only
-# its SwitchCommand is written, and nobody answers.
+# diff on a switchlet without --switchlet-commands, as its ZTP script installs
+# it: only its SwitchCommand is written, and nobody answers.
 sw="${switches[0]}"
-if vlab::switchlet_lab || [[ "$(kubectl get switch "${sw}" -o jsonpath='{.spec.configDelivery}')" != "Switchlet" ]]; then
-  had_command=0
-  kubectl get switchcommand -n sonic-switches "${sw}" >/dev/null 2>&1 && had_command=1
-  if diff_out="$(sonic diff "${sw}" --timeout 5s --wait 15s 2>&1)"; then
-    vlab::log "diff of ${sw}, which serves no commands, succeeded unexpectedly:"$'\n'"${diff_out}"
-    fail=1
-  elif ! grep -q "did not report the request in time" <<<"${diff_out}"; then
-    vlab::log "diff of ${sw}, which serves no commands, failed differently:"$'\n'"${diff_out}"
-    fail=1
-  elif ! grep -q "was removed before the switch reported starting it" <<<"${diff_out}"; then
-    vlab::log "diff of ${sw}, which serves no commands, did not remove its request:"$'\n'"${diff_out}"
-    fail=1
-  fi
-  left="$(kubectl get switchcommand -n sonic-switches "${sw}" -o jsonpath='{.spec.request.id}')"
-  if [[ -n "${left}" ]]; then
-    vlab::log "the SwitchCommand of ${sw} still holds request ${left} after diff gave up"
-    fail=1
-  fi
-  owner="$(kubectl get switchcommand -n sonic-switches "${sw}" -o jsonpath='{.metadata.ownerReferences[0].uid}')"
-  if [[ "${owner}" != "$(kubectl get switch "${sw}" -o jsonpath='{.metadata.uid}')" ]]; then
-    vlab::log "the SwitchCommand of ${sw} is not owned by its Switch: ${owner}"
-    fail=1
-  fi
-  sonic cancel "${sw}" >/dev/null
-  if ((had_command == 0)); then
-    kubectl delete switchcommand -n sonic-switches "${sw}" --wait=false >/dev/null
-  fi
-else
-  vlab::log "${sw} is delivered by a switchlet; the diff check does not apply"
+had_command=0
+kubectl get switchcommand -n sonic-switches "${sw}" >/dev/null 2>&1 && had_command=1
+if diff_out="$(sonic diff "${sw}" --timeout 5s --wait 15s 2>&1)"; then
+  vlab::log "diff of ${sw}, which serves no commands, succeeded unexpectedly:"$'\n'"${diff_out}"
+  fail=1
+elif ! grep -q "did not report the request in time" <<<"${diff_out}"; then
+  vlab::log "diff of ${sw}, which serves no commands, failed differently:"$'\n'"${diff_out}"
+  fail=1
+elif ! grep -q "was removed before the switch reported starting it" <<<"${diff_out}"; then
+  vlab::log "diff of ${sw}, which serves no commands, did not remove its request:"$'\n'"${diff_out}"
+  fail=1
+fi
+left="$(kubectl get switchcommand -n sonic-switches "${sw}" -o jsonpath='{.spec.request.id}')"
+if [[ -n "${left}" ]]; then
+  vlab::log "the SwitchCommand of ${sw} still holds request ${left} after diff gave up"
+  fail=1
+fi
+owner="$(kubectl get switchcommand -n sonic-switches "${sw}" -o jsonpath='{.metadata.ownerReferences[0].uid}')"
+if [[ "${owner}" != "$(kubectl get switch "${sw}" -o jsonpath='{.metadata.uid}')" ]]; then
+  vlab::log "the SwitchCommand of ${sw} is not owned by its Switch: ${owner}"
+  fail=1
+fi
+sonic cancel "${sw}" >/dev/null
+if ((had_command == 0)); then
+  kubectl delete switchcommand -n sonic-switches "${sw}" --wait=false >/dev/null
 fi
 
 ((fail == 0)) || vlab::die "kubectl sonic does not match the lab"

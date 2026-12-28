@@ -22,16 +22,11 @@ import (
 // it must see every SwitchArtifact of a spine or MLAG peer, whatever owns it
 // and whether or not the rollout selects the switch.
 var _ = Describe("SwitchArtifactRollout MLAG and spine gate", func() {
-	const ns = "aro-gate"
-	ref := api.ArtifactContentRef{Kind: "ConfigMap", Name: "agent", UID: "agent-uid", Key: "data"}
-	template := api.SwitchArtifactTemplateSpec{
-		Baseline: "base", ManagementPolicy: "Manage",
-		Bootstrap: &api.ArtifactBootstrapSpec{SupervisorSHA256: strings.Repeat("1", 64), SupervisorChunks: []api.ArtifactContentRef{ref}, PolicySHA256: strings.Repeat("2", 64), PolicyRef: ref, UnitSHA256: strings.Repeat("3", 64)},
-		Files:     []api.ArtifactFile{{Slot: "AgentBinary", SHA256: strings.Repeat("a", 64), Chunks: []api.ArtifactContentRef{ref}}},
-	}
+	const ns = api.SwitchConfigNamespace
+	template := api.SwitchArtifactTemplateSpec{ManagementPolicy: "Manage", Switchlet: &api.ArtifactSwitchletRelease{URL: "https://releases.example/s", SHA256: strings.Repeat("a", 64)}}
 
 	BeforeEach(func() {
-		for _, n := range []string{ns, ns + "-other"} {
+		for _, n := range []string{ns, ns + "-other", ns + "-third"} {
 			if err := k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: n}}); err != nil && !apierrors.IsAlreadyExists(err) {
 				Expect(err).NotTo(HaveOccurred())
 			}
@@ -66,7 +61,7 @@ var _ = Describe("SwitchArtifactRollout MLAG and spine gate", func() {
 		return ro
 	}
 	stepWith := func(c client.Client, ro *api.SwitchArtifactRollout) (*api.SwitchArtifactRollout, error) {
-		r := &ArtifactRolloutReconciler{AllowArtifacts: true, Client: c, APIReader: k8sClient, Now: func() time.Time { return time.Now() }}
+		r := &ArtifactRolloutReconciler{AllowSwitchletUpgrades: true, Client: c, APIReader: k8sClient, Now: func() time.Time { return time.Now() }}
 		var err error
 		for range 3 {
 			var res ctrl.Result
@@ -81,7 +76,7 @@ var _ = Describe("SwitchArtifactRollout MLAG and spine gate", func() {
 	}
 	step := func(ro *api.SwitchArtifactRollout) *api.SwitchArtifactRollout {
 		GinkgoHelper()
-		r := &ArtifactRolloutReconciler{AllowArtifacts: true, Client: k8sClient, APIReader: k8sClient, Now: func() time.Time { return time.Now() }}
+		r := &ArtifactRolloutReconciler{AllowSwitchletUpgrades: true, Client: k8sClient, APIReader: k8sClient, Now: func() time.Time { return time.Now() }}
 		for range 3 {
 			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(ro)})
 			Expect(err).NotTo(HaveOccurred())
@@ -128,6 +123,7 @@ var _ = Describe("SwitchArtifactRollout MLAG and spine gate", func() {
 		DeferCleanup(func() {
 			_ = k8sClient.DeleteAllOf(ctx, &api.SwitchArtifact{}, client.InNamespace(ns))
 			_ = k8sClient.DeleteAllOf(ctx, &api.SwitchArtifact{}, client.InNamespace(ns+"-other"))
+			_ = k8sClient.DeleteAllOf(ctx, &api.SwitchArtifact{}, client.InNamespace(ns+"-third"))
 		})
 	}
 
@@ -199,14 +195,14 @@ var _ = Describe("SwitchArtifactRollout MLAG and spine gate", func() {
 		newSwitch("aro-c-leaf-1", map[string]string{"aro-c": "fleet"})
 		newSwitch("aro-c-leaf-2", nil)
 		newMLAG("aro-c-pair", "aro-c-leaf-1", "aro-c-leaf-2")
-		foreign := &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Name: "hand-made", Namespace: ns + "-other"},
-			Spec: api.SwitchArtifactSpec{SwitchName: "aro-c-leaf-2", Baseline: "base", ManagementPolicy: "Manage", Bootstrap: template.Bootstrap, Files: template.Files}}
+		foreign := &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Name: "aro-c-leaf-2", Namespace: ns + "-other"},
+			Spec: api.SwitchArtifactSpec{SwitchName: "aro-c-leaf-2", ManagementPolicy: "Manage", Switchlet: template.Switchlet}}
 		Expect(k8sClient.Create(ctx, foreign)).To(Succeed())
 		ro := newRollout("aro-c", map[string]string{"aro-c": "fleet"}, nil)
 
 		got := step(ro)
 		Expect(got.Status.Reason).To(Equal(api.ArtifactRolloutReasonBlocked))
-		Expect(got.Status.Message).To(ContainSubstring("waits for aro-c-leaf-2 (SwitchArtifact " + ns + "-other/hand-made)"))
+		Expect(got.Status.Message).To(ContainSubstring("waits for aro-c-leaf-2 (SwitchArtifact " + ns + "-other/aro-c-leaf-2)"))
 		Expect(artifactsOf("aro-c-leaf-1")).To(BeEmpty())
 
 		confirm("aro-c-leaf-2")
@@ -231,7 +227,7 @@ var _ = Describe("SwitchArtifactRollout MLAG and spine gate", func() {
 		Expect(err).NotTo(HaveOccurred())
 		failing := interceptor.NewClient(watching, interceptor.Funcs{
 			Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
-				return apierrors.NewConflict(api.GroupVersion.WithResource("switchartifacts").GroupResource(), "aro-f1-one-aro-f1-spine-1", nil)
+				return apierrors.NewConflict(api.GroupVersion.WithResource("switchartifacts").GroupResource(), "aro-f1-spine-1", nil)
 			},
 		})
 		got, err := stepWith(failing, one)
@@ -389,7 +385,7 @@ var _ = Describe("SwitchArtifactRollout MLAG and spine gate", func() {
 		// Past one's progress deadline nothing has reported that the switch
 		// settled: one pauses, and the release stays in flight, in
 		// status.stalled, until one is resumed.
-		later := &ArtifactRolloutReconciler{AllowArtifacts: true, Client: k8sClient, APIReader: k8sClient, Now: func() time.Time { return time.Now().Add(time.Hour) }}
+		later := &ArtifactRolloutReconciler{AllowSwitchletUpgrades: true, Client: k8sClient, APIReader: k8sClient, Now: func() time.Time { return time.Now().Add(time.Hour) }}
 		stepLater := func(ro *api.SwitchArtifactRollout) *api.SwitchArtifactRollout {
 			GinkgoHelper()
 			_, err := later.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(ro)})
@@ -421,7 +417,7 @@ var _ = Describe("SwitchArtifactRollout MLAG and spine gate", func() {
 		Expect(batchOf(got)).To(Equal([]string{"aro-j-spine-1"}))
 		got = stepLater(two)
 		Expect(got.Status.Message).NotTo(ContainSubstring("set spec.resume of that rollout"))
-		Expect(got.Status.Message).To(ContainSubstring("aro-j-spine-2 (waits for aro-j-spine-1 (SwitchArtifact " + ns + "/aro-j-one-aro-j-spine-1) to be confirmed"))
+		Expect(got.Status.Message).To(ContainSubstring("aro-j-spine-2 (waits for aro-j-spine-1 (SwitchArtifact " + ns + "/aro-j-spine-1) to be confirmed"))
 		confirm("aro-j-spine-1")
 		stepLater(two)
 		Expect(artifactsOf("aro-j-spine-2")).To(HaveLen(1))
@@ -464,25 +460,22 @@ var _ = Describe("SwitchArtifactRollout MLAG and spine gate", func() {
 		newSwitch("aro-q-leaf-3", map[string]string{"aro-q": "two"})
 		newSwitch("aro-q-leaf-4", nil)
 		newMLAG("aro-q-pair-2", "aro-q-leaf-3", "aro-q-leaf-4")
-		hand := func(name, sw, policy string) *api.SwitchArtifact {
-			a := &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns + "-other"},
-				Spec: api.SwitchArtifactSpec{SwitchName: sw, Baseline: "base", ManagementPolicy: policy, Files: template.Files}}
-			if policy == "Manage" {
-				a.Spec.Bootstrap = template.Bootstrap
-			}
+		hand := func(namespace, sw, policy string) *api.SwitchArtifact {
+			a := &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Name: sw, Namespace: ns + namespace},
+				Spec: api.SwitchArtifactSpec{SwitchName: sw, ManagementPolicy: policy, Switchlet: template.Switchlet}}
 			Expect(k8sClient.Create(ctx, a)).To(Succeed())
 			return a
 		}
 
 		// An Observe declaration changes nothing on the switch.
-		hand("q-observe", "aro-q-leaf-2", "Observe")
+		hand("-other", "aro-q-leaf-2", "Observe")
 		one := newRollout("aro-q-one", map[string]string{"aro-q": "one"}, nil)
 		Expect(batchOf(step(one))).To(Equal([]string{"aro-q-leaf-1"}))
 
 		// With a Manage SwitchArtifact of the peer changing too, the Observe
 		// one is named first, with what to do about it.
-		observe := hand("a-observe", "aro-q-leaf-4", "Observe")
-		manage := hand("b-manage", "aro-q-leaf-4", "Manage")
+		observe := hand("-other", "aro-q-leaf-4", "Observe")
+		manage := hand("-third", "aro-q-leaf-4", "Manage")
 		two := newRollout("aro-q-two", map[string]string{"aro-q": "two"}, nil)
 		got := step(two)
 		Expect(got.Status.Reason).To(Equal(api.ArtifactRolloutReasonBlocked))
@@ -493,10 +486,10 @@ var _ = Describe("SwitchArtifactRollout MLAG and spine gate", func() {
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(manage), manage)).To(Succeed())
 		manage.Status.ObservedGeneration = manage.Generation
 		manage.Status.RecoveryPhase = "Unknown"
-		manage.Status.Conditions = []metav1.Condition{{Type: "Ready", Status: metav1.ConditionFalse, Reason: "Blocked", Message: "artifact agent connection failed", ObservedGeneration: manage.Generation, LastTransitionTime: metav1.Now()}}
+		manage.Status.Conditions = []metav1.Condition{{Type: "Ready", Status: metav1.ConditionFalse, Reason: "Blocked", Message: "the switchlet is not connected", ObservedGeneration: manage.Generation, LastTransitionTime: metav1.Now()}}
 		Expect(k8sClient.Status().Update(ctx, manage)).To(Succeed())
 		got = step(two)
-		Expect(got.Status.Message).To(ContainSubstring("(SwitchArtifact " + ns + "-other/b-manage) to be confirmed or rolled back; it reports Blocked: artifact agent connection failed"))
+		Expect(got.Status.Message).To(ContainSubstring("(SwitchArtifact " + ns + "-third/aro-q-leaf-4) to be confirmed or rolled back; it reports Blocked: the switchlet is not connected"))
 		Expect(artifactsOf("aro-q-leaf-3")).To(BeEmpty())
 	})
 
@@ -545,14 +538,14 @@ var _ = Describe("SwitchArtifactRollout MLAG and spine gate", func() {
 	It("names an orphan SwitchArtifact, and stops waiting for one that was last confirmed", func() {
 		cleanupArtifacts()
 		newSwitch("aro-l-leaf-1", map[string]string{"aro-l": "fleet"})
-		orphan := &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Name: "ghost", Namespace: ns + "-other"},
-			Spec: api.SwitchArtifactSpec{SwitchName: "aro-l-ghost", Baseline: "base", ManagementPolicy: "Manage", Bootstrap: template.Bootstrap, Files: template.Files}}
+		orphan := &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Name: "aro-l-ghost", Namespace: ns + "-other"},
+			Spec: api.SwitchArtifactSpec{SwitchName: "aro-l-ghost", ManagementPolicy: "Manage", Switchlet: template.Switchlet}}
 		Expect(k8sClient.Create(ctx, orphan)).To(Succeed())
 		ro := newRollout("aro-l", map[string]string{"aro-l": "fleet"}, nil)
 
 		got := step(ro)
 		Expect(got.Status.Reason).To(Equal(api.ArtifactRolloutReasonBlocked))
-		Expect(got.Status.Message).To(ContainSubstring("Switch aro-l-ghost does not exist; delete the SwitchArtifact " + ns + "-other/ghost once the device is gone"))
+		Expect(got.Status.Message).To(ContainSubstring("Switch aro-l-ghost does not exist; delete the SwitchArtifact " + ns + "-other/aro-l-ghost once the device is gone"))
 		Expect(artifactsOf("aro-l-leaf-1")).To(BeEmpty())
 
 		// The switch confirmed it before its Switch was deleted; the artifact

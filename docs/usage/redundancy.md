@@ -1,20 +1,18 @@
 # MLAG and L2 EVPN/VXLAN resources
 
-Four cluster-scoped resources manage MLAG pairs and L2 EVPN/VXLAN overlays: `SwitchMLAG`, `SwitchVXLANTunnel`, `SwitchVLANVNI` and `SwitchEVPNPeer`. They use the shared additive network controller, with independent configuration, runtime and persistence conditions, durable request binding, and Orphan deletion.
+Four cluster-scoped resources manage MLAG pairs and L2 EVPN/VXLAN overlays: `SwitchMLAG`, `SwitchVXLANTunnel`, `SwitchVLANVNI` and `SwitchEVPNPeer`.
 
 See the [Observe-only samples](../../config/samples/redundancy.yaml) for complete examples. The samples are validated against the generated CRDs in envtest.
 
-## Write gates and recovery
+## Requirements
 
 | Component | Requirement |
 | --- | --- |
-| Manager | `--observe-only=false --allow-network-config=true --allow-redundancy=true` (`--allow-redundancy` defaults to `false`) |
 | Resource | `managementPolicy: Manage` |
-| Agent | Its network, redundancy and write gates enabled |
+| Switchlet | `network` and `redundancy` in its [write ceiling](/usage/agent) |
 
-- These gates apply to both Ensure and recovery. Observation works with writes disabled.
-- Deleting a resource only recovers a recorded pending operation. Device configuration and ownership stay in place.
-- Disabling gates keeps the recovery finalizer. Changing immutable selectors blocks recovery.
+Deleting a `SwitchMLAG`, a `SwitchEVPN` or a `SwitchEVPNPeer` keeps its
+configuration on the switch.
 
 ## MLAG
 
@@ -34,36 +32,33 @@ The local `switchRef` is also immutable.
 
 ### Reciprocal checks
 
-You create one `SwitchMLAG` per switch in the pair. Before a local Ensure, the controller reads the referenced peer Switch and the reciprocal `SwitchMLAG` directly from the API server (uncached). It requires:
+You create one `SwitchMLAG` per switch in the pair. The manager requires:
 
-- both are live, with distinct Switch UIDs and normalized agent endpoints;
+- both `Switch` objects exist and are different switches;
 - matching domains and timers, reversed addresses and reciprocal switch references;
 - both MLAG resources set to `Manage`;
 - no competing claims.
 
-Peer intent and endpoints are checked again after the agent read and immediately before Ensure. Peer Switch changes requeue affected local claims; peer MLAG changes are also picked up by the periodic one-minute reconciliation. With `--deliver-switchconfig` the MLAG is part of the switch's `SwitchConfig` generation, and the checks are repeated directly before the generation is sent (see [Ports, MLAG and EVPN in a generation](agent.md#ports-mlag-and-evpn-in-a-generation)).
+### What the switch checks
 
-### Peer preflight
+The switchlet takes MLAG only with evidence of the running consumers, existing
+peer-link and member port channels, the local address and a data-plane path to the
+peer address:
 
-The controller calls the peer's read-only `GetNetworkResource` with the peer's UID and normalized desired MLAG spec. Both the local and peer observations must explicitly contain `preflightEligible: true`. The backend derives this from current native consumer and daemon evidence, existing peer-link and member LAGs, local address assignment, and data-plane reachability to the peer address.
-
-- Missing or false evidence blocks Manage.
-- In Observe mode, the resource reports `PeerNotReady` and keeps the local observation.
 - The management interface `eth0` cannot be an MLAG member or the keepalive path.
-
-### Staging and runtime
-
-- Neither switch needs `ConfigurationReady` before the other side stages. Each switch stages independently; this is **not** an atomic cross-device transaction.
-- Runtime readiness requires actual daemon, STATE_DB and teamd evidence. It is never inferred from CONFIG_DB.
-- The backend requires a separately reviewed consumer manifest. No fingerprints are shipped in the repository.
+- Readiness requires actual daemon, STATE_DB and teamd evidence. It is never
+  inferred from CONFIG_DB.
+- It requires a separately reviewed consumer manifest. No fingerprints are shipped
+  in the repository.
 
 The native read-only backend has been tested on a three-switch setup, including failure and recovery observations. See [native MLAG verification](mlag.md) for the manifest contract, results, the peer-link failure limitation and the cleanup-order finding.
 
-### MLAG with switchlet delivery
+### How MLAG is applied
 
-The manager never connects to a switch with `spec.configDelivery: Switchlet`, so the checks above work differently there. Nothing has to be configured for it: create the two `SwitchMLAG` objects as above.
+A switch cannot see its peer, and the manager connects to neither. So MLAG is
+applied in steps:
 
-1. **The manager compares the pair**: the same requirements as [Reciprocal checks](#reciprocal-checks), and exactly one `SwitchMLAG` with `Manage` per switch. **Both** switches must use switchlet delivery; a pair with one side on push is refused. Without a match neither switch gets the MLAG.
+1. **The manager compares the pair**: the same requirements as [Reciprocal checks](#reciprocal-checks), and exactly one `SwitchMLAG` with `Manage` per switch. Without a match neither switch gets the MLAG.
 2. **Both switchlets check their own switch**, without writing anything, and report in `status.mlag` of their `SwitchConfig` (see [MLAG in the switchlet](switchlet.md#mlag)).
 3. **The manager releases one switch after the other**: the first by name when both reports are eligible, no older than 5 minutes and of the current pair, both switchlets are connected and the switch has applied its other configuration. The second follows when the first has applied and confirmed the MLAG.
 
@@ -110,26 +105,23 @@ All `switchRef` values are immutable.
 - On a single switch (including endpoint aliases), competing VLAN/VNI, RD or overlapping RT claims are rejected. Cross-VNI route leaking is not supported.
 - Corresponding VNIs on different switches can use matching RTs.
 
-### Staging order
+### Order
 
-1. Stage the underlay, the source loopback/L3 address, the VLAN, the tunnel and the VLAN/VNI mappings. The backend verifies native VXLAN SAI support and the actually applied dependencies.
-2. Stage a `SwitchBGPPeer` with `managementPolicy: Manage` for the EVPN endpoint, with matching remote ASN and local address and `adminState: Down`. See [BGP and DHCP relay](./bgp-relay.md).
-3. Create the `SwitchEVPNPeer`. The controller reads the BGP neighbor through the agent and requires current configuration and persistence proof before EVPN Ensure.
+The switchlet applies the underlay, the VLAN, the tunnel, the mappings and the
+peers of one generation in the right order and enables new peers last; see
+[EVPN/VXLAN](evpn-vxlan.md#deployment-order). A `SwitchEVPNPeer` needs a
+`SwitchBGPPeer` with `managementPolicy: Manage` and the same address, remote ASN
+and local address. See [BGP and DHCP relay](./bgp-relay.md).
 
 Ownership between the two peer resources:
 
 - `SwitchEVPNPeer` owns only the `l2vpn_evpn` address-family fields.
 - `SwitchBGPPeer` keeps ownership of the neighbor's ASN, source address and admin fields.
-- Incompatible shared-neighbor fields are rejected in both reconciliation directions, including for deleting claims and endpoint aliases.
+- Incompatible shared-neighbor fields are rejected.
 
 ### Admin state
 
-`SwitchEVPNPeer.adminState` controls the address-family intent. `Up` is currently rejected (fail-closed) until verified native per-peer export isolation is available. While an EVPN claim exists, the controller also prevents the shared BGP neighbor from being set to Up.
+`SwitchEVPNPeer.adminState` controls the address family. `Up` needs the
+advertisement (`SwitchEVPN`) and its policy; see [EVPN/VXLAN](evpn-vxlan.md).
 
 Not included: ESI, EVPN multihoming, L3VNI and IRB.
-
-## Test coverage
-
-Controller tests cover default-off write and recovery gates, normalized identities, invalid specs, reciprocal staging without a readiness deadlock, absent or stale peers, alias endpoints, shared BGP field conflicts, mapping isolation and Orphan recovery. `TestRedundancySchema` checks API-server defaulting, validation, immutable targets, status preservation and the samples.
-
-Hardware activation and live redundancy behavior have not been verified by these tests and depend on your topology.

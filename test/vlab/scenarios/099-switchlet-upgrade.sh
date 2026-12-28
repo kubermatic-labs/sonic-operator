@@ -21,12 +21,9 @@
 # outage during the proof (SwitchletUnproven), SwitchArtifactRollout, and the
 # spine and MLAG gate.
 #
-# With VLAB_DELIVERY=switchlet what the ZTP script installed is taken away
-# first, and the leaf stays delivered by its switchlet, upgraded to the build of
-# step 1. With VLAB_DELIVERY=push the leaf is not handed back to push delivery:
-# run this scenario alone then, on a lab that is torn down afterwards. Needs
-# VLAB_SWITCHLET_UPGRADE=1, and VLAB_DELIVERY=switchlet or VLAB_ENROLLMENT=1 and
-# VLAB_ZTP_INSTALL=1, for up.sh; skipped otherwise.
+# The leaf stays delivered by its switchlet, upgraded to the build of step 1:
+# run this scenario alone, on a lab that is torn down afterwards. Needs
+# VLAB_SWITCHLET_UPGRADE=1 for up.sh and run.sh; skipped otherwise.
 #
 # vlab-scenario-timeout: 2700
 
@@ -37,13 +34,12 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 # shellcheck source=test/vlab/switchlet.sh
 source "${VLAB_DIR}/switchlet.sh"
 
-[[ "${VLAB_ZTP_INSTALL}" == 1 && "${VLAB_SWITCHLET_UPGRADE}" == 1 ]] ||
-  vlab::skip "needs VLAB_SWITCHLET_UPGRADE=1, and VLAB_DELIVERY=switchlet or VLAB_ZTP_INSTALL=1, for up.sh and this scenario; with VLAB_DELIVERY=push it leaves a lab leaf without push delivery"
-sl::require install
+[[ "${VLAB_SWITCHLET_UPGRADE}" == 1 ]] ||
+  vlab::skip "needs VLAB_SWITCHLET_UPGRADE=1 for up.sh and this scenario"
+sl::require
 sl::pick
 P="vlab-099"
 AGENT="/usr/local/sbin/sonic-operator-agent"
-FILES="${AGENT} /usr/local/sbin/sonic-operator-host-recovery /usr/local/sbin/sonic-operator-artifact-supervisor /etc/systemd/system/sonic-operator-agent.service /etc/systemd/system/sonic-operator-host-recovery.service /etc/systemd/system/sonic-operator-host-recovery.timer /etc/systemd/system/sonic-operator-artifact-supervisor.service /etc/sonic/sonic-operator-host-recovery.json ${SL_BOOTSTRAP}"
 
 cleanup() {
   set +e
@@ -113,23 +109,8 @@ first="$(digest switchlet)" good="$(digest switchlet-next)" bad="$(digest switch
 [[ "${first}" != "${good}" ]] || vlab::die "both builds of the switchlet are the same file"
 
 vlab::sync_saved_config "${SL_IP}"
-if vlab::switchlet_lab; then
-  vlab::log "${SL_SW}: removing the switchlet, the artifact supervisor and the rollback watchdog, as a reinstallation does"
-  sl::uninstall || vlab::die "${SL_SW}: the switchlet was not removed"
-else
-  vlab::log "${SL_SW}: removing the lab's agent container and rollback watchdog"
-  vlab::ssh "${SL_IP}" "bash -s -- $(printf '%q ' "${VLAB_AGENT_CONTAINER}" "${SL_CREDENTIALS_DIR}" "$(sl::serial)")${FILES}" <<'REMOTE'
-set -eu
-container="$1" credentials="$2" serial="$3"
-shift 3
-docker rm -f "${container}" >/dev/null
-sudo systemctl disable --now sonic-operator-host-recovery.timer 2>/dev/null || true
-sudo rm -rf "${credentials}" "$@"
-sudo systemctl daemon-reload
-printf '#!/bin/sh\necho %s\n' "${serial}" | sudo tee /usr/local/bin/decode-syseeprom >/dev/null
-sudo chmod 0755 /usr/local/bin/decode-syseeprom
-REMOTE
-fi
+vlab::log "${SL_SW}: removing the switchlet, the artifact supervisor and the rollback watchdog, as a reinstallation does"
+sl::uninstall || vlab::die "${SL_SW}: the switchlet was not removed"
 gen="$(sl::open_window)"
 sl::run_ztp "${gen}" || vlab::die "${SL_SW}: ZTP failed"
 sl::wait_enrolled

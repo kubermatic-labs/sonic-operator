@@ -34,39 +34,6 @@ type ArtifactWriterFence struct {
 	transactionDirOptional bool
 }
 
-func (f *ArtifactWriterFence) VerifyHostBootstrap(ctx context.Context) error {
-	n := &host.Native{}
-	if err := n.WatchdogReady(ctx); err != nil {
-		return err
-	}
-	profile, err := n.QualifyInstalledProfile(ctx)
-	if err != nil || len(profile.LegacyMACHooks) == 0 {
-		return err
-	}
-	return withHostBootstrapBackend(ctx, host.FleetRecoveryConfig().RedisAddress, func(backend *SonicAgent) error {
-		return backend.NewHostNative().QualifyImportedAdoption(ctx, profile)
-	})
-}
-
-func (f *ArtifactWriterFence) QualifyHostBootstrap(ctx context.Context, profile []byte, repair bool) error {
-	return withHostBootstrapBackend(ctx, host.FleetRecoveryConfig().RedisAddress, func(backend *SonicAgent) error {
-		return backend.NewHostNative().QualifyBootstrapProfile(ctx, profile, repair)
-	})
-}
-
-func withHostBootstrapBackend(ctx context.Context, address string, qualify func(*SonicAgent) error) error {
-	backend, err := NewSonicRedisAgentContext(ctx, address)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		for _, client := range backend.clientPool {
-			_ = client.Close()
-		}
-	}()
-	return qualify(backend)
-}
-
 func NewArtifactWriterFence() (*ArtifactWriterFence, error) {
 	if _, err := os.Lstat(host.RecoveryBootstrapDir); err == nil {
 		// The immutable Fleet installer owns this namespace. Its readiness may
@@ -104,8 +71,7 @@ func NewArtifactWriterFence() (*ArtifactWriterFence, error) {
 }
 
 // Fleet host repair must remain possible when its owned configuration is
-// missing or drifted. This constructor selects only the immutable Fleet paths;
-// EnsureHostBootstrap still rejects foreign ownership and legacy migrations.
+// missing or drifted. This constructor selects only the immutable Fleet paths.
 func NewFleetArtifactWriterFence() (*ArtifactWriterFence, error) {
 	cfg, err := host.FleetRecoveryConfigFor(host.FleetLayoutV2)
 	if err != nil {

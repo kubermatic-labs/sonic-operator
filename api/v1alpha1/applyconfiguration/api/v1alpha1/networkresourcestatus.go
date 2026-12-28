@@ -6,7 +6,6 @@
 package v1alpha1
 
 import (
-	runtime "k8s.io/apimachinery/pkg/runtime"
 	v1 "k8s.io/client-go/applyconfigurations/meta/v1"
 )
 
@@ -20,8 +19,6 @@ type NetworkResourceStatusApplyConfiguration struct {
 	ConfigurationVerified *bool  `json:"configurationVerified,omitempty"`
 	RuntimeVerified       *bool  `json:"runtimeVerified,omitempty"`
 	PersistenceVerified   *bool  `json:"persistenceVerified,omitempty"`
-	// Observed preserves the agent's structured observation without interpreting it.
-	Observed *runtime.RawExtension `json:"observed,omitempty"`
 	// Ready, Synced, ConfigurationReady, RuntimeReady and PersistenceReady are independent.
 	Conditions []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
 }
@@ -69,14 +66,6 @@ func (b *NetworkResourceStatusApplyConfiguration) WithRuntimeVerified(value bool
 // If called multiple times, the PersistenceVerified field is set to the value of the last call.
 func (b *NetworkResourceStatusApplyConfiguration) WithPersistenceVerified(value bool) *NetworkResourceStatusApplyConfiguration {
 	b.PersistenceVerified = &value
-	return b
-}
-
-// WithObserved sets the Observed field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Observed field is set to the value of the last call.
-func (b *NetworkResourceStatusApplyConfiguration) WithObserved(value runtime.RawExtension) *NetworkResourceStatusApplyConfiguration {
-	b.Observed = &value
 	return b
 }
 

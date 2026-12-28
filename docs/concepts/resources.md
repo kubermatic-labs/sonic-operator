@@ -14,9 +14,8 @@ Represents a physical switch and its management connectivity.
 
 Spec fields:
 
-- `management.host`: switch management host or IP address.
-- `management.port`: management port (string).
-- `management.credentials`: reference to a `SwitchCredentials` resource.
+- `management.host`: switch management host or IP address, for you; the manager does not connect to it.
+- `management.port`, `management.credentials`: no effect. They were used by push delivery.
 - `macAddress`: MAC address assigned to the switch.
 - `ports[]`: declared list of physical port names.
 - `ztp`: the source address that identifies the switch when it requests its ZTP script
@@ -46,8 +45,7 @@ Status fields:
 - `adminState`: observed admin state.
 - `operationalState`: observed operational state.
 - `neighbor`: neighbor details, when available.
-- `state` and, for a switch delivered by its switchlet, the condition
-  `Observed`: whether these values are current. See
+- `state` and the condition `Observed`: whether these values are current. See
   [Device facts](/usage/switchlet#device-facts).
 
 ### SwitchCredentials
@@ -62,8 +60,7 @@ Credentials for accessing switches. The schema mirrors `core/v1.Secret`:
 
 | Resource | Purpose | Documentation |
 | --- | --- | --- |
-| `SwitchVLAN` | Layer-2 VLAN and its members on one switch | [Layer-2 VLANs](/usage/vlans), [Authoritative VLANs](/usage/vlan-authoritative) |
-| `SwitchPortBreakout` | Breakout mode of one parent port | [Port breakout](/usage/breakout) |
+| `SwitchVLAN` | Layer-2 VLAN and its members on one switch | [Layer-2 VLANs](/usage/vlans) |
 | `SwitchSystem` | Switch system settings | [Network resources](/usage/network-resources) |
 | `SwitchManagement` | Management-plane settings | [Network resources](/usage/network-resources) |
 | `SwitchVRF` | VRF | [Network resources](/usage/network-resources) |
@@ -73,7 +70,6 @@ Credentials for accessing switches. The schema mirrors `core/v1.Secret`:
 | `SwitchBGP` | BGP instance | [BGP and DHCP relay](/usage/bgp-relay) |
 | `SwitchBGPPeer` | BGP neighbor | [BGP and DHCP relay](/usage/bgp-relay) |
 | `SwitchDHCPRelay` | DHCP relay | [BGP and DHCP relay](/usage/bgp-relay) |
-| `SwitchFRRMigration` | Migration of routing between `bgpcfgd` and unified `frrcfgd` modes | [FRR mode migration](/usage/frr-migration) |
 | `SwitchACLPolicy` | ACL policy | [ACL and QoS](/usage/traffic-policy) |
 | `SwitchACLBinding` | Binding of an ACL policy to interfaces | [ACL and QoS](/usage/traffic-policy) |
 | `SwitchQoSMap` | QoS map | [ACL and QoS](/usage/traffic-policy) |
@@ -88,35 +84,26 @@ Credentials for accessing switches. The schema mirrors `core/v1.Secret`:
 | `SwitchEVPNPeer` | EVPN peer | [EVPN/VXLAN](/usage/evpn-vxlan) |
 | `SwitchVXLANTunnel` | VXLAN tunnel endpoint | [EVPN/VXLAN](/usage/evpn-vxlan) |
 | `SwitchVLANVNI` | VLAN-to-VNI mapping | [EVPN/VXLAN](/usage/evpn-vxlan) |
-| `SwitchArtifact` (namespaced) | Content-addressed agent and bootstrap artifacts (agent settings, bootstrap baseline, MAC hooks) referenced from ConfigMaps | [API Reference](/api-reference/api) |
+| `SwitchArtifact` (namespaced) | The switchlet version that one switch runs | [API Reference](/api-reference/api) |
 
 ## Compiled resources
 
 ### SwitchConfig
 
-With `--enable-switchconfig-compiler`, the manager compiles the feature resources of each `Switch` into one `SwitchConfig` named after the switch in the `sonic-switches` namespace. This is step 1 of the [target architecture](/design/target-architecture-revised). Unless delivery is enabled (see below), the `SwitchConfig` is not delivered to switches: the per-kind reconcilers configure them.
+With `--enable-switchconfig-compiler`, the manager compiles the feature resources of each `Switch` into one `SwitchConfig` named after the switch in the `sonic-switches` namespace. This is step 1 of the [target architecture](/design/target-architecture-revised).  The [switchlet](/usage/switchlet) of the switch watches it and applies it. Nothing else configures a switch.
 
-The compiler is off by default. Before enabling it, apply `config/switchconfig` (`kubectl apply -k config/switchconfig`). It creates the `sonic-switches` namespace and a Role there that lets the manager write `SwitchConfig`s and per-switch Secrets; the manager gets no cluster-wide write access to Secrets. When enabled, the compiler adds `Compiled` and `Applied` conditions to every source object and a `Compiled` condition to each `Switch`.
+The compiler is off by default; the profile `config/install/switchlet` turns it on. It needs `config/switchconfig` (`kubectl apply -k config/switchconfig`), which creates the `sonic-switches` namespace and a Role there that lets the manager write `SwitchConfig`s and per-switch Secrets; the manager gets no cluster-wide write access to Secrets. When enabled, the compiler adds `Compiled` and `Applied` conditions to every source object and a `Compiled` condition to each `Switch`.
 
 - Objects with `managementPolicy: Manage` are compiled into `spec`. `Observe` objects are listed in `spec.ownership.observed`. A `SwitchInterface` owns only the PORT fields it manages, listed in `spec.ownership.shared`.
-- Each object is validated as its reconciler validates it. An invalid or conflicting object is left out and marked `Compiled=False` with a reason; it does not block other objects. When two objects claim the same target, the older one wins.
+- Each object is validated. An invalid or conflicting object is left out and marked `Compiled=False` with a reason; it does not block other objects. When two objects claim the same target, the older one wins.
 - Every source object gets a `Compiled` and an `Applied` condition. `Applied` is `True` once `status.appliedGeneration` of the `SwitchConfig` reaches its `metadata.generation`.
 - The output is deterministic: unchanged input never produces a new generation.
-- Referenced Secret values (SNMP community and user passphrases) are copied into the Secret `sonic-switches/<switch>`. The `SwitchConfig` refers to keys in it and never contains a value. Referenced Secrets are polled every 30 seconds, not watched, so a rotated value arrives within that interval. For a switch in switchlet delivery it also raises `spec.secretRevision`, a count, so that a new generation applies it (see [Changed Secret values](/usage/switchlet#changed-secret-values)). A pre-existing Secret of that name that is not controlled by the `Switch` is never taken over; the switch is marked `Compiled=False` with reason `SecretConflict`.
-- A managed `SwitchFRRMigration` is compiled only once its published preflight is approved (`approvedDigest` matches `observed.adoptionDigest`) or the migration has converged; otherwise it is `Compiled=False` with reason `ApprovalRequired`. A `SwitchBGP` never sets the routing framework.
-- A `SwitchVLAN` with `reconcilePolicy: Authoritative` is `Compiled=False` with reason `NotRepresentable`: removing undeclared members cannot be expressed in schema version 1, where every key absent from `spec` is foreign and never changed.
+- Referenced Secret values (SNMP community and user passphrases) are copied into the Secret `sonic-switches/<switch>`. The `SwitchConfig` refers to keys in it and never contains a value. Referenced Secrets are polled every 30 seconds, not watched, so a rotated value arrives within that interval. It also raises `spec.secretRevision`, a count, so that a new generation applies it (see [Changed Secret values](/usage/switchlet#changed-secret-values)). A pre-existing Secret of that name that is not controlled by the `Switch` is never taken over; the switch is marked `Compiled=False` with reason `SecretConflict`.
+- The routing mode (`system.frrMode`) comes from `spec.baseConfiguration.frrMode` of the `Switch` and is checked, not changed.
 - Above the 512 KiB budget, or when the switch reports schema versions and the compiler supports none of them, the previous `SwitchConfig` is kept and the `Switch` is marked `Compiled=False`.
 - The metric `sonic_switchconfig_compiled_size_bytes{switch}` reports the compiled size per switch.
 
-#### Delivery over the agent channel
-
-With `--deliver-switchconfig` (off by default, requires `--enable-switchconfig-compiler`), the manager also delivers each `SwitchConfig` generation to the switch's agent over the existing mTLS gRPC channel (`ApplySwitchConfig`). The agent dispatches every entry to the same `EnsureNetworkResource` backend and network journal that the per-kind write uses, in order. Each entry is applied independently, as on the per-kind path: an entry that fails does not stop the entries after it. Only a cancelled request leaves the remaining entries not attempted.
-
-- Delivered kinds: `SwitchInterface` (with `managementPolicy: Manage` and a `speed`, `mtu` or `fec`, or with the annotation `sonic.k8c.io/manage-admin-state`), `SwitchPortChannel`, `SwitchVRF`, `SwitchL3Interface`, `SwitchStaticRoute`, `SwitchBGP`, `SwitchBGPPeer`, `SwitchDHCPRelay`, the ACL, QoS and buffer kinds, `SwitchVXLANTunnel`, `SwitchVLANVNI`, `SwitchEVPN`, `SwitchEVPNPeer`, `SwitchMLAG`, `SwitchManagement` and `SwitchSystem` (which the agent applies [only inside its transaction engine](/usage/host-resources#delivery-through-switchconfig)), and `SwitchVLAN` (except in `Authoritative` policy; see [Layer-2 VLANs](/usage/vlans)). Their per-kind reconcilers keep recovery, observation, status and deletion, but no longer write; the delivery does. An object of a delivered kind that the compiler leaves out of the `SwitchConfig` (`Compiled=False`, for example invalid, over the size budget, or no supported schema version) is not written at all; its reconciler reports `Ready=False` with reason `NotInSwitchConfig` and the compiler's reason.
-- Every delivered object passes the same checks as on the per-kind path: recovery of a recorded operation first, validation, live switch and endpoint, target binding, conflicting claims, the manager `--observe-only` and `--allow-*` gates, `managementPolicy: Manage`, and the recovery finalizer and recorded request, which are persisted before anything is sent. Claims and freshness are checked again immediately before the generation is sent. On the agent, `ApplySwitchConfig` requires `--read-only=false` and `--allow-network-config`, and each entry needs the `--allow-*` gate of its kind; if any entry is not admitted, nothing is applied.
-- Kinds that keep their own write path: `SwitchFRRMigration` (approval against an observation of the same reconcile), and authoritative `SwitchVLAN` and `SwitchPortBreakout` (their own RPCs and journals). The delivery reports them as applied once their reconciler reports them verified for their current generation.
-- The manager writes `status.attemptedGeneration` (immediately before the first call of a round that can change the switch, once the agent answered a read-only call on the same connection, also when the agent then refuses that call; or when the generation is found verified on the switch without a send; a round that provably sent nothing leaves it unchanged, and it is never lowered, see [Switchlet mode](/usage/switchlet#when-a-send-counts-as-attempted)), `status.ownershipAcceptedGeneration` (with `--switchconfig-ownership`, the last generation whose ownership claims the switch accepted), `status.appliedGeneration` (only when every compiled object is verified) and the `Configured`, `Running` and `Persisted` conditions to the `SwitchConfig`, and mirrors the generations to `Switch.status.switchConfigGeneration` and `Switch.status.appliedSwitchConfigGeneration`, shown by `kubectl get switches`. The `Applied` condition of each source object reports its own result, for example `ApplyFailed` with the agent's message for the object that broke a generation. Controller-driven recovery is unchanged. While a generation is not applied, the delivery retries after 15 seconds, doubling the interval for each further unapplied round of the same generation up to 5 minutes; a new generation or a source change starts again at once.
-- `config/switchconfig` also grants the manager `patch` and `update` on `switchconfigs/status` in `sonic-switches`.
+The switchlet reports `status.attemptedGeneration`, `status.appliedGeneration` and the `Configured`, `Running` and `Persisted` conditions. The manager mirrors the generations to `Switch.status.switchConfigGeneration` and `Switch.status.appliedSwitchConfigGeneration`, shown by `kubectl get switches`, and the result to the source objects.
 
 ### Fabric
 

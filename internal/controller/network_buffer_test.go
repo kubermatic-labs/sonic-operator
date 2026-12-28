@@ -8,8 +8,6 @@ import (
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	"k8s.io/apimachinery/pkg/runtime"
-	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func TestNetworkBufferResources(t *testing.T) {
@@ -43,7 +41,7 @@ func TestNetworkBufferResources(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if req.Kind != tc.kind || target != tc.target || !isTrafficKind(tc.kind) {
+			if req.Kind != tc.kind || target != tc.target {
 				t.Fatalf("request=%v target=%s", req, target)
 			}
 			if err := json.Unmarshal([]byte(`{"spec":{"name":"invalid|name","interfaceName":"eth0"}}`), obj); err != nil {
@@ -53,29 +51,5 @@ func TestNetworkBufferResources(t *testing.T) {
 				t.Fatal("invalid bypass object accepted")
 			}
 		})
-	}
-}
-
-func TestNetworkBufferRecoveryRangeImmutable(t *testing.T) {
-	obj, _, a, c, r := networkFixture(t, "BufferPG", `{"interfaceName":"Ethernet11","range":"7","profile":"PORT3_INGRESS_PROFILE"}`)
-	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)}
-	if _, err := r.Reconcile(t.Context(), req); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Get(t.Context(), req.NamespacedName, obj); err != nil {
-		t.Fatal(err)
-	}
-	obj.(*api.SwitchBufferPG).Spec.Range = "6"
-	if err := c.Update(t.Context(), obj); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Delete(t.Context(), obj); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.Reconcile(t.Context(), req); err == nil {
-		t.Fatal("mutated buffer selector recovered")
-	}
-	if len(a.recoveries) != 0 {
-		t.Fatal("changed buffer range contacted recovery RPC")
 	}
 }

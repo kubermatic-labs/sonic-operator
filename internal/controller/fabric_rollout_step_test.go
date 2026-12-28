@@ -36,7 +36,7 @@ const stepFabric = "unit"
 
 func newStepFixture(t *testing.T, spec api.FabricRollout) *stepFixture {
 	return &stepFixture{t: t, in: rolloutInput{
-		fabric: stepFabric, spec: &spec, push: true,
+		fabric: stepFabric, spec: &spec,
 		now:     time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
 		members: map[string]*api.Switch{}, configs: map[string]*api.SwitchConfig{}, peers: map[string][]string{},
 		inputs: map[string]string{},
@@ -87,13 +87,15 @@ func (f *stepFixture) pending(name, vrf string) {
 }
 
 // written plays the compiler writing the released revision: a new
-// generation, recorded on the Switch, not sent unless sent is set.
-func (f *stepFixture) written(name, vrf string, sent bool) {
+// generation, recorded on the Switch. confirmed is set when the switchlet
+// already reported attemptedGeneration for it, which it does only once it
+// confirms the generation or reports a result.
+func (f *stepFixture) written(name, vrf string, confirmed bool) {
 	sc := f.in.configs[name]
 	sc.Spec = unitSpec(vrf)
 	sc.Generation++
 	sc.Status.AttemptedGeneration = 0
-	if sent {
+	if confirmed {
 		sc.Status.AttemptedGeneration = sc.Generation
 	}
 	sw := f.in.members[name]
@@ -121,6 +123,11 @@ func (f *stepFixture) failed(name string) {
 func (f *stepFixture) mlag(a, b string) {
 	f.in.peers[a] = append(f.in.peers[a], b)
 	f.in.peers[b] = append(f.in.peers[b], a)
+}
+
+// containsRelease reports whether list has the revision of the switch.
+func containsRelease(list []api.FabricRolloutRelease, sw, revision string) bool {
+	return slices.ContainsFunc(list, func(r api.FabricRolloutRelease) bool { return r.Switch == sw && r.Revision == revision })
 }
 
 func (f *stepFixture) step(prev *api.FabricRolloutStatus) *api.FabricRolloutStatus {
@@ -385,29 +392,18 @@ func TestRolloutPausesWhenAStalledSwitchFails(t *testing.T) {
 	}
 }
 
-func TestRolloutTracksAReleaseSentWhileItLeftTheBatch(t *testing.T) {
+// A compile that read the Fabric before the release of s was withdrawn
+// writes the revision all the same: the rollout keeps tracking s.
+func TestRolloutTracksAReleaseWrittenWhileItLeftTheBatch(t *testing.T) {
 	f := newStepFixture(t, api.FabricRollout{})
 	f.converged("s", nil)
 	f.converged("t", nil)
 	f.mlag("s", "t")
 	f.written("s", "R1", false)
-	f.pending("s", "R2")
-	f.compiled("s", "inputs-R2")
-	prev := &api.FabricRolloutStatus{Phase: api.FabricRolloutProgressing, BatchNumber: 1, Batch: []api.FabricRolloutRelease{{Switch: "s", Revision: unitRevision("R1")}}, BatchStartedAt: &metav1.Time{Time: f.in.now}}
-	st := f.step(prev)
-	if inBatch(st, "s") && st.Batch[0].Revision == unitRevision("R1") {
-		t.Fatalf("an unsent superseded revision leaves the batch")
-	}
-
-	// The change is reverted to R1, and a compile that read the Fabric
-	// before s left the batch sends R1.
-	f.in.members["s"].Status.PendingSwitchConfig = nil
-	f.compiled("s", "inputs-R1")
-	f.in.configs["s"].Status.AttemptedGeneration = f.in.configs["s"].Generation
 	f.pending("t", "R2")
-	st = f.step(&api.FabricRolloutStatus{Phase: api.FabricRolloutProgressing, BatchNumber: st.BatchNumber})
+	st := f.step(&api.FabricRolloutStatus{Phase: api.FabricRolloutProgressing, BatchNumber: 1})
 	if !slices.Contains(st.Stalled, "s") {
-		t.Fatalf("the rollout keeps tracking s, which has not applied the revision it was sent: stalled %v (%s)", st.Stalled, st.Message)
+		t.Fatalf("the rollout keeps tracking s, which has not applied the revision it has: stalled %v (%s)", st.Stalled, st.Message)
 	}
 	if st.Phase == api.FabricRolloutComplete || len(st.Batch) != 0 {
 		t.Fatalf("want s's MLAG peer t held while s has not converged, got %s %v", st.Phase, releaseNames(st.Batch))
@@ -472,5 +468,28 @@ func TestCompileInputsDigest(t *testing.T) {
 	admin := &api.SwitchInterface{ObjectMeta: metav1.ObjectMeta{Name: "p", Annotations: map[string]string{interfaceManageAdminAnnotation: "true"}}}
 	if compileInputs(1, []compileSource{{Kind: "Port", Obj: admin}}) == compileInputs(1, []compileSource{{Kind: "Port", Obj: &api.SwitchInterface{ObjectMeta: metav1.ObjectMeta{Name: "p"}}}}) {
 		t.Fatal("the manage-admin-state annotation, which the compiler reads, does not change the digest")
+	}
+}
+
+// s was released R1 while its MLAG peer p was outside the fabric, and the
+// compiler has not written it yet. p rejoins while it applies a generation:
+// the release of s is withdrawn, and s is released after p.
+func TestRolloutWithdrawsAnUnwrittenReleaseNextToARejoinedChangingPeer(t *testing.T) {
+	f := newStepFixture(t, api.FabricRollout{})
+	f.converged("p", nil)
+	f.converged("s", nil)
+	f.mlag("p", "s")
+	f.pending("s", "R1")
+	f.written("p", "R1", true)
+	prev := &api.FabricRolloutStatus{Phase: api.FabricRolloutProgressing, BatchNumber: 2, BatchStartedAt: &metav1.Time{Time: f.in.now},
+		Batch: []api.FabricRolloutRelease{{Switch: "s", Revision: unitRevision("R1")}}}
+	st := f.step(prev)
+	if inBatch(st, "s") || !strings.Contains(st.Message, "withdrawn") {
+		t.Fatalf("want s's release withdrawn next to p: %s/%s batch %v stalled %v: %s", st.Phase, st.Reason, st.Batch, st.Stalled, st.Message)
+	}
+	f.applied("p")
+	f.in.spec.Resume = "r1"
+	if st = f.step(st); !containsRelease(st.Batch, "s", unitRevision("R1")) {
+		t.Fatalf("once p converged, s is released: %s/%s batch %v stalled %v: %s", st.Phase, st.Reason, st.Batch, st.Stalled, st.Message)
 	}
 }

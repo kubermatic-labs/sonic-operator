@@ -4,19 +4,15 @@ name: VLAB
 # test/emulation/clos: kind, Clabernetes and SONiC VMs under KVM. It runs on
 # pull requests to main that are ready for review (not drafts; a new push
 # cancels the run of the older head), on demand, and every night against main.
-# The longest job takes about 95 minutes, so pull requests that change only
-# documentation skip it.
+# A run is long, so pull requests that change only documentation skip it.
 #
 # Every lab is a job of its own, and they run in parallel:
 #
-# - push: the switches run the agent container and the manager dials them;
-# - switchlet: the switches run the switchlet their generated ZTP script
-#   installed, and the manager has no flag of push delivery
-#   (VLAB_DELIVERY=switchlet);
-# - reprovision: 097 alone, which moves a push-managed switch to the switchlet.
-#   Not on pull requests.
-#
-# push and reprovision go away with push delivery.
+# - switchlet: every scenario except 099, on switches that run the switchlet
+#   their generated ZTP script installed;
+# - upgrade: 099 alone, on switches that also run the artifact supervisor
+#   (VLAB_SWITCHLET_UPGRADE=1). It leaves a leaf on another build of the
+#   switchlet.
 #
 # Nightly: GitHub runs a schedule only from the workflow files of the default
 # branch (main). A failed nightly run fails, and the report job opens an
@@ -36,7 +32,7 @@ on:
       - 'docs/**'
       - '**/*.md'
   schedule:
-    # 02:17 UTC; the longest job takes about 95 minutes.
+    # 02:17 UTC.
     - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
@@ -56,15 +52,14 @@ on:
         default: ''
         type: string
       lab:
-        description: 'The lab to run. all: every lab, without reprovision if scenarios are named.'
+        description: 'The lab to run. all: both, or only switchlet if scenarios are named. upgrade runs 099 and ignores scenarios.'
         required: false
         default: 'all'
         type: choice
         options:
           - all
-          - push
           - switchlet
-          - reprovision
+          - upgrade
       topology:
         description: 'small: one spine and one leaf. clos: two spines and two leaves (needs a larger runner).'
         required: false
@@ -110,15 +105,14 @@ jobs:
         lab: >-
           ${{ fromJSON(
           (inputs.lab || 'all') != 'all' && format('["{0}"]', inputs.lab) ||
-          (github.event_name == 'pull_request' || inputs.scenarios) && '["push", "switchlet"]' ||
-          '["push", "switchlet", "reprovision"]') }}
+          inputs.scenarios && '["switchlet"]' ||
+          '["switchlet", "upgrade"]') }}
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
-    # In the push lab setup takes about 22 minutes and the scenarios about 72
-    # (December 2026). run.sh starts a scenario only if its timeout and kill grace fit
-    # before VLAB_RUN_DEADLINE, which is this limit minus 15 minutes (set in
-    # "Check the inputs"; keep both in step). 090, the last, may take 3600s
-    # plus a 900s kill grace: started around minute 95 it fits by minute
-    # 170, well before the deadline at 225. GitHub-hosted runners allow 360.
+    # run.sh starts a scenario only if its timeout and kill grace fit before
+    # VLAB_RUN_DEADLINE, which is this limit minus 15 minutes (set in "Check the
+    # inputs"; keep both in step). The longest, 090, may take 3600s plus a 900s
+    # kill grace, so it has to start by minute 150. GitHub-hosted runners allow
+    # 360.
     timeout-minutes: 240
     steps:
       - name: Check the inputs
@@ -161,53 +155,11 @@ jobs:
             *) echo "unknown topology ${TOPOLOGY}"; exit 1 ;;
           esac
           case "${LAB}" in
-            push) ;;
-            switchlet)
-              # The settings of this lab are the defaults in test/vlab/lib.sh.
-              echo "VLAB_DELIVERY=switchlet" >> "${GITHUB_ENV}"
-              exit 0
-              ;;
-            reprovision)
-              # Without --deliver-switchconfig, so that push delivery leaves
-              # the finalizer the scenario removes.
-              {
-                echo "VLAB_ENROLLMENT=1"
-                echo "VLAB_ZTP_INSTALL=1"
-                echo "VLAB_MANAGER_ARGS=--observe-only=false --allow-network-config --enable-switchconfig-compiler"
-              } >> "${GITHUB_ENV}"
-              exit 0
-              ;;
+            # The settings of this lab are the defaults in test/vlab/lib.sh.
+            switchlet) ;;
+            upgrade) echo "VLAB_SWITCHLET_UPGRADE=1" >> "${GITHUB_ENV}" ;;
             *) echo "unknown lab ${LAB}"; exit 1 ;;
           esac
-          # The push lab. The rollback and adoption scenarios (020, 030, 040, 042, 044, 046)
-          # skip unless the agent runs its transaction engine with an ownership
-          # record and the manager delivers SwitchConfig with network writes;
-          # 046 also needs host writes in the manager (it restarts the agent
-          # with host in its write ceiling itself: the agent refuses host
-          # writes before the watchdog is installed). Every flag here is off
-          # by default in the product; this is lab-only.
-          # 047 needs --allow-breakout in the manager; it restarts the agent
-          # with breakout in its write ceiling and a breakout journal itself.
-          # VLAB_ENROLLMENT=1 runs the switchlet scenarios (050, 060, 070):
-          # up.sh applies the manager's and the CSR approver's RBAC, runs
-          # the approver as a second process, and runs the manager under its
-          # ServiceAccount with enrollment, the provisioning server and
-          # switchlet delivery, with 10-minute switch certificates.
-          # --allow-frr-migration runs the FRR migration scenario (085); it
-          # restarts the agent of one switch with frr-migration in its write
-          # ceiling and the Docker socket itself.
-          # --allow-artifacts runs the upgrade scenario (080) and the fleet
-          # install scenario (082): each declares a SwitchArtifact for one
-          # switch and removes it again; no other scenario declares one.
-          # --switchconfig-staged-rollout runs the staged rollout scenario
-          # (090). It acts only on switches labelled with a Fabric that has
-          # spec.rollout; only 090 creates one, so the other scenarios see
-          # SwitchConfig compiled and delivered as without the flag.
-          {
-            echo "VLAB_ENROLLMENT=1"
-            echo "AGENT_ARGS=-write-ceiling=base,network -network-journal-dir /var/lib/sonic-operator-network -switchconfig-transactions -transaction-journal-dir /var/lib/sonic-operator-txn -host-journal-dir /var/lib/sonic-operator-host-journal -host-unit-dir /var/lib/sonic-operator-host-units -switchconfig-ownership-file /var/lib/sonic-operator-txn/ownership.json"
-            echo "VLAB_MANAGER_ARGS=--observe-only=false --allow-network-config --enable-switchconfig-compiler --deliver-switchconfig --switchconfig-ownership --switchconfig-recovery-on-switch --allow-host-config --allow-frr-migration --allow-breakout --allow-artifacts --switchconfig-staged-rollout"
-          } >> "${GITHUB_ENV}"
 
       # The SONiC image download, its build and every switch's copy of it need
       # about 25 GB; a standard runner starts with less free space on /.
@@ -244,17 +196,10 @@ jobs:
       - name: Bring up the lab
         run: test/vlab/up.sh
 
-      # With -switchconfig-transactions the agent refuses to apply unless the
-      # independent rollback watchdog has run recently. In the switchlet lab
-      # the ZTP script installs it.
-      - name: Install the rollback watchdog
-        if: matrix.lab == 'push'
-        run: test/emulation/clos/install_watchdog.sh
-
       - name: Run scenarios
         env:
           # The nightly schedule runs every scenario.
-          SCENARIOS: ${{ matrix.lab == 'reprovision' && '097-reprovision' || inputs.scenarios }}
+          SCENARIOS: ${{ matrix.lab == 'upgrade' && '099-switchlet-upgrade' || inputs.scenarios }}
         # SCENARIOS is split into words on purpose; run.sh validates each name.
         run: |
           # shellcheck disable=SC2086

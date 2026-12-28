@@ -64,15 +64,14 @@ func finalizers(t *testing.T, c client.Client, obj client.Object) []string {
 // switchlet does not know is a blocker, so a new one cannot be forgotten.
 func TestDeviceKinds(t *testing.T) {
 	kinds := deviceKinds(fakeClient(t).Scheme())
-	for _, k := range []string{"SwitchInterface", "SwitchVLAN", "SwitchPortBreakout", "SwitchFRRMigration", "SwitchMLAG", "SwitchVRF", "SwitchBGPPeer", "SwitchEVPNPeer"} {
+	for _, k := range []string{"SwitchInterface", "SwitchVLAN", "SwitchMLAG", "SwitchVRF", "SwitchBGPPeer", "SwitchEVPNPeer"} {
 		if !slices.Contains(kinds, k) {
 			t.Errorf("%s is missing in %v", k, kinds)
 		}
 	}
 	for _, k := range kinds {
 		d := &deviceObject{kind: k}
-		special := slices.Contains([]string{"SwitchPortBreakout", "SwitchFRRMigration"}, k)
-		if switchlet.SupportedKind(d.networkKind()) == special {
+		if !switchlet.SupportedKind(d.networkKind()) {
 			t.Errorf("%s: the switchlet's name of the kind, %q, is wrong, or its support changed", k, d.networkKind())
 		}
 	}
@@ -115,7 +114,7 @@ func TestReleaseFinalizersRefusals(t *testing.T) {
 		change func(*api.Switch, *api.SwitchConfig)
 		want   string
 	}{
-		"push delivery":   {func(sw *api.Switch, _ *api.SwitchConfig) { sw.Spec.ConfigDelivery = api.ConfigDeliveryPush }, "not Switchlet"},
+		"push delivery":   {func(sw *api.Switch, _ *api.SwitchConfig) { sw.Spec.ConfigDelivery = "Push" }, "still set to push"},
 		"no generation":   {func(sw *api.Switch, _ *api.SwitchConfig) { sw.Spec.ProvisioningGeneration = 0 }, "provisioningGeneration of the Switch is not set"},
 		"not reinstalled": {func(sw *api.Switch, _ *api.SwitchConfig) { sw.Spec.ProvisioningGeneration = 3 }, "enrolled for provisioning generation 2"},
 		"grant pending": {func(sw *api.Switch, _ *api.SwitchConfig) {
@@ -183,11 +182,10 @@ func TestReleaseFinalizersNeedsJournals(t *testing.T) {
 	sw, sc := movedSwitch()
 	vrf := heldVRF("a", "leaf")
 	vlan := &api.SwitchVLAN{ObjectMeta: metav1.ObjectMeta{Name: "v10", Finalizers: []string{vlanAuthorityFinalizer, "sonic.k8c.io/intent-vlan"}},
-		Spec: api.SwitchVLANSpec{SwitchRef: api.SwitchVLANReference{Name: "leaf"}, VLANID: 10, ReconcilePolicy: api.VLANReconcilePolicyAuthoritative}}
-	frr := &api.SwitchFRRMigration{ObjectMeta: metav1.ObjectMeta{Name: "frr", Finalizers: []string{networkRecoveryFinalizer}}, Spec: api.SwitchFRRMigrationSpec{NetworkResourceSpec: network("leaf")}}
-	c := fakeClient(t, sw, sc, vrf, vlan, frr)
+		Spec: api.SwitchVLANSpec{SwitchRef: api.SwitchVLANReference{Name: "leaf"}, VLANID: 10, ReconcilePolicy: "Authoritative"}}
+	c := fakeClient(t, sw, sc, vrf, vlan)
 	_, err := plugin(t.Context(), c, enrolledAt, false, "reprovision", "finalizers", "leaf", "--yes")
-	if err == nil || !strings.Contains(err.Error(), "--journals-checked") || !strings.Contains(err.Error(), "vlan-*.json") || !strings.Contains(err.Error(), "kind FRRMigration") {
+	if err == nil || !strings.Contains(err.Error(), "--journals-checked") || !strings.Contains(err.Error(), "vlan-*.json") {
 		t.Fatalf("%v", err)
 	}
 	if f := finalizers(t, c, vrf); len(f) != 2 {
@@ -199,9 +197,6 @@ func TestReleaseFinalizersNeedsJournals(t *testing.T) {
 	}
 	if f := finalizers(t, c, vlan); !slices.Equal(f, []string{"sonic.k8c.io/intent-vlan"}) {
 		t.Fatalf("VLAN: %v", f)
-	}
-	if f := finalizers(t, c, frr); len(f) != 0 {
-		t.Fatalf("FRR migration: %v", f)
 	}
 }
 
@@ -232,7 +227,7 @@ func TestReleaseFinalizersConflict(t *testing.T) {
 
 func TestCheckReprovision(t *testing.T) {
 	sw, sc := movedSwitch()
-	sw.Spec.ConfigDelivery, sw.Spec.ProvisioningGeneration = api.ConfigDeliveryPush, 0
+	sw.Spec.ConfigDelivery, sw.Spec.ProvisioningGeneration = "Push", 0
 	c := fakeClient(t, sw, sc)
 	if out, err := plugin(t.Context(), c, enrolledAt, false, "reprovision", "check", "leaf"); err != nil || !strings.Contains(out, "Blockers: 0") || !strings.Contains(out, "config_db.json") {
 		t.Fatalf("a switch without a blocker: %q %v", out, err)
@@ -254,19 +249,14 @@ func TestCheckReprovision(t *testing.T) {
 	leftOut.Status.Conditions = []metav1.Condition{{Type: compiledCondition, Status: metav1.ConditionFalse, Reason: "ConflictingClaim", Message: "taken"}}
 	observed := &api.SwitchVRF{ObjectMeta: metav1.ObjectMeta{Name: "observed"}, Spec: api.SwitchVRFSpec{NetworkResourceSpec: network("leaf"), Name: "Vrf-c"}}
 	observed.Spec.ManagementPolicy = api.NetworkManagementPolicyObserve
-	breakout := func(name, sw string) *api.SwitchPortBreakout {
-		return &api.SwitchPortBreakout{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchPortBreakoutSpec{SwitchRef: api.SwitchPortBreakoutReference{Name: sw}, Port: "Ethernet0", ManagementPolicy: "Manage"}}
-	}
-	c = fakeClient(t, sw, sc, vlan("v10", 10, api.VLANReconcilePolicyAuthoritative), vlan("v20", 20, api.VLANReconcilePolicyOwned), leftOut, observed, heldVRF("held", "leaf"),
-		breakout("mine", "leaf"), breakout("others", "spine"),
-		&api.SwitchFRRMigration{ObjectMeta: metav1.ObjectMeta{Name: "frr"}, Spec: api.SwitchFRRMigrationSpec{NetworkResourceSpec: network("leaf")}},
+	c = fakeClient(t, sw, sc, vlan("v10", 10, "Authoritative"), vlan("v20", 20, api.VLANReconcilePolicyOwned), leftOut, observed, heldVRF("held", "leaf"),
 		&api.SwitchMLAG{ObjectMeta: metav1.ObjectMeta{Name: "mlag"}, Spec: api.SwitchMLAGSpec{NetworkResourceSpec: network("leaf"), PeerSwitchRef: api.NetworkSwitchReference{Name: "spine"}}})
 	out, err := plugin(t.Context(), c, enrolledAt, false, "reprovision", "check", "leaf")
 	if !errors.Is(err, ErrNotReady) {
 		t.Fatalf("%q %v", out, err)
 	}
 	blockers, warnings, _ := strings.Cut(out, "Warnings:")
-	for _, want := range []string{"serialNumber", "bgpPeers[default/192.0.2.2].passwordSecretKey", "SwitchVLAN v10", "SwitchPortBreakout mine", "SwitchFRRMigration frr", "SwitchVRF left-out is not in the SwitchConfig (ConflictingClaim)"} {
+	for _, want := range []string{"serialNumber", "bgpPeers[default/192.0.2.2].passwordSecretKey", "SwitchVLAN v10", "SwitchVRF left-out is not in the SwitchConfig (ConflictingClaim)"} {
 		if !strings.Contains(blockers, want) {
 			t.Errorf("no blocker %q in %s", want, blockers)
 		}
@@ -276,7 +266,7 @@ func TestCheckReprovision(t *testing.T) {
 			t.Errorf("no warning %q in %s", want, warnings)
 		}
 	}
-	for _, not := range []string{"192.0.2.3", "192.0.2.4", "is Up", "others", "SwitchVLAN v20"} {
+	for _, not := range []string{"192.0.2.3", "192.0.2.4", "is Up", "SwitchVLAN v20"} {
 		if strings.Contains(out, not) {
 			t.Errorf("%q in %s", not, out)
 		}
@@ -308,40 +298,5 @@ func TestDeviceObjectsListErrors(t *testing.T) {
 	}
 	if _, err := deviceObjects(t.Context(), list(errors.New("forbidden")), "leaf"); err == nil || !strings.Contains(err.Error(), "listing SwitchVLAN objects") {
 		t.Fatalf("%v", err)
-	}
-}
-
-// The check moves the layout of a SwitchPortBreakout into the base
-// configuration and names one that differs.
-func TestReprovisionCheckBreakouts(t *testing.T) {
-	for name, tc := range map[string]struct {
-		policy             api.BreakoutManagementPolicy
-		base, status, want string
-		blocker            bool
-	}{
-		"missing":           {"Manage", "", "4x25G", "Add {port: Ethernet0, mode: 4x25G} to spec.baseConfiguration.breakouts of the Switch", true},
-		"moved":             {"Manage", "4x25G", "4x25G", "sets Ethernet0 to 4x25G already. Delete the object", true},
-		"mismatch":          {"Manage", "2x50G", "", "sets Ethernet0 to mode 4x25G, but spec.baseConfiguration.breakouts of the Switch sets it to 2x50G", true},
-		"not on the switch": {"Manage", "4x25G", "1x100G", "Ethernet0 is in mode 1x100G on the switch, not in mode 4x25G", true},
-		"observed":          {"Observe", "", "2x50G", "Add {port: Ethernet0, mode: 2x50G}", false},
-		"observed mismatch": {"Observe", "4x25G", "2x50G", "observes Ethernet0 in mode 2x50G, but spec.baseConfiguration.breakouts of the Switch sets 4x25G", false},
-		"observed moved":    {"Observe", "4x25G", "4x25G", "1 objects are only observed", false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			sw, sc := movedSwitch()
-			if tc.base != "" {
-				sw.Spec.BaseConfiguration = &api.BaseConfiguration{Breakouts: []api.BaseBreakout{{Port: "Ethernet4", Mode: "1x40G"}, {Port: "Ethernet0", Mode: tc.base}}}
-			}
-			b := &api.SwitchPortBreakout{ObjectMeta: metav1.ObjectMeta{Name: "b"}, Spec: api.SwitchPortBreakoutSpec{
-				SwitchRef: api.SwitchPortBreakoutReference{Name: "leaf"}, Port: "Ethernet0", Mode: "4x25G", ManagementPolicy: tc.policy}}
-			b.Status.Mode = tc.status
-			out, err := plugin(t.Context(), fakeClient(t, sw, sc, b), enrolledAt, false, "reprovision", "check", "leaf")
-			if !strings.Contains(out, tc.want) || errors.Is(err, ErrNotReady) != tc.blocker {
-				t.Fatalf("no %q: %v\n%s", tc.want, err, out)
-			}
-			if name == "observed moved" && strings.Contains(out, "SwitchPortBreakout b") {
-				t.Errorf("a layout that is moved is reported:\n%s", out)
-			}
-		})
 	}
 }

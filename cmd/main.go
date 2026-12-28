@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
+	"github.com/kubermatic-labs/sonic-operator/internal/removedflags"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -39,7 +40,6 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/controller"
 	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
 	"github.com/kubermatic-labs/sonic-operator/internal/onie"
-	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	"github.com/kubermatic-labs/sonic-operator/internal/version"
 	"github.com/kubermatic-labs/sonic-operator/internal/ztp"
 	// +kubebuilder:scaffold:imports
@@ -70,24 +70,12 @@ func main() {
 	var secureMetrics bool
 	var enableHTTP2 bool
 	var observeOnly bool
-	var allowAuthoritativeVLANs bool
-	var allowBreakout bool
-	var allowNetworkConfig bool
 	var enableSwitchConfigCompiler bool
-	var deliverSwitchConfig bool
-	var switchConfigOwnership bool
-	var switchConfigRecoveryOnSwitch bool
-	var enableSwitchletDelivery bool
 	var switchConfigStagedRollout bool
 	var enableIntentCompiler bool
 	var intentVLANRange, intentVNIRange string
 	var intentRouteTargetASN uint
 	var intentReleaseGroup string
-	var allowHostConfig bool
-	var allowFRRMigration bool
-	var allowTrafficPolicy bool
-	var allowRedundancy bool
-	var allowArtifacts bool
 	var allowSwitchletUpgrades bool
 	var artifactConcurrency int
 	var disableProvisionsingServer bool
@@ -113,43 +101,21 @@ func main() {
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
 	flag.BoolVar(&observeOnly, "observe-only", true,
-		"Observe switches without device writes or ZTP/ONIE provisioning. VLAN writes also require managementPolicy=Manage. Authoritative VLANs require a separate opt-in. Admin-state changes also require the individual interface annotation sonic.k8c.io/manage-admin-state=true.")
-	flag.BoolVar(&allowAuthoritativeVLANs, "allow-authoritative-vlans", false,
-		"Allow automatic entire-VLAN reconciliation and guarded deletion. Requires observe-only=false, managementPolicy=Manage, explicit adoption of existing VLANs, and agent write gates.")
-	flag.BoolVar(&allowBreakout, "allow-breakout", false,
-		"Allow guarded port breakout. Requires observe-only=false, managementPolicy=Manage and agent breakout/write gates. Deletion never reverses hardware layout.")
-	flag.BoolVar(&allowNetworkConfig, "allow-network-config", false,
-		"Allow additive network configuration. Requires observe-only=false, individual managementPolicy=Manage and agent network/write gates. Resource deletion leaves device configuration intact.")
+		"Serve no ZTP and ONIE provisioning and release no SwitchArtifact. The SwitchConfigs are compiled all the same: whether a switchlet writes is decided by managementPolicy of each object, spec.paused of the Switch and the write ceiling of the switchlet.")
 	flag.BoolVar(&enableSwitchConfigCompiler, "enable-switchconfig-compiler", false,
-		"Compile the device resources of each Switch into its SwitchConfig and Secret in the sonic-switches namespace, which must exist (config/switchconfig creates it). Adds Compiled and Applied conditions to source objects and a Compiled condition to each Switch. The compiler writes no device configuration.")
-	flag.BoolVar(&deliverSwitchConfig, "deliver-switchconfig", false,
-		"Deliver each SwitchConfig generation to the switch agent over the existing mTLS channel and report appliedGeneration, attemptedGeneration, conditions and per-object Applied conditions. Requires enable-switchconfig-compiler=true. Delivered kinds are then no longer written by their own reconcilers; every per-kind check, manager and agent write gate still applies. FRRMigration, breakout and VLANs with reconcilePolicy Authoritative keep their own write path.")
-	flag.BoolVar(&switchConfigRecoveryOnSwitch, "switchconfig-recovery-on-switch", false,
-		"Leave recovery of the kinds delivered through SwitchConfig to the switch's transaction engine: the manager no longer adds the network recovery finalizer or the recorded request to those objects and calls no recovery RPC for them. Objects that still carry the finalizer are recovered once, then the finalizer is removed. Every delivery then requires the agent's transaction engine; an agent without --switchconfig-transactions refuses it and writes nothing. Kinds on their per-kind write path keep controller-driven recovery. Requires deliver-switchconfig=true.")
-	flag.BoolVar(&switchConfigOwnership, "switchconfig-ownership", false,
-		"Send each SwitchConfig generation with its ownership: the claims of every existing object of a delivered kind, spec.ownership and an operator's confirmation (annotation sonic.k8c.io/confirm-ownership=<generation>). An agent with --switchconfig-ownership-file then deletes the configuration of objects a generation drops, and refuses observed keys. Kinds whose write gates are closed are never deleted. Requires deliver-switchconfig=true.")
-	flag.BoolVar(&enableSwitchletDelivery, "enable-switchlet-delivery", true,
-		"Honour spec.configDelivery: Switchlet on Switches, and set the field on Switches without it (Switchlet on new ones, Push on those an earlier release handled). The manager then never dials such a switch, skips its SwitchConfig delivery and its per-kind writes, mirrors the generations the switch's switchlet writes into the SwitchConfig status, and reports SwitchletConnected from the switch's Lease. Off, every Switch is delivered by push whatever the field says, and a Switch that asks for Switchlet reports SwitchletConnected False with reason SwitchletDeliveryDisabled. Push delivery is deprecated and removed in the next release.")
+		"Compile the device resources of each Switch into its SwitchConfig and Secret in the sonic-switches namespace, which must exist (config/switchconfig creates it). Adds Compiled and Applied conditions to source objects and a Compiled condition to each Switch. Each switch fetches its SwitchConfig and applies it. Off, no configuration is delivered and the objects report no status.")
 	flag.BoolVar(&switchConfigStagedRollout, "switchconfig-staged-rollout", false,
-		"Release new SwitchConfig revisions of the switches of a Fabric with spec.rollout in batches (switches join a Fabric with the label sonic.k8c.io/fabric). The compiler holds a changed revision, and sends nothing to the switch, until the switch's batch is released; Switch status.pendingSwitchConfig shows the held revision. A batch completes when its switches report appliedGeneration == generation with Configured, Running and Persisted True, so it needs deliver-switchconfig or a switch that reports SwitchConfig status. Kinds still written by their per-kind reconcilers are not staged. Requires enable-switchconfig-compiler=true.")
+		"Release new SwitchConfig revisions of the switches of a Fabric with spec.rollout in batches (switches join a Fabric with the label sonic.k8c.io/fabric). The compiler holds a changed revision, and sends nothing to the switch, until the switch's batch is released; Switch status.pendingSwitchConfig shows the held revision. A batch completes when its switches report appliedGeneration == generation with Configured, Running and Persisted True. Requires enable-switchconfig-compiler=true.")
 	flag.BoolVar(&enableIntentCompiler, "enable-intent-compiler", false,
-		"Compile the intent kinds VPC, Subnet, VPCPeering and External into device objects (SwitchVRF, SwitchVLAN, SwitchVLANVNI, SwitchL3Interface, SwitchBGP, SwitchBGPPeer) in Manage policy, owned by the intent object. The intent compiler never changes a device object it did not create. The produced objects pass through the same write gates as any other device object. Requires enable-switchconfig-compiler=true.")
+		"Compile the intent kinds VPC, Subnet, VPCPeering and External into device objects (SwitchVRF, SwitchVLAN, SwitchVLANVNI, SwitchL3Interface, SwitchBGP, SwitchBGPPeer) in Manage policy, owned by the intent object. The intent compiler never changes a device object it did not create. Requires enable-switchconfig-compiler=true.")
 	flag.StringVar(&intentVLANRange, "intent-vlan-range", "1000-2999", "VLAN IDs the intent compiler allocates to Subnets, as min-max.")
 	flag.StringVar(&intentVNIRange, "intent-vni-range", "100000-199999", "VNIs the intent compiler allocates to Subnets, as min-max.")
 	flag.UintVar(&intentRouteTargetASN, "intent-route-target-asn", 65000, "Two-octet ASN of the route targets (<asn>:<vni>) the intent compiler allocates to Subnets.")
 	flag.StringVar(&intentReleaseGroup, "intent-release-group", controller.DefaultIntentReleaseGroup,
 		"Group whose members the admission policy config/intent-products lets delete a released SwitchVLAN or a placeholder of the intent layer (which frees its VLAN ID and ports for other tenants). Must equal the policy's variable releaseGroup; the manager checks it and names the group in its messages.")
-	flag.BoolVar(&allowHostConfig, "allow-host-config", false, "Allow typed management and system configuration with switch-local management rollback; requires observe-only=false and per-resource Manage policy.")
 	flag.IntVar(&artifactConcurrency, "artifact-concurrency", 4, "Number of SwitchArtifacts (switches) reconciled in parallel.")
-	flag.BoolVar(&allowArtifacts, "allow-artifacts", false, "Allow immutable declared artifact lifecycle with an independently installed switch-local recovery supervisor.")
 	flag.BoolVar(&allowSwitchletUpgrades, "allow-switchlet-upgrades", false,
-		"Release the switchlet versions declared in SwitchArtifacts with spec.switchlet. Whoever may create SwitchArtifact objects then decides which program runs as root on the switches: the switch checks the declared SHA-256 digest, not a signature. Requires observe-only=false and enable-switchlet-delivery=true, managementPolicy=Manage, and switches installed by ZTP with --supervisor-artifact-url.")
-	flag.BoolVar(&allowFRRMigration, "allow-frr-migration", false,
-		"Allow approved empty-routing FRR migration. Requires allow-network-config=true, observe-only=false, managementPolicy=Manage, a matching approvedDigest and agent migration/write gates.")
-	flag.BoolVar(&allowTrafficPolicy, "allow-traffic-policy", false,
-		"Allow guarded ACL and QoS configuration and recovery. Requires allow-network-config=true, observe-only=false, managementPolicy=Manage and agent traffic/network/write gates.")
-	flag.BoolVar(&allowRedundancy, "allow-redundancy", false,
-		"Allow guarded MLAG and EVPN/VXLAN configuration and recovery. Requires allow-network-config=true, observe-only=false, managementPolicy=Manage and agent redundancy/network/write gates. MLAG requires reciprocal Manage peer preflight.")
+		"Release the switchlet versions declared in SwitchArtifacts. Whoever may create SwitchArtifact objects then decides which program runs as root on the switches: the switch checks the declared SHA-256 digest, not a signature. Requires observe-only=false, managementPolicy=Manage, and switches installed by ZTP with --supervisor-artifact-url.")
 	flag.StringVar(&httpServerAddr, "http-server-address", "0", "The address the HTTP server for ZTP and ONIE binds to, e.g. :8082. Leave as 0 to disable it.")
 	flag.StringVar(&ztpMode, "ztp-mode", "generated", "ZTP source. Only generated is supported: the script is rendered from the matching Switch object.")
 	flag.StringVar(&bootstrapControlKubeconfigFile, "bootstrap-control-kubeconfig-file", "", "Optional kubeconfig file injected into generated containers that set injectControlKubeconfig=true.")
@@ -163,6 +129,10 @@ func main() {
 		Development: true,
 	}
 	opts.BindFlags(flag.CommandLine)
+	if err := removedflags.Check(os.Args[1:], removedFlags); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
@@ -170,24 +140,8 @@ func main() {
 		setupLog.Error(nil, "--http-server-tls-cert-file and --http-server-tls-key-file must be set together")
 		os.Exit(1)
 	}
-	if deliverSwitchConfig && !enableSwitchConfigCompiler {
-		setupLog.Error(nil, "--deliver-switchconfig requires --enable-switchconfig-compiler")
-		os.Exit(1)
-	}
-	if switchConfigOwnership && !deliverSwitchConfig {
-		setupLog.Error(nil, "--switchconfig-ownership requires --deliver-switchconfig")
-		os.Exit(1)
-	}
-	if switchConfigRecoveryOnSwitch && !deliverSwitchConfig {
-		setupLog.Error(nil, "--switchconfig-recovery-on-switch requires --deliver-switchconfig")
-		os.Exit(1)
-	}
-	switchutil.EnableSwitchletDelivery(enableSwitchletDelivery)
-	if deliverSwitchConfig {
-		setupLog.Info("WARNING: --deliver-switchconfig: push delivery is deprecated and removed in the next release; move every switch to its switchlet, see docs/usage/switchlet-migration.md")
-	}
-	if enableSwitchletDelivery && !enableSwitchConfigCompiler {
-		setupLog.Info("WARNING: --enable-switchlet-delivery without --enable-switchconfig-compiler: no SwitchConfig is written for a switch with spec.configDelivery Switchlet, and the status of its objects is not updated")
+	if !enableSwitchConfigCompiler {
+		setupLog.Info("WARNING: --enable-switchconfig-compiler is not set: no SwitchConfig is written, so no switch gets its configuration, and the status of the objects is not updated")
 	}
 	if enableIntentCompiler && !enableSwitchConfigCompiler {
 		setupLog.Error(nil, "--enable-intent-compiler requires --enable-switchconfig-compiler")
@@ -195,10 +149,6 @@ func main() {
 	}
 	if switchConfigStagedRollout && !enableSwitchConfigCompiler {
 		setupLog.Error(nil, "--switchconfig-staged-rollout requires --enable-switchconfig-compiler")
-		os.Exit(1)
-	}
-	if allowSwitchletUpgrades && !enableSwitchletDelivery {
-		setupLog.Error(nil, "--allow-switchlet-upgrades requires --enable-switchlet-delivery")
 		os.Exit(1)
 	}
 	if observeOnly {
@@ -214,12 +164,7 @@ func main() {
 	var otherFeatures []string
 	for name, on := range map[string]bool{
 		"--observe-only=false": !observeOnly, "--enable-switchconfig-compiler": enableSwitchConfigCompiler,
-		"--deliver-switchconfig": deliverSwitchConfig, "--allow-authoritative-vlans": allowAuthoritativeVLANs,
-		"--allow-breakout": allowBreakout, "--allow-network-config": allowNetworkConfig, "--allow-host-config": allowHostConfig,
-		"--allow-artifacts": allowArtifacts, "--allow-switchlet-upgrades": allowSwitchletUpgrades, "--allow-frr-migration": allowFRRMigration,
-		"--allow-traffic-policy": allowTrafficPolicy, "--allow-redundancy": allowRedundancy,
-		// On by default: only a flag that was set asks for it here.
-		"--enable-switchlet-delivery":   enableSwitchletDelivery && flagSet("enable-switchlet-delivery"),
+		"--allow-switchlet-upgrades":    allowSwitchletUpgrades,
 		"--switchconfig-staged-rollout": switchConfigStagedRollout,
 		"--enable-intent-compiler":      enableIntentCompiler,
 	} {
@@ -339,9 +284,6 @@ func main() {
 		os.Exit(1)
 	}
 	subnetCRD := !slices.Contains(missingIntentCRDs, "Subnet")
-	// Every agent connection reads spec.paused of its Switch, without the
-	// cache, before a call that can change the switch.
-	switchutil.SetPauseReader(mgr.GetAPIReader())
 	if err := checkIntentCRDs(enableIntentCompiler, missingIntentCRDs); err != nil {
 		setupLog.Error(err, "the intent compiler cannot start")
 		os.Exit(1)
@@ -358,24 +300,10 @@ func main() {
 		os.Exit(1)
 	}
 	if err := (&controller.SwitchInterfaceReconciler{
-		Client:      mgr.GetClient(),
-		Scheme:      mgr.GetScheme(),
-		ObserveOnly: observeOnly,
-		// Only with delivery enabled is the admin state not written here.
-		DeliverThroughSwitchConfig: deliverSwitchConfig,
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "SwitchInterface")
-		os.Exit(1)
-	}
-	if err := (&controller.SwitchVLANReconciler{
-		Client:                  mgr.GetClient(),
-		APIReader:               mgr.GetAPIReader(),
-		ObserveOnly:             observeOnly,
-		AllowAuthoritativeVLANs: allowAuthoritativeVLANs,
-		// Only with delivery enabled do VLANs stop being written here.
-		DeliverThroughSwitchConfig: deliverSwitchConfig,
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "SwitchVLAN")
 		os.Exit(1)
 	}
 	if err := (&controller.SwitchCredentialsReconciler{
@@ -385,70 +313,25 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "SwitchCredentials")
 		os.Exit(1)
 	}
-	if err := (&controller.SwitchPortBreakoutReconciler{
-		Client:        mgr.GetClient(),
-		APIReader:     mgr.GetAPIReader(),
-		ObserveOnly:   observeOnly,
-		AllowBreakout: allowBreakout,
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "SwitchPortBreakout")
-		os.Exit(1)
-	}
-	for _, kind := range []string{"Port", "BufferPool", "BufferProfile", "BufferPG", "BufferQueue", "PortChannel", "VRF", "L3Interface", "StaticRoute", "BGP", "BGPPeer", "DHCPRelay", "FRRMigration", "ACLPolicy", "ACLBinding", "QoSMap", "Scheduler", "QoSBinding", "MLAG", "VXLANTunnel", "VLANVNI", "EVPNPeer", "EVPN"} {
-		if err := (&controller.NetworkReconciler{
-			Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Kind: kind,
-			ObserveOnly: observeOnly, AllowNetworkConfig: allowNetworkConfig,
-			AllowFRRMigration:  allowFRRMigration,
-			AllowTrafficPolicy: allowTrafficPolicy,
-			AllowRedundancy:    allowRedundancy,
-			// Only with delivery enabled do delivered kinds stop writing here.
-			DeliverThroughSwitchConfig: deliverSwitchConfig,
-			RecoveryOnSwitch:           switchConfigRecoveryOnSwitch,
-		}).SetupWithManager(mgr); err != nil {
-			setupLog.Error(err, "unable to create network controller", "controller", "Switch"+kind)
-			os.Exit(1)
-		}
-	}
-	for _, kind := range []string{"Management", "System"} {
-		if err := (&controller.HostReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Kind: kind, ObserveOnly: observeOnly, AllowHostConfig: allowHostConfig,
-			DeliverThroughSwitchConfig: deliverSwitchConfig}).SetupWithManager(mgr); err != nil {
-			setupLog.Error(err, "unable to create host controller", "controller", "Switch"+kind)
-			os.Exit(1)
-		}
-	}
 	// The result of the last check of the intent layer's admission policy,
 	// shared by the intent compiler, the orphan sweeper and the monitor.
 	productPolicy := &controller.ProductPolicyState{}
 	var intentLock sync.Locker
 	var policyChanged func(context.Context)
 	if enableSwitchConfigCompiler {
-		var delivery *controller.SwitchConfigDelivery
-		if deliverSwitchConfig {
-			delivery = &controller.SwitchConfigDelivery{Network: controller.NetworkReconciler{
-				Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
-				ObserveOnly: observeOnly, AllowNetworkConfig: allowNetworkConfig,
-				AllowFRRMigration:  allowFRRMigration,
-				AllowTrafficPolicy: allowTrafficPolicy,
-				AllowRedundancy:    allowRedundancy,
-				RecoveryOnSwitch:   switchConfigRecoveryOnSwitch,
-			}, Host: controller.HostReconciler{
-				Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
-				ObserveOnly: observeOnly, AllowHostConfig: allowHostConfig,
-			}, Ownership: switchConfigOwnership}
-		}
-		if err := (&controller.SwitchConfigReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Delivery: delivery, StagedRollout: switchConfigStagedRollout,
+		if err := (&controller.SwitchConfigReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), StagedRollout: switchConfigStagedRollout,
 			WatchSubnets: subnetCRD}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "SwitchConfig")
 			os.Exit(1)
 		}
 		if switchConfigStagedRollout {
-			if err := (&controller.FabricRolloutReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), DeliversSwitchConfig: delivery != nil}).SetupWithManager(mgr); err != nil {
+			if err := (&controller.FabricRolloutReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader()}).SetupWithManager(mgr); err != nil {
 				setupLog.Error(err, "unable to create controller", "controller", "FabricRollout")
 				os.Exit(1)
 			}
 		}
 		if enableIntentCompiler {
-			intent := &controller.IntentCompiler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), DeliverThroughSwitchConfig: deliverSwitchConfig}
+			intent := &controller.IntentCompiler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader()}
 			var err error
 			if intent.VLANMin, intent.VLANMax, err = parseUintRange(intentVLANRange); err != nil {
 				setupLog.Error(err, "invalid --intent-vlan-range")
@@ -548,15 +431,15 @@ func main() {
 		}
 	}
 	// +kubebuilder:scaffold:builder
-	if err := (&controller.ArtifactReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), ObserveOnly: observeOnly, AllowArtifacts: allowArtifacts, AllowSwitchletUpgrades: allowSwitchletUpgrades, MaxConcurrentReconciles: artifactConcurrency}).SetupWithManager(mgr); err != nil {
+	if err := (&controller.ArtifactReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), ObserveOnly: observeOnly, AllowSwitchletUpgrades: allowSwitchletUpgrades, MaxConcurrentReconciles: artifactConcurrency}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create artifact controller")
 		os.Exit(1)
 	}
 	// The fleet rollout only writes SwitchArtifacts; it runs where the
 	// manager acts on them, so that a rollout never waits for confirmations
 	// that cannot come.
-	if (allowArtifacts || allowSwitchletUpgrades) && !observeOnly {
-		if err := (&controller.ArtifactRolloutReconciler{AllowArtifacts: allowArtifacts, AllowSwitchletUpgrades: allowSwitchletUpgrades, Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("sonic-artifact-rollout")}).SetupWithManager(mgr); err != nil {
+	if allowSwitchletUpgrades && !observeOnly {
+		if err := (&controller.ArtifactRolloutReconciler{AllowSwitchletUpgrades: allowSwitchletUpgrades, Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("sonic-artifact-rollout")}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create artifact rollout controller")
 			os.Exit(1)
 		}
@@ -650,12 +533,6 @@ func setupProvisioningServer(addr string, onieImagesDir string, onieConfigPath s
 		srv.IdleTimeout = 2 * time.Minute
 	}
 	return srv, nil
-}
-
-// flagSet reports whether the command line sets the flag.
-func flagSet(name string) (set bool) {
-	flag.Visit(func(f *flag.Flag) { set = set || f.Name == name })
-	return set
 }
 
 // parseUintRange parses min-max.

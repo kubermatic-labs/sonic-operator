@@ -48,7 +48,8 @@ Runtime verification reads FRR JSON and checks the consumer-specific tag,
 static protocol, distance and active next hops.
 
 Changing the `frr_mgmt_framework_config` flag alone is not a supported way to
-switch consumers on a running switch. Use [FRR migration](./frr-migration.md).
+switch consumers on a running switch. The mode is part of the [base
+configuration](provisioning.md#base-configuration) that a switch is installed with.
 
 ## Coexistence with other configuration
 
@@ -125,9 +126,7 @@ written for an EVPN peer. The message names the row.
 | Static routes and BGP (unified) | `true` | absent, `separated` or `unified` |
 | Static routes (traditional) | absent or `false` | absent or `separated` |
 
-The BGP planner requires the unified framework (see
-[Network Resources](./network-resources.md#qualified-traditional-bgp) for the
-separately qualified traditional backend).
+The BGP planner requires the unified framework (see [Network Resources](./network-resources.md#bgp-backend)).
 
 ### Test coverage
 

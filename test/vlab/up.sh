@@ -5,25 +5,19 @@
 
 # Brings up the virtual lab:
 #   1. the CLOS lab from test/emulation/clos, through its deploy.sh: the kind
-#      cluster, the SONiC image, Clabernetes, the switches, the agent on every
-#      switch with mutual TLS, the CRDs and one Switch object per switch;
-#   2. the agent again (redeploy_agent.sh) when the running agents do not
-#      present a certificate from this checkout's lab CA, for example because
-#      the lab was deployed from another checkout;
-#   3. the CRDs of this checkout;
-#   4. the manager built from this checkout, as a process on this host, with
-#      the lab's client certificate;
-#   5. with VLAB_ENROLLMENT=1, switch enrollment for the switchlet scenarios:
-#      the RBAC of the manager and the CSR approver, the approver as a second
-#      process under its own ServiceAccount, and the manager under its
-#      ServiceAccount with enrollment and the provisioning server.
-#
-# With VLAB_DELIVERY=switchlet there is no agent container and no lab TLS
-# material (step 2 and the agents of step 1 are left out). Once the manager
-# runs, every switch enrolls and gets the switchlet and the rollback watchdog
-# from its generated ZTP script, as 095-ztp-install does it. A switch whose
-# installed switchlet is enrolled and connected is left as it is; to install a
-# switchlet built from changed code, bring the lab up again.
+#      cluster, the SONiC image, Clabernetes, the switches, the CRDs and one
+#      Switch object per switch;
+#   2. the CRDs of this checkout, and the RBAC of the manager and the CSR
+#      approver (config/default, config/switchconfig, config/enrollment,
+#      config/switch-access);
+#   3. the CSR approver built from this checkout, as a process on this host
+#      under its own ServiceAccount;
+#   4. the manager, the same way, with enrollment, generated ZTP and the
+#      provisioning server on the kind network's gateway address;
+#   5. the switchlet and the rollback watchdog on every switch, installed by
+#      its generated ZTP script, as 095-ztp-install does it. A switch whose
+#      installed switchlet is enrolled and connected is left as it is; to
+#      install a switchlet built from changed code, bring the lab up again.
 #
 # Running it against a lab that is already up only does what is missing, so it
 # can also be used to restart the manager after a code change.
@@ -38,20 +32,18 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 # shellcheck source=test/vlab/switchlet.sh
 source "${VLAB_DIR}/switchlet.sh"
 
-vlab::require docker kind kubectl sshpass openssl jq curl git make go
+vlab::require docker kind kubectl sshpass jq curl git make go
 
 mkdir -p "${VLAB_WORK_DIR}"
 
-# deploy.sh and redeploy_agent.sh use the current kubectl context.
+# deploy.sh uses the current kubectl context.
 if vlab::cluster_exists; then
   command kubectl config use-context "${VLAB_KUBE_CONTEXT}" >/dev/null
 fi
 
 vlab::log "deploying the lab with ${VLAB_LAB_DIR}/deploy.sh (topology ${VLAB_TOPOLOGY})"
 start=${SECONDS}
-clos_agent=container
-if vlab::switchlet_lab; then clos_agent=none; fi
-(cd "${VLAB_LAB_DIR}" && CLOS_AGENT="${clos_agent}" CLOS_TOPOLOGY="${VLAB_TOPOLOGY}" ./deploy.sh </dev/null)
+(cd "${VLAB_LAB_DIR}" && CLOS_TOPOLOGY="${VLAB_TOPOLOGY}" ./deploy.sh </dev/null)
 vlab::log "deploy.sh finished in $((SECONDS - start))s"
 
 mapfile -t switches < <(vlab::switch_services)
@@ -65,38 +57,13 @@ for sw in "${switches[@]}"; do
   switch_ips["${sw}"]="${ip}"
 done
 
-# A lab brought up with the other delivery holds that delivery's agents and
-# journals.
+# A lab of an older checkout runs the agent container of push delivery, whose
+# journals a switchlet does not take over.
 for sw in "${switches[@]}"; do
-  container="$(vlab::ssh "${switch_ips[${sw}]}" "docker ps -aq -f name=^${VLAB_AGENT_CONTAINER}\$")" ||
+  container="$(vlab::ssh "${switch_ips[${sw}]}" "docker ps -aq -f name='^switch-operator-agent\$'")" ||
     vlab::die "${sw}: cannot tell which agent it runs"
-  if vlab::switchlet_lab && [[ -n "${container}" ]]; then
-    vlab::die "${sw} runs the agent container of VLAB_DELIVERY=push; tear the lab down first (down.sh)"
-  fi
-  if ! vlab::switchlet_lab && [[ "$(cat "${VLAB_DELIVERY_FILE}" 2>/dev/null)" == switchlet ]]; then
-    vlab::die "the lab was brought up with VLAB_DELIVERY=switchlet; tear it down first (down.sh)"
-  fi
+  [[ -z "${container}" ]] || vlab::die "${sw} runs the agent container of an older lab; tear the lab down first (down.sh)"
 done
-
-# deploy.sh only starts the agents when it changes the topology. On a lab that
-# was already running they may come from another checkout, with another CA.
-redeploy=""
-for sw in "${switches[@]}"; do
-  if ! vlab::switchlet_lab && ! vlab::agent_tls_ok "${switch_ips[${sw}]}"; then
-    vlab::log "${sw}: agent does not present a certificate from ${VLAB_TLS_DIR}/ca.crt"
-    redeploy=yes
-  fi
-done
-if [[ -n "${redeploy}" ]]; then
-  vlab::log "redeploying the agent with redeploy_agent.sh"
-  (cd "${VLAB_LAB_DIR}" && ./redeploy_agent.sh </dev/null)
-  for sw in "${switches[@]}"; do
-    vlab::wait_for 120 5 "${sw} agent TLS" vlab::agent_tls_ok "${switch_ips[${sw}]}" ||
-      vlab::die "${sw}: agent still does not answer with the lab certificate"
-  done
-fi
-vlab::switchlet_lab || vlab::log "every agent answers with the lab certificate"
-printf '%s\n' "${VLAB_DELIVERY}" >"${VLAB_DELIVERY_FILE}"
 
 # deploy.sh installs the CRDs too, but only through its own path; installing
 # them here keeps a reused lab in step with this checkout.
@@ -119,7 +86,6 @@ kind get kubeconfig --name "${VLAB_KIND_CLUSTER}" >"${VLAB_KUBECONFIG}"
 # VLAB_MANAGER_ARGS is a list of flags.
 # shellcheck disable=SC2206
 manager_args=(${VLAB_MANAGER_ARGS})
-manager_kubeconfig="${VLAB_KUBECONFIG}"
 rm -f "${VLAB_ENROLLMENT_ENV}"
 
 # sa_kubeconfig NAMESPACE SERVICEACCOUNT FILE writes a kubeconfig for the
@@ -165,99 +131,83 @@ apply_kustomization() {
     kubectl apply -f - >/dev/null
 }
 
-if [[ "${VLAB_ENROLLMENT}" == 1 ]]; then
-  [[ " ${VLAB_MANAGER_ARGS} " == *" --observe-only=false "* ]] ||
-    vlab::die "VLAB_ENROLLMENT=1 needs --observe-only=false in VLAB_MANAGER_ARGS: observe-only disables the provisioning server"
-  vlab::log "enrollment: applying the manager's and the CSR approver's RBAC"
-  kubectl create namespace sonic-operator-system --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-  for k in config/default config/switchconfig config/enrollment config/switch-access; do
-    apply_kustomization "${k}"
-  done
-  sa_kubeconfig sonic-operator-system sonic-operator-controller-manager "${VLAB_MANAGER_SA_KUBECONFIG}"
-  sa_kubeconfig sonic-operator-system sonic-operator-csr-approver "${VLAB_APPROVER_KUBECONFIG}"
+[[ " ${VLAB_MANAGER_ARGS} " == *" --observe-only=false "* ]] ||
+  vlab::die "the lab needs --observe-only=false in VLAB_MANAGER_ARGS: observe-only disables the provisioning server"
+vlab::log "enrollment: applying the manager's and the CSR approver's RBAC"
+kubectl create namespace sonic-operator-system --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+for k in config/default config/switchconfig config/enrollment config/switch-access; do
+  apply_kustomization "${k}"
+done
+sa_kubeconfig sonic-operator-system sonic-operator-controller-manager "${VLAB_MANAGER_SA_KUBECONFIG}"
+sa_kubeconfig sonic-operator-system sonic-operator-csr-approver "${VLAB_APPROVER_KUBECONFIG}"
 
-  gateway="$(vlab::kind_gateway)" || vlab::die "cannot find the kind network's gateway address"
-  apiserver="$(vlab::apiserver_address)"
-  [[ -n "${apiserver}" ]] || vlab::die "cannot find the kind control plane's address"
-  mkdir -p "${VLAB_WORK_DIR}/onie"
-  echo '{"onieImages": []}' >"${VLAB_WORK_DIR}/onie.json"
-  manager_kubeconfig="${VLAB_MANAGER_SA_KUBECONFIG}"
+gateway="$(vlab::kind_gateway)" || vlab::die "cannot find the kind network's gateway address"
+apiserver="$(vlab::apiserver_address)"
+[[ -n "${apiserver}" ]] || vlab::die "cannot find the kind control plane's address"
+mkdir -p "${VLAB_WORK_DIR}/onie"
+echo '{"onieImages": []}' >"${VLAB_WORK_DIR}/onie.json"
+manager_args+=(
+  --enable-enrollment
+  --ztp-mode=generated
+  --http-server-address="${gateway}:${VLAB_PROVISIONING_PORT}"
+  --onie-config-file="${VLAB_WORK_DIR}/onie.json"
+  --onie-images-dir="${VLAB_WORK_DIR}/onie"
+  --enrollment-apiserver-url="https://${apiserver}:6443"
+  --enrollment-certificate-lifetime="${VLAB_CERT_LIFETIME}"
+)
+vlab::log "building the switchlet and the rollback watchdog for the generated ZTP script"
+artifacts="${VLAB_WORK_DIR}/ztp-artifacts"
+mkdir -p "${artifacts}"
+(cd "${REPO_ROOT}" &&
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/switchlet" ./cmd/agent &&
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/watchdog" ./cmd/host-recovery)
+nohup python3 -m http.server --bind "${gateway}" --directory "${artifacts}" "${VLAB_ARTIFACT_PORT}" \
+  >"${VLAB_WORK_DIR}/ztp-artifacts.log" 2>&1 </dev/null &
+echo $! >"${VLAB_ARTIFACT_PID}"
+binaries=(switchlet watchdog)
+if [[ "${VLAB_SWITCHLET_UPGRADE}" == 1 ]]; then
+  vlab::log "building the artifact supervisor and two releases of the switchlet, one that does not work"
+  binaries+=(supervisor)
+  (cd "${REPO_ROOT}" &&
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/supervisor" ./cmd/artifact-supervisor &&
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-X github.com/kubermatic-labs/sonic-operator/internal/version.version=vlab-next" \
+      -o "${artifacts}/switchlet-next" ./cmd/agent &&
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/switchlet-bad" ./test/vlab/badswitchlet)
+fi
+for a in "${binaries[@]}"; do
   manager_args+=(
-    --enable-enrollment
-    --ztp-mode=generated
-    --http-server-address="${gateway}:${VLAB_PROVISIONING_PORT}"
-    --onie-config-file="${VLAB_WORK_DIR}/onie.json"
-    --onie-images-dir="${VLAB_WORK_DIR}/onie"
-    --enrollment-apiserver-url="https://${apiserver}:6443"
-    --enrollment-certificate-lifetime="${VLAB_CERT_LIFETIME}"
-    --enable-switchlet-delivery
+    "--${a}-artifact-url=http://${gateway}:${VLAB_ARTIFACT_PORT}/${a}"
+    "--${a}-artifact-digest=sha256:$(sha256sum "${artifacts}/${a}" | cut -d ' ' -f 1)"
   )
-  if [[ "${VLAB_ZTP_INSTALL}" == 1 ]]; then
-    vlab::log "building the switchlet and the rollback watchdog for the generated ZTP script"
-    artifacts="${VLAB_WORK_DIR}/ztp-artifacts"
-    mkdir -p "${artifacts}"
-    (cd "${REPO_ROOT}" &&
-      CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/switchlet" ./cmd/agent &&
-      CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/watchdog" ./cmd/host-recovery)
-    nohup python3 -m http.server --bind "${gateway}" --directory "${artifacts}" "${VLAB_ARTIFACT_PORT}" \
-      >"${VLAB_WORK_DIR}/ztp-artifacts.log" 2>&1 </dev/null &
-    echo $! >"${VLAB_ARTIFACT_PID}"
-    binaries=(switchlet watchdog)
-    if [[ "${VLAB_SWITCHLET_UPGRADE}" == 1 ]]; then
-      vlab::log "building the artifact supervisor and two releases of the switchlet, one that does not work"
-      binaries+=(supervisor)
-      (cd "${REPO_ROOT}" &&
-        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/supervisor" ./cmd/artifact-supervisor &&
-        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-X github.com/kubermatic-labs/sonic-operator/internal/version.version=vlab-next" \
-          -o "${artifacts}/switchlet-next" ./cmd/agent &&
-        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/switchlet-bad" ./test/vlab/badswitchlet)
-    fi
-    for a in "${binaries[@]}"; do
-      manager_args+=(
-        "--${a}-artifact-url=http://${gateway}:${VLAB_ARTIFACT_PORT}/${a}"
-        "--${a}-artifact-digest=sha256:$(sha256sum "${artifacts}/${a}" | cut -d ' ' -f 1)"
-      )
-    done
-    if [[ "${VLAB_SWITCHLET_UPGRADE}" == 1 ]]; then
-      manager_args+=(--allow-switchlet-upgrades)
-    fi
-  fi
-  {
-    echo "VLAB_PROVISIONING_URL=http://${gateway}:${VLAB_PROVISIONING_PORT}"
-    echo "VLAB_APISERVER_URL=https://${apiserver}:6443"
-    echo "VLAB_ARTIFACT_URL=http://${gateway}:${VLAB_ARTIFACT_PORT}"
-  } >"${VLAB_ENROLLMENT_ENV}"
+done
+if [[ "${VLAB_SWITCHLET_UPGRADE}" == 1 ]]; then
+  manager_args+=(--allow-switchlet-upgrades)
+fi
+{
+  echo "VLAB_PROVISIONING_URL=http://${gateway}:${VLAB_PROVISIONING_PORT}"
+  echo "VLAB_APISERVER_URL=https://${apiserver}:6443"
+  echo "VLAB_ARTIFACT_URL=http://${gateway}:${VLAB_ARTIFACT_PORT}"
+} >"${VLAB_ENROLLMENT_ENV}"
 
-  vlab::log "starting the CSR approver, log in ${VLAB_APPROVER_LOG}"
-  KUBECONFIG="${VLAB_APPROVER_KUBECONFIG}" nohup "${VLAB_MANAGER_BIN}" \
-    --enable-csr-approver \
-    --csr-approver-enrollment-requester=system:serviceaccount:sonic-operator-system:sonic-operator-controller-manager \
-    --leader-elect=false \
-    --metrics-bind-address=0 \
-    --health-probe-bind-address="${VLAB_APPROVER_HEALTH_ADDR}" \
-    >"${VLAB_APPROVER_LOG}" 2>&1 </dev/null &
-  echo $! >"${VLAB_APPROVER_PID}"
-  approver_healthy() {
-    curl -fsS "http://${VLAB_APPROVER_HEALTH_ADDR}/healthz" >/dev/null 2>&1
-  }
-  if ! vlab::wait_for 120 2 "the CSR approver to become healthy" approver_healthy; then
-    tail -n 50 "${VLAB_APPROVER_LOG}" >&2
-    vlab::die "the CSR approver did not become healthy"
-  fi
+vlab::log "starting the CSR approver, log in ${VLAB_APPROVER_LOG}"
+KUBECONFIG="${VLAB_APPROVER_KUBECONFIG}" nohup "${VLAB_MANAGER_BIN}" \
+  --enable-csr-approver \
+  --csr-approver-enrollment-requester=system:serviceaccount:sonic-operator-system:sonic-operator-controller-manager \
+  --leader-elect=false \
+  --metrics-bind-address=0 \
+  --health-probe-bind-address="${VLAB_APPROVER_HEALTH_ADDR}" \
+  >"${VLAB_APPROVER_LOG}" 2>&1 </dev/null &
+echo $! >"${VLAB_APPROVER_PID}"
+approver_healthy() {
+  curl -fsS "http://${VLAB_APPROVER_HEALTH_ADDR}/healthz" >/dev/null 2>&1
+}
+if ! vlab::wait_for 120 2 "the CSR approver to become healthy" approver_healthy; then
+  tail -n 50 "${VLAB_APPROVER_LOG}" >&2
+  vlab::die "the CSR approver did not become healthy"
 fi
 
-# A manager that only talks to switchlets dials no agent.
-manager_env=(KUBECONFIG="${manager_kubeconfig}")
-if ! vlab::switchlet_lab; then
-  manager_env+=(
-    SONIC_AGENT_TLS_CERT_FILE="${VLAB_TLS_DIR}/client.crt"
-    SONIC_AGENT_TLS_KEY_FILE="${VLAB_TLS_DIR}/client.key"
-    SONIC_AGENT_TLS_CA_FILE="${VLAB_TLS_DIR}/ca.crt"
-    SONIC_AGENT_TLS_SERVER_NAME="${VLAB_TLS_SERVER_NAME}"
-  )
-fi
 vlab::log "starting the manager, log in ${VLAB_MANAGER_LOG}"
-env "${manager_env[@]}" nohup "${VLAB_MANAGER_BIN}" \
+KUBECONFIG="${VLAB_MANAGER_SA_KUBECONFIG}" nohup "${VLAB_MANAGER_BIN}" \
   --leader-elect=false \
   --metrics-bind-address=0 \
   --health-probe-bind-address="${VLAB_MANAGER_HEALTH_ADDR}" \
@@ -276,20 +226,18 @@ fi
 # The leaf of the switchlet scenarios enrolls last: only the switch that
 # provisioned last keeps spec.ztp (see sl::open_window), and they run its ZTP
 # script again.
-if vlab::switchlet_lab; then
-  rm -f "${VLAB_WORK_DIR}"/ztp-source-*
-  sl::require
-  sl::pick
-  leaf="${SL_SW}"
-  for sw in "${SL_OTHERS[@]}" "${leaf}"; do
-    sl::use "${sw}"
-    start=${SECONDS}
-    sl::ensure_switchlet
-    # The report also brings the SwitchInterface objects the scenarios use.
-    vlab::wait_for 180 5 "${sw}: the switchlet to report the device" sl::device_reported ||
-      vlab::die "${sw}: no device facts from the switchlet: $(sl::condition "${sw}" DeviceReported message)"
-    vlab::log "${sw}: runs the switchlet its ZTP script installed ($((SECONDS - start))s)"
-  done
-fi
+rm -f "${VLAB_WORK_DIR}"/ztp-source-*
+sl::require
+sl::pick
+leaf="${SL_SW}"
+for sw in "${SL_OTHERS[@]}" "${leaf}"; do
+  sl::use "${sw}"
+  start=${SECONDS}
+  sl::ensure_switchlet
+  # The report also brings the SwitchInterface objects the scenarios use.
+  vlab::wait_for 180 5 "${sw}: the switchlet to report the device" sl::device_reported ||
+    vlab::die "${sw}: no device facts from the switchlet: $(sl::condition "${sw}" DeviceReported message)"
+  vlab::log "${sw}: runs the switchlet its ZTP script installed ($((SECONDS - start))s)"
+done
 
 vlab::log "lab is up: ${#switches[@]} switches, manager pid $(cat "${VLAB_MANAGER_PID}")"

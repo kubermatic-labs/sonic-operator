@@ -33,6 +33,3 @@ go.work
 # Generated host artifact releases
 config/agent/releases/*.json
 !config/agent/releases/host-artifact-v1.schema.json
-
-# CLOS lab TLS material
-test/emulation/clos/.lab-tls/

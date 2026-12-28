@@ -3,8 +3,6 @@
 
 package types
 
-import "context"
-
 // VLANAuthorityRequest declares the ENTIRE membership, including an empty set.
 // OwnerID is the immutable CR UID. AdoptionDigest approves the current snapshot
 // only on first takeover; Delete requires already-held ownership.
@@ -24,15 +22,4 @@ type VLANAuthorityResult struct {
 	OwnerID             string `json:"owner_id"`
 	RuntimeVerified     bool   `json:"runtime_verified"`
 	PersistenceVerified bool   `json:"persistence_verified"`
-}
-
-// VLANAuthorityAgent is optional and does not change the additive Agent API.
-// RuntimeVerified requires CONFIG_DB and APPL_DB VLAN membership convergence,
-// never ASIC or forwarding state. Persistence is not confirmed before convergence.
-// Get returns a nonempty digest even when VLAN is nil. Callers must retry a
-// non-success status even if the returned result describes a verified old target.
-type VLANAuthorityAgent interface {
-	GetVLANAuthority(context.Context, uint32) (*VLANAuthorityResult, *Status)
-	ReconcileVLANAuthority(context.Context, *VLANAuthorityRequest) (*VLANAuthorityResult, *Status)
-	ReleaseVLANAuthority(context.Context, uint32, string) *Status
 }

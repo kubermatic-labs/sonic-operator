@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"os"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/nativeprog"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	"github.com/kubermatic-labs/sonic-operator/internal/removedflags"
 
 	switchAgent "github.com/kubermatic-labs/sonic-operator/internal/agent/interface"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
@@ -74,21 +76,6 @@ func resolveWriteCeiling(fs *flag.FlagSet) (ceiling.Ceiling, error) {
 		log.Printf("WARNING: %s", warning)
 	}
 	return c, nil
-}
-
-// AdmitNetworkWrite checks one network write against the local write ceiling
-// before anything is written. Its kind is checked before its spec is parsed.
-func AdmitNetworkWrite(c ceiling.Ceiling, r *pb.NetworkRequest) error {
-	if !c.Allows(ceiling.Network) || c.ObserveOnly() {
-		return callError(CodePermissionDenied, "network configuration requires the network group in the local write ceiling (deprecated: --allow-network-config=true and --read-only=false)")
-	}
-	if r == nil {
-		return callError(CodeInvalidArgument, "network request required")
-	}
-	if err := networkKindGate(r.GetKind(), c); err != nil {
-		return err
-	}
-	return vlanGate(r.GetKind() == kindVLAN, c)
 }
 
 // AdmitSwitchConfig checks a generation against the local write ceiling
@@ -154,8 +141,8 @@ func writesVLAN(r *pb.ApplySwitchConfigRequest) bool {
 	return slices.ContainsFunc(r.GetEntries(), func(e *pb.SwitchConfigEntry) bool { return e.GetNetwork().GetKind() == kindVLAN })
 }
 
-// proxyServer applies and reads the switch's configuration for the
-// switchlet and, through a Frontend, for the gRPC server.
+// proxyServer applies and reads the configuration of the switch for the
+// switchlet.
 type proxyServer struct {
 	SwitchAgent switchAgent.SwitchAgent
 	// transactions, when set, applies SwitchConfig generations through the
@@ -179,17 +166,6 @@ type proxyServer struct {
 	hostEngine atomic.Pointer[func(context.Context) (*host.Engine, error)]
 	// verifyWait bounds how long a generation may take to converge.
 	verifyWait time.Duration
-	// switchlet: generations come from kube-apiserver through the
-	// switchlet; the gRPC ApplySwitchConfig is refused (--switchlet).
-	switchlet bool
-}
-
-// Server is the agent's apply and read path as a Frontend sees it.
-type Server = proxyServer
-
-// NewProxyServer returns a Server backed by the given SwitchAgent.
-func NewProxyServer(switchAgentImpl switchAgent.SwitchAgent) *Server {
-	return &proxyServer{SwitchAgent: switchAgentImpl}
 }
 
 func (s *proxyServer) GetDeviceInfo(ctx context.Context, request *pb.GetDeviceInfoRequest) (*pb.GetDeviceInfoResponse, error) {
@@ -219,7 +195,6 @@ func (s *proxyServer) GetDeviceInfo(ctx context.Context, request *pb.GetDeviceIn
 		SonicOsVersion:  device.SonicOSVersion,
 		AsicType:        device.AsicType,
 		Readiness:       device.Readiness,
-		PushDelivery:    !s.switchlet,
 	}, nil
 }
 
@@ -365,23 +340,6 @@ func (s *proxyServer) GetInterfaceNeighbor(ctx context.Context, request *pb.GetI
 	}, nil
 }
 
-// Frontend serves the agent's handlers to other machines. The gRPC server of
-// push delivery is the only one; a switchlet runs without.
-type Frontend interface {
-	// Register takes the handlers. It is called once, before Serve.
-	Register(server *Server, hosts *HostEngines)
-	// Serve listens and serves until the frontend stops. It ends the
-	// process when that fails.
-	Serve()
-	Stop()
-}
-
-// OpenFrontend validates the frontend's configuration and prepares it, before
-// the agent contacts the switch. It ends the process when the configuration
-// is invalid, and returns nil when the agent serves nothing (a switchlet
-// without a server certificate).
-type OpenFrontend func(writes ceiling.Ceiling, switchletMode bool) Frontend
-
 // requireJournalDirs ends the process when a permitted write has no journal.
 func requireJournalDirs(writes ceiling.Ceiling) {
 	if writes.Allows(ceiling.AuthoritativeVLANs) && *vlanAuthorityJournalDir == "" {
@@ -395,9 +353,17 @@ func requireJournalDirs(writes ceiling.Ceiling) {
 	}
 }
 
-// StartServer runs the agent. It returns only when the frontend stops.
-func StartServer(open OpenFrontend) {
+// StartServer runs the switchlet. It does not return.
+func StartServer() {
+	if err := removedflags.Check(os.Args[1:], removedFlags); err != nil {
+		log.Fatal(err)
+	}
 	flag.Parse()
+	if !*switchletMode {
+		// Not a default: an agent that was installed for push delivery must
+		// not become a switchlet with an update of its binary.
+		log.Fatal("--switchlet is required: push delivery was removed, and an agent without it has nothing to do")
+	}
 	writes, err := resolveWriteCeiling(flag.CommandLine)
 	if err != nil {
 		log.Fatal(err)
@@ -407,12 +373,8 @@ func StartServer(open OpenFrontend) {
 		log.Fatal("artifact writes require reservation-v1 and all cooperating journals")
 	}
 
-	if *switchletMode && !*switchConfigTransactions {
+	if !*switchConfigTransactions {
 		log.Fatal("--switchlet requires --switchconfig-transactions: every generation from kube-apiserver is applied through the transaction engine")
-	}
-	frontend := open(writes, *switchletMode)
-	if frontend != nil {
-		defer frontend.Stop()
 	}
 	requireJournalDirs(writes)
 
@@ -445,7 +407,7 @@ func StartServer(open OpenFrontend) {
 	}
 	startBreakoutRecovery(swAgent, *breakoutJournalDir, writes)
 
-	server := &proxyServer{SwitchAgent: swAgent, writes: writes, switchlet: *switchletMode}
+	server := &proxyServer{SwitchAgent: swAgent, writes: writes}
 	confirmer, confirm := newSwitchletConfirmerFor(*switchletMode)
 	if err := configureTransactions(context.Background(), swAgent, server, transactionOptions{Enabled: *switchConfigTransactions, Dir: *transactionJournalDir, Deadline: *transactionDeadline, ConfirmSettle: *transactionConfirmSettle, AllowWithoutWatchdog: *allowTransactionsWithoutWatchdog, WatchdogConfig: readInstalledRecoveryConfig, Confirm: confirm, Reachable: confirmer.reachability(), HostGroups: *hostJournalDir != ""}); err != nil {
 		log.Fatalf("invalid transaction engine configuration: %v", err)
@@ -461,17 +423,7 @@ func StartServer(open OpenFrontend) {
 		resolve := hosts.Engine
 		server.hostEngine.Store(&resolve)
 	}
-	if frontend != nil {
-		frontend.Register(server, hosts)
-	}
-
-	if *switchletMode {
-		runSwitchlet(server, writes, confirmer, frontend != nil)
-	}
-	if frontend == nil {
-		log.Fatal("the agent has neither a gRPC server nor --switchlet: nothing would deliver its configuration")
-	}
-	frontend.Serve()
+	log.Fatalf("switchlet stopped: %v", startSwitchlet(context.Background(), server, writes, confirmer, switchletOptionsFromFlags()))
 }
 
 // startBreakoutRecovery starts recoverBreakout when the agent may write

@@ -43,7 +43,7 @@ Apply the sample manifests, then edit them for your environment:
 kubectl apply -k config/samples/
 ```
 
-The controller starts with `--observe-only=true` by default: it does not serve ZTP/ONIE provisioning, and reads but never writes a push-managed switch. See the individual usage pages for the opt-ins required to write configuration.
+The controller starts with `--observe-only=true` by default: it does not serve ZTP/ONIE provisioning. See the individual usage pages for the opt-ins required to write configuration.
 
 ## Uninstall
 ```sh

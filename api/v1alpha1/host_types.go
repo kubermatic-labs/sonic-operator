@@ -145,12 +145,10 @@ type SwitchSystemSpec struct {
 	SNMP *SystemSNMP `json:"snmp,omitempty"`
 }
 type HostResourceStatus struct {
-	ObservedGeneration    int64  `json:"observedGeneration,omitempty"`
-	ConfigurationVerified bool   `json:"configurationVerified,omitempty"`
-	RuntimeVerified       bool   `json:"runtimeVerified,omitempty"`
-	PersistenceVerified   bool   `json:"persistenceVerified,omitempty"`
-	GatewayVerified       bool   `json:"gatewayVerified,omitempty"`
-	Recovery              string `json:"recovery,omitempty"`
+	ObservedGeneration    int64 `json:"observedGeneration,omitempty"`
+	ConfigurationVerified bool  `json:"configurationVerified,omitempty"`
+	RuntimeVerified       bool  `json:"runtimeVerified,omitempty"`
+	PersistenceVerified   bool  `json:"persistenceVerified,omitempty"`
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
@@ -166,7 +164,6 @@ type HostResourceStatus struct {
 // +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`,priority=1
 // +kubebuilder:printcolumn:name="Addresses",type=string,JSONPath=`.spec.addresses`,priority=1
 // +kubebuilder:printcolumn:name="MAC",type=string,JSONPath=`.spec.mac`,priority=1
-// +kubebuilder:printcolumn:name="Recovery",type=string,JSONPath=`.status.recovery`,priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 type SwitchManagement struct {
 	metav1.TypeMeta   `json:",inline"`
@@ -192,7 +189,6 @@ type SwitchManagementList struct {
 // +kubebuilder:printcolumn:name="NTPServers",type=string,JSONPath=`.spec.ntp.servers`,priority=1
 // +kubebuilder:printcolumn:name="SNMPLocation",type=string,JSONPath=`.spec.snmp.location`,priority=1
 // +kubebuilder:printcolumn:name="SNMPUsers",type=string,JSONPath=`.spec.snmp.users[*].name`,priority=1
-// +kubebuilder:printcolumn:name="Recovery",type=string,JSONPath=`.status.recovery`,priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 type SwitchSystem struct {
 	metav1.TypeMeta   `json:",inline"`

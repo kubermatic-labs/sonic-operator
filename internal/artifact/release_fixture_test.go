@@ -19,7 +19,7 @@ func completeAgentFixture(t *testing.T, e *Engine, b *Bundle) {
 		existing[f.Slot] = true
 	}
 	tls := certificateBundle(t)
-	seed, _ := bootstrapFixture(t)
+	seed := bootstrapFixture(t)
 	for _, f := range append(tls.Files, File{Slot: "AgentBinary", Data: seed.Bootstrap.Supervisor, SHA256: seed.Bootstrap.SupervisorSHA256}) {
 		if !existing[f.Slot] {
 			b.Files = append(b.Files, f)

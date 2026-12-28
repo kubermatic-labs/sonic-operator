@@ -42,7 +42,7 @@ func newGenerationFixture(t *testing.T) *generationFixture {
 	root, _ = filepath.EvalSymlinks(root)
 	b.RetireLegacyHook = false
 	b.Activation = "PlatformNextBoot"
-	seed, _ := bootstrapFixture(t)
+	seed := bootstrapFixture(t)
 	binary := seed.Bootstrap.Supervisor
 	b.Files = append(b.Files, File{Slot: "AgentBinary", SHA256: Digest(binary), Data: binary})
 	_ = os.WriteFile(filepath.Join(root, "usr/local/sbin/sonic-operator-agent"), binary, 0755)

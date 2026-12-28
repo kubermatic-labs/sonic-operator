@@ -29,7 +29,7 @@ func TestHostPendingBlocksOrdinaryConfigSaves(t *testing.T) {
 	if err := m.ConfigureHostJournal(dir); err != nil {
 		t.Fatal(err)
 	}
-	unlock, st := m.lockOrdinaryConfig(context.Background(), 0)
+	unlock, st := m.lockOrdinaryConfig(context.Background())
 	if unlock != nil {
 		unlock()
 	}

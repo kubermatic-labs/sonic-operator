@@ -13,13 +13,11 @@
 # False. A generation written after the revocation never reaches the
 # switch: not in CONFIG_DB, not in config_db.json, not applied. The other
 # lab switches are unaffected: they stay Ready and still apply a new
-# generation by push.
+# generation.
 #
 # Then ZTP runs again in the window the bump opened: the switchlet re-enrolls
 # as the next identity with its existing key, without a restart, and applies
 # the generation it missed. The old identity stays revoked.
-#
-# Needs VLAB_ENROLLMENT=1 (see 050); skipped otherwise.
 
 set -euo pipefail
 

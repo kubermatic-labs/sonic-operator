@@ -25,7 +25,6 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	switchUtil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 )
 
 // mlagSpecPair returns matching SwitchMLAGs of the switches a and b.
@@ -46,12 +45,9 @@ var _ = Describe("MLAG release to switchlets", func() {
 		a, b         string
 		mlagA, mlagB *api.SwitchMLAG
 		r            *SwitchConfigReconciler
-		before       bool
 	)
 	BeforeEach(func() {
 		ensureSwitchConfigNamespace()
-		before = switchUtil.SwitchletDeliveryEnabled()
-		switchUtil.EnableSwitchletDelivery(true)
 		n++
 		a, b = fmt.Sprintf("mlag-%d-a", n), fmt.Sprintf("mlag-%d-b", n)
 		r = &SwitchConfigReconciler{Client: k8sClient, APIReader: k8sClient}
@@ -63,7 +59,6 @@ var _ = Describe("MLAG release to switchlets", func() {
 		mlagA, mlagB = mlagSpecPair(a, b)
 	})
 	AfterEach(func() {
-		switchUtil.EnableSwitchletDelivery(before)
 		for _, obj := range []client.Object{mlagA, mlagB, &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: a}}, &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: b}},
 			&api.SwitchVRF{ObjectMeta: metav1.ObjectMeta{Name: a + "-vrf"}},
 			&api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: a}}, &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: b}}} {
@@ -270,7 +265,7 @@ var _ = Describe("MLAG release to switchlets", func() {
 		}, "has 2 SwitchMLAGs"),
 	)
 
-	It("refuses a peer that is not there, does not manage or is delivered by push", func() {
+	It("refuses a peer that is not there, does not manage or is still set to push delivery", func() {
 		Expect(k8sClient.Create(ctx, mlagA)).To(Succeed())
 		compile()
 		apply(a, b)
@@ -285,14 +280,10 @@ var _ = Describe("MLAG release to switchlets", func() {
 		Expect(compiled(mlagA).Message).To(ContainSubstring("managementPolicy Manage"))
 
 		edit(mlagB, func(s *api.SwitchMLAGSpec) { s.ManagementPolicy = api.NetworkManagementPolicyManage })
-		sw := &api.Switch{}
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: b}, sw)).To(Succeed())
-		sw.Spec.ConfigDelivery = api.ConfigDeliveryPush
-		Expect(k8sClient.Update(ctx, sw)).To(Succeed())
+		managedByPush(b)
 		compile()
 		Expect(mode(a)).To(BeEquivalentTo("none"))
-		Expect(compiled(mlagA).Message).To(ContainSubstring("delivered by push"))
-		Expect(config(b).Spec.MLAG).To(And(HaveField("Mode", BeEmpty()), HaveField("PeerSwitch", BeEmpty()), HaveField("CheckID", BeEmpty())), "push delivery gets the section it always got")
+		Expect(compiled(mlagA).Message).To(ContainSubstring("still set to push delivery"))
 	})
 
 	DescribeTable("does not release on",
@@ -383,12 +374,9 @@ var _ = Describe("MLAG release to switchlets", func() {
 		Entry("the peer Switch is deleted", func() {
 			Expect(k8sClient.Delete(ctx, &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: b}})).To(Succeed())
 		}, "does not exist"),
-		Entry("the peer moves to push delivery", func() {
-			sw := &api.Switch{}
-			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: b}, sw)).To(Succeed())
-			sw.Spec.ConfigDelivery = api.ConfigDeliveryPush
-			Expect(k8sClient.Update(ctx, sw)).To(Succeed())
-		}, "delivered by push"),
+		Entry("the peer turns out to be managed by push", func() {
+			managedByPush(b)
+		}, "still set to push delivery"),
 	)
 
 	It("keeps the released section while its own SwitchMLAG does not match or is ambiguous", func() {
@@ -540,7 +528,6 @@ var _ = Describe("MLAG release to switchlets", func() {
 // switchlets that only see their own SwitchConfig, and the two compilations
 // then stop waking each other.
 func TestMLAGPairConvergesThroughWatches(t *testing.T) {
-	enableSwitchletDelivery(t, true)
 	env := &envtest.Environment{CRDDirectoryPaths: []string{filepath.Join("..", "..", "config", "crd", "bases")}, ErrorIfCRDPathMissing: true, BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir()}
 	if env.BinaryAssetsDirectory == "" && os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("envtest binaries not found")
@@ -577,7 +564,7 @@ func TestMLAGPairConvergesThroughWatches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (&SwitchConfigReconciler{Client: mgr.GetClient(), Delivery: &SwitchConfigDelivery{Network: NetworkReconciler{}}}).SetupWithManager(mgr); err != nil {
+	if err := (&SwitchConfigReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})

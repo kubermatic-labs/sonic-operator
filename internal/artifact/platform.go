@@ -22,24 +22,6 @@ var platformModules = map[string]string{
 
 const corePlatformDir = "/usr/share/sonic/device/x86_64-dell_z9100_c2538-r0"
 const coreWheel = corePlatformDir + "/sonic_platform-1.0-py3-none-any.whl"
-const coreImageSHA = "0cd0ea6266506346ed0b456976bfa6ce6a6cca01f0494edf051cbe1d31a47906"
-
-func coreDestination(slot string) string {
-	if name, ok := platformModules[slot]; ok {
-		return "/usr/local/lib/python3.13/dist-packages/sonic_platform/" + name
-	}
-	switch slot {
-	case "PlatformJSON":
-		return corePlatformDir + "/platform.json"
-	case "PlatformWheel":
-		return coreWheel
-	}
-	names := map[string]string{"HWSKUJSON": "hwsku.json", "PortConfig": "port_config.ini", "SAIProfile": "sai.profile", "BroadcomConfig": "dc-flex-with-sfp.config.bcm"}
-	if name, ok := names[slot]; ok {
-		return corePlatformDir + "/Force10-Z9100-C32/" + name
-	}
-	return ""
-}
 
 var ErrActivationPending = errors.New("native consumers not started yet")
 var ErrPackageRepair = errors.New("package transaction repair failed")
@@ -174,11 +156,6 @@ func (n *Native) command(ctx context.Context, name string, args ...string) ([]by
 		return n.Run(ctx, name, args...)
 	}
 	return nativeCommandContext(ctx, name, args...)
-}
-func (n *Native) activatePlatform(j *journal) error {
-	ctx, cancel := n.activationContext(j)
-	defer cancel()
-	return n.activatePlatformContext(ctx, j)
 }
 func (n *Native) activationContext(j *journal) (context.Context, context.CancelFunc) {
 	budget := 90 * time.Second

@@ -474,7 +474,7 @@ func TestFRRModeCheckKnowsTheTransactionJournal(t *testing.T) {
 func TestSwitchletInstallSelection(t *testing.T) {
 	h := newZTPHost(t)
 	const marker = "sonic-operator-host-recovery.timer"
-	h.sw.Spec.ConfigDelivery = networkingv1alpha1.ConfigDeliveryPush
+	h.sw.Spec.ConfigDelivery = "Push"
 	if code, body := h.script(); code != http.StatusOK || strings.Contains(body, marker) {
 		t.Errorf("a push-delivered switch gets the switchlet (%d)", code)
 	}
@@ -514,7 +514,7 @@ func TestSwitchletInstallValidate(t *testing.T) {
 
 func unifiedHost(t *testing.T) *ztpHost {
 	h := newZTPHost(t)
-	h.sw.Spec.ConfigDelivery = networkingv1alpha1.ConfigDeliveryPush
+	h.sw.Spec.ConfigDelivery = "Push"
 	h.sw.Spec.BaseConfiguration = &networkingv1alpha1.BaseConfiguration{FRRMode: networkingv1alpha1.FRRModeUnified}
 	return h
 }

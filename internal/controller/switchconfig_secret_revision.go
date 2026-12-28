@@ -9,7 +9,6 @@ import (
 	"strconv"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -37,10 +36,6 @@ type secretRevisions struct {
 // Nothing is written here, so a change that the staged rollout or a pause
 // holds back keeps the same revision, and the same SwitchConfig revision,
 // until it is released; a change that is taken back first is no change.
-//
-// Only a switchlet gets a new generation from it. Push delivery compares the
-// Secrets itself and keeps the spec's revision; the count goes on in the
-// Secret, so that a switch that moves to the switchlet does not miss one.
 func (r *SwitchConfigReconciler) secretRevisions(ctx context.Context, sw *api.Switch, current *api.SwitchConfig, values map[string][]byte) (secretRevisions, error) {
 	if len(values) == 0 {
 		return secretRevisions{}, nil
@@ -56,11 +51,7 @@ func (r *SwitchConfigReconciler) secretRevisions(ctx context.Context, sw *api.Sw
 			break
 		}
 	}
-	out := secretRevisions{values: revision, spec: revision}
-	if !switchutil.DeliveredBySwitchlet(sw) {
-		out.spec = current.Spec.SecretRevision
-	}
-	return out, nil
+	return secretRevisions{values: revision, spec: revision}, nil
 }
 
 // recordedSecretRevision returns the revision recorded on a switch's Secret,

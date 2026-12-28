@@ -3,7 +3,6 @@
 package controller
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
 // selectorFixture is a leaf whose EVPN objects select mappings by label.
@@ -175,11 +173,6 @@ func TestMappingSelectorValidation(t *testing.T) {
 	evpn.Spec.MappingSelector = &metav1.LabelSelector{MatchLabels: map[string]string{api.IntentKindLabel: "Subnet"}}
 	if _, _, err := networkDesired("EVPN", evpn); err != nil {
 		t.Fatalf("Up with only a selector: %v", err)
-	}
-	// The per-kind write path never resolves a selector.
-	r := &NetworkReconciler{}
-	if _, err := r.resolveEVPNRequest(context.Background(), evpn, &api.Switch{}, &agent.NetworkRequest{Spec: []byte(`{}`)}); err == nil || !strings.Contains(err.Error(), "only supported by the SwitchConfig compiler") {
-		t.Fatalf("per-kind path accepted a selector: %v", err)
 	}
 }
 

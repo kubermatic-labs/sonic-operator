@@ -166,9 +166,9 @@ spec:
       type: Directory
   containers:
   - name: sonic-agent
-    image: ghcr.io/giluerre/sonic-agent:latest
+    image: registry.example.com/sonic-agent:v0.2.0
     command: ["/switch-agent-server"]
-    args: ["-port", "57400"]
+    args: ["--switchlet"]
     securityContext:
       runAsUser: 0
     volumeMounts:
@@ -180,16 +180,9 @@ This renders a Docker mount before the image, for example
 `-v /var/run/dbus:/var/run/dbus:rw`. The volume and mount names must match;
 host paths and mount paths must be absolute.
 
-Port breakout reads the platform's `platform.json` and `hwsku.json` from
-`/usr/share/sonic/device`. To use `SwitchPortBreakout`, mount that directory
-read-only at the same path (a `hostPath` volume with
-`readOnly: true` on the mount, rendered as
-`-v /usr/share/sonic/device:/usr/share/sonic/device:ro`); see
-[Port breakout](breakout.md).
-
-An agent in switchlet mode keeps state that must survive a reboot and a
+An agent that runs in a container keeps state that must survive a reboot and a
 replacement of its container: its credentials and the record of the
-`Reboot` requests it started (see [Switchlet mode](switchlet.md)). Mount
+`Reboot` requests it started (see [The switchlet](switchlet.md)). Mount
 both directories from the host, each as a `hostPath` volume at the same
 path: `/var/lib/sonic-operator` for the credentials, and
 `/host/sonic-operator-switchlet-commands` (the default of
@@ -391,11 +384,9 @@ saved configuration, after the last step):
 2. downloads both binaries and checks their digests. A binary with another
    digest is neither installed nor run;
 3. looks at every file it is about to install. A file with other content that
-   an earlier run did not write stops it, and is left unchanged. So does an
-   installation by a `SwitchArtifact`
-   (`/host/sonic-operator-host-bootstrap`);
-4. creates the journal directories of the
-   [`FleetHostV2` layout](agent.md#the-fleet-layouts) on `/host`, private to
+   an earlier run did not write stops it, and is left unchanged. So does an installation that push delivery
+   of an earlier release made (`/host/sonic-operator-host-bootstrap`);
+4. creates the journal directories on `/host`, private to
    root. An existing one must be so already;
 5. installs the watchdog, its configuration and its systemd units, and the
    host profile of the switch's SONiC image if this release has one
@@ -783,8 +774,7 @@ Enrollment flags:
   above, the script also installs the artifact supervisor; see [Installing the
   artifact supervisor](#installing-the-artifact-supervisor).
 - `--allow-switchlet-upgrades`: release the switchlet versions that
-  `SwitchArtifact` objects declare. Off by default; needs
-  `--enable-switchlet-delivery`. See [Switchlet
+  `SwitchArtifact` objects declare. Off by default. See [Switchlet
   upgrade](../site-artifacts.md#switchlet-upgrade).
 - `--enable-csr-approver`: run the process as the CSR approver and nothing
   else; see below. It is a separate Deployment (`config/switch-access`), not

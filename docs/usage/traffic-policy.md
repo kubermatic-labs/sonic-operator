@@ -1,6 +1,6 @@
 # ACL and QoS traffic policy
 
-Five cluster-scoped resources manage ingress ACLs and QoS maps, schedulers and port bindings on SONiC switches. They use the shared [network-resource lifecycle](./network-resources.md). Each requires `switchRef.name` and defaults to `managementPolicy: Observe`.
+Five cluster-scoped resources manage ingress ACLs and QoS maps, schedulers and port bindings on SONiC switches. They work like the other [network resources](./network-resources.md). Each requires `switchRef.name` and defaults to `managementPolicy: Observe`.
 
 The examples on this page are Observe-only intent. They do not show that a switch supports or has applied the policy.
 
@@ -14,24 +14,16 @@ The examples on this page are Observe-only intent. They do not show that a switc
 
 - `switchRef` is also immutable.
 - References to policies, maps and schedulers use native SONiC names on the switch, not Kubernetes object names.
-- Endpoint aliases share duplicate-claim checks. The agent's owner-UID journal is the final ownership boundary.
 
-## Write gates and recovery
-
-Writes require all of the following:
+## Enabling writes
 
 | Component | Requirement |
 | --- | --- |
-| Manager | `--observe-only=false --allow-network-config=true --allow-traffic-policy=true` |
 | Resource | `managementPolicy: Manage` |
-| Agent | Write, network-configuration and traffic-policy gates enabled, plus a private, persistent network journal |
-| Preflight | Fresh claim and endpoint checks, supported capabilities, compatible existing configuration, verified dependencies |
+| Switchlet | `network` and `traffic-policy` in its [write ceiling](agent.md#local-write-ceiling) |
 
-- The manager's `--allow-traffic-policy` defaults to **false** and gates both Ensure and Recover. Get observations work with write gates closed.
-- Once a request is bound to the journal, closing a gate blocks recovery and keeps the finalizer, including during deletion.
-- Before Ensure, the controller records the original Switch identity and endpoint, the resource target and the exact request, and persists the network recovery finalizer. Recovery completes the recorded operation before considering newer intent.
-- Deleting a resource leaves device configuration and durable ownership in place. The finalizer is removed only after recovery and fresh identity checks succeed.
-- Removing annotations or finalizers does not roll back a policy.
+The switchlet checks capabilities, existing configuration and dependencies before
+it writes. A resource that it cannot apply rolls the generation back.
 
 ## ACL policies and bindings
 
@@ -85,7 +77,7 @@ spec:
     - Ethernet0
 ```
 
-Recommended order: manage the unbound policy first, confirm its complete applied evidence, then manage the binding. The binding does not install missing policies or rules. Conflicting existing policy fields are preserved; the additive lifecycle never replaces them destructively.
+The binding does not install missing policies or rules. Conflicting existing policy fields are preserved; they are never replaced.
 
 ## QoS maps, schedulers and bindings
 
@@ -198,10 +190,9 @@ spec:
 
 These samples assume the switch supports the listed traffic classes and queues; the agent verifies this. Bindings affect only the selected port and queues. PFC, WRED, buffer configuration and ACL policer actions are not exposed.
 
-## Status and verification
+## Status
 
-- `ConfigurationReady`, `RuntimeReady` and `PersistenceReady` report independent agent evidence.
-- `Synced` requires configuration and persistence. `Ready` also requires existence and runtime verification.
-- CONFIG_DB alone is never treated as runtime proof. Applied evidence comes from supported STATE_DB, ASIC and SAI observations.
-- If a probe is unsupported or unavailable, the result is an error or unverified runtime, never assumed readiness.
-- None of this proves end-to-end packet forwarding.
+See [Status of the network and host
+objects](switchlet.md#status-of-the-network-and-host-objects). CONFIG_DB alone is
+never treated as runtime proof, and none of this proves end-to-end packet
+forwarding.

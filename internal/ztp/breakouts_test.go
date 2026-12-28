@@ -85,10 +85,10 @@ fi
 )
 
 // breakoutHost is a switch with platform files on which Ethernet0 is to be
-// split. It is delivered by push, so the script installs nothing.
+// split. It is not a switchlet, so the script installs nothing.
 func breakoutHost(t *testing.T) *ztpHost {
 	h := newZTPHost(t)
-	h.sw.Spec.ConfigDelivery = networkingv1alpha1.ConfigDeliveryPush
+	h.sw.Spec.ConfigDelivery = "Push"
 	h.sw.Spec.BaseConfiguration = &networkingv1alpha1.BaseConfiguration{Breakouts: []networkingv1alpha1.BaseBreakout{{Port: "Ethernet0", Mode: "4x25G"}}}
 	h.write(testSaved, breakoutConfig, 0o644)
 	h.write("live.json", breakoutConfig, 0o644)

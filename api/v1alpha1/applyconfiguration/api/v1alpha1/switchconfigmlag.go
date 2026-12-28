@@ -27,7 +27,7 @@ type SwitchConfigMLAGApplyConfiguration struct {
 	PeerSwitch *string `json:"peerSwitch,omitempty"`
 	// Mode says whether the switchlet only checks the section (CheckOnly) or
 	// applies it (Apply). Missing means CheckOnly, so nothing is written
-	// without an explicit release. Push delivery does not read it.
+	// without an explicit release.
 	Mode *apiv1alpha1.SwitchConfigMLAGMode `json:"mode,omitempty"`
 	// CheckID identifies the section of both switches of the pair: a digest
 	// without mode and checkID. It changes when either side changes, and stays

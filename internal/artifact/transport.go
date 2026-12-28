@@ -37,31 +37,6 @@ func Decode(data []byte, out any) error {
 	}
 	return nil
 }
-func (e *Engine) Execute(ctx context.Context, r Request) (*Result, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err := MetadataOnly(r.Bundle); err != nil {
-		return nil, err
-	}
-	if r.Bundle.Provisioned {
-		return nil, fmt.Errorf("unsupported artifact operation")
-	}
-	switch r.Operation {
-	case "observe":
-		return e.ObserveContext(ctx, r.Bundle)
-	case "stage":
-		b, err := HydrateContent(ctx, e.root.Name(), r.Bundle, r.Operation, r.ContentSession)
-		if err != nil {
-			return nil, err
-		}
-		return e.EnsureContext(ctx, b, time.Now())
-	case "confirm":
-		return e.ConfirmContext(ctx, r.Bundle, r.Token, time.Now())
-	default:
-		return nil, fmt.Errorf("unsupported artifact operation")
-	}
-}
 
 var supervisorAdmission = make(chan struct{}, 1)
 
@@ -81,48 +56,7 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.serveSwitchletRequest(w, r)
 		return
 	}
-	if r.Method != http.MethodPost || r.URL.Path != "/artifact" {
-		http.Error(w, "unsupported request", http.StatusBadRequest)
-		return
-	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxMetadataBytes))
-	if err != nil {
-		http.Error(w, "invalid request", http.StatusBadRequest)
-		return
-	}
-	var req Request
-	if Decode(data, &req) != nil {
-		http.Error(w, "invalid request", http.StatusBadRequest)
-		return
-	}
-	result, err := e.Execute(r.Context(), req)
-	if err != nil {
-		http.Error(w, "artifact operation rejected: "+SafeReason(err), http.StatusConflict)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(result)
-}
-func SupervisorRequest(ctx context.Context, r Request) (*Result, error) {
-	if err := MetadataOnly(r.Bundle); err != nil {
-		return nil, err
-	}
-	data, err := json.Marshal(r)
-	if err != nil {
-		return nil, fmt.Errorf("encode artifact request")
-	}
-	if len(data) > MaxMetadataBytes {
-		return nil, fmt.Errorf("artifact metadata too large")
-	}
-	raw, err := supervisorPost(ctx, "/artifact", data)
-	if err != nil {
-		return nil, err
-	}
-	var out Result
-	if err := Decode(raw, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
+	http.Error(w, "unsupported request", http.StatusBadRequest)
 }
 
 // supervisorPost sends data to the supervisor's socket and returns its answer.

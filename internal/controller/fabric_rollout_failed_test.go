@@ -198,36 +198,28 @@ func TestRolloutPausesWhenACountedFailureLeavesTheFabric(t *testing.T) {
 }
 
 // A failure that happens while the rollout is paused because a batch passed
-// its progress deadline, or because a sent revision was superseded, is
-// named in that pause's message before the resume acknowledges it.
+// its progress deadline is named in that pause's message before the resume acknowledges it.
 func TestRolloutReportsAFailureDuringAStickyPause(t *testing.T) {
-	for _, reason := range []string{api.FabricRolloutReasonDeadlineExceeded, api.FabricRolloutReasonSuperseded} {
-		t.Run(reason, func(t *testing.T) {
-			f := newStepFixture(t, api.FabricRollout{})
-			f.converged("a", nil)
-			f.converged("z", nil)
-			f.pending("a", "R1")
-			st := f.step(&api.FabricRolloutStatus{Phase: api.FabricRolloutProgressing})
-			f.written("a", "R1", true)
-			if reason == api.FabricRolloutReasonSuperseded {
-				f.pending("a", "R2")
-			} else {
-				f.in.now = f.in.now.Add(f.in.deadline() + time.Second)
-			}
-			if st = f.step(st); st.Reason != reason {
-				t.Fatalf("setup: want Paused/%s, got %s/%s: %s", reason, st.Phase, st.Reason, st.Message)
-			}
-			f.written("z", "R9", true)
-			f.failed("z")
-			st = f.step(st)
-			if st.Reason != reason || !strings.Contains(st.Message, "While paused, z rolled back") {
-				t.Fatalf("want the %s pause to name z's failure, got %s/%s: %s", reason, st.Phase, st.Reason, st.Message)
-			}
-			f.in.spec.Resume = "1"
-			if st = f.step(st); st.Phase == api.FabricRolloutPaused && st.Reason == api.FabricRolloutReasonFailed {
-				t.Fatalf("the resume acknowledges the failure it reported, got %s/%s: %s", st.Phase, st.Reason, st.Message)
-			}
-		})
+	const reason = api.FabricRolloutReasonDeadlineExceeded
+	f := newStepFixture(t, api.FabricRollout{})
+	f.converged("a", nil)
+	f.converged("z", nil)
+	f.pending("a", "R1")
+	st := f.step(&api.FabricRolloutStatus{Phase: api.FabricRolloutProgressing})
+	f.written("a", "R1", true)
+	f.in.now = f.in.now.Add(f.in.deadline() + time.Second)
+	if st = f.step(st); st.Reason != reason {
+		t.Fatalf("setup: want Paused/%s, got %s/%s: %s", reason, st.Phase, st.Reason, st.Message)
+	}
+	f.written("z", "R9", true)
+	f.failed("z")
+	st = f.step(st)
+	if st.Reason != reason || !strings.Contains(st.Message, "While paused, z rolled back") {
+		t.Fatalf("want the %s pause to name z's failure, got %s/%s: %s", reason, st.Phase, st.Reason, st.Message)
+	}
+	f.in.spec.Resume = "1"
+	if st = f.step(st); st.Phase == api.FabricRolloutPaused && st.Reason == api.FabricRolloutReasonFailed {
+		t.Fatalf("the resume acknowledges the failure it reported, got %s/%s: %s", st.Phase, st.Reason, st.Message)
 	}
 }
 

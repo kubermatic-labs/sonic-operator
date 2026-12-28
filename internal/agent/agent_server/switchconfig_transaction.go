@@ -70,10 +70,8 @@ func switchConfigDigest(request *pb.ApplySwitchConfigRequest) (string, error) {
 // verifySwitchConfig reads every entry back. It fails unless every entry's
 // configuration is verified in CONFIG_DB.
 func (s *proxyServer) verifySwitchConfig(ctx context.Context, request *pb.ApplySwitchConfigRequest) (*pb.ApplySwitchConfigResponse, error) {
-	if s.switchlet {
-		// One look reads FRR once for all entries, not once for each.
-		ctx = sonic.WithSharedReads(ctx)
-	}
+	// One look reads FRR once for all entries, not once for each.
+	ctx = sonic.WithSharedReads(ctx)
 	out := &pb.ApplySwitchConfigResponse{Status: &pb.Status{}, Generation: request.GetGeneration()}
 	var failed error
 	resource, _ := s.generationResources(ctx, request, "get", generationGroups(request), nil)

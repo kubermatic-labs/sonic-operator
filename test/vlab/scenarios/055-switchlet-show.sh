@@ -2,18 +2,13 @@
 
 # SPDX-License-Identifier: Apache-2.0
 
-# Scenario: show commands in the bgp container with the published agent
-# image.
+# Scenario: show commands in the bgp container.
 #
 # The switchlet leaf from 050 (enrolled first if it is not) is restarted with
-# --switchlet-commands and SONiC container access (the Docker socket mounted,
-# --sonic-container-socket). The agent image has no docker CLI, so
-# `kubectl sonic show SWITCH bgp-summary` and `ip-route` succeed only if
-# vtysh in the bgp container runs through the Docker Engine API. Their output
-# is FRR's JSON. The agent is then restarted as the switchlet it was, so 060
-# and 070 find it as 050 left it. With VLAB_DELIVERY=switchlet the switchlet is
-# a program on the switch and has container access already; the scenario adds
-# --switchlet-commands, and the image is not checked.
+# --switchlet-commands. `kubectl sonic show SWITCH bgp-summary` and `ip-route`
+# succeed only if vtysh in the bgp container runs through the Docker Engine API
+# (--sonic-container-socket, which the ZTP script sets). Their output is FRR's
+# JSON. The switchlet is then restarted as its ZTP script installed it.
 #
 # First, a VLAN through the switchlet (#140, slice 1): a SwitchVLAN on the
 # switchlet leaf is compiled into its SwitchConfig, and the switchlet applies
@@ -23,8 +18,6 @@
 # deleted again; the switchlet's VLANs are Additive and the VLAN stays on the
 # switch, so the scenario removes it from CONFIG_DB itself, but only once a
 # generation without it is applied.
-#
-# Needs VLAB_ENROLLMENT=1 (see 050); skipped otherwise.
 
 set -euo pipefail
 
@@ -134,9 +127,7 @@ cleanup() {
   # The switchlet as it was first, so that it applies the generation
   # without the VLAN.
   if ((restarted)); then
-    sl::start_switchlet
-    vlab::wait_for 120 3 "${SL_SW}: the switchlet back without container access" sl::enrolled ||
-      vlab::log "${SL_SW}: the switchlet did not reconnect after the restart"
+    sl::restore_agent || vlab::log "${SL_SW}: the switchlet did not reconnect after the restart"
   fi
   vlan_cleanup || failed=1
   # A cleanup failure fails the scenario, also a skipped one; an earlier
@@ -178,31 +169,14 @@ if [[ -n "${port}" ]]; then
 fi
 vlab::log "${SL_SW}: the switchlet applied and persisted Vlan${V}${port:+ with ${port} tagged}"
 
-# The flags the switchlet is restarted with afterwards: those of push
-# delivery, which sl::start_switchlet keeps the first time.
-if vlab::switchlet_lab; then
-  mapfile -t args < <(sl::agent_args)
-  sl::args_value sonic-container-socket "${args[@]}" >/dev/null ||
-    vlab::die "${SL_SW}: its ZTP script installed the switchlet without SONiC container access"
-  access=()
-else
-  if [[ ! -s "${SL_ARGS_FILE}" ]]; then
-    sl::agent_args >"${SL_ARGS_FILE}"
-  fi
-  mapfile -t args <"${SL_ARGS_FILE}"
-  access=(-sonic-container-socket /var/run/docker.sock)
-  image="$(vlab::ssh "${SL_IP}" "docker inspect -f '{{.Config.Image}}' ${VLAB_AGENT_CONTAINER}" | tr -d '\r')"
-  # docker exec exits 126 or 127 when the program cannot be started.
-  rc=0
-  vlab::ssh "${SL_IP}" "docker exec ${VLAB_AGENT_CONTAINER} docker" >/dev/null 2>&1 || rc=$?
-  ((rc == 126 || rc == 127)) || vlab::skip "the agent image ${image} on ${SL_SW} has a docker CLI (exit ${rc}); this scenario needs the published image"
-fi
+mapfile -t args < <(sl::agent_args)
+sl::args_value sonic-container-socket "${args[@]}" >/dev/null ||
+  vlab::die "${SL_SW}: its ZTP script installed the switchlet without SONiC container access"
 
-vlab::log "${SL_SW}: restarting the switchlet with --switchlet-commands and SONiC container access"
+vlab::log "${SL_SW}: restarting the switchlet with --switchlet-commands"
 restarted=1
 since="$(vlab::ssh "${SL_IP}" "date -u +%Y-%m-%dT%H:%M:%SZ" | tr -d '\r')"
-sl::run_agent "${args[@]}" -switchlet "-switchlet-serial-number=$(sl::serial)" -switchlet-commands "${access[@]}"
-vlab::wait_for 120 3 "${SL_SW}: the switchlet to reconnect" sl::enrolled ||
+sl::run_own "${args[@]}" -switchlet-commands ||
   vlab::die "${SL_SW}: the switchlet did not reconnect with --switchlet-commands"
 grep -q 'SONiC container access on' <<<"$(sl::agent_log "${since}")" ||
   vlab::die "${SL_SW}: the agent does not report SONiC container access"

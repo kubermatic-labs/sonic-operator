@@ -2,20 +2,15 @@
 
 # SPDX-License-Identifier: Apache-2.0
 
-# Scenario: convergence of a switchlet switch.
+# Scenario: SwitchInterface objects from a switchlet's report.
 #
-# What 010 checks for push delivery, on the switchlet leaf from 050 (enrolled
-# first if it is not). The leaf's SwitchInterface objects were created while
-# it was delivered by push, so the scenario first deletes those that carry no
-# declaration: the manager must create them again from what the switchlet
-# reports in its SwitchConfig, as for a new switch, without dialing the
-# switch. Then 010 itself runs: for a switchlet switch it also compares the
-# operational state and the LLDP neighbor of every port with the switch.
+# On the switchlet leaf from 050 (enrolled first if it is not) the scenario
+# deletes the SwitchInterface objects that carry no declaration: the manager
+# must create them again from what the switchlet reports in its SwitchConfig,
+# as for a new switch. Then 010 itself runs.
 #
 # The manager creates the objects again also when the scenario fails, so
 # there is nothing to clean up.
-#
-# Needs VLAB_ENROLLMENT=1 (see 050); skipped otherwise.
 
 set -euo pipefail
 

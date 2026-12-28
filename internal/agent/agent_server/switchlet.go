@@ -23,7 +23,7 @@ import (
 )
 
 var (
-	switchletMode           = flag.Bool("switchlet", false, "Run as switchlet: watch this switch's SwitchConfig in kube-apiserver with the client certificate from enrollment, apply each generation through the transaction engine and confirm it by writing status over a new connection. Every state-changing gRPC RPC (writes, recovery, ApplySwitchConfig, host and artifact writes) is then refused with FailedPrecondition; read RPCs stay served. Requires --switchconfig-transactions. Without --tls-cert-file no gRPC server is started")
+	switchletMode           = flag.Bool("switchlet", false, "Run as switchlet: watch this switch's SwitchConfig in kube-apiserver with the client certificate from enrollment, apply each generation through the transaction engine and confirm it by writing status over a new connection. Required, and requires --switchconfig-transactions")
 	switchletBootstrapFile  = flag.String("switchlet-bootstrap-file", enrollment.BootstrapPath, "Bootstrap written by the generated ZTP script: switch name, identity, join token, kube-apiserver URL and CA")
 	switchletCredentialsDir = flag.String("switchlet-credentials-dir", "/var/lib/sonic-operator/switchlet", "Private (0700) directory of the switch's private key and client certificate; the key is generated here and never leaves the switch")
 	switchletSerialNumber   = flag.String("switchlet-serial-number", "", "Serial number the join token is bound to (Switch spec.serialNumber)")
@@ -32,18 +32,8 @@ var (
 	switchletRenewal        = flag.Bool("switchlet-renew-certificate", true, "Renew the client certificate through the CSR API at two thirds of its lifetime, and re-enroll through a new provisioning window once it expired")
 )
 
-// localApply marks a request that the switchlet hands to ApplySwitchConfig
-// in-process.
-type localApply struct{}
-
-func isLocalApply(ctx context.Context) bool { v, _ := ctx.Value(localApply{}).(bool); return v }
-
-// errSwitchletDelivery refuses a gRPC delivery while the agent runs as
-// switchlet: the generation comes from kube-apiserver only.
-var errSwitchletDelivery = errors.New("the agent runs as switchlet and receives SwitchConfig generations from kube-apiserver; deliver this switch by push only with --switchlet off")
-
-// switchletApplier hands generations from the switchlet to the same
-// handler, write gates and transaction engine as the gRPC ApplySwitchConfig.
+// switchletApplier hands generations from the switchlet to the
+// write gates and the transaction engine.
 type switchletApplier struct {
 	server *proxyServer
 	writes ceiling.Ceiling
@@ -64,7 +54,7 @@ func (a *switchletApplier) ApplySwitchConfig(ctx context.Context, d *agent.Switc
 	if err := AdmitSwitchConfig(a.writes, req); err != nil {
 		return switchlet.ApplyResult{}, err
 	}
-	resp, err := a.server.ApplySwitchConfig(context.WithValue(ctx, localApply{}, true), req)
+	resp, err := a.server.ApplySwitchConfig(ctx, req)
 	if err != nil {
 		return switchlet.ApplyResult{}, err
 	}
@@ -228,19 +218,6 @@ func newSwitchletConfirmerFor(enabled bool) (*switchletConfirmer, func(context.C
 	}
 	c := newSwitchletConfirmer()
 	return c, c.confirm
-}
-
-// runSwitchlet starts the switchlet. Without a gRPC server it runs in the
-// foreground; the agent exits when it stops.
-func runSwitchlet(server *proxyServer, writes ceiling.Ceiling, confirmer *switchletConfirmer, serveGRPC bool) {
-	done := make(chan error, 1)
-	go func() {
-		done <- startSwitchlet(context.Background(), server, writes, confirmer, switchletOptionsFromFlags())
-	}()
-	if !serveGRPC {
-		log.Fatalf("switchlet stopped: %v", <-done)
-	}
-	go func() { log.Fatalf("switchlet stopped: %v", <-done) }()
 }
 
 // startSwitchlet waits until SONiC's ZTP has finished, enrolls if needed and

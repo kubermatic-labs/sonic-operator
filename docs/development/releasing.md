@@ -203,9 +203,7 @@ gh attestation verify oci://ghcr.io/kubermatic-labs/sonic-operator-controller-ma
   --repo kubermatic-labs/sonic-operator
 ```
 
-## From a release to a SwitchArtifact
-
-The release assets are the inputs of [site artifacts](../site-artifacts.md):
+## From a release to the switches
 
 1. Verify the release as above.
 2. Check the four host artifact binaries against the release metadata
@@ -216,28 +214,11 @@ The release assets are the inputs of [site artifacts](../site-artifacts.md):
    jq -r '.builds | to_entries[] | "\(.value.sha256)  host-artifact-\(.key)-linux-amd64"' host-artifact-v1-*.json | sha256sum --check
    ```
 
-3. Generate the source manifests and the immutable ConfigMaps from a checkout
-   of the release tag (the generator checks the source commit against the
-   repository):
-
-   ```sh
-   git checkout v0.1.0
-   go run ./hack/host-artifact-sources \
-     --release host-artifact-v1-<sha256>.json --baseline "$BASELINE_NAME" \
-     --profile config/agent/profiles/<profile>.json \
-     --agent host-artifact-agent-linux-amd64 \
-     --supervisor host-artifact-supervisor-linux-amd64 \
-     --watchdog host-artifact-watchdog-linux-amd64
-   ```
-
-4. Continue with [Publishing](../site-artifacts.md#publishing): create the
-   ConfigMaps, bind their UIDs in the `SwitchArtifact` and roll out.
+3. Publish the agent, the watchdog and the supervisor on a server that the
+   switches reach, and set their URLs and digests in the [install
+   profile](../installation/kustomize.md): a switch gets them with ZTP.
+4. A switch that runs already gets the agent through a
+   [`SwitchArtifact`](../site-artifacts.md).
 
 The release metadata always carries `reviewRequired: true`: a release
 describes a build; it does not authorize deploying it to a switch.
-
-The release metadata lists the release's own agent as its only fallback. A
-site that must keep an older agent as an accepted fallback generates its
-metadata itself with `--fallbacks`, from a checkout of the release tag and
-the two agent binaries; see [Building a release and
-sources](../site-artifacts.md#building-a-release-and-sources).

@@ -70,19 +70,6 @@ func TestReleaseRejectsUnknownCapabilityAndWrongAcceptedFallback(t *testing.T) {
 	}
 }
 
-func TestCapturedHooksPublicOnly(t *testing.T) {
-	for _, raw := range []string{"[Service]\nExecStartPost=/usr/local/sbin/set-management-mac\n", "[Service]\nExecStartPost=/usr/bin/python3 /usr/local/sbin/dc-management-only-mac.py boot\n"} {
-		if !publicHook([]byte(raw)) {
-			t.Fatal("captured source rejected")
-		}
-	}
-	for _, raw := range []string{"Environment=PASSWORD=SECRET", "-----BEGIN PRIVATE KEY-----", "ExecStartPost=/bin/sh -c secret", "community public", "ExecStartPost=/usr/bin/python3 /usr/local/sbin/dc-management-only-mac.py rollback"} {
-		if publicHook([]byte(raw)) {
-			t.Fatal("nonpublic or rollback hook accepted")
-		}
-	}
-}
-
 func TestAddressedOutputsReproducible(t *testing.T) {
 	dir := t.TempDir()
 	data := []byte("public metadata\n")

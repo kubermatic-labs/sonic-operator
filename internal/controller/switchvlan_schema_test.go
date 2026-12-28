@@ -58,12 +58,11 @@ func TestSwitchVLANSchema(t *testing.T) {
 		{name: "empty-reference", change: func(v *api.SwitchVLAN) { v.Spec.SwitchRef.Name = "" }, field: "spec.switchRef.name"},
 		{name: "policy", change: func(v *api.SwitchVLAN) { v.Spec.ManagementPolicy = "manage" }, field: "managementPolicy"},
 		{name: "reconcile-policy", change: func(v *api.SwitchVLAN) { v.Spec.ReconcilePolicy = "authoritative" }, field: "reconcilePolicy"},
+		{name: "authoritative", change: func(v *api.SwitchVLAN) { v.Spec.ReconcilePolicy = "Authoritative" }, field: "reconcilePolicy"},
 		{name: "deletion-policy", change: func(v *api.SwitchVLAN) { v.Spec.DeletionPolicy = "delete" }, field: "deletionPolicy"},
-		{name: "short-digest", change: func(v *api.SwitchVLAN) { v.Spec.AdoptionDigest = "abc" }, field: "adoptionDigest"},
-		{name: "uppercase-digest", change: func(v *api.SwitchVLAN) { v.Spec.AdoptionDigest = strings.Repeat("A", 64) }, field: "adoptionDigest"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			v, _, _ := vlanFixture(t)
+			v := schemaVLAN()
 			v.ObjectMeta = metav1.ObjectMeta{Name: tc.name}
 			tc.change(v)
 			err := c.Create(t.Context(), v)
@@ -84,7 +83,7 @@ func TestSwitchVLANSchema(t *testing.T) {
 		}
 	})
 	t.Run("default-and-updates", func(t *testing.T) {
-		v, _, _ := vlanFixture(t)
+		v := schemaVLAN()
 		v.ObjectMeta = metav1.ObjectMeta{Name: "valid"}
 		v.Spec.ManagementPolicy = ""
 		if err := c.Create(t.Context(), v); err != nil {
@@ -111,9 +110,8 @@ func TestSwitchVLANSchema(t *testing.T) {
 			})
 		}
 		v.Spec.ManagementPolicy = api.VLANManagementPolicyManage
-		v.Spec.ReconcilePolicy = api.VLANReconcilePolicyAuthoritative
+		v.Spec.ReconcilePolicy = api.VLANReconcilePolicyOwned
 		v.Spec.DeletionPolicy = api.VLANDeletionPolicyDelete
-		v.Spec.AdoptionDigest = strings.Repeat("a", 64)
 		v.Spec.Members = append(v.Spec.Members, api.SwitchVLANMember{InterfaceName: "Ethernet129", TaggingMode: "tagged"})
 		if err := c.Update(t.Context(), v); err != nil {
 			t.Fatal(err)
@@ -125,9 +123,6 @@ func TestSwitchVLANSchema(t *testing.T) {
 		if !reflect.DeepEqual(got.Spec, v.Spec) || got.Generation != 2 {
 			t.Fatalf("valid spec update not persisted: %#v", got)
 		}
-		got.Status.OwnerID = string(got.UID)
-		got.Status.TargetIdentity = strings.Repeat("b", 64)
-		got.Status.AdoptionDigest = strings.Repeat("c", 64)
 		got.Status.RuntimeVerified, got.Status.PersistenceVerified = true, true
 		if err := c.Status().Update(t.Context(), got); err != nil {
 			t.Fatal(err)

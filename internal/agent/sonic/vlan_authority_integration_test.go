@@ -645,7 +645,7 @@ func TestVLANAuthorityAutomaticDriftAndPreRecovery(t *testing.T) {
 	}
 }
 
-func TestVLANAuthoritySharesAdditiveMutex(t *testing.T) {
+func TestVLANAuthoritySharesTheMutex(t *testing.T) {
 	db := newVLANRedis(t)
 	authoritySeed(t, db)
 	m, _ := authorityAgent(t, db, "")
@@ -662,21 +662,28 @@ func TestVLANAuthoritySharesAdditiveMutex(t *testing.T) {
 	}
 	done := make(chan *agent.Status, 1)
 	go func() { _, s := m.ReconcileVLANAuthority(context.Background(), r); done <- s }()
-	<-entered
+	select {
+	case <-entered:
+	case s := <-done:
+		t.Fatalf("the reconcile ended without a save: %v", s)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	additiveDone := make(chan *agent.Status, 1)
-	go func() { _, s := m.EnsureVLAN(ctx, &agent.VLAN{ID: 200}); additiveDone <- s }()
+	go func() {
+		_, s := m.SetInterfaceAliasName(ctx, &agent.Interface{Name: "Ethernet0", AliasName: "new"})
+		additiveDone <- s
+	}()
 	<-ctx.Done()
-	if db.Exists(t.Context(), "VLAN|Vlan200").Val() != 0 {
-		t.Error("additive writer ran during authority save")
+	if db.HGet(t.Context(), "PORT|Ethernet0", "alias").Val() == "new" {
+		t.Error("ordinary writer ran during authority save")
 	}
 	close(unblock)
 	if s := <-done; s != nil {
 		t.Fatal(s)
 	}
 	if s := <-additiveDone; s == nil {
-		t.Fatal("canceled additive request mutated")
+		t.Fatal("canceled request mutated")
 	}
 	if saves.Load() != 1 {
 		t.Fatal("overlapping save")
@@ -771,7 +778,7 @@ func TestVLANAuthorityDirectorySyncRetry(t *testing.T) {
 }
 
 func TestVLANAuthorityGuardsOrdinaryWriters(t *testing.T) {
-	for _, writer := range []string{"other VLAN", "same VLAN", "alias", "admin", "save", "noop alias dirty"} {
+	for _, writer := range []string{"alias", "admin", "save", "noop alias dirty"} {
 		t.Run(writer, func(t *testing.T) {
 			db := newVLANRedis(t)
 			authoritySeed(t, db)
@@ -802,12 +809,6 @@ func TestVLANAuthorityGuardsOrdinaryWriters(t *testing.T) {
 			}
 			write := func() *agent.Status {
 				switch writer {
-				case "other VLAN":
-					_, s := ordinary.EnsureVLAN(t.Context(), &agent.VLAN{ID: 200})
-					return s
-				case "same VLAN":
-					_, s := ordinary.EnsureVLAN(t.Context(), &agent.VLAN{ID: 100})
-					return s
 				case "alias":
 					_, s := ordinary.SetInterfaceAliasName(t.Context(), &agent.Interface{Name: "Ethernet0", AliasName: "new"})
 					return s
@@ -837,19 +838,8 @@ func TestVLANAuthorityGuardsOrdinaryWriters(t *testing.T) {
 			}
 			m, _ = authorityAgent(t, db, m.journalDir)
 			authorityOK(t, m, r)
-			if writer == "same VLAN" {
-				if s := write(); s == nil {
-					t.Fatal("additive touched confirmed owned VLAN")
-				}
-				if saves.Load() != 0 {
-					t.Fatal("owned VLAN was saved by additive")
-				}
-				if s := m.ReleaseVLANAuthority(t.Context(), 100, r.OwnerID); s != nil {
-					t.Fatal(s)
-				}
-			}
 			if s := write(); s != nil {
-				t.Fatalf("writer blocked after recovery/release: %v", s)
+				t.Fatalf("writer blocked after recovery: %v", s)
 			}
 			if saves.Load() != 1 {
 				t.Fatalf("writer saves=%d", saves.Load())
@@ -865,9 +855,6 @@ func TestVLANAuthorityOrdinaryPathDoesNotSnapshotFullDB(t *testing.T) {
 	m.clientPool["APPL_DB"] = db
 	if err := db.Set(t.Context(), "UNRELATED|opaque", "not a hash", 0).Err(); err != nil {
 		t.Fatal(err)
-	}
-	if _, s := m.EnsureVLAN(t.Context(), &agent.VLAN{ID: 200}); s != nil {
-		t.Fatal(s)
 	}
 	if _, s := m.SetInterfaceAliasName(t.Context(), &agent.Interface{Name: "Ethernet0", AliasName: "new"}); s != nil {
 		t.Fatal(s)
@@ -912,12 +899,10 @@ func TestVLANAuthorityOrdinaryWriterLockFailures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, writer := range []string{"ensure", "setter", "save"} {
+			for _, writer := range []string{"setter", "save"} {
 				ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 				var s *agent.Status
 				switch writer {
-				case "ensure":
-					_, s = m.EnsureVLAN(ctx, &agent.VLAN{ID: 200})
 				case "setter":
 					_, s = m.SetInterfaceAliasName(ctx, &agent.Interface{Name: "Ethernet0", AliasName: "new"})
 				case "save":

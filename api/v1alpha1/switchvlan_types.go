@@ -18,16 +18,25 @@ const (
 )
 
 // VLANReconcilePolicy selects which members the operator may remove: none
-// (Additive), those it added itself (Owned), or all undeclared ones
-// (Authoritative).
-// +kubebuilder:validation:Enum=Additive;Owned;Authoritative
+// (Additive), or those it added itself (Owned).
+// +kubebuilder:validation:Enum=Additive;Owned
 type VLANReconcilePolicy string
 
 const (
-	VLANReconcilePolicyAdditive      VLANReconcilePolicy = "Additive"
-	VLANReconcilePolicyOwned         VLANReconcilePolicy = "Owned"
-	VLANReconcilePolicyAuthoritative VLANReconcilePolicy = "Authoritative"
+	VLANReconcilePolicyAdditive VLANReconcilePolicy = "Additive"
+	VLANReconcilePolicyOwned    VLANReconcilePolicy = "Owned"
 )
+
+// vlanReconcilePolicyAuthoritative owned the whole membership of a VLAN under
+// push delivery. New objects cannot say it, but earlier releases stored it.
+const vlanReconcilePolicyAuthoritative VLANReconcilePolicy = "Authoritative"
+
+// Authoritative reports whether the SwitchVLAN still has the reconcile policy
+// Authoritative of an earlier release. Nothing applies it any more, and it
+// must not be taken for another policy.
+func (v *SwitchVLAN) Authoritative() bool {
+	return v.Spec.ReconcilePolicy == vlanReconcilePolicyAuthoritative
+}
 
 // VLANDeletionPolicy selects release-only or guarded deletion for owned VLANs.
 // +kubebuilder:validation:Enum=Orphan;Delete
@@ -53,7 +62,7 @@ type SwitchVLANMember struct {
 	// +required
 	// +kubebuilder:validation:Pattern=`^(Ethernet(0|[1-9][0-9]*)|PortChannel(0|[1-9][0-9]{0,3}))$`
 	InterfaceName string `json:"interfaceName"`
-	// TaggingMode can replace an existing mode only under Authoritative policy.
+	// TaggingMode is the tagging mode of the member.
 	// +required
 	// +kubebuilder:validation:Enum=tagged;untagged
 	TaggingMode string `json:"taggingMode"`
@@ -86,39 +95,28 @@ type SwitchVLANSpec struct {
 	// +kubebuilder:validation:Maximum=4094
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="vlanID is immutable"
 	VLANID uint32 `json:"vlanID"`
-	// ManagementPolicy defaults to observation. Manage also requires both the
-	// controller's observe-only gate and the agent's read-only gate to be disabled.
+	// ManagementPolicy defaults to Observe, which leaves the VLAN alone. Manage
+	// also needs the write ceiling of the switchlet to allow it.
 	// +optional
 	// +kubebuilder:default=Observe
 	ManagementPolicy VLANManagementPolicy `json:"managementPolicy,omitempty"`
 	// ReconcilePolicy defaults to Additive, which never removes a member.
 	// Owned also removes members that the operator added itself and that are
 	// no longer declared; it never removes members that were there before or
-	// that others added. With push delivery it needs the manager flag
-	// --deliver-switchconfig.
-	// Authoritative owns the entire VLAN membership, pruning omitted members
-	// and replacing tagging modes.
+	// that others added.
 	// +optional
 	// +kubebuilder:default=Additive
 	ReconcilePolicy VLANReconcilePolicy `json:"reconcilePolicy,omitempty"`
 	// DeletionPolicy defaults to Orphan, which leaves the VLAN and its members
-	// on the switch. Delete under Authoritative deletes the VLAN, and applies
-	// only to agent-confirmed ownership by this CR UID, with all authoritative
-	// write gates enabled. Delete under Owned removes the members and the VLAN
+	// on the switch. Delete under Owned removes the members and the VLAN
 	// that the operator added, once the SwitchVLAN is gone, and keeps a VLAN
-	// that still has other members or is still used. With push delivery it
-	// needs the manager flags --deliver-switchconfig and
-	// --switchconfig-ownership. Under Additive it has no effect.
+	// that still has other members or is still used. Under Additive it has no
+	// effect.
 	// +optional
 	// +kubebuilder:default=Orphan
 	DeletionPolicy VLANDeletionPolicy `json:"deletionPolicy,omitempty"`
-	// AdoptionDigest approves the exact agent snapshot for first takeover of an
-	// existing VLAN. Review status.adoptionDigest; newly created VLANs need none.
-	// +optional
-	// +kubebuilder:validation:Pattern=`^[a-f0-9]{64}$`
-	AdoptionDigest string `json:"adoptionDigest,omitempty"`
-	// Members are the members the VLAN must have; the complete set under
-	// Authoritative. ReconcilePolicy says what happens to a removed one.
+	// Members are the members the VLAN must have. ReconcilePolicy says what
+	// happens to a removed one.
 	// +optional
 	// +listType=map
 	// +listMapKey=interfaceName
@@ -137,15 +135,6 @@ type SwitchVLANStatus struct {
 	// ObservedGeneration is the generation last attempted by the controller.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
-	// AdoptionDigest is the latest agent snapshot digest for explicit review.
-	// +optional
-	AdoptionDigest string `json:"adoptionDigest,omitempty"`
-	// OwnerID is the last confirmed agent owner UID, never a grant of ownership.
-	// +optional
-	OwnerID string `json:"ownerID,omitempty"`
-	// TargetIdentity binds ownership to the Switch UID and explicit endpoint.
-	// +optional
-	TargetIdentity string `json:"targetIdentity,omitempty"`
 	// RuntimeVerified confirms CONFIG_DB only, not ASIC state or forwarding.
 	// +optional
 	RuntimeVerified bool `json:"runtimeVerified,omitempty"`
@@ -180,8 +169,7 @@ type SwitchVLANStatus struct {
 // +kubebuilder:printcolumn:name="Deletion",type=string,JSONPath=`.spec.deletionPolicy`,priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// SwitchVLAN manages Layer-2 VLAN configuration. Additive is the safe default;
-// authoritative ownership requires explicit gates and a cleanup finalizer.
+// SwitchVLAN manages Layer-2 VLAN configuration. Additive is the safe default.
 type SwitchVLAN struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

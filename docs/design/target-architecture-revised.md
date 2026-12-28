@@ -12,7 +12,7 @@ The main new piece is enrollment. Today every option, ours included, delivers a 
 
 We build this in the fork, for community SONiC first, sized for 500 switches per cluster.
 
-**Where it stands:** the switchlet, enrollment, per-switch RBAC and the staged rollout are on `main`, next to push delivery. Push is still the default and cannot be removed yet: see [Moving to the switchlet](#moving-to-the-switchlet) for the plan and [Implementation status](#implementation-status) for what is missing. Parts of this design that are not built are marked *Not implemented yet*.
+**Where it stands:** the switchlet, enrollment, per-switch RBAC and the staged rollout are on `main`, and push delivery is removed ([upgrading](/installation/remove-push)). The rest of this document is the record of the design and of the plan that led there; where it speaks of push as existing, it describes the time before the removal. See [Implementation status](#implementation-status) for what was missing then. Parts of this design that are not built are marked *Not implemented yet*.
 
 ## Context
 
@@ -348,6 +348,8 @@ Each step ships on its own and leaves the fork working. No step delivers a crede
    - Exit: a two-tenant EVPN scenario from intent objects alone.
 
 ### Moving to the switchlet
+
+*Done: push delivery is removed. This section is kept as the record of the plan.*
 
 The goal is to run every switch by its switchlet as soon as possible and then delete push delivery. Whatever does not serve that comes later. Until push is gone it gets bug fixes only, no new features. The issues for each milestone are listed in #64.
 

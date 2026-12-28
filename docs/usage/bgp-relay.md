@@ -2,8 +2,8 @@
 
 Use `SwitchBGP`, `SwitchBGPPeer` and the DHCP relay resources to manage a minimal, explicit BGP configuration and DHCPv4/DHCPv6 relay on SONiC switches. The operator writes native CONFIG_DB entries and relies on the shared network writer for ownership, snapshot compare-and-swap (CAS), persistence and the activation journal.
 
-- **Observe** mode performs read-only probes only.
-- **Manage** mode requires the manager and agent `--allow-network-config` opt-in and a private, persistent network journal.
+- **Observe** writes nothing.
+- **Manage** needs `network` in the [write ceiling](agent.md#local-write-ceiling) of the switchlet.
 
 ::: warning DHCP relay restarts
 Managing legacy IPv4 or IPv6 relay restarts the shared `dhcp_relay.service`. This interrupts **all** relay instances in that container, including VLANs the operator does not manage. There is no separate per-resource restart flag.
@@ -21,40 +21,30 @@ The ordinary BGP and relay backend never restarts SONiC, replaces `frr.conf`, ch
 | Peers | `BGP_NEIGHBOR|<vrf>|<IP>`: `asn`, optional `local_addr`, `admin_status`. IPv4 or IPv6 transport. Default admin state is Down. |
 | Peer address families | `BGP_NEIGHBOR_AF|<vrf>|<IP>|ipv4_unicast\|ipv6_unicast`: `admin_status=up`, `prefix_list_out`, `send_default_route=false`. One or both unicast AFs, independent of the transport family. |
 | Prefix limit | Per-AF `max_prefix_limit`, default 1000 and nonzero, with `max_prefix_warning_threshold=100`. An existing warning-only or automatic-restart policy is rejected. |
-| Traditional BGP | Not supported for ordinary BGP writes. Traditional templates automatically originate loopback/VLAN networks and do not provide this maximum-prefix and export-policy contract. Switches with empty routing configuration can use the [FRR migration workflow](./frr-migration.md). Translating a populated router is not supported. |
+| Traditional BGP | Not supported. Traditional templates automatically originate loopback/VLAN networks and do not provide this maximum-prefix and export-policy contract. Install the switch with `frrMode: Unified` in its [base configuration](provisioning.md#base-configuration). |
 | Legacy DHCPv4 | `VLAN|VlanN.dhcp_servers@`. Create/update, then a journaled relay restart and verification of the actual per-VLAN process arguments. |
 | Native DHCPv4 | `DHCPV4_RELAY|VlanN.dhcpv4_servers@` when `has_sonic_dhcpv4_relay=True`. Dynamic consumer; supports default and non-default VRFs on the same SVI. Native applied-configuration readback is not available, so runtime stays unverified rather than inferred from process presence. |
 | DHCPv6 | `DHCP_RELAY|VlanN.dhcpv6_servers@`. Default VRF only. Create/update, then a journaled restart and startup-configuration verification. Non-default VRFs are rejected. |
 
 The `@` suffix is raw Redis list serialization. YANG models and consumers use the field names without it. IPv6 destinations are not written to `VLAN.dhcpv6_servers`, because the SONiC IPv6 relay consumer reads `DHCP_RELAY`.
 
-### Switching between Unified and Traditional
-
-The [FRR migration workflow](./frr-migration.md) moves a switch with empty routing configuration between Unified and Traditional mode. Key points:
-
-- Reverse a migration by editing **the same** `SwitchFRRMigration` resource (for example `switch-a-unified`) to `mode: Traditional`. Keep its UID and binding, and replace the old approval only after reviewing a fresh Traditional preview. Do not apply a second resource for the opposite direction.
-- Pending work recovers its original mode first.
-- Traditional mode explicitly writes `frr_mgmt_framework_config=false` and `docker_routing_config_mode=separated`, even if those fields were absent before.
-- Both directions require empty routing in CONFIG_DB and at runtime (including peers), and restart `bgp.service`, which causes a routing-service outage.
-- Migrating to Traditional does not enable ordinary BGP management in Traditional mode.
-
 ## Staged peer activation
 
-A [switchlet](switchlet.md#vxlan-evpn-and-dhcp-relay) does the steps below itself: a SwitchConfig generation can create a peer with `adminState: Up`. With push delivery, peers are activated in two separate requests:
+A generation can create a peer with `adminState: Up`. The switchlet [does the
+steps itself](switchlet.md#vxlan-evpn-and-dhcp-relay), inside one transaction:
 
-1. Create `SwitchBGP` with the desired explicit prefixes (default: empty).
-2. Create the peer with `adminState: Down` and its complete address-family, limit and filter policy.
-3. Change only `adminState` to `Up`. The peer must already exist with every other desired field matching CONFIG_DB, and the shared engine must own its admin field.
-4. Preflight reads the actual FRR configuration and requires the staged peer to be shut down, with matching ASN and source address, exact AF activation, hard maximum-prefix, explicit networks and exact outbound prefix lists. Missing or stale evidence blocks the write. Only then does the engine CAS the owned admin field to Up.
+1. It writes the peer shut down, with its complete address-family, limit and filter policy.
+2. It reads the actual FRR configuration and requires the peer to be shut down there, with matching ASN and source address, exact AF activation, hard maximum-prefix, explicit networks and exact outbound prefix lists. Missing or stale evidence fails the generation.
+3. It sets the peer to `Up`.
 
-During recovery, preflight runs again before a pending pre-state CAS. A pending post-state does not require the peer to go Down again. Runtime verification checks the resulting FRR configuration independently of CONFIG_DB. The peer does not need to establish a session to prove its administrative configuration.
+Runtime verification checks the resulting FRR configuration independently of CONFIG_DB. The peer does not need to establish a session to prove its administrative configuration.
 
 Rules for policy changes:
 
 - Global BGP policy changes require all CONFIG_DB peers to be Down, no dynamic groups, **and** all runtime neighbors in the target instance to be shut down in FRR. Runtime-only neighbors count too.
 - Peer policy writes also check actual FRR shutdown.
 - You cannot shut down an Up peer and edit its policy in the same request.
-- New peers created as Up, and requests that change policy and set Up together, are rejected. A switchlet stages them instead if the peer has no enabled session.
+- A change to the policy of a peer that is already enabled is refused: set it to `Down` in a generation of its own first.
 
 ```yaml
 # SwitchBGP spec (switchRef and managementPolicy omitted)
@@ -65,7 +55,7 @@ prefixes: []
 ```
 
 ```yaml
-# SwitchBGPPeer spec; change only adminState to Up after staging
+# SwitchBGPPeer spec
 vrf: default
 address: 2001:db8::2
 remoteASN: 65001
@@ -184,7 +174,7 @@ Raw FRR configuration and stderr are never returned, because they can contain cr
 
 The switch was inspected read-only. It ran traditional `bgpcfgd`, with the unified consumer installed but inactive, and had no BGP instance or relay forwarding configured. No configuration was deployed to it.
 
-Automated coverage: unit tests cover strict parsing, native mappings, both BGP AFs, FRR preflight, stale Redis-only shutdown, exact limits and filters, the relay command sequence, launch-receipt durability and drift. Integration tests run the real planners and shared engine against a disposable Redis, replacing only fixed external command execution. They cover staged Down-to-Up, stale-policy rejection, Observe without restart, legacy IPv4/IPv6/dual-stack create and update, recovery from a lost restart response without replay, no-op behavior, relay readiness surviving an unrelated VRF change without restart, and malformed or read-only receipt storage causing no CONFIG_DB change and no pending dispatch.
+Automated coverage: unit tests cover strict parsing, native mappings, both BGP AFs, FRR preflight, stale Redis-only shutdown, exact limits and filters, the relay command sequence, launch-receipt durability and drift. Integration tests run the real planners and shared engine against a disposable Redis, replacing only fixed external command execution. They cover staged Down-to-Up, stale-policy rejection, legacy IPv4/IPv6/dual-stack create and update, recovery from a lost restart response without replay, no-op behavior, relay readiness surviving an unrelated VRF change without restart, and malformed or read-only receipt storage causing no CONFIG_DB change and no pending dispatch.
 
 Not tested on hardware: live peer advertisements, DHCP lease exchange, traffic or VRF isolation, service restarts and live persistence. Configuration evidence and forwarding tests are separate.
 

@@ -778,38 +778,6 @@ func networkVLANPlannedKeys(state *networkJournalState, r *agent.NetworkRequest)
 	return out, nil
 }
 
-// releaseNetworkVLANRecord refuses authoritative ownership of a VLAN that
-// another SwitchVLAN, delivered through a SwitchConfig, owns. A record of the
-// same owner is released: its reconcilePolicy changed. The caller holds
-// configMutex and the VLAN authority journal, so no such write can start.
-func (m *SonicAgent) releaseNetworkVLANRecord(ctx context.Context, id uint32, ownerID string) error {
-	if m.networkJournalDir == "" {
-		return nil
-	}
-	j, err := m.lockNetworkJournal(ctx)
-	if err != nil {
-		return err
-	}
-	defer j.close()
-	state, err := loadNetworkJournal(j)
-	if err != nil {
-		return err
-	}
-	identity := fmt.Sprintf("VLAN|%d", id)
-	r := state.Records[identity]
-	if r == nil {
-		return nil
-	}
-	if r.OwnerID != ownerID {
-		return fmt.Errorf("the VLAN is managed by a SwitchVLAN delivered through a SwitchConfig (owner %s); delete that SwitchVLAN, which leaves the VLAN on the switch, before taking authoritative ownership", r.OwnerID)
-	}
-	if err := m.checkTransactionGuard(ctx); err != nil {
-		return err
-	}
-	delete(state.Records, identity)
-	return storeNetworkJournal(j, state)
-}
-
 // deleteNetworkVLANClaim is DeleteNetworkClaim for the VLAN records of one
 // claim of which at least one has deletionPolicy Delete. For those it removes
 // only what the record owns and nobody changed since:

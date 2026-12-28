@@ -16,12 +16,6 @@ import (
 type SwitchVLANStatusApplyConfiguration struct {
 	// ObservedGeneration is the generation last attempted by the controller.
 	ObservedGeneration *int64 `json:"observedGeneration,omitempty"`
-	// AdoptionDigest is the latest agent snapshot digest for explicit review.
-	AdoptionDigest *string `json:"adoptionDigest,omitempty"`
-	// OwnerID is the last confirmed agent owner UID, never a grant of ownership.
-	OwnerID *string `json:"ownerID,omitempty"`
-	// TargetIdentity binds ownership to the Switch UID and explicit endpoint.
-	TargetIdentity *string `json:"targetIdentity,omitempty"`
 	// RuntimeVerified confirms CONFIG_DB only, not ASIC state or forwarding.
 	RuntimeVerified *bool `json:"runtimeVerified,omitempty"`
 	// PersistenceVerified confirms the agent's durable configuration save.
@@ -45,30 +39,6 @@ func SwitchVLANStatus() *SwitchVLANStatusApplyConfiguration {
 // If called multiple times, the ObservedGeneration field is set to the value of the last call.
 func (b *SwitchVLANStatusApplyConfiguration) WithObservedGeneration(value int64) *SwitchVLANStatusApplyConfiguration {
 	b.ObservedGeneration = &value
-	return b
-}
-
-// WithAdoptionDigest sets the AdoptionDigest field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the AdoptionDigest field is set to the value of the last call.
-func (b *SwitchVLANStatusApplyConfiguration) WithAdoptionDigest(value string) *SwitchVLANStatusApplyConfiguration {
-	b.AdoptionDigest = &value
-	return b
-}
-
-// WithOwnerID sets the OwnerID field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the OwnerID field is set to the value of the last call.
-func (b *SwitchVLANStatusApplyConfiguration) WithOwnerID(value string) *SwitchVLANStatusApplyConfiguration {
-	b.OwnerID = &value
-	return b
-}
-
-// WithTargetIdentity sets the TargetIdentity field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the TargetIdentity field is set to the value of the last call.
-func (b *SwitchVLANStatusApplyConfiguration) WithTargetIdentity(value string) *SwitchVLANStatusApplyConfiguration {
-	b.TargetIdentity = &value
 	return b
 }
 

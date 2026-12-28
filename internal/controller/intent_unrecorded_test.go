@@ -143,17 +143,17 @@ var _ = Describe("Intent: an unrecorded product of the compiler itself", func() 
 		Expect(v.Spec.Members).To(ContainElement(HaveField("InterfaceName", "Ethernet2")), "the new attachment never reaches the switch")
 	}
 
-	It("is taken back after the per-kind NetworkReconciler bound it (finalizer sonic.k8c.io/network-recovery)", func() {
+	It("is taken back although push delivery of an earlier release bound it (finalizer sonic.k8c.io/network-recovery)", func() {
 		const sw = "zzf1-leaf"
 		c, name := setup("zzf1", sw, "10.255.231.1", 3610)
-		By("the manager's NetworkReconciler binds the SwitchVLANVNI, as network_controller.go does before its first write")
+		By("the manager of an earlier release bound the SwitchVLANVNI before its first write")
 		vni := &api.SwitchVLANVNI{}
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, vni)).To(Succeed())
 		if vni.Annotations == nil {
 			vni.Annotations = map[string]string{}
 		}
-		vni.Annotations[networkTargetAnnotation] = "bound"
-		vni.Annotations[networkRequestAnnotation] = "{}"
+		vni.Annotations["sonic.k8c.io/network-target"] = "bound"
+		vni.Annotations["sonic.k8c.io/network-request"] = "{}"
 		controllerutil.AddFinalizer(vni, networkRecoveryFinalizer)
 		Expect(k8sClient.Update(ctx, vni)).To(Succeed())
 		DeferCleanup(func() {
@@ -243,8 +243,8 @@ var _ = Describe("Intent: an unrecorded product with the shipped policy", Ordere
 		name := subnetProductName("zzp1-a1", sw)
 		vni := &api.SwitchVLANVNI{}
 		Expect(manager.Get(ctx, client.ObjectKey{Name: name}, vni)).To(Succeed())
-		By("the manager's NetworkReconciler binds it")
-		vni.Annotations = map[string]string{networkTargetAnnotation: "bound", networkRequestAnnotation: "{}"}
+		By("the manager of an earlier release bound it")
+		vni.Annotations = map[string]string{"sonic.k8c.io/network-target": "bound", "sonic.k8c.io/network-request": "{}"}
 		controllerutil.AddFinalizer(vni, networkRecoveryFinalizer)
 		Expect(manager.Update(ctx, vni)).To(Succeed())
 		for range 3 {

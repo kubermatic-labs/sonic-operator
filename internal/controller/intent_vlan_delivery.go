@@ -8,6 +8,8 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -15,7 +17,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 )
 
 // vlanDelivery is how the SwitchVLANs of one switch reach it, as far as the
@@ -24,26 +25,20 @@ import (
 type vlanDelivery struct {
 	// removes: the switch takes out the members that the operator added.
 	removes bool
-	// switchlet: the proof is the switchlet's report in config, its
-	// SwitchConfig (nil when there is none). Otherwise it is the observation
-	// in the SwitchVLAN's status.
-	switchlet bool
-	config    *api.SwitchConfig
+	// config is the SwitchConfig of the switch, whose status holds the
+	// switchlet's report, or nil when there is none.
+	config *api.SwitchConfig
 }
 
 // vlanDelivery returns the delivery of the switch named name. A switch that
-// does not exist is treated as one with push delivery.
+// does not exist, or is still set to push delivery, removes nothing.
 func (c *IntentCompiler) vlanDelivery(ctx context.Context, name string) (vlanDelivery, error) {
-	push := vlanDelivery{removes: c.DeliverThroughSwitchConfig}
-	if !switchutil.SwitchletDeliveryEnabled() {
-		return push, nil
-	}
 	sw := &api.Switch{}
 	if err := c.reader().Get(ctx, client.ObjectKey{Name: name}, sw); err != nil {
-		return push, client.IgnoreNotFound(err)
+		return vlanDelivery{}, client.IgnoreNotFound(err)
 	}
-	if !switchutil.DeliveredBySwitchlet(sw) {
-		return push, nil
+	if !sw.UsesSwitchlet() {
+		return vlanDelivery{}, nil
 	}
 	sc := &api.SwitchConfig{}
 	if err := c.reader().Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, sc); err != nil {
@@ -52,8 +47,11 @@ func (c *IntentCompiler) vlanDelivery(ctx context.Context, name string) (vlanDel
 		}
 		sc = nil
 	}
-	return vlanDelivery{removes: switchletCapable(sc, api.SwitchConfigCapabilityVLANOwnership), switchlet: true, config: sc}, nil
+	return vlanDelivery{removes: switchletCapable(sc, api.SwitchConfigCapabilityVLANOwnership), config: sc}, nil
 }
+
+// vlanWritePath names, in messages, what cannot remove a member (!removes).
+const vlanWritePath = "the switch's switchlet, which does not report that it removes VLAN members,"
 
 // vlanDeliveries returns the delivery of each of the switches.
 func (c *IntentCompiler) vlanDeliveries(ctx context.Context, switches []string) (map[string]vlanDelivery, error) {
@@ -76,25 +74,24 @@ func (d vlanDelivery) policy() api.VLANReconcilePolicy {
 	return api.VLANReconcilePolicyAdditive
 }
 
-// writePath names, in messages, what cannot remove a member (!removes).
-func (d vlanDelivery) writePath() string {
-	if d.switchlet {
-		return "the switch's switchlet, which does not report that it removes VLAN members,"
-	}
-	return "the per-kind VLAN write path"
-}
-
-// memberGone reports whether the port is proven to be off the switch's VLAN.
+// memberGone reports whether the port is proven to be off the switch's VLAN:
+// the SwitchVLAN does not list it, the switchlet applied that generation of
+// it, and its report of the applied generation shows the VLAN without the
+// port. Anything unknown proves nothing.
 func (d vlanDelivery) memberGone(v *api.SwitchVLAN, port string) bool {
-	if !d.switchlet {
-		return memberGone(v, port)
-	}
 	if v == nil || !v.DeletionTimestamp.IsZero() || slices.ContainsFunc(v.Spec.Members, func(m api.SwitchVLANMember) bool { return m.InterfaceName == port }) {
 		return false
 	}
-	applied, _, _ := vlanDeliveryState(v)
+	applied := vlanApplied(v)
 	members, reported := d.reported(v)
 	return applied && reported && !slices.Contains(members, port)
+}
+
+// vlanApplied reports whether the switchlet applied the current generation of
+// a SwitchVLAN.
+func vlanApplied(v *api.SwitchVLAN) bool {
+	c := meta.FindStatusCondition(v.Status.Conditions, ConditionApplied)
+	return c != nil && c.ObservedGeneration == v.Generation && c.Status == metav1.ConditionTrue && meta.IsStatusConditionTrue(v.Status.Conditions, ConditionCompiled)
 }
 
 // reported returns the members that the switchlet read back for v, and
@@ -124,13 +121,15 @@ func (d vlanDelivery) reported(v *api.SwitchVLAN) (members []string, ok bool) {
 	return members, ok
 }
 
-// drainState is vlanDrainState for the switch's delivery.
+// drainState reports how far the switchlet is with the current generation of a
+// SwitchVLAN: done once it applied it and reported the VLAN, failed when the
+// SwitchConfig compiler left that generation out, which waiting does not
+// change.
 func (d vlanDelivery) drainState(v *api.SwitchVLAN) vlanDrain {
-	state := vlanDrainState(v)
-	if !d.switchlet || state == drainFailed {
-		return state
+	if c := meta.FindStatusCondition(v.Status.Conditions, ConditionCompiled); c != nil && c.ObservedGeneration == v.Generation && c.Status == metav1.ConditionFalse {
+		return drainFailed
 	}
-	if applied, _, _ := vlanDeliveryState(v); applied {
+	if vlanApplied(v) {
 		if _, reported := d.reported(v); reported {
 			return drainDone
 		}

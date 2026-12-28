@@ -157,7 +157,7 @@ func TestNativeWheelActivationUsesExistingContainerAndProtectedRollback(t *testi
 	if err := e.atomic(e.storage(j, "new", 0), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := n.activatePlatform(j); err != nil {
+	if err := activatePlatform(n, j); err != nil {
 		t.Fatal(err)
 	}
 	joined := strings.Join(calls, "\n")
@@ -167,7 +167,7 @@ func TestNativeWheelActivationUsesExistingContainerAndProtectedRollback(t *testi
 	calls = nil
 	j.Phase = "RollingBack"
 	j.Files = append(j.Files, savedFile{Slot: "SAIProfile", Hash: strings.Repeat("b", 64), ObservedHash: strings.Repeat("a", 64), ObservedExisted: true, Mode: 0644, ObservedMode: 0644})
-	if err := n.activatePlatform(j); err != nil {
+	if err := activatePlatform(n, j); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(strings.Join(calls, "\n"), "restart swss.service syncd.service") {
@@ -342,10 +342,16 @@ func TestAgentRotationDoesNotRestartUnchangedPlatform(t *testing.T) {
 	calls := 0
 	n := &Native{Engine: e, Run: func(context.Context, string, ...string) ([]byte, error) { calls++; return []byte("true"), nil }}
 	j := &journal{Phase: "Activating", Activation: "AgentRestart", Files: []savedFile{{Slot: "PlatformWheel", Path: strings.TrimPrefix(coreWheel, "/"), Hash: strings.Repeat("a", 64), ObservedHash: strings.Repeat("a", 64), ObservedExisted: true, Mode: 0644, ObservedMode: 0644}}}
-	if err := n.activatePlatform(j); err != nil {
+	if err := activatePlatform(n, j); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 0 {
 		t.Fatal("agent-only update touched platform daemons")
 	}
+}
+
+func activatePlatform(n *Native, j *journal) error {
+	ctx, cancel := n.activationContext(j)
+	defer cancel()
+	return n.activatePlatformContext(ctx, j)
 }

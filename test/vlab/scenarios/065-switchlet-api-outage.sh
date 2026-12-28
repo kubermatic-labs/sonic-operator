@@ -22,8 +22,6 @@
 #
 # If the rule cannot be removed, the scenario says so in a LEFT ON line of
 # scenarios/switchlet-api-outage-cleanup.log in the artifacts and exits 78.
-#
-# Needs VLAB_ENROLLMENT=1 (see 050); skipped otherwise.
 
 set -euo pipefail
 

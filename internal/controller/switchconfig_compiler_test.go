@@ -64,22 +64,6 @@ func secretRef(key string) api.HostSecretKeyReference {
 	return api.HostSecretKeyReference{Namespace: "default", Name: "snmp", Key: key}
 }
 
-const fixtureFRRDigest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-
-// frrPreflight publishes an observed FRR migration preflight for generation 1.
-func frrPreflight(m *api.SwitchFRRMigration, eligible bool, classification string) *api.SwitchFRRMigration {
-	raw, _ := json.Marshal(map[string]any{"mode": m.Spec.Mode, "preflightEligible": eligible, "adoptionDigest": fixtureFRRDigest, "classification": classification})
-	m.Status.ObservedGeneration = 1
-	m.Status.Observed.Raw = raw
-	return m
-}
-
-// approvedFRRMigration approves the published eligible preflight.
-func approvedFRRMigration(m *api.SwitchFRRMigration) *api.SwitchFRRMigration {
-	m.Spec.ApprovedDigest = fixtureFRRDigest
-	return frrPreflight(m, true, "eligible-empty-traditional")
-}
-
 // leafFixture covers every device kind the compiler reads, plus objects that
 // must be excluded without blocking the others.
 //
@@ -92,7 +76,7 @@ func leafFixture() *compileFixture {
 	i32 := func(v int32) *int32 { return &v }
 	swRef := &corev1.LocalObjectReference{Name: f.switchName}
 
-	f.add("FRRMigration", approvedFRRMigration(&api.SwitchFRRMigration{ObjectMeta: om("leaf1-frr"), Spec: api.SwitchFRRMigrationSpec{NetworkResourceSpec: manage, Mode: "Unified"}}))
+	f.sources = append(f.sources, baseConfigurationSource(baseSwitch(api.ConfigDeliverySwitchlet, api.FRRModeUnified))...)
 	f.add(compileKindSystem, &api.SwitchSystem{ObjectMeta: om("leaf1-system"), Spec: api.SwitchSystemSpec{
 		NetworkResourceSpec: manage,
 		NTP: &api.SystemNTP{AdminState: "enabled", DHCP: "disabled", ServerRole: "disabled", SourceInterface: "eth0",
@@ -102,9 +86,6 @@ func leafFixture() *compileFixture {
 	}})
 	f.add(compileKindManagement, &api.SwitchManagement{ObjectMeta: om("leaf1-mgmt"), Spec: api.SwitchManagementSpec{
 		NetworkResourceSpec: observe, Interface: "eth0", Addresses: []api.ManagementAddress{{Prefix: "172.20.0.11/24", Gateway: "172.20.0.1"}},
-	}})
-	f.add(compileKindBreakout, &api.SwitchPortBreakout{ObjectMeta: om("leaf1-ethernet12"), Spec: api.SwitchPortBreakoutSpec{
-		SwitchRef: api.SwitchPortBreakoutReference{Name: f.switchName}, Port: "Ethernet12", Mode: "4x25G", ManagementPolicy: api.BreakoutManagementPolicyManage, ChildAdminState: api.AdminStateUp,
 	}})
 	admin := &api.SwitchInterface{ObjectMeta: om("leaf1-ethernet0"), Spec: api.SwitchInterfaceSpec{
 		Handle: "eth0", NativeName: "Ethernet0", SwitchRef: swRef, AdminState: api.AdminStateUp, ManagementPolicy: api.NetworkManagementPolicyManage, MTU: u32(9100),
@@ -446,7 +427,7 @@ func TestSwitchConfigCompileAuthoritativeVLANNotRepresentable(t *testing.T) {
 			Members: []api.SwitchVLANMember{{InterfaceName: "Ethernet0", TaggingMode: "tagged"}},
 		}})
 	}
-	vlan("leaf1-vlan10", 10, api.VLANReconcilePolicyAuthoritative)
+	vlan("leaf1-vlan10", 10, "Authoritative")
 	vlan("leaf1-vlan20", 20, api.VLANReconcilePolicyAdditive)
 	r := compileSwitchConfig(1, f.sources, nil)
 	if o := r.Outcomes["VLAN/leaf1-vlan10"]; o.Compiled || o.Reason != compiledReasonNotRepresentable {
@@ -476,62 +457,6 @@ func frrModeClaimed(spec api.SwitchConfigSpec) bool {
 		}
 	}
 	return false
-}
-
-func TestSwitchConfigCompileFRRMigrationApproval(t *testing.T) {
-	migration := func() *api.SwitchFRRMigration {
-		return &api.SwitchFRRMigration{ObjectMeta: om("leaf1-frr"), Spec: api.SwitchFRRMigrationSpec{
-			NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: "leaf1"}, ManagementPolicy: api.NetworkManagementPolicyManage}, Mode: "Unified",
-		}}
-	}
-	for _, tc := range []struct {
-		name     string
-		obj      *api.SwitchFRRMigration
-		compiled bool
-	}{
-		{"no preflight", migration(), false},
-		{"unapproved preflight", frrPreflight(migration(), true, "eligible-empty-traditional"), false},
-		{"wrong digest", func() *api.SwitchFRRMigration {
-			m := frrPreflight(migration(), true, "eligible-empty-traditional")
-			m.Spec.ApprovedDigest = strings.Repeat("f", 64)
-			return m
-		}(), false},
-		{"ineligible preflight", func() *api.SwitchFRRMigration {
-			m := frrPreflight(migration(), false, "unsupported-or-nonempty")
-			m.Spec.ApprovedDigest = fixtureFRRDigest
-			return m
-		}(), false},
-		{"stale preflight", func() *api.SwitchFRRMigration {
-			m := approvedFRRMigration(migration())
-			m.Status.ObservedGeneration = 0
-			return m
-		}(), false},
-		{"approved", approvedFRRMigration(migration()), true},
-		{"converged", func() *api.SwitchFRRMigration {
-			m := frrPreflight(migration(), false, "migration-complete")
-			m.Status.Exists, m.Status.ConfigurationVerified, m.Status.RuntimeVerified = true, true, true
-			return m
-		}(), true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := &compileFixture{switchName: "leaf1"}
-			f.add("FRRMigration", tc.obj)
-			r := compileSwitchConfig(1, f.sources, nil)
-			o := r.Outcomes["FRRMigration/leaf1-frr"]
-			if o.Compiled != tc.compiled {
-				t.Fatalf("outcome %+v, want compiled=%v", o, tc.compiled)
-			}
-			if !tc.compiled {
-				if o.Reason != compiledReasonApprovalRequired || r.Spec.System != nil || frrModeClaimed(r.Spec) {
-					t.Fatalf("an unapproved migration must not set or claim the FRR mode: %+v %+v %+v", o, r.Spec.System, r.Spec.Ownership)
-				}
-				return
-			}
-			if r.Spec.System == nil || r.Spec.System.FRRMode != "Unified" || !frrModeClaimed(r.Spec) {
-				t.Fatalf("an approved migration owns the FRR mode: %+v %+v", r.Spec.System, r.Spec.Ownership)
-			}
-		})
-	}
 }
 
 func TestSwitchConfigCompileTraditionalBGPClaimsNoFRRMode(t *testing.T) {
@@ -585,18 +510,5 @@ func TestSwitchConfigCompileDeletingClaimStillBlocks(t *testing.T) {
 	}
 	if len(r.Spec.VRFs) != 1 || r.Spec.VRFs[0].Name != "VrfB" {
 		t.Errorf("got VRFs %+v, want only VrfB", r.Spec.VRFs)
-	}
-}
-
-func TestSwitchConfigCompileBreakoutChildAdminState(t *testing.T) {
-	for _, tc := range []struct{ in, want api.AdminState }{{"", api.AdminStateDown}, {api.AdminStateDown, api.AdminStateDown}, {api.AdminStateUp, api.AdminStateUp}} {
-		f := &compileFixture{switchName: "leaf1"}
-		f.add(compileKindBreakout, &api.SwitchPortBreakout{ObjectMeta: om("b"), Spec: api.SwitchPortBreakoutSpec{
-			SwitchRef: api.SwitchPortBreakoutReference{Name: "leaf1"}, Port: "Ethernet12", Mode: "4x25G", ManagementPolicy: api.BreakoutManagementPolicyManage, ChildAdminState: tc.in,
-		}})
-		r := compileSwitchConfig(1, f.sources, fixtureResolver)
-		if len(r.Spec.Breakouts) != 1 || r.Spec.Breakouts[0].ChildAdminState != tc.want {
-			t.Errorf("childAdminState %q: got %+v, want %s", tc.in, r.Spec.Breakouts, tc.want)
-		}
 	}
 }

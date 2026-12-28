@@ -20,10 +20,8 @@
 # it, the scenario's VLANs are removed by hand, the lab's addresses are put
 # back and the configuration is saved. The VLANs and routed ports in CONFIG_DB
 # and config_db.json, and the agent's VLAN records (network journal and
-# ownership record), must then be those from before the scenario: a VLAN
-# record left behind makes 050 to 070 fail, because the switchlet refuses a
-# switch that holds push-delivered records. If the generation is not applied,
-# nothing is removed by hand. Whatever is left is named with the manual step
+# ownership record), must then be those from before the scenario. If the
+# generation is not applied, nothing is removed by hand. Whatever is left is named with the manual step
 # in LEFT ON lines of scenarios/vlan-delivery-cleanup.log in the artifacts, and
 # the scenario exits VLAB_UNCLEAN_CODE, so run.sh starts no further scenario.
 #
@@ -50,7 +48,7 @@ V1=742
 V2=743
 V3=744
 
-sl::require_delivery --switchconfig-ownership
+sl::require_leaf
 sw="${SL_SW}" ip="${SL_IP}"
 mapfile -t agent_args < <(sl::agent_args)
 
@@ -92,14 +90,13 @@ spec:
 EOF
 }
 member() { printf '{"interfaceName": "%s", "taggingMode": "%s"}' "$1" "$2"; }
-# The manager reads a SwitchVLAN back from a push agent. For a switchlet it
-# derives Ready from the SwitchConfig: applied, confirmed and saved.
+# The manager derives Ready from the SwitchConfig: applied, confirmed and saved.
 ready() { [[ "$(kubectl get switchvlan "${P}-$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" == "True" ]]; }
 
 journal_dir="$(sl::args_value network-journal-dir "${agent_args[@]}")" || true
 ownership_file="$(sl::args_value switchconfig-ownership-file "${agent_args[@]}")" || true
 [[ -n "${journal_dir}" && -n "${ownership_file}" ]] ||
-  vlab::skip "the agent on ${sw} runs without -network-journal-dir or -switchconfig-ownership-file (set AGENT_ARGS for redeploy_agent.sh)"
+  vlab::die "${sw}: the switchlet runs without -network-journal-dir or -switchconfig-ownership-file"
 
 # ---- cleanup -------------------------------------------------------------
 

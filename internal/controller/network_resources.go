@@ -54,8 +54,6 @@ func networkObjects(kind string) (client.Object, client.ObjectList, error) {
 		return &api.SwitchBGPPeer{}, &api.SwitchBGPPeerList{}, nil
 	case "DHCPRelay":
 		return &api.SwitchDHCPRelay{}, &api.SwitchDHCPRelayList{}, nil
-	case "FRRMigration":
-		return &api.SwitchFRRMigration{}, &api.SwitchFRRMigrationList{}, nil
 	case "ACLPolicy":
 		return &api.SwitchACLPolicy{}, &api.SwitchACLPolicyList{}, nil
 	case "ACLBinding":
@@ -111,8 +109,6 @@ func networkFields(obj client.Object) (any, *api.NetworkResourceStatus, *api.Net
 		return &o.Spec, &o.Status, &o.Spec.NetworkResourceSpec
 	case *api.SwitchDHCPRelay:
 		return &o.Spec, &o.Status, &o.Spec.NetworkResourceSpec
-	case *api.SwitchFRRMigration:
-		return &o.Spec, &o.Status, &o.Spec.NetworkResourceSpec
 	case *api.SwitchACLPolicy:
 		return &o.Spec, &o.Status, &o.Spec.NetworkResourceSpec
 	case *api.SwitchACLBinding:
@@ -134,7 +130,6 @@ var (
 	networkInterface   = regexp.MustCompile(`^(Ethernet|PortChannel|Vlan)(0|[1-9][0-9]*)$`)
 	networkLoopback    = regexp.MustCompile(`^Loopback(0|[1-9][0-9]{0,3})$`)
 	networkVRF         = regexp.MustCompile(`^Vrf[A-Za-z0-9_-]{1,12}$`)
-	networkDigest      = regexp.MustCompile(`^[a-f0-9]{64}$`)
 )
 
 // networkDesired validates even fake/admission-bypassing objects, and fills only
@@ -248,16 +243,6 @@ func networkDesired(kind string, obj client.Object) (*agent.NetworkRequest, stri
 		if err != nil {
 			return nil, "", err
 		}
-	case *api.SwitchFRRMigrationSpec:
-		if s.Mode != "Unified" && s.Mode != "Traditional" {
-			return nil, "", fmt.Errorf("FRR migration mode must be Traditional or Unified")
-		}
-		if s.ApprovedDigest != "" && !networkDigest.MatchString(s.ApprovedDigest) {
-			return nil, "", fmt.Errorf("approvedDigest must be a lowercase SHA256 digest")
-		}
-		// Legacy opaque device-wide identity, independent of desired direction.
-		// Preserve forward bindings and reject competing claims across modes.
-		target = "unified"
 	case *api.SwitchPortChannelSpec:
 		if !networkPortChannel.MatchString(s.Name) || len(s.Name) > 32 || len(s.Members) == 0 || len(s.Members) > 256 {
 			return nil, "", fmt.Errorf("invalid port channel name or members")

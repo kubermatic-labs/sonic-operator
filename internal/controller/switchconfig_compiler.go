@@ -24,7 +24,6 @@ import (
 // networkObjects; "Port" is SwitchInterface.
 const (
 	compileKindVLAN       = "VLAN"
-	compileKindBreakout   = "PortBreakout"
 	compileKindManagement = "Management"
 	compileKindSystem     = "System"
 )
@@ -34,7 +33,6 @@ const (
 	compiledReasonCompiled          = "Compiled"
 	compiledReasonObserved          = "Observed"
 	compiledReasonInvalid           = "InvalidConfiguration"
-	compiledReasonApprovalRequired  = "ApprovalRequired"
 	compiledReasonConflict          = "ConflictingClaim"
 	compiledReasonDependencyMissing = "DependencyMissing"
 	compiledReasonNotRepresentable  = "NotRepresentable"
@@ -46,7 +44,7 @@ const (
 // compileOrder is the order in which kinds are compiled. Later kinds may
 // depend on the compiled output of earlier kinds.
 var compileOrder = []string{
-	"FRRMigration", compileKindSystem, compileKindManagement, compileKindBreakout,
+	compileKindSystem, compileKindManagement,
 	"Port", "PortChannel", "VRF", "L3Interface", "StaticRoute", "BGP", "BGPPeer",
 	"VXLANTunnel", compileKindVLAN, "VLANVNI", "EVPN", "EVPNPeer", "DHCPRelay", "MLAG",
 	"ACLPolicy", "ACLBinding", "QoSMap", "Scheduler", "QoSBinding",
@@ -70,11 +68,6 @@ type compileOutcome struct {
 	Observed bool   `json:"observed,omitempty"`
 	Reason   string `json:"reason"`
 	Message  string `json:"message"`
-	// Mappings are the SwitchVLANVNIs that the mappingSelector of a compiled
-	// SwitchEVPN or SwitchEVPNPeer selected into this generation, beyond its
-	// mappingRefs, in the compiler's order. SwitchConfig delivery sends them
-	// with the object (#147).
-	Mappings []string `json:"mappings,omitempty"`
 	// Kept is set for a SwitchMLAG that is not compiled now, but whose
 	// configuration is in the SwitchConfig from an earlier release.
 	Kept bool `json:"kept,omitempty"`
@@ -124,10 +117,8 @@ type compiler struct {
 	collect   bool
 	claimants map[string]map[string]bool
 
-	frrMode      string
 	system       *api.SwitchConfigSystem
 	management   *api.SwitchConfigManagement
-	breakouts    map[string]api.SwitchConfigBreakout
 	ports        map[string]*api.SwitchConfigPort
 	portFields   map[string]map[string]bool
 	portChannels map[string]*api.SwitchConfigPortChannel
@@ -144,10 +135,7 @@ type compiler struct {
 	evpnPeers    map[string]*api.SwitchConfigEVPNPeer
 	// dropped holds selected mappings left out of the generation, with the
 	// reason.
-	dropped map[string]string
-	// selected holds the mappings the mappingSelector of the EVPN object
-	// being compiled selected into the generation (compileOutcome.Mappings).
-	selected    []string
+	dropped     map[string]string
 	mlag        *api.SwitchConfigMLAG
 	acls        map[string]*api.SwitchConfigACLTable
 	qosMaps     map[string]*api.SwitchConfigQoSMap
@@ -205,7 +193,6 @@ func newCompiler(sources []compileSource, resolve secretResolver, collect bool, 
 		result:       compileResult{Secret: map[string][]byte{}, Outcomes: map[string]compileOutcome{}},
 		claims:       map[string]string{},
 		sources:      map[string][]compileSource{},
-		breakouts:    map[string]api.SwitchConfigBreakout{},
 		ports:        map[string]*api.SwitchConfigPort{},
 		portFields:   map[string]map[string]bool{},
 		portChannels: map[string]*api.SwitchConfigPortChannel{},
@@ -249,7 +236,6 @@ func newCompiler(sources []compileSource, resolve secretResolver, collect bool, 
 }
 
 func (c *compiler) run(schemaVersion int32) {
-	c.prepareFRRMode()
 	for _, kind := range compileOrder {
 		for _, s := range c.sources[kind] {
 			c.compileOne(s)
@@ -263,18 +249,6 @@ func (c *compiler) run(schemaVersion int32) {
 			delete(c.vniObjects, name)
 		}
 		c.result.Outcomes[sourceID("VLANVNI", name)] = compileOutcome{Reason: compiledReasonNotRepresentable, Message: "left out: " + reason}
-	}
-	// A mapping that an EVPN object selected and a later one left out of the
-	// generation is not part of it.
-	for id, o := range c.result.Outcomes {
-		if len(o.Mappings) == 0 {
-			continue
-		}
-		o.Mappings = slices.DeleteFunc(o.Mappings, func(name string) bool { return c.dropped[name] != "" })
-		if len(o.Mappings) == 0 {
-			o.Mappings = nil
-		}
-		c.result.Outcomes[id] = o
 	}
 	c.result.Spec = c.assemble(schemaVersion)
 }
@@ -293,18 +267,12 @@ func (c *compiler) compileOne(s compileSource) {
 		}
 	case compileKindVLAN:
 		outcome, err = c.compileVLAN(s.Obj.(*api.SwitchVLAN))
-	case compileKindBreakout:
-		outcome, err = c.compileBreakout(s.Obj.(*api.SwitchPortBreakout))
 	case compileKindManagement:
 		outcome, err = c.compileManagement(s.Obj.(*api.SwitchManagement))
 	case compileKindSystem:
 		outcome, err = c.compileSystem(s.Obj.(*api.SwitchSystem))
 	default:
-		c.selected = nil
 		outcome, err = c.compileNetwork(s.Kind, s.Obj)
-		if err == nil && outcome.Compiled && (s.Kind == "EVPN" || s.Kind == "EVPNPeer") && len(c.selected) > 0 {
-			outcome.Mappings = slices.Clone(c.selected)
-		}
 	}
 	if err != nil {
 		reason := compiledReasonInvalid
@@ -390,56 +358,6 @@ func (c *compiler) ensureSystem() *api.SwitchConfigSystem {
 		c.system = &api.SwitchConfigSystem{}
 	}
 	return c.system
-}
-
-// prepareFRRMode fixes the switch's routing framework before any BGP object is
-// compiled. Only an approved, managed FRRMigration decides it: the BGP
-// reconciler never writes the routing configuration mode, so a Traditional
-// SwitchBGP alone does not claim it.
-func (c *compiler) prepareFRRMode() {
-	for _, s := range c.sources["FRRMigration"] {
-		m := s.Obj.(*api.SwitchFRRMigration)
-		if m.Spec.ManagementPolicy != api.NetworkManagementPolicyManage {
-			continue
-		}
-		if _, _, err := networkDesired("FRRMigration", m); err != nil {
-			continue
-		}
-		if frrMigrationApproved(m) == nil {
-			c.frrMode = m.Spec.Mode
-			return
-		}
-	}
-}
-
-// frrMigrationApproved applies the approval gate of approveNetworkFRRMigration
-// to the status the FRRMigration reconciler last published for the current
-// generation: the migration has converged, or the user approved exactly the
-// observed eligible preflight with approvedDigest. A managed migration that
-// fails the gate is not compiled, so the compiled routing framework never
-// changes without the approval the per-kind reconciler requires.
-func frrMigrationApproved(m *api.SwitchFRRMigration) error {
-	st := m.Status
-	var observed struct {
-		PreflightEligible bool   `json:"preflightEligible"`
-		AdoptionDigest    string `json:"adoptionDigest"`
-		Mode              string `json:"mode"`
-		Classification    string `json:"classification"`
-	}
-	if st.ObservedGeneration != m.Generation || len(st.Observed.Raw) == 0 ||
-		json.Unmarshal(st.Observed.Raw, &observed) != nil || observed.Mode != m.Spec.Mode {
-		return excluded(compiledReasonApprovalRequired, "FRR migration requires an observed preflight for the current generation")
-	}
-	if st.Exists && st.ConfigurationVerified && (st.PersistenceVerified || (observed.Classification == "migration-complete" && st.RuntimeVerified)) {
-		return nil
-	}
-	if !observed.PreflightEligible {
-		return excluded(compiledReasonApprovalRequired, "FRR migration requires an eligible observed preflight")
-	}
-	if !networkDigest.MatchString(m.Spec.ApprovedDigest) || m.Spec.ApprovedDigest != observed.AdoptionDigest {
-		return excluded(compiledReasonApprovalRequired, "FRR migration approvedDigest must match the current observed adoptionDigest")
-	}
-	return nil
 }
 
 func canonicalIP(s string) string {
@@ -562,7 +480,7 @@ func (c *compiler) compileVLAN(v *api.SwitchVLAN) (compileOutcome, error) {
 	if policy != api.VLANManagementPolicyObserve && policy != api.VLANManagementPolicyManage {
 		return compileOutcome{}, fmt.Errorf("invalid management policy %q", policy)
 	}
-	if p := v.Spec.ReconcilePolicy; p != "" && p != api.VLANReconcilePolicyAdditive && p != api.VLANReconcilePolicyOwned && p != api.VLANReconcilePolicyAuthoritative {
+	if p := v.Spec.ReconcilePolicy; p != "" && p != api.VLANReconcilePolicyAdditive && p != api.VLANReconcilePolicyOwned && !v.Authoritative() {
 		return compileOutcome{}, fmt.Errorf("invalid reconcile policy %q", p)
 	}
 	seen := map[string]bool{}
@@ -585,13 +503,11 @@ func (c *compiler) compileVLAN(v *api.SwitchVLAN) (compileOutcome, error) {
 		c.observe("VLAN", vlanName)
 		return observedOutcome(), nil
 	}
-	if v.Spec.ReconcilePolicy == api.VLANReconcilePolicyAuthoritative {
-		// The authoritative reconciler removes members it does not declare.
-		// In the SwitchConfig model every key absent from spec and ownership
-		// is foreign and never changed, so compiling the VLAN like an
-		// Additive one would silently drop that removal.
+	if v.Authoritative() {
+		// Compiling the VLAN under another policy would change who may remove
+		// its members, which nobody asked for.
 		return compileOutcome{}, excluded(compiledReasonNotRepresentable,
-			"reconcilePolicy Authoritative removes undeclared members, which schema version 1 cannot express: undeclared keys are foreign and never changed")
+			"reconcilePolicy Authoritative was removed with push delivery: delete this SwitchVLAN and create an Owned one")
 	}
 	for _, m := range v.Spec.Members {
 		if strings.HasPrefix(m.InterfaceName, "PortChannel") && c.portChannels[m.InterfaceName] == nil {
@@ -615,38 +531,6 @@ func (c *compiler) compileVLAN(v *api.SwitchVLAN) (compileOutcome, error) {
 			mem.tagged[v.Spec.VLANID] = true
 		}
 	}
-	return compiledOutcome(), nil
-}
-
-func (c *compiler) compileBreakout(b *api.SwitchPortBreakout) (compileOutcome, error) {
-	id := sourceID(compileKindBreakout, b.Name)
-	if len(b.Spec.Port) > 32 || !networkEthernet.MatchString(b.Spec.Port) || b.Spec.Mode == "" || len(b.Spec.Mode) > 128 {
-		return compileOutcome{}, fmt.Errorf("breakout requires a canonical Ethernet parent and a mode")
-	}
-	policy := b.Spec.ManagementPolicy
-	if policy == "" {
-		policy = api.BreakoutManagementPolicyObserve
-	}
-	if policy != api.BreakoutManagementPolicyObserve && policy != api.BreakoutManagementPolicyManage {
-		return compileOutcome{}, fmt.Errorf("invalid management policy %q", policy)
-	}
-	key := "PortBreakout|" + b.Spec.Port
-	if err := c.claim(key, id); err != nil {
-		return compileOutcome{}, err
-	}
-	c.commitClaim(key, id)
-	if policy == api.BreakoutManagementPolicyObserve {
-		c.observe("BREAKOUT_CFG", b.Spec.Port)
-		return observedOutcome(), nil
-	}
-	admin := b.Spec.ChildAdminState
-	if admin == "" {
-		admin = api.AdminStateDown // the API default, as in the breakout reconciler
-	}
-	if admin != api.AdminStateUp && admin != api.AdminStateDown {
-		return compileOutcome{}, fmt.Errorf("invalid child admin state %q", admin)
-	}
-	c.breakouts[b.Spec.Port] = api.SwitchConfigBreakout{Port: b.Spec.Port, Mode: b.Spec.Mode, ChildAdminState: admin}
 	return compiledOutcome(), nil
 }
 
@@ -855,15 +739,12 @@ func observedKey(kind string, spec any, target string) (string, string) {
 		return "BGP_NEIGHBOR_AF", "default|" + string(s.Address) + "|l2vpn_evpn"
 	}
 	table := map[string]string{
-		"PortChannel": "PORTCHANNEL", "VRF": "VRF", "BGP": "BGP_GLOBALS", "FRRMigration": "DEVICE_METADATA",
+		"PortChannel": "PORTCHANNEL", "VRF": "VRF", "BGP": "BGP_GLOBALS",
 		"ACLPolicy": "ACL_TABLE", "ACLBinding": "ACL_TABLE", "Scheduler": "SCHEDULER", "QoSBinding": "PORT_QOS_MAP",
 		"BufferPool": "BUFFER_POOL", "BufferProfile": "BUFFER_PROFILE", "MLAG": "MCLAG_DOMAIN",
 		"VXLANTunnel": "VXLAN_TUNNEL", "EVPN": "BGP_GLOBALS_AF",
 	}[kind]
-	switch kind {
-	case "FRRMigration":
-		return table, "localhost"
-	case "EVPN":
+	if kind == "EVPN" {
 		return table, "default|l2vpn_evpn"
 	}
 	return table, target
@@ -916,14 +797,6 @@ func (c *compiler) compileNetwork(kind string, obj client.Object) (compileOutcom
 //nolint:gocyclo // One case per network kind.
 func (c *compiler) addNetwork(kind string, obj client.Object, spec any) error {
 	switch s := spec.(type) {
-	case *api.SwitchFRRMigrationSpec:
-		if err := frrMigrationApproved(obj.(*api.SwitchFRRMigration)); err != nil {
-			return err
-		}
-		if c.frrMode != "" && c.frrMode != s.Mode {
-			return excluded(compiledReasonConflict, "FRR mode %s conflicts with %s", s.Mode, c.frrMode)
-		}
-		c.frrMode = s.Mode
 	case *api.SwitchPortChannelSpec:
 		if len(s.Members) > 64 {
 			return excluded(compiledReasonNotRepresentable, "a port channel has at most 64 members in schema version 1")
@@ -948,13 +821,6 @@ func (c *compiler) addNetwork(kind string, obj client.Object, spec any) error {
 		slices.SortFunc(hops, func(a, b api.StaticRouteNextHop) int { return strings.Compare(string(a.Address), string(b.Address)) })
 		c.routes[string(s.VRF)+"|"+string(s.Prefix)] = &api.SwitchConfigStaticRoute{VRF: s.VRF, Prefix: s.Prefix, NextHops: hops}
 	case *api.SwitchBGPSpec:
-		mode := s.Mode
-		if mode == "" {
-			mode = "Unified"
-		}
-		if c.frrMode != "" && mode != c.frrMode {
-			return excluded(compiledReasonConflict, "BGP mode %s conflicts with FRR mode %s", mode, c.frrMode)
-		}
 		c.bgp[string(s.VRF)] = &api.SwitchConfigBGP{VRF: s.VRF, LocalASN: s.LocalASN, RouterID: s.RouterID, Prefixes: sortedStrings(s.Prefixes)}
 	case *api.SwitchBGPPeerSpec:
 		if err := c.checkSharedNeighbor(s); err != nil {
@@ -1130,7 +996,6 @@ func (c *compiler) addEVPN(s *api.SwitchEVPNSpec) error {
 	for _, name := range selected {
 		mapped = append(mapped, c.vniObjects[name])
 	}
-	c.selected = selected
 	for _, m := range mapped {
 		c.vlans[m.VLANID].L2VNI.Advertise = true
 	}
@@ -1191,7 +1056,6 @@ func (c *compiler) addEVPNPeer(s *api.SwitchEVPNPeerSpec) error {
 				continue
 			}
 			imports, exports = i, e
-			c.selected = append(c.selected, name)
 		}
 	}
 	if s.Role != "Transit" && len(imports) == 0 && len(exports) == 0 {
@@ -1327,24 +1191,12 @@ func (c *compiler) assemble(schemaVersion int32) api.SwitchConfigSpec {
 		}
 		shared[table][key] = append(shared[table][key], fields...)
 	}
-	if c.frrMode != "" {
-		c.ensureSystem().FRRMode = c.frrMode
-		addShared("DEVICE_METADATA", "localhost", "docker_routing_config_mode")
-	} else if mode := c.baseFRRMode(); mode != "" {
+	if mode := c.baseFRRMode(); mode != "" {
 		// ZTP set the mode; no delivery writes it, so it is not claimed.
 		c.ensureSystem().FRRMode = mode
 	}
 	spec.System = c.system
 	spec.Management = c.management
-
-	ports := make([]string, 0, len(c.breakouts))
-	for name := range c.breakouts {
-		ports = append(ports, name)
-	}
-	slices.Sort(ports)
-	for _, name := range ports {
-		spec.Breakouts = append(spec.Breakouts, c.breakouts[name])
-	}
 
 	for name, mem := range c.membership {
 		m := &api.SwitchConfigVLANMembership{Untagged: mem.untagged, Tagged: vlanRanges(mem.tagged)}

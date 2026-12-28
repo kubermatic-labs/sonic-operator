@@ -4,10 +4,7 @@ package controller
 
 import (
 	"context"
-	"errors"
-	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,7 +14,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -26,17 +22,13 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
-	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet"
 )
 
 // The object that a rollback names is found by the source the switchlet
 // gives its entry: every entry of a full SwitchConfig must lead back to one.
 func TestSwitchletEntriesNameTheirObject(t *testing.T) {
-	sources := slices.DeleteFunc(leafFixture().sources, func(s compileSource) bool {
-		return s.Kind == compileKindBreakout // refused as a whole, without an entry
-	})
+	sources := leafFixture().sources
 	compiled := compileSwitchConfig(1, sources, fixtureResolver)
 	d, err := switchlet.Translate(&api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Name: "leaf1", UID: "sc", Generation: 1}, Spec: compiled.Spec}, 0,
 		&switchlet.SecretValues{Values: compiled.Secret, Version: "1"})
@@ -88,14 +80,12 @@ func TestFailedSource(t *testing.T) {
 	}
 }
 
-var _ = Describe("Objects of a switchlet switch", Serial, func() {
+var _ = Describe("Objects of a switchlet switch", func() {
 	var (
 		name      string
 		sw        *api.Switch
 		sc        *api.SwitchConfig
 		compiler  *SwitchConfigReconciler
-		noDial    func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error)
-		dials     atomic.Int64
 		vrf, vrfB *api.SwitchVRF
 	)
 	newVRF := func(suffix, vrfName string, policy api.NetworkManagementPolicy) *api.SwitchVRF {
@@ -110,7 +100,6 @@ var _ = Describe("Objects of a switchlet switch", Serial, func() {
 		_, err := compiler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(client.IgnoreNotFound(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, sc))).To(Succeed())
-		Expect(dials.Load()).To(BeZero())
 	}
 	connected := func(status metav1.ConditionStatus, reason string) {
 		GinkgoHelper()
@@ -159,15 +148,7 @@ var _ = Describe("Objects of a switchlet switch", Serial, func() {
 
 	BeforeEach(func() {
 		ensureSwitchConfigNamespace()
-		setSwitchletDelivery(true)
-		dials.Store(0)
-		//nolint:unparam // The signature is that of NewAgentClient.
-		noDial = func(context.Context, client.Reader, *corev1.LocalObjectReference, string) (agentclient.SwitchAgentClient, error) {
-			dials.Add(1)
-			return nil, errors.New("the manager must not dial a switchlet switch")
-		}
-		sw = &api.Switch{ObjectMeta: metav1.ObjectMeta{GenerateName: "swlobj-"}, Spec: api.SwitchSpec{
-			Management: api.Management{Host: "192.0.2.241", Port: "50051"}, ConfigDelivery: api.ConfigDeliverySwitchlet}}
+		sw = &api.Switch{ObjectMeta: metav1.ObjectMeta{GenerateName: "swlobj-"}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}}
 		Expect(k8sClient.Create(ctx, sw)).To(Succeed())
 		name, sc = sw.Name, &api.SwitchConfig{}
 		compiler = &SwitchConfigReconciler{Client: k8sClient, APIReader: k8sClient}
@@ -180,53 +161,38 @@ var _ = Describe("Objects of a switchlet switch", Serial, func() {
 		})
 	})
 
-	for _, deliver := range []bool{false, true} {
-		It(map[bool]string{false: "are Ready once applied, without --deliver-switchconfig", true: "are Ready once applied, with --deliver-switchconfig"}[deliver], func() {
-			perKind := &NetworkReconciler{Client: k8sClient, APIReader: k8sClient, Kind: "VRF", AllowNetworkConfig: true, DeliverThroughSwitchConfig: deliver, NewAgentClient: noDial}
-			if deliver {
-				compiler.Delivery = &SwitchConfigDelivery{Network: NetworkReconciler{Client: k8sClient, APIReader: k8sClient, AllowNetworkConfig: true, NewAgentClient: noDial}}
-			}
-			reconcile := func() {
-				GinkgoHelper()
-				result, err := perKind.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(vrf)})
-				Expect(err).NotTo(HaveOccurred(), "an error is retried with backoff")
-				Expect(result).To(Equal(ctrl.Result{}))
-				compile()
-			}
-			By("reporting pending until the switchlet applied the generation, and dropping what push delivery observed")
-			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(vrf), vrf)).To(Succeed())
-			vrf.Status = api.NetworkResourceStatus{ObservedGeneration: vrf.Generation, Exists: true, ConfigurationVerified: true, RuntimeVerified: true, PersistenceVerified: true,
-				Observed: runtime.RawExtension{Raw: []byte(`{"present":true}`)}}
-			meta.SetStatusCondition(&vrf.Status.Conditions, metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Verified", ObservedGeneration: vrf.Generation})
-			Expect(k8sClient.Status().Update(ctx, vrf)).To(Succeed())
-			reconcile()
-			for _, t := range []string{"Ready", "Synced", "ConfigurationReady", "RuntimeReady", "PersistenceReady"} {
-				Expect(condition(vrf, t)).To(be(metav1.ConditionUnknown, appliedReasonPending, "Waiting for the switch"), t)
-			}
-			Expect(vrf.Status.Exists || vrf.Status.ConfigurationVerified || vrf.Status.RuntimeVerified || vrf.Status.PersistenceVerified).To(BeFalse())
-			Expect(vrf.Status.Observed.Raw).To(BeEmpty())
+	It("are Ready once applied", func() {
+		By("reporting pending until the switchlet applied the generation, and dropping what push delivery observed")
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(vrf), vrf)).To(Succeed())
+		vrf.Status = api.NetworkResourceStatus{ObservedGeneration: vrf.Generation, Exists: true, ConfigurationVerified: true, RuntimeVerified: true, PersistenceVerified: true}
+		meta.SetStatusCondition(&vrf.Status.Conditions, metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Verified", ObservedGeneration: vrf.Generation})
+		Expect(k8sClient.Status().Update(ctx, vrf)).To(Succeed())
+		compile()
+		for _, t := range []string{"Ready", "Synced", "ConfigurationReady", "RuntimeReady", "PersistenceReady"} {
+			Expect(condition(vrf, t)).To(be(metav1.ConditionUnknown, appliedReasonPending, "Waiting for the switch"), t)
+		}
+		Expect(vrf.Status.Exists || vrf.Status.ConfigurationVerified || vrf.Status.RuntimeVerified || vrf.Status.PersistenceVerified).To(BeFalse())
 
-			By("reporting it applied, without a claim about the runtime state")
-			report(applied)
-			reconcile()
-			for _, t := range []string{"Ready", "Synced", "ConfigurationReady", "PersistenceReady"} {
-				Expect(condition(vrf, t)).To(be(metav1.ConditionTrue, appliedReasonApplied, "confirmed and saved"), t)
-			}
-			Expect(condition(vrf, "RuntimeReady")).To(be(metav1.ConditionUnknown, objectReasonRuntimeNotReported, "does not report the runtime state"))
-			Expect(vrf.Status.ObservedGeneration).To(Equal(vrf.Generation))
-			Expect(vrf.Status.Exists && vrf.Status.ConfigurationVerified && vrf.Status.PersistenceVerified).To(BeTrue())
-			Expect(vrf.Status.RuntimeVerified).To(BeFalse())
-			Expect(vrf.Finalizers).To(BeEmpty())
-			Expect(vrf.Annotations).To(BeEmpty())
+		By("reporting it applied, without a claim about the runtime state")
+		report(applied)
+		compile()
+		for _, t := range []string{"Ready", "Synced", "ConfigurationReady", "PersistenceReady"} {
+			Expect(condition(vrf, t)).To(be(metav1.ConditionTrue, appliedReasonApplied, "confirmed and saved"), t)
+		}
+		Expect(condition(vrf, "RuntimeReady")).To(be(metav1.ConditionUnknown, objectReasonRuntimeNotReported, "does not report the runtime state"))
+		Expect(vrf.Status.ObservedGeneration).To(Equal(vrf.Generation))
+		Expect(vrf.Status.Exists && vrf.Status.ConfigurationVerified && vrf.Status.PersistenceVerified).To(BeTrue())
+		Expect(vrf.Status.RuntimeVerified).To(BeFalse())
+		Expect(vrf.Finalizers).To(BeEmpty())
+		Expect(vrf.Annotations).To(BeEmpty())
 
-			By("writing nothing more")
-			version := vrf.ResourceVersion
-			reconcile()
-			reconcile()
-			Expect(condition(vrf, "Ready").Status).To(Equal(metav1.ConditionTrue))
-			Expect(vrf.ResourceVersion).To(Equal(version))
-		})
-	}
+		By("writing nothing more")
+		version := vrf.ResourceVersion
+		compile()
+		compile()
+		Expect(condition(vrf, "Ready").Status).To(Equal(metav1.ConditionTrue))
+		Expect(vrf.ResourceVersion).To(Equal(version))
+	})
 
 	It("names the object that failed a generation, and what the others were rolled back for", func() {
 		compile()
@@ -394,74 +360,47 @@ var _ = Describe("Objects of a switchlet switch", Serial, func() {
 		Expect(meta.FindStatusCondition(sw.Status.Conditions, ConditionApplied)).To(BeNil())
 	})
 
-	It("cover VLANs, ports, breakouts and host objects", func() {
+	It("cover VLANs, ports and host objects", func() {
 		vlan := &api.SwitchVLAN{ObjectMeta: metav1.ObjectMeta{Name: name + "-v10"}, Spec: api.SwitchVLANSpec{SwitchRef: api.SwitchVLANReference{Name: name}, VLANID: 10,
 			ManagementPolicy: api.VLANManagementPolicyManage, ReconcilePolicy: api.VLANReconcilePolicyAdditive,
 			Members: []api.SwitchVLANMember{{InterfaceName: "Ethernet0", TaggingMode: "tagged"}}}}
 		mtu := uint32(9100)
 		port := &api.SwitchInterface{ObjectMeta: metav1.ObjectMeta{Name: name + "-e0"}, Spec: api.SwitchInterfaceSpec{Handle: "e0", NativeName: "Ethernet0",
 			SwitchRef: &corev1.LocalObjectReference{Name: name}, ManagementPolicy: api.NetworkManagementPolicyManage, MTU: &mtu, AdminState: api.AdminStateUp}}
-		breakout := &api.SwitchPortBreakout{ObjectMeta: metav1.ObjectMeta{Name: name + "-e12"}, Spec: api.SwitchPortBreakoutSpec{SwitchRef: api.SwitchPortBreakoutReference{Name: name},
-			Port: "Ethernet12", Mode: "4x25G", ManagementPolicy: api.BreakoutManagementPolicyManage, ChildAdminState: api.AdminStateUp}}
 		system := &api.SwitchSystem{ObjectMeta: metav1.ObjectMeta{Name: name + "-system"}, Spec: api.SwitchSystemSpec{
 			NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: name}, ManagementPolicy: api.NetworkManagementPolicyManage},
 			NTP:                 &api.SystemNTP{AdminState: "enabled", DHCP: "disabled", ServerRole: "disabled", Servers: []string{"192.0.2.123"}}}}
-		objects := []client.Object{vlan, port, breakout, system}
+		objects := []client.Object{vlan, port, system}
 		for _, obj := range objects {
 			Expect(k8sClient.Create(ctx, obj)).To(Succeed())
 			DeferCleanup(func() { _ = k8sClient.Delete(ctx, obj) })
 		}
 		exists := true
-		vlan.Status = api.SwitchVLANStatus{Exists: &exists, AdoptionDigest: strings.Repeat("a", 64), RuntimeVerified: true}
+		vlan.Status = api.SwitchVLANStatus{Exists: &exists, RuntimeVerified: true}
 		Expect(k8sClient.Status().Update(ctx, vlan)).To(Succeed())
-		breakout.Status = api.SwitchPortBreakoutStatus{Mode: "1x100G", RuntimeVerified: true}
-		Expect(k8sClient.Status().Update(ctx, breakout)).To(Succeed())
 
-		request := func(obj client.Object) ctrl.Request {
-			return ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)}
-		}
-		perKind := func() {
+		noFinalizers := func() {
 			GinkgoHelper()
-			for _, run := range []func() (ctrl.Result, error){
-				func() (ctrl.Result, error) {
-					return (&SwitchVLANReconciler{Client: k8sClient, APIReader: k8sClient, NewAgentClient: noDial}).Reconcile(ctx, request(vlan))
-				},
-				func() (ctrl.Result, error) {
-					return (&NetworkReconciler{Client: k8sClient, APIReader: k8sClient, Kind: "Port", AllowNetworkConfig: true, NewAgentClient: noDial}).Reconcile(ctx, request(port))
-				},
-				func() (ctrl.Result, error) {
-					return (&SwitchPortBreakoutReconciler{Client: k8sClient, APIReader: k8sClient, AllowBreakout: true, NewAgentClient: noDial}).Reconcile(ctx, request(breakout))
-				},
-				func() (ctrl.Result, error) {
-					return (&HostReconciler{Client: k8sClient, APIReader: k8sClient, Kind: compileKindSystem, AllowHostConfig: true, NewAgentClient: noDial}).Reconcile(ctx, request(system))
-				},
-			} {
-				result, err := run()
-				Expect(err).NotTo(HaveOccurred())
-				Expect(result).To(Equal(ctrl.Result{}))
-			}
 			for _, obj := range objects {
 				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
 				Expect(obj.GetFinalizers()).To(BeEmpty(), obj.GetName())
 			}
 		}
-		perKind()
+		noFinalizers()
 		compile()
 		for _, obj := range objects {
 			Expect(condition(obj, ConditionCompiled).Status).To(Equal(metav1.ConditionTrue), condition(obj, ConditionCompiled).Message)
 			Expect(condition(obj, "Ready")).To(be(metav1.ConditionUnknown, appliedReasonPending, ""), obj.GetName())
 		}
 		Expect(vlan.Status.Exists).To(BeNil())
-		Expect(vlan.Status.AdoptionDigest).To(BeEmpty())
 		Expect(vlan.Status.RuntimeVerified).To(BeFalse())
-		Expect(breakout.Status.Mode).To(BeEmpty())
 
 		report(func(st *api.SwitchConfigStatus, gen int64) {
 			applied(st, gen)
 			st.VLANs = &api.SwitchConfigVLANsStatus{Generation: gen, Items: []api.SwitchConfigVLANStatus{{ID: 10,
 				Members: []api.SwitchVLANObservedMember{{InterfaceName: "Ethernet0", TaggingMode: "tagged"}}}}}
 		})
-		perKind()
+		noFinalizers()
 		compile()
 		for _, obj := range objects {
 			Expect(condition(obj, "Ready")).To(be(metav1.ConditionTrue, appliedReasonApplied, ""), obj.GetName())
@@ -471,7 +410,7 @@ var _ = Describe("Objects of a switchlet switch", Serial, func() {
 		Expect(vlan.Status.PersistenceVerified).To(BeTrue())
 		Expect(condition(port, "Synced").Status).To(Equal(metav1.ConditionTrue))
 		Expect(port.Status.PortConfiguration.ConfigurationVerified).To(BeTrue())
-		for _, obj := range []client.Object{port, breakout, system} {
+		for _, obj := range []client.Object{port, system} {
 			Expect(condition(obj, "RuntimeReady")).To(be(metav1.ConditionUnknown, objectReasonRuntimeNotReported, ""), obj.GetName())
 		}
 		Expect(condition(system, "RecoveryReady").Status).To(Equal(metav1.ConditionTrue))
@@ -481,7 +420,7 @@ var _ = Describe("Objects of a switchlet switch", Serial, func() {
 		for _, obj := range objects {
 			versions[obj.GetName()] = obj.GetResourceVersion()
 		}
-		perKind()
+		noFinalizers()
 		compile()
 		for _, obj := range objects {
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
@@ -496,25 +435,18 @@ var _ = Describe("Objects of a switchlet switch", Serial, func() {
 		Expect(port.Status.PortConfiguration.Conditions).To(BeEmpty())
 	})
 
-	It("leave an object with a finalizer of push delivery to its per-kind reconciler, without an error", func() {
+	It("deliver an object with a finalizer of push delivery, and report the finalizer as Ready", func() {
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(vrf), vrf)).To(Succeed())
 		vrf.Finalizers = []string{networkRecoveryFinalizer}
-		vrf.Annotations = map[string]string{networkTargetAnnotation: "of-push-delivery"}
+		vrf.Annotations = map[string]string{"sonic.k8c.io/network-target": "of-push-delivery"}
 		Expect(k8sClient.Update(ctx, vrf)).To(Succeed())
-		perKind := &NetworkReconciler{Client: k8sClient, APIReader: k8sClient, Kind: "VRF", AllowNetworkConfig: true, NewAgentClient: noDial}
-		reconcile := func() {
-			GinkgoHelper()
-			_, err := perKind.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(vrf)})
-			Expect(err).NotTo(HaveOccurred())
-			compile()
-		}
-		reconcile()
+		compile()
 		report(applied)
-		reconcile()
+		compile()
 		Expect(condition(vrf, "Ready")).To(be(metav1.ConditionUnknown, networkReasonSwitchletRecoveryPending, networkRecoveryFinalizer))
 		Expect(condition(vrf, ConditionApplied).Status).To(Equal(metav1.ConditionTrue))
 		version := vrf.ResourceVersion
-		reconcile()
+		compile()
 		Expect(condition(vrf, "Ready").Reason).To(Equal(networkReasonSwitchletRecoveryPending))
 		Expect(vrf.ResourceVersion).To(Equal(version), "one writer per condition")
 
@@ -523,46 +455,19 @@ var _ = Describe("Objects of a switchlet switch", Serial, func() {
 		vrf.Finalizers = nil
 		Expect(k8sClient.Update(ctx, vrf)).To(Succeed())
 		Expect(pushFinalizerChanged.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: vrf})).To(BeTrue(), "the compiler takes over")
-		reconcile()
-		Expect(condition(vrf, "Ready")).To(be(metav1.ConditionTrue, appliedReasonApplied, ""))
-		Expect(vrf.Annotations).To(HaveKey(networkTargetAnnotation))
-	})
-
-	It("report the VLAN authority of push delivery without an error, whatever the spec says", func() {
-		vlan := &api.SwitchVLAN{ObjectMeta: metav1.ObjectMeta{Name: name + "-auth", Finalizers: []string{vlanAuthorityFinalizer}}, Spec: api.SwitchVLANSpec{SwitchRef: api.SwitchVLANReference{Name: name}, VLANID: 20,
-			ManagementPolicy: api.VLANManagementPolicyManage, ReconcilePolicy: api.VLANReconcilePolicyAdditive}}
-		Expect(k8sClient.Create(ctx, vlan)).To(Succeed())
-		DeferCleanup(func() {
-			_ = k8sClient.Get(ctx, client.ObjectKeyFromObject(vlan), vlan)
-			vlan.Finalizers = nil
-			_ = k8sClient.Update(ctx, vlan)
-			_ = k8sClient.Delete(ctx, vlan)
-		})
-		_, err := (&SwitchVLANReconciler{Client: k8sClient, APIReader: k8sClient, NewAgentClient: noDial}).Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(vlan)})
-		Expect(err).NotTo(HaveOccurred())
 		compile()
-		Expect(condition(vlan, "Ready")).To(be(metav1.ConditionFalse, vlanReasonSwitchletAuthorityPending, "kubectl sonic reprovision finalizers"))
+		Expect(condition(vrf, "Ready")).To(be(metav1.ConditionTrue, appliedReasonApplied, ""))
+		Expect(vrf.Annotations).To(HaveKey("sonic.k8c.io/network-target"))
 	})
 
-	It("converge under a running manager, and go back to the per-kind reconcilers with push delivery", func() {
+	It("converge under a running manager", func() {
 		vlan := &api.SwitchVLAN{ObjectMeta: metav1.ObjectMeta{Name: name + "-v30"}, Spec: api.SwitchVLANSpec{SwitchRef: api.SwitchVLANReference{Name: name}, VLANID: 30,
 			ManagementPolicy: api.VLANManagementPolicyManage, ReconcilePolicy: api.VLANReconcilePolicyAdditive}}
 		Expect(k8sClient.Create(ctx, vlan)).To(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(ctx, vlan) })
 		mgr, err := ctrl.NewManager(cfg, ctrl.Options{Scheme: k8sClient.Scheme(), Metrics: metricsserver.Options{BindAddress: "0"}, Controller: ctrlconfig.Controller{SkipNameValidation: ptrTo(true)}})
 		Expect(err).NotTo(HaveOccurred())
-		// Other specs leave push switches behind: only dials of this switch
-		// count.
-		var ours atomic.Int64
-		dial := func(_ context.Context, _ client.Reader, ref *corev1.LocalObjectReference, _ string) (agentclient.SwitchAgentClient, error) {
-			if ref.Name == name {
-				ours.Add(1)
-			}
-			return nil, errors.New("no agent")
-		}
 		Expect((&SwitchConfigReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr)).To(Succeed())
-		Expect((&NetworkReconciler{Client: mgr.GetClient(), Kind: "VRF", AllowNetworkConfig: true, NewAgentClient: dial}).SetupWithManager(mgr)).To(Succeed())
-		Expect((&SwitchVLANReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), NewAgentClient: dial}).SetupWithManager(mgr)).To(Succeed())
 		runCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
 		go func() { defer close(done); _ = mgr.Start(runCtx) }()
@@ -592,7 +497,6 @@ var _ = Describe("Objects of a switchlet switch", Serial, func() {
 		Eventually(ready(vlan), wait, tick).Should(Equal("True/" + appliedReasonApplied))
 		versions := vrf.ResourceVersion + vlan.ResourceVersion
 		Consistently(func() string { _, _ = ready(vrf)(), ready(vlan)(); return vrf.ResourceVersion + vlan.ResourceVersion }, 3*time.Second, tick).Should(Equal(versions))
-		Expect(ours.Load()).To(BeZero())
 
 		By("noticing that the switchlet stopped")
 		Eventually(func() error {
@@ -603,17 +507,5 @@ var _ = Describe("Objects of a switchlet switch", Serial, func() {
 			return k8sClient.Status().Update(ctx, sw)
 		}, wait, tick).Should(Succeed())
 		Eventually(ready(vrf), wait, tick).Should(Equal("Unknown/" + factsReasonNotConnected))
-
-		By("handing the objects back when the switch is delivered by push")
-		Eventually(func() error {
-			if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(sw), sw); err != nil {
-				return err
-			}
-			sw.Spec.ConfigDelivery = api.ConfigDeliveryPush
-			return k8sClient.Update(ctx, sw)
-		}, wait, tick).Should(Succeed())
-		Expect(switchutil.DeliveredBySwitchlet(sw)).To(BeFalse())
-		Eventually(ours.Load, wait, tick).Should(BeNumerically(">=", 2))
-		Eventually(ready(vlan), wait, tick).ShouldNot(ContainSubstring(factsReasonNotConnected))
 	})
 })

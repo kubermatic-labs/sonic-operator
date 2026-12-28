@@ -20,12 +20,6 @@ type SwitchArtifactRolloutSpecApplyConfiguration struct {
 	Selector *v1.LabelSelectorApplyConfiguration `json:"selector,omitempty"`
 	// Template is the SwitchArtifact spec released to each switch.
 	Template *SwitchArtifactTemplateSpecApplyConfiguration `json:"template,omitempty"`
-	// RetainSlots are taken from each switch's existing SwitchArtifact
-	// instead of the template, for per-switch content. The agent's TLS pair
-	// (AgentCertificate, AgentKey) can never be declared in the template, so
-	// a bundle that carries it must retain it. A switch without a
-	// SwitchArtifact that declares every retained slot is held back.
-	RetainSlots []string `json:"retainSlots,omitempty"`
 	// BatchSize is the largest number of switches released together.
 	BatchSize *int32 `json:"batchSize,omitempty"`
 	// Stages orders the rollout. Every switch of a stage is updated before
@@ -84,16 +78,6 @@ func (b *SwitchArtifactRolloutSpecApplyConfiguration) WithSelector(value *v1.Lab
 // If called multiple times, the Template field is set to the value of the last call.
 func (b *SwitchArtifactRolloutSpecApplyConfiguration) WithTemplate(value *SwitchArtifactTemplateSpecApplyConfiguration) *SwitchArtifactRolloutSpecApplyConfiguration {
 	b.Template = value
-	return b
-}
-
-// WithRetainSlots adds the given value to the RetainSlots field in the declarative configuration
-// and returns the receiver, so that objects can be build by chaining "With" function invocations.
-// If called multiple times, values provided by each call will be appended to the RetainSlots field.
-func (b *SwitchArtifactRolloutSpecApplyConfiguration) WithRetainSlots(values ...string) *SwitchArtifactRolloutSpecApplyConfiguration {
-	for i := range values {
-		b.RetainSlots = append(b.RetainSlots, values[i])
-	}
 	return b
 }
 

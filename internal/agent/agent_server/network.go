@@ -18,14 +18,6 @@ func (s *proxyServer) GetNetworkResource(ctx context.Context, request *pb.Networ
 	return s.networkResource(ctx, request, "get")
 }
 
-func (s *proxyServer) EnsureNetworkResource(ctx context.Context, request *pb.NetworkRequest) (*pb.NetworkResponse, error) {
-	return s.networkResource(ctx, request, "ensure")
-}
-
-func (s *proxyServer) RecoverNetworkResource(ctx context.Context, request *pb.NetworkRequest) (*pb.NetworkResponse, error) {
-	return s.networkResource(ctx, request, "recover")
-}
-
 func (s *proxyServer) networkResource(ctx context.Context, request *pb.NetworkRequest, operation string) (*pb.NetworkResponse, error) {
 	r := &agent.NetworkRequest{Kind: request.GetKind(), OwnerID: request.GetOwnerId(), Spec: request.GetSpecJson()}
 	if err := agent.ValidateNetworkRequest(r, operation != "get"); err != nil {

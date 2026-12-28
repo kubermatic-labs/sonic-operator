@@ -13,20 +13,10 @@
 # covers the address the generation is confirmed through. That route is more
 # specific than eth0's, so the packets leave through the front panel and the
 # generation cannot be confirmed. The agent's transaction engine rolls it
-# back at the deadline. With VLAB_DELIVERY=switchlet the address is that of
-# kube-apiserver, which the switchlet confirms with its status write; with
-# push it is the lab host's, as the switch sees it.
+# back at the deadline. The address is that of kube-apiserver, which the
+# switchlet confirms with its status write.
 #
-# Needs VLAB_DELIVERY=switchlet. With VLAB_DELIVERY=push it needs
-# the agent with -switchconfig-transactions, the rollback watchdog
-# (test/emulation/clos/install_watchdog.sh) and the manager with SwitchConfig
-# delivery and network writes:
-#
-#   AGENT_ARGS="-read-only=false -allow-network-config \
-#     -network-journal-dir /var/lib/sonic-operator-network \
-#     -switchconfig-transactions -transaction-journal-dir /var/lib/sonic-operator-txn"
-#   VLAB_MANAGER_ARGS="--observe-only=false --allow-network-config \
-#     --enable-switchconfig-compiler --deliver-switchconfig"
+# Needs the manager with --enable-switchconfig-compiler; skipped otherwise.
 
 set -euo pipefail
 
@@ -44,14 +34,14 @@ source "${VLAB_DIR}/switchlet.sh"
 SC_NAMESPACE="sonic-switches"
 OBJECT="vlab-020-mgmt-cut"
 
-sl::require_delivery
+sl::require_leaf
 sw="${SL_SW}" ip="${SL_IP}"
 
 # The agent applies only while the independent rollback watchdog runs, unless
 # it was started with -allow-transactions-without-watchdog.
 if ! sl::has_flag allow-transactions-without-watchdog; then
   [[ "$(vlab::ssh "${ip}" "systemctl is-active sonic-operator-host-recovery.timer" | tr -d '\r')" == "active" ]] ||
-    vlab::skip "the rollback watchdog is not installed on ${sw} (test/emulation/clos/install_watchdog.sh)"
+    vlab::die "${sw}: the rollback watchdog does not run"
 fi
 
 cleanup() {
@@ -77,7 +67,7 @@ cut_absent() {
 # The path is only tried once the cut is gone if SSH can tell: a try through
 # the cut takes until its timeout.
 rolled_back_and_reachable() {
-  if vlab::switchlet_lab; then cut_absent && sl::path_ok; else sl::path_ok && ! cut_present; fi
+  cut_absent && sl::path_ok
 }
 if cut_present; then
   vlab::die "${sw}: ${cut_key} exists before the scenario"
@@ -119,23 +109,16 @@ vlab::wait_for 180 5 "the SwitchConfig generation with ${OBJECT}" compiled || vl
 cut_generation="$(switchconfig_field '{.metadata.generation}')"
 vlab::log "generation ${cut_generation} cuts the management path"
 
-# The manager records attemptedGeneration when it sends. A switchlet writes it
-# to confirm, which the cut prevents, so there the generation counts as sent
-# once the cut is in CONFIG_DB. SSH does not depend on the path it cuts.
-attempted() {
-  if vlab::switchlet_lab; then
-    cut_present
-  else
-    [[ "$(switchconfig_field '{.status.attemptedGeneration}')" == "${cut_generation}" ]]
-  fi
-}
-if ! vlab::wait_for 300 2 "generation ${cut_generation} to be sent" attempted; then
+# The switchlet reports attemptedGeneration with the status write that confirms,
+# which the cut prevents, so the generation counts as sent once the cut is in
+# CONFIG_DB. SSH does not depend on the path it cuts.
+if ! vlab::wait_for 300 2 "generation ${cut_generation} to be sent" cut_present; then
   kubectl get switchl3interface "${OBJECT}" -o yaml >&2 || true
   vlab::die "generation ${cut_generation} was not sent"
 fi
 sent_at=${SECONDS}
 
-# Applied: the agent stops answering the lab host.
+# Applied: the switch does not reach kube-apiserver any more.
 cut_seen=0
 until ((SECONDS - sent_at > VLAB_TXN_DEADLINE)); do
   if ! sl::path_ok; then

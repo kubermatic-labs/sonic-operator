@@ -20,7 +20,6 @@ import (
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/controller"
-	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet"
 )
 
@@ -56,9 +55,6 @@ func (factsBackend) GetInterfaceNeighbor(_ context.Context, i *agent.Interface) 
 // SwitchInterfaces and reports their state. A declared port is then
 // delivered. The switch has no address the manager could dial.
 func TestSwitchletSwitchConvergesFromNothing(t *testing.T) {
-	before := switchutil.SwitchletDeliveryEnabled()
-	switchutil.EnableSwitchletDelivery(true)
-	t.Cleanup(func() { switchutil.EnableSwitchletDelivery(before) })
 	e := newSwitchletEnv(t, "sl-facts", switchletEnvOptions{config: func(e *switchletEnv, c *switchlet.Config) {
 		c.Facts, c.FactsInterval = factsBackend{e.backend}, 500*time.Millisecond
 	}})
@@ -68,7 +64,7 @@ func TestSwitchletSwitchConvergesFromNothing(t *testing.T) {
 	}
 	for _, setup := range []func(ctrl.Manager) error{
 		(&controller.SwitchReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}).SetupWithManager,
-		(&controller.SwitchInterfaceReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), ObserveOnly: true}).SetupWithManager,
+		(&controller.SwitchInterfaceReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}).SetupWithManager,
 		(&controller.SwitchConfigReconciler{Client: mgr.GetClient()}).SetupWithManager,
 	} {
 		if err := setup(mgr); err != nil {

@@ -15,20 +15,8 @@ type SwitchArtifactTemplateSpecApplyConfiguration struct {
 	// Switchlet declares a switchlet release. The rollout must then live in
 	// the sonic-switches namespace; it names each SwitchArtifact after its
 	// switch.
-	Switchlet *ArtifactSwitchletReleaseApplyConfiguration `json:"switchlet,omitempty"`
-	Bootstrap *ArtifactBootstrapSpecApplyConfiguration    `json:"bootstrap,omitempty"`
-	// BootstrapMigrationFrom is written to each SwitchArtifact as
-	// spec.bootstrapMigrationFrom. The SwitchArtifact's own rules apply: a
-	// SwitchArtifact whose bootstrap would change without it is refused by the
-	// API server, and the rollout records that switch as failed.
-	BootstrapMigrationFrom *string `json:"bootstrapMigrationFrom,omitempty"`
-	RetireLegacyHook       *bool   `json:"retireLegacyHook,omitempty"`
-	Activation             *string `json:"activation,omitempty"`
-	// Required with files.
-	Baseline         *string                                 `json:"baseline,omitempty"`
-	ManagementPolicy *string                                 `json:"managementPolicy,omitempty"`
-	Files            []ArtifactFileApplyConfiguration        `json:"files,omitempty"`
-	Agent            *ArtifactAgentOptionsApplyConfiguration `json:"agent,omitempty"`
+	Switchlet        *ArtifactSwitchletReleaseApplyConfiguration `json:"switchlet,omitempty"`
+	ManagementPolicy *string                                     `json:"managementPolicy,omitempty"`
 }
 
 // SwitchArtifactTemplateSpecApplyConfiguration constructs a declarative configuration of the SwitchArtifactTemplateSpec type for use with
@@ -45,71 +33,10 @@ func (b *SwitchArtifactTemplateSpecApplyConfiguration) WithSwitchlet(value *Arti
 	return b
 }
 
-// WithBootstrap sets the Bootstrap field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Bootstrap field is set to the value of the last call.
-func (b *SwitchArtifactTemplateSpecApplyConfiguration) WithBootstrap(value *ArtifactBootstrapSpecApplyConfiguration) *SwitchArtifactTemplateSpecApplyConfiguration {
-	b.Bootstrap = value
-	return b
-}
-
-// WithBootstrapMigrationFrom sets the BootstrapMigrationFrom field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the BootstrapMigrationFrom field is set to the value of the last call.
-func (b *SwitchArtifactTemplateSpecApplyConfiguration) WithBootstrapMigrationFrom(value string) *SwitchArtifactTemplateSpecApplyConfiguration {
-	b.BootstrapMigrationFrom = &value
-	return b
-}
-
-// WithRetireLegacyHook sets the RetireLegacyHook field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the RetireLegacyHook field is set to the value of the last call.
-func (b *SwitchArtifactTemplateSpecApplyConfiguration) WithRetireLegacyHook(value bool) *SwitchArtifactTemplateSpecApplyConfiguration {
-	b.RetireLegacyHook = &value
-	return b
-}
-
-// WithActivation sets the Activation field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Activation field is set to the value of the last call.
-func (b *SwitchArtifactTemplateSpecApplyConfiguration) WithActivation(value string) *SwitchArtifactTemplateSpecApplyConfiguration {
-	b.Activation = &value
-	return b
-}
-
-// WithBaseline sets the Baseline field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Baseline field is set to the value of the last call.
-func (b *SwitchArtifactTemplateSpecApplyConfiguration) WithBaseline(value string) *SwitchArtifactTemplateSpecApplyConfiguration {
-	b.Baseline = &value
-	return b
-}
-
 // WithManagementPolicy sets the ManagementPolicy field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the ManagementPolicy field is set to the value of the last call.
 func (b *SwitchArtifactTemplateSpecApplyConfiguration) WithManagementPolicy(value string) *SwitchArtifactTemplateSpecApplyConfiguration {
 	b.ManagementPolicy = &value
-	return b
-}
-
-// WithFiles adds the given value to the Files field in the declarative configuration
-// and returns the receiver, so that objects can be build by chaining "With" function invocations.
-// If called multiple times, values provided by each call will be appended to the Files field.
-func (b *SwitchArtifactTemplateSpecApplyConfiguration) WithFiles(values ...*ArtifactFileApplyConfiguration) *SwitchArtifactTemplateSpecApplyConfiguration {
-	for i := range values {
-		if values[i] == nil {
-			panic("nil value passed to WithFiles")
-		}
-		b.Files = append(b.Files, *values[i])
-	}
-	return b
-}
-
-// WithAgent sets the Agent field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Agent field is set to the value of the last call.
-func (b *SwitchArtifactTemplateSpecApplyConfiguration) WithAgent(value *ArtifactAgentOptionsApplyConfiguration) *SwitchArtifactTemplateSpecApplyConfiguration {
-	b.Agent = value
 	return b
 }

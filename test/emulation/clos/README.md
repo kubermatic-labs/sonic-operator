@@ -22,7 +22,7 @@ The following tools must be installed on the host:
 - **kind** - Kubernetes in Docker (for local Kubernetes cluster)
 - **kubectl** - Kubernetes command-line tool
 - **sshpass** - SSH password automation utility
-- **docker**, **git**, **make**, **curl**, **openssl**, **jq**
+- **docker**, **git**, **make**, **curl**, **jq**
 
 The host needs KVM (`/dev/kvm`): every switch is a SONiC virtual machine. Plan
 for about 4 GB of RAM per switch and about 25 GB of free disk for the first
@@ -36,7 +36,6 @@ clos/
 ├── deploy.sh             - Deployment automation script
 ├── build_sonic_image.sh  - Builds the SONiC VM image and pushes it to a local registry
 ├── init_setup.sh         - Node initialization
-├── redeploy_agent.sh     - Builds the agent from this checkout and starts it on every switch
 ├── destroy.sh            - Infrastructure cleanup script
 └── README.md          - This file
 ```
@@ -77,20 +76,10 @@ and pushes it to a local registry container (`clos-lab-registry`) on the `kind`
 Docker network. The download and build happen once; the result is cached in
 `~/.cache/sonic-operator-lab` and reused by later deployments.
 
-### Agent and TLS
-The agent only serves gRPC over mutual TLS. `redeploy_agent.sh` builds the agent
-from this checkout, creates a throwaway CA with a server and a client
-certificate in `.lab-tls/` (not committed) and starts the agent on every switch.
-By default the agent accepts network configuration writes; run the script with
-`AGENT_ARGS=""` for a read-only agent. Run it again after changing agent code.
-
-The operator needs the client certificate to reach the agents:
-```bash
-export SONIC_AGENT_TLS_CERT_FILE=$PWD/.lab-tls/client.crt
-export SONIC_AGENT_TLS_KEY_FILE=$PWD/.lab-tls/client.key
-export SONIC_AGENT_TLS_CA_FILE=$PWD/.lab-tls/ca.crt
-export SONIC_AGENT_TLS_SERVER_NAME=sonic-agent
-```
+### Agent
+`deploy.sh` starts no agent on the switches. [`test/vlab/up.sh`](../../vlab/README.md)
+runs `deploy.sh`, starts the manager with enrollment and installs the switchlet on
+every switch with its generated ZTP script.
 
 ## Setup Steps
 
@@ -116,7 +105,6 @@ Deploy the full topology to Kubernetes:
 - Applies topology configuration to cluster
 - Waits for services to be ready (180 seconds)
 - Configures DNS on each SONiC node via SSH
-- Builds the agent and starts it with TLS on port 57400 on each SONiC node
 - Creates CRs for the switches
 - Displays external IPs for all services
 
@@ -145,4 +133,4 @@ Tear down the entire lab environment:
 - Removes kube-vip configmap, daemonset, and cloud controller
 - Cleans up kube-vip RBAC resources
 - Removes all related Kubernetes objects
-- Removes the local image registry and the lab TLS material (the image build cache stays)
+- Removes the local image registry (the image build cache stays)

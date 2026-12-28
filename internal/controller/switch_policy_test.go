@@ -385,16 +385,11 @@ var _ = Describe("Switch identity admission policies", Ordered, func() {
 	It("accepts only complete switchlet releases", func() {
 		sha := strings.Repeat("b", 64)
 		for name, mutate := range map[string]func(*api.SwitchArtifact){
-			"other name": func(a *api.SwitchArtifact) { a.Name = "other" },
-			"files too": func(a *api.SwitchArtifact) {
-				a.Spec.Files = []api.ArtifactFile{{Slot: "AgentBinary", SHA256: sha, Chunks: []api.ArtifactContentRef{{Kind: "ConfigMap", Name: "x", Key: "x", UID: "x"}}}}
-			},
-			"baseline too":     func(a *api.SwitchArtifact) { a.Spec.Baseline = "x" },
+			"other name":       func(a *api.SwitchArtifact) { a.Name = "other" },
 			"no release":       func(a *api.SwitchArtifact) { a.Spec.Switchlet = nil; a.Spec.ManagementPolicy = "Observe" },
 			"user in the URL":  func(a *api.SwitchArtifact) { a.Spec.Switchlet.URL = "https://user:pw@releases.example/s" },
 			"other scheme":     func(a *api.SwitchArtifact) { a.Spec.Switchlet.URL = "file:///etc/passwd" },
 			"malformed digest": func(a *api.SwitchArtifact) { a.Spec.Switchlet.SHA256 = "sha256:" + sha },
-			"next boot":        func(a *api.SwitchArtifact) { a.Spec.Activation = "PlatformNextBoot" },
 		} {
 			a := &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: "schema"},
 				Spec: api.SwitchArtifactSpec{SwitchName: "schema", ManagementPolicy: "Manage", Switchlet: &api.ArtifactSwitchletRelease{URL: "https://releases.example/s?sig=x", SHA256: sha}}}

@@ -47,8 +47,8 @@ func IsDeleteBlocked(err error) bool {
 //     pre-existing values owned, so a delete could remove foreign buffers.
 //   - BGP: the traditional mode keeps FRR state that CONFIG_DB does not undo.
 //   - DHCPRelay: its runtime activation is not undone by CONFIG_DB.
-//   - MLAG, EVPN, EVPNPeer and FRRMigration: their writes are bound to
-//     peer, mapping or migration state outside the record.
+//   - MLAG, EVPN and EVPNPeer: their writes are bound to peer or mapping
+//     state outside the record.
 //
 // VLAN is listed for its deletionPolicy Delete: after the L2VNI mappings and
 // VLAN interfaces that use the VLAN, before the port channels that are its

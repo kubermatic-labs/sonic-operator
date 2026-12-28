@@ -42,9 +42,8 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
 )
 
-// Applier is the agent side: the same SwitchConfig path the gRPC
-// ApplySwitchConfig uses, with the same write gates, transaction engine,
-// ownership record and latch.
+// Applier is the agent side: the write gates, the transaction engine, the
+// ownership record and the latch.
 type Applier interface {
 	// ApplySwitchConfig applies one generation through the transaction
 	// engine and returns the generation status code (agent errors; 0 is
