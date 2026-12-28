@@ -642,7 +642,21 @@ applied, the switchlet compares it with `docker_routing_config_mode` and
 If the switch is configured for another mode, or the two fields contradict
 each other, nothing is applied and `Configured` is `False` with reason
 `RoutingModeMismatch`. The switchlet looks again every 5 minutes. Provision
-the switch with the mode the SwitchConfig names.
+the switch with the mode the SwitchConfig names. The refusal holds back the
+whole generation, also changes that have nothing to do with routing; what the
+switch runs stays as it is.
+
+The compiler takes the mode from the first of these that applies:
+
+1. A managed `SwitchFRRMigration`, once it is approved. Until then no mode is
+   named.
+2. `spec.baseConfiguration.frrMode` of the Switch (see
+   [Base configuration](provisioning.md#base-configuration)), if the switch has
+   `configDelivery: Switchlet` and its SwitchConfig contains BGP. A switch
+   without BGP runs in either mode.
+
+Otherwise `frrMode` is empty and the mode is not checked: BGP on a switch in
+another mode then fails while it is applied, and the generation is rolled back.
 
 SNMP credentials are sent only to the agent's own transaction engine. They
 are never in the status, in a log, or in the output of `kubectl sonic diff`.

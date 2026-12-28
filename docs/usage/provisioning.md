@@ -226,6 +226,13 @@ waits until `frrcfgd` runs. Without `frrMode` the mode is left as it is. A
 switch that is in this mode already is left alone, whatever else it is
 configured with.
 
+On a switch with `configDelivery: Switchlet` that runs BGP, the mode is also
+checked later: the switchlet applies no generation while the switch is in
+another mode (`RoutingModeMismatch`, see
+[System and management](switchlet.md#system-and-management)).
+So do not add `frrMode` to a switch that is running already and did not get the
+mode at first boot. If you did, remove it again, or reinstall the switch.
+
 The script changes the mode only on a switch without routing configuration.
 Otherwise it stops with "Nothing was changed", before it sets the hostname,
 and names what it found:

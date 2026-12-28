@@ -41,7 +41,8 @@ const compiledReasonRolloutPending = "RolloutPending"
 // covers what selection reads besides the spec: whether the mapping is a
 // verified Subnet product (its owner reference, name and labels and the
 // Subnet's status, see verifySubnetMapping) and, for a verified one, its
-// labels. The compiler records it on the Switch with each result; the
+// labels. For the Switch itself it covers only the base configuration's FRR
+// mode. The compiler records it on the Switch with each result; the
 // staged rollout computes it from the same objects to tell a switch the
 // compiler has not reached yet from one without a change. Only spec changes
 // bump an object's generation, so the compiler's own status writes on the
@@ -67,6 +68,9 @@ func compileInputs(schemaVersion int32, sources []compileSource) string {
 		}
 		if s.SubnetProduct {
 			in.SubnetProduct, in.Labels = true, s.Obj.GetLabels()
+		}
+		if sw, ok := s.Obj.(*api.Switch); ok {
+			in.Generation, in.Evidence = 0, string(sw.Spec.BaseConfiguration.FRRMode)
 		}
 		if m, ok := s.Obj.(*api.SwitchFRRMigration); ok {
 			st := m.Status

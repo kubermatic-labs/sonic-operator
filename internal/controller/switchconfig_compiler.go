@@ -1330,6 +1330,9 @@ func (c *compiler) assemble(schemaVersion int32) api.SwitchConfigSpec {
 	if c.frrMode != "" {
 		c.ensureSystem().FRRMode = c.frrMode
 		addShared("DEVICE_METADATA", "localhost", "docker_routing_config_mode")
+	} else if mode := c.baseFRRMode(); mode != "" {
+		// ZTP set the mode; no delivery writes it, so it is not claimed.
+		c.ensureSystem().FRRMode = mode
 	}
 	spec.System = c.system
 	spec.Management = c.management
