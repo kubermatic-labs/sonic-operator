@@ -18,10 +18,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 )
 
 func setPaused(name string, paused bool) {
@@ -33,6 +35,14 @@ func setPaused(name string, paused bool) {
 		sw.Spec.PauseReason = "CHG-7"
 	}
 	Expect(k8sClient.Update(ctx, sw)).To(Succeed())
+}
+
+// watchClient is k8sClient as the interceptor needs it.
+func watchClient() client.WithWatch {
+	GinkgoHelper()
+	c, err := client.NewWithWatch(cfg, client.Options{Scheme: scheme.Scheme})
+	Expect(err).NotTo(HaveOccurred())
+	return c
 }
 
 var _ = Describe("Switch pause", func() {
@@ -113,6 +123,106 @@ var _ = Describe("Switch pause", func() {
 		Expect(compiled(name).Reason).To(Equal(compiledReasonCompiled))
 	})
 
+	It("carries the pause to the SwitchConfig without a new generation, and the resume with the newest one", func() {
+		const name = "pause-carry-a"
+		r := setup(name)
+		addVRF(name, "VrfA")
+		reconcile(r, name)
+		sc := switchConfig(name)
+		Expect(sc.Annotations).NotTo(HaveKey(api.SwitchConfigAnnotationPaused))
+		sc.Status.AppliedGeneration, sc.Status.AttemptedGeneration = sc.Generation, sc.Generation
+		sc.Status.Driver = &api.SwitchConfigDriverStatus{Name: "sonic-community", Capabilities: []string{api.SwitchConfigCapabilityPause}}
+		Expect(k8sClient.Status().Update(ctx, sc)).To(Succeed())
+		reconcile(r, name)
+
+		By("marking a paused switch and changing nothing else")
+		setPaused(name, true)
+		added := addVRF(name, "VrfB")
+		reconcile(r, name)
+		held := switchConfig(name)
+		Expect(held.Annotations).To(And(HaveKeyWithValue(api.SwitchConfigAnnotationPaused, "true"), HaveKeyWithValue(api.SwitchConfigAnnotationPauseReason, "CHG-7")))
+		Expect(held.Generation).To(Equal(sc.Generation))
+		Expect(held.Spec).To(Equal(sc.Spec), "the pause carried held configuration to the switch")
+		Expect(held.Status).To(Equal(sc.Status))
+		Expect(compiled(name).Reason).To(Equal(api.SwitchReasonPaused))
+		sw := &api.Switch{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, sw)).To(Succeed())
+		Expect(sw.Status.SwitchConfigGeneration).To(Equal(sw.Status.AppliedSwitchConfigGeneration))
+		reconcile(r, name)
+		Expect(switchConfig(name).ResourceVersion).To(Equal(held.ResourceVersion), "a marked SwitchConfig is written again")
+
+		By("resuming and writing the held change in one write")
+		var writes []string
+		r.Client = interceptor.NewClient(watchClient(), interceptor.Funcs{
+			Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				if next, ok := obj.(*api.SwitchConfig); ok {
+					writes = append(writes, fmt.Sprintf("update paused=%t vrfs=%d", api.SwitchConfigPaused(next), len(next.Spec.VRFs)))
+				}
+				return c.Update(ctx, obj, opts...)
+			},
+			Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+				if _, ok := obj.(*api.SwitchConfig); ok {
+					writes = append(writes, "patch")
+				}
+				return c.Patch(ctx, obj, patch, opts...)
+			},
+		})
+		setPaused(name, false)
+		reconcile(r, name)
+		Expect(writes).To(Equal([]string{"update paused=false vrfs=2"}))
+		after := switchConfig(name)
+		Expect(after.Generation).To(Equal(sc.Generation + 1))
+		Expect(after.Annotations).NotTo(Or(HaveKey(api.SwitchConfigAnnotationPaused), HaveKey(api.SwitchConfigAnnotationPauseReason)))
+
+		By("resuming with nothing held")
+		Expect(added.Name).NotTo(BeEmpty())
+		r.Client = k8sClient
+		setPaused(name, true)
+		reconcile(r, name)
+		Expect(api.SwitchConfigPaused(switchConfig(name))).To(BeTrue())
+		setPaused(name, false)
+		reconcile(r, name)
+		Expect(api.SwitchConfigPaused(switchConfig(name))).To(BeFalse())
+		Expect(switchConfig(name).Generation).To(Equal(after.Generation))
+	})
+
+	It("carries the pause and the resume when the compiler cannot write the SwitchConfig", func() {
+		const name = "pause-carry-b"
+		r := setup(name)
+		addVRF(name, "VrfA")
+		reconcile(r, name)
+		gen := switchConfig(name).Generation
+		addVRF(name, "VrfB")
+		r.SizeBudget = 1
+		for _, paused := range []bool{true, false} {
+			setPaused(name, paused)
+			reconcile(r, name)
+			Expect(compiled(name).Reason).To(Equal(compiledReasonTooLarge))
+			Expect(api.SwitchConfigPaused(switchConfig(name))).To(Equal(paused))
+			Expect(switchConfig(name).Generation).To(Equal(gen))
+		}
+	})
+
+	It("does not take the pause off on the word of an old cache", func() {
+		const name = "pause-carry-c"
+		r := setup(name)
+		addVRF(name, "VrfA")
+		reconcile(r, name)
+		old := &api.Switch{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, old)).To(Succeed())
+		setPaused(name, true)
+		reconcile(r, name)
+		r.Client = interceptor.NewClient(watchClient(), interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if sw, ok := obj.(*api.Switch); ok {
+				old.DeepCopyInto(sw)
+				return nil
+			}
+			return c.Get(ctx, key, obj, opts...)
+		}})
+		_, _ = r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
+		Expect(api.SwitchConfigPaused(switchConfig(name))).To(BeTrue())
+	})
+
 	It("halts a staged rollout at the deadline on a released switch that stays paused", func() {
 		const fabric = "pause-fabric"
 		names := []string{"pause-roll-a", "pause-roll-b"}
@@ -184,20 +294,61 @@ var _ = Describe("Switch pause", func() {
 func TestPausedCondition(t *testing.T) {
 	t.Parallel()
 	sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf", Generation: 3}}
-	setPausedCondition(sw)
+	setPausedCondition(sw, "")
 	if len(sw.Status.Conditions) != 0 {
 		t.Fatalf("a switch that was never paused got %+v", sw.Status.Conditions)
 	}
 	sw.Spec.Paused, sw.Spec.PauseReason = true, "CHG-9"
-	setPausedCondition(sw)
+	setPausedCondition(sw, "E.")
 	c := meta.FindStatusCondition(sw.Status.Conditions, api.SwitchConditionPaused)
 	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != api.SwitchReasonPaused || !strings.Contains(c.Message, "CHG-9") || !strings.Contains(c.Message, "kubectl patch switch leaf") {
 		t.Fatalf("Paused: %+v", c)
 	}
 	sw.Spec.Paused = false
-	setPausedCondition(sw)
+	setPausedCondition(sw, "")
 	if c := meta.FindStatusCondition(sw.Status.Conditions, api.SwitchConditionPaused); c == nil || c.Status != metav1.ConditionFalse || c.Reason != api.SwitchReasonNotPaused {
 		t.Fatalf("Paused after the resume: %+v", c)
+	}
+}
+
+// The Paused condition says whether the switchlet enforces the pause, and names
+// a switchlet that does not.
+func TestPauseEnforcement(t *testing.T) {
+	t.Parallel()
+	config := func(paused bool, capabilities ...string) *api.SwitchConfig {
+		sc := &api.SwitchConfig{Status: api.SwitchConfigStatus{Driver: &api.SwitchConfigDriverStatus{Version: "v0.2.0-beta.1", Capabilities: capabilities}}}
+		pauseMark{paused: paused}.annotate(sc)
+		return sc
+	}
+	silent := config(true)
+	silent.Status.Driver = nil
+	enforced, old, late := config(true, "vrf", api.SwitchConfigCapabilityPause), config(true, "vrf"), config(false, api.SwitchConfigCapabilityPause)
+	for want, sc := range map[string]*api.SwitchConfig{
+		"The switchlet enforces the pause":                                 enforced,
+		"NOT enforced by the switch: its switchlet (version v0.2.0-beta.1": old,
+		"does not carry the pause yet":                                     late,
+		"has no SwitchConfig":                                              nil,
+		"has not reported":                                                 silent,
+	} {
+		if got := pauseEnforcement(sc); !strings.Contains(got, want) {
+			t.Errorf("want %q in %q", want, got)
+		}
+	}
+	if !pauseEnforcementChanged.Update(event.UpdateEvent{ObjectOld: late, ObjectNew: enforced}) || pauseEnforcementChanged.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: old}) {
+		t.Error("the Switch is not reconciled exactly when the enforcement changes")
+	}
+	s := runtime.NewScheme()
+	if err := api.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	// The SwitchConfig of the current provisioning generation counts.
+	old.Namespace, old.Name = api.SwitchConfigNamespace, "leaf-g2"
+	enforced.Namespace, enforced.Name = api.SwitchConfigNamespace, "leaf"
+	r := &SwitchReconciler{Client: fake.NewClientBuilder().WithScheme(s).WithObjects(old, enforced).Build()}
+	sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf"}, Spec: api.SwitchSpec{ProvisioningGeneration: 2, Paused: true, PauseReason: strings.Repeat("x", 256)}}
+	r.reportPause(t.Context(), sw)
+	if c := meta.FindStatusCondition(sw.Status.Conditions, api.SwitchConditionPaused); c == nil || !strings.HasSuffix(c.Message, "Upgrade the switchlet") {
+		t.Errorf("Paused: %+v", c)
 	}
 }
 

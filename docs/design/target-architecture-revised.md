@@ -380,7 +380,8 @@ When this plan was made, the manager's push delivery already sent ports, managem
 
 **Before the first production switch.** Needed for production, but it does not hold up M1 or M2:
 - The provisioning generation in the object names, so that a revoked switch sees no new configuration, with or without a maximum connection age.
-- A pause that the switch itself enforces, and watchdog upgrades without running ZTP again.
+- Watchdog upgrades without running ZTP again.
+- Done: a pause that the switch itself enforces ([Pausing a switch](/usage/switch-pause)).
 - Container identities, and with them the removal of `injectControlKubeconfig`. Until then a captured ZTP script can contain a cluster credential if a container asks for one.
 
 **Later.** Breakout changes on a running switch, the driver interface, the intent layer, OpenTelemetry, and further hardware models.

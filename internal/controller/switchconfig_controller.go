@@ -306,6 +306,12 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		current, exists = moved, true
 	}
 
+	// Before anything can end this pass: the switchlet enforces the pause.
+	pause, err := r.carryPause(ctx, sw, current, exists)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
 	version, supported := selectSchemaVersion(reportedDriver(current).SupportedSchemaVersions)
 	if !supported {
 		version = 1
@@ -327,6 +333,7 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, err
 	}
 	switchConfigSizeBytes.WithLabelValues(sw.Name).Set(float64(size))
+	pause.annotate(desired)
 
 	if reason, message := r.unwritable(current, desired, supported, size); reason != "" {
 		return r.reject(ctx, sw, sources, result, current, reason, message)
@@ -427,7 +434,7 @@ func (r *SwitchConfigReconciler) unwritable(current, desired *api.SwitchConfig, 
 // previous SwitchConfig.
 func (r *SwitchConfigReconciler) reject(ctx context.Context, sw *api.Switch, sources []compileSource, result compileResult, current *api.SwitchConfig, reason, message string) (ctrl.Result, error) {
 	objects := newSwitchletObjects(sw, current, &result.Spec, sources, result, reason, message)
-	errs := []error{r.setSwitchCompiled(ctx, sw, metav1.ConditionFalse, reason, message)}
+	errs := []error{r.resumeWithoutWrite(ctx, sw, current), r.setSwitchCompiled(ctx, sw, metav1.ConditionFalse, reason, message)}
 	for _, s := range sources {
 		outcome, ok := result.Outcomes[sourceID(s.Kind, s.Obj.GetName())]
 		if !ok {
@@ -562,7 +569,7 @@ func (r *SwitchConfigReconciler) writeSwitchConfig(ctx context.Context, current 
 		return desired, nil
 	}
 	if specEqual(&current.Spec, &desired.Spec) && reflect.DeepEqual(current.OwnerReferences, desired.OwnerReferences) &&
-		current.Annotations[switchConfigMLAGAnnotation] == desired.Annotations[switchConfigMLAGAnnotation] {
+		current.Annotations[switchConfigMLAGAnnotation] == desired.Annotations[switchConfigMLAGAnnotation] && pauseMarkOf(current) == pauseMarkOf(desired) {
 		return current, nil
 	}
 	updated := current.DeepCopy()
@@ -573,6 +580,7 @@ func (r *SwitchConfigReconciler) writeSwitchConfig(ctx context.Context, current 
 	}
 	maps.Copy(updated.Labels, desired.Labels)
 	setMLAGAnnotation(updated, desired.Annotations[switchConfigMLAGAnnotation])
+	pauseMarkOf(desired).annotate(updated)
 	if err := r.Update(ctx, updated); err != nil {
 		return nil, fmt.Errorf("update SwitchConfig: %w", err)
 	}

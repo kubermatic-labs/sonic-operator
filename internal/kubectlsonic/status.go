@@ -127,6 +127,7 @@ func SwitchStatus(ctx context.Context, c client.Reader, namespace, name string, 
 				paused = fmt.Sprintf("yes (%s): the manager starts no new write to the switch; set spec.paused to false to resume", v.sw.Spec.PauseReason)
 			}
 			row("Paused", esc(paused))
+			row("Pause enforced by the switch", esc(v.pauseEnforced()))
 		}
 		row("Provisioning generation", esc(fmt.Sprintf("%d (enrolled %d)", v.sw.Spec.ProvisioningGeneration, v.sw.Status.EnrolledProvisioningGeneration)))
 		if v.sw.Status.SKU != "" || v.sw.Status.FirmwareVersion != "" {
@@ -233,6 +234,22 @@ func (v *switchView) state() string {
 		return dash(string(v.sw.Status.State)) + ",Paused"
 	}
 	return dash(string(v.sw.Status.State))
+}
+
+// pauseEnforced says whether the switchlet of a paused switch enforces the
+// pause.
+func (v *switchView) pauseEnforced() string {
+	switch {
+	case v.config == nil:
+		return "unknown: the switch has no SwitchConfig"
+	case api.SwitchletEnforcesPause(v.config):
+		return "yes: it starts no generation and refuses commands that change it"
+	case !api.SwitchConfigPaused(v.config):
+		return "no: the SwitchConfig does not carry the pause yet"
+	case v.config.Status.Driver == nil:
+		return "unknown: the switchlet has not reported to the SwitchConfig yet"
+	}
+	return "no: its switchlet does not support the pause; it still applies the SwitchConfig it has and runs commands such as Reboot"
 }
 
 func (v *switchView) connected() string {

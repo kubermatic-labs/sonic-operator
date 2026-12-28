@@ -281,6 +281,15 @@ func (s *Switchlet) startUpgrade(ctx context.Context, a *api.SwitchArtifact, st 
 	}
 	// The claim: see the top of this file.
 	if cur := a.Status.Switchlet; cur == nil || cur.Generation != a.Generation || cur.Phase != api.ArtifactSwitchletPreparing || cur.Attempt != attempt {
+		// The manager withdraws a release that was not taken up once it sees
+		// the pause. Until then the release is left alone here. Without a
+		// SwitchConfig (errPauseUnknown) the manager's own check before the
+		// release stands: a switch whose configuration does not compile must
+		// still get a new switchlet.
+		if err := s.checkPause(ctx); err != nil && !errors.Is(err, errPauseUnknown) {
+			s.noteUpgrade("generation %d is not started: %v", a.Generation, err)
+			return retryBackoff
+		}
 		if err := s.patchUpgrade(ctx, a, report); err != nil {
 			s.noteUpgrade("not started, the report could not be written: %v", err)
 			return retryBackoff

@@ -205,9 +205,14 @@ func (e *commandEnv) startConfig(c Commander, a Applier, mod func(*Config)) (sl 
 }
 
 // startPrepared is startConfig with a change to the switchlet before its
-// command loop starts.
+// command loop starts. The switch has a SwitchConfig, as every switch has that
+// was not created paused: without one, commands that change it are refused.
 func (e *commandEnv) startPrepared(c Commander, a Applier, mod func(*Config), pre func(*Switchlet)) (sl *Switchlet, stop func()) {
 	e.t.Helper()
+	sc := &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: "leaf"}, Spec: api.SwitchConfigSpec{SchemaVersion: 1}}
+	if err := e.admin.Create(e.t.Context(), sc); err != nil && !apierrors.IsAlreadyExists(err) {
+		e.t.Fatal(err)
+	}
 	cfg := Config{Endpoint: e.ep, Credentials: e.creds, Name: "leaf", Username: e.user, Applier: a, Commander: c,
 		MinBackoff: 50 * time.Millisecond, MaxBackoff: 200 * time.Millisecond, RequestTimeout: 5 * time.Second, MaxCommandOutput: 16, CommandRecordDir: e.record, Logf: e.t.Logf,
 		Elapsed: aDayUp}

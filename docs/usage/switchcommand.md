@@ -470,6 +470,13 @@ refused.
 A `ReleaseClaims` is refused in the same cases. While it runs, the switchlet
 applies no generation.
 
+Both are also `Refused` while the switch is
+[paused](/usage/switch-pause), reason `SwitchPaused`, and when the switch has no
+`SwitchConfig` that would tell it whether it is paused, reason `PauseUnknown`.
+A refused request does not run after the resume; issue it again. A switchlet
+without the capability `pause` (`SwitchConfig.status.driver.capabilities`) does
+not refuse them.
+
 `Diff` never writes: it calls the switchlet's read of each entry
 (`GetNetworkResource`). Values of keys that may hold secrets are replaced by
 `<redacted>`, because the output is readable by everyone who may read the
@@ -524,7 +531,8 @@ kubectl sonic release leaf1 BGP/switchlet-4f1c... --yes
     EVPN object its L2VNI mappings: name both claims);
   - `TransactionInFlight`: a generation is being applied or waits for its
     confirmation;
-  - `OutsideWriteCeiling`: the write ceiling does not include the kind.
+  - `OutsideWriteCeiling`: the write ceiling does not include the kind;
+  - `SwitchPaused` or `PauseUnknown`: see [Commands](#commands).
 - If a generation cannot be applied because of kept configuration, go back to
   a generation that applies, release the claims, and then make the change.
 - Like a `Reboot`, it needs `issuedAt` and `notAfter`. It is not in the record

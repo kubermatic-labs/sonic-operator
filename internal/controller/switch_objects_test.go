@@ -139,6 +139,63 @@ var _ = Describe("Names of a switch's own objects", func() {
 		Expect(changed.Generation).To(Equal(before.Generation + 1))
 	})
 
+	It("creates the SwitchConfig of a new generation with the pause of its switch", func() {
+		const name = "objname-pause-mark"
+		beta1Switch(name, "AA:BB:CC:00:0E:21")
+		_, err := windows(name)
+		Expect(err).NotTo(HaveOccurred())
+		before := get(name)
+		bump(name, 2)
+		_, err = windows(name)
+		Expect(err).NotTo(HaveOccurred())
+		cached := getSwitch(name)
+		addVRF(name, "b")
+		setPaused(name, true)
+
+		// The cache does not show the pause yet, and the pass ends with the Create.
+		var created *api.SwitchConfig
+		stale := interceptor.NewClient(watchClient(), interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if sw, ok := obj.(*api.Switch); ok && key.Name == name {
+					cached.DeepCopyInto(sw)
+					return nil
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if err := c.Create(ctx, obj, opts...); err != nil {
+					return err
+				}
+				if sc, ok := obj.(*api.SwitchConfig); ok {
+					created = sc.DeepCopy()
+					return errors.New("the manager stops here")
+				}
+				return nil
+			},
+		})
+		_, err = (&SwitchConfigReconciler{Client: stale, APIReader: k8sClient}).Reconcile(ctx, request(name))
+		Expect(err).To(MatchError(ContainSubstring("the manager stops here")))
+		Expect(created).NotTo(BeNil())
+		Expect(created.Name).To(Equal(name + "-g2"))
+		Expect(api.SwitchConfigPaused(created)).To(BeTrue(), "a switchlet could start the generation of a paused switch")
+		Expect(created.Annotations).To(HaveKeyWithValue(api.SwitchConfigAnnotationPauseReason, "CHG-7"))
+
+		compile(name)
+		after := get(name + "-g2")
+		Expect(after.UID).To(Equal(created.UID))
+		Expect(after.Generation).To(Equal(int64(1)))
+		Expect(after.Spec).To(Equal(before.Spec), "the change is held")
+		Expect(api.SwitchConfigPaused(after)).To(BeTrue())
+		expectGone(name)
+
+		setPaused(name, false)
+		compile(name)
+		after = get(name + "-g2")
+		Expect(api.SwitchConfigPaused(after)).To(BeFalse())
+		Expect(after.Generation).To(Equal(int64(2)))
+		Expect(after.Spec.VRFs).To(HaveLen(2))
+	})
+
 	It("moves the configuration, the Secret and what the switch reported to the objects of a new generation", func() {
 		const name = "objname-bump"
 		beta1Switch(name, "AA:BB:CC:00:0E:02")
