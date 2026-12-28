@@ -47,24 +47,6 @@ connects to a switch.
 
 See [Architecture](docs/architecture.md) for the details.
 
-## Resources
-
-The API group is `sonic.k8c.io/v1alpha1`.
-
-| Purpose | Kinds |
-| --- | --- |
-| Switches and ports | `Switch`, `SwitchInterface` |
-| Network | `SwitchVLAN`, `SwitchPortChannel`, `SwitchVRF`, `SwitchL3Interface`, `SwitchStaticRoute`, `SwitchBGP`, `SwitchBGPPeer`, `SwitchDHCPRelay` |
-| Overlay and redundancy | `SwitchVXLANTunnel`, `SwitchVLANVNI`, `SwitchEVPN`, `SwitchEVPNPeer`, `SwitchMLAG` |
-| Traffic policy | `SwitchACLPolicy`, `SwitchACLBinding`, `SwitchQoSMap`, `SwitchQoSBinding`, `SwitchScheduler`, `SwitchBufferPool`, `SwitchBufferProfile`, `SwitchBufferPG`, `SwitchBufferQueue` |
-| Host settings | `SwitchSystem`, `SwitchManagement` |
-| Fabric and tenants | `Fabric`, `VPC`, `Subnet`, `VPCPeering`, `External` |
-| Operations | `SwitchCommand`, `SwitchArtifact`, `SwitchArtifactRollout` |
-| Written by the manager | `SwitchConfig` |
-
-See [Resources](docs/concepts/resources.md) and the
-[API reference](docs/api-reference/api.md).
-
 ## Installation
 
 The operator is installed with Kustomize; there is no Helm chart. The profile
@@ -87,7 +69,9 @@ To build and deploy from a checkout, see
 
 ## Documentation
 
-[docs/README.md](docs/README.md) lists every page.
+[docs/README.md](docs/README.md) lists every page. The custom resources are described in
+[Resources](docs/concepts/resources.md), and every field in the
+[API reference](docs/api-reference/api.md).
 
 ## Contributing
 

@@ -7,6 +7,19 @@ sonic-operator defines the custom resources below in the API group
 
 For the full schema of every resource, see the [API Reference](/api-reference/api).
 
+## At a glance
+
+| Purpose | Kinds |
+| --- | --- |
+| Switches and ports | `Switch`, `SwitchInterface` |
+| Network | `SwitchVLAN`, `SwitchPortChannel`, `SwitchVRF`, `SwitchL3Interface`, `SwitchStaticRoute`, `SwitchBGP`, `SwitchBGPPeer`, `SwitchDHCPRelay` |
+| Overlay and redundancy | `SwitchVXLANTunnel`, `SwitchVLANVNI`, `SwitchEVPN`, `SwitchEVPNPeer`, `SwitchMLAG` |
+| Traffic policy | `SwitchACLPolicy`, `SwitchACLBinding`, `SwitchQoSMap`, `SwitchQoSBinding`, `SwitchScheduler`, `SwitchBufferPool`, `SwitchBufferProfile`, `SwitchBufferPG`, `SwitchBufferQueue` |
+| Host settings | `SwitchSystem`, `SwitchManagement` |
+| Fabric and tenants | `Fabric`, `VPC`, `Subnet`, `VPCPeering`, `External` |
+| Operations | `SwitchCommand`, `SwitchArtifact`, `SwitchArtifactRollout` |
+| Written by the manager | `SwitchConfig` |
+
 ## Core resources
 
 ### Switch
