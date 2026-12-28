@@ -105,8 +105,12 @@ sudo reboot
 ```
 
 ONIE installs SONiC, SONiC runs the ZTP script, and the script sets the base
-configuration and installs and starts the switchlet. If the window closed before
-that, set `spec.enrollment.reopenWindow` to a new value and run ZTP again.
+configuration, installs and starts the switchlet and saves the configuration
+([First boot](provisioning.md#first-boot)). If a step fails, nothing is saved
+and ZTP runs the script again. If the window closed before the switch enrolled,
+set `spec.enrollment.reopenWindow` to a new value; run `sudo ztp run -y` if ZTP
+does not repeat the script by itself, and the script by hand if the switch has
+an `/etc/sonic/config_db.json` already.
 
 **The journals must be gone.** Push delivery keeps its journals under `/host`
 (`sonic-operator-host-journal`, `-vlan-journal`, `-breakout-journal`,
@@ -123,7 +127,9 @@ that, set `spec.enrollment.reopenWindow` to a new value and run ZTP again.
   `/host`. It does not replace the reinstall.
 - The ZTP script keeps journals it finds, and does not say so. It stops only
   if a `SwitchArtifact` installed the agent before
-  (`/host/sonic-operator-host-bootstrap`).
+  (`/host/sonic-operator-host-bootstrap`), or if there is a transaction journal
+  (`/host/sonic-operator-transaction-journal/journal.json`) but no saved
+  configuration.
 
 If push records are left, the switchlet applies nothing and reports
 `PushDeliveryState`. Do not delete journals by hand on a switch that was not

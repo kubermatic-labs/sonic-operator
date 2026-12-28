@@ -1,0 +1,187 @@
+{{ define "first-boot-check" }}
+# SONiC's own ZTP runs this script while the switch has no saved configuration:
+# the running one is a configuration ZTP made for itself. The script then writes
+# the saved configuration as its very last step, because that file is what tells
+# SONiC that the switch is configured: with it ZTP ends for good, without it ZTP
+# starts over, now or at the next boot. A missing file on any other switch is a
+# loss this script does not cover up.
+so_first_boot=""
+so_exit() {
+  local status=$?
+  if [ -n "${so_tmp:-}" ]; then
+    rm -rf -- "${so_tmp}"
+  fi
+  if [ "${status}" != 0 ] && [ -n "${so_first_boot}" ] && [ ! -e '/etc/sonic/config_db.json' ]; then
+    rm -f -- '/etc/sonic/config_db.json.sonic-operator-first-boot'
+{{ if .Install }}    if [ -n "${so_started:-}" ]; then
+      systemctl disable --now {{ .Install.SwitchletUnit }} || true
+    fi
+{{ end }}    echo "sonic-operator: the first boot is not complete and no saved configuration was written. ZTP runs this script again, after a few minutes or at the next boot ('ztp status' says which); 'ztp run -y' starts it now" >&2
+  fi
+}
+trap so_exit EXIT
+if [ ! -e '/etc/sonic/config_db.json' ] && [ ! -L '/etc/sonic/config_db.json' ]; then
+  python3 - <<'EOF' || exit 1
+import json, os, subprocess, sys
+JOURNAL = "/host/sonic-operator-transaction-journal/journal.json"
+def refuse(why):
+    sys.exit("sonic-operator: /etc/sonic/config_db.json does not exist: the switch has no saved configuration to add the hostname to, and this is not the first boot of SONiC's ZTP: " + why + ". Restore the file (for example by saving the running configuration while no sonic-operator change is pending), start SONiC's ZTP with 'ztp run -y' if the switch was never configured, or reinstall SONiC through ONIE; nothing was changed, the hostname is not saved and enrollment does not start")
+if os.path.lexists(JOURNAL):
+    refuse("its switchlet has applied configuration (" + JOURNAL + " exists)")
+if os.path.lexists("/etc/sonic/minigraph.xml"):
+    refuse("SONiC configures it from /etc/sonic/minigraph.xml")
+try:
+    live = json.loads(subprocess.check_output(["sonic-cfggen", "-d", "--print-data"], stderr=subprocess.DEVNULL))
+    assert isinstance(live, dict)
+except Exception:
+    refuse("cannot read the running configuration (sonic-cfggen -d --print-data)")
+if ((live.get("ZTP") or {}).get("mode") or {}).get("profile") != "active":
+    refuse("ZTP is not active in the running configuration")
+meta = (live.get("DEVICE_METADATA") or {}).get("localhost") or {}
+if meta.get("type") != "not-provisioned":
+    refuse("the running configuration is not the one ZTP made (DEVICE_METADATA|localhost type is " + repr(meta.get("type")) + ")")
+missing = [f for f in ("hwsku", "platform", "mac") if meta.get(f) in (None, "", "None")]
+if missing or not live.get("PORT"):
+    refuse("the running configuration has no " + (", ".join(missing) or "ports") + ", so it cannot be saved as the switch's configuration")
+EOF
+  so_first_boot=yes
+{{ if .EnrollmentSkipped }}  # Saving would end ZTP on a switch that cannot enroll.
+  if ! grep -qs -- '-----BEGIN CERTIFICATE-----' {{ shellQuote .ClientFile }}; then
+    echo {{ shellQuote (printf "sonic-operator: no join token: %s. The switch cannot enroll; open a new provisioning window (spec.enrollment.reopenWindow). Nothing was changed" .EnrollmentSkipped) }} >&2
+    exit 1
+  fi
+{{ end }}  echo "sonic-operator: first boot under SONiC's ZTP; the saved configuration is written once everything else succeeded" >&2
+fi
+{{ end }}
+{{ define "first-boot-ports" }}
+# ZTP's configuration names the ports, but not everything SONiC's hardware
+# description says about them: the breakout modes and some port fields are
+# missing. A factory configuration has them. Only what is missing is added.
+if [ -n "${so_first_boot}" ]; then
+  python3 - <<'EOF' || exit 1
+import json, subprocess, sys
+def read(*args):
+    try:
+        data = json.loads(subprocess.check_output(["sonic-cfggen", *args, "--print-data"], stderr=subprocess.DEVNULL))
+        assert isinstance(data, dict)
+        return data
+    except Exception:
+        sys.exit("sonic-operator: cannot read the output of sonic-cfggen " + " ".join(args) + " --print-data")
+def add(key, fields):
+    args = [str(a) for item in sorted(fields.items()) for a in item]
+    try:
+        subprocess.run(["sonic-db-cli", "CONFIG_DB", "HSET", key, *args], check=True, stdout=subprocess.DEVNULL)
+    except Exception:
+        sys.exit("sonic-operator: cannot set " + key + " in CONFIG_DB")
+live = read("-d")
+default = read("-H", "-k", live["DEVICE_METADATA"]["localhost"]["hwsku"])
+ports, known = live["PORT"], default.get("PORT") or {}
+def lanes(row):
+    return str(row.get("lanes", "")).replace(" ", "")
+for name, row in ports.items():
+    if name in known and lanes(known[name]) == lanes(row):
+        extra = {f: v for f, v in known[name].items() if f not in row and f != "admin_status" and v not in (None, "")}
+        if extra:
+            add("PORT|" + name, extra)
+modes = default.get("BREAKOUT_CFG") or {}
+if modes and not live.get("BREAKOUT_CFG"):
+    if set(ports) == set(known) and all(lanes(ports[p]) == lanes(known[p]) for p in ports):
+        for name, row in modes.items():
+            add("BREAKOUT_CFG|" + name, row)
+    else:
+        print("sonic-operator: the ports differ from the hardware description of the SKU; BREAKOUT_CFG stays empty", file=sys.stderr)
+EOF
+fi
+{{ end }}
+{{ define "first-boot-capture" }}
+# Read before the switchlet starts, so that nothing it applies and has not
+# confirmed can be in the saved configuration.
+if [ -n "${so_first_boot}" ]; then
+  python3 - {{ shellQuote .Hostname }}{{ if .UnifiedFRR }} frr_mgmt_framework_config=true docker_routing_config_mode=unified{{ end }} <<'EOF' || exit 1
+import json, os, subprocess, sys
+staged = "/etc/sonic/config_db.json.sonic-operator-first-boot"
+want = {"hostname": sys.argv[1], **dict(a.split("=", 1) for a in sys.argv[2:])}
+try:
+    data = json.loads(subprocess.check_output(["sonic-cfggen", "-d", "--print-data"], stderr=subprocess.DEVNULL))
+    meta = data["DEVICE_METADATA"]["localhost"]
+    assert data["PORT"] and meta["hwsku"] and meta["platform"] and meta["mac"]
+except Exception:
+    sys.exit("sonic-operator: cannot read the running configuration to save (sonic-cfggen -d --print-data)")
+# Only ZTP's own table is left out. With it in the file, SONiC would rewrite
+# the file at the end of ZTP, in place and without the save lock.
+data.pop("ZTP", None)
+meta.update(want)
+if os.path.lexists(staged):
+    os.unlink(staged)
+fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+with open(fd, "w") as f:
+    json.dump(data, f, indent=4, sort_keys=True)
+    f.flush()
+    os.fchmod(f.fileno(), 0o644)
+    os.fsync(f.fileno())
+EOF
+fi
+{{ end }}
+{{ define "first-boot-save" }}
+# Everything succeeded: the switch is configured from here on, and SONiC does
+# not run this script again. A file that appeared meanwhile is not replaced.
+if [ -n "${so_first_boot}" ]; then
+  python3 - {{ shellQuote .SaveLock }} <<'EOF' || exit 1
+import fcntl, os, stat, sys, time
+path, lock = "/etc/sonic/config_db.json", sys.argv[1]
+staged = path + ".sonic-operator-first-boot"
+def fail(message):
+    sys.exit("sonic-operator: " + message + "; the saved configuration is not written")
+{{ template "save-lock" }}
+try:
+    os.link(staged, path)
+except FileExistsError:
+    fail(path + " appeared while this script ran and is left unchanged; run the script again")
+except OSError as e:
+    fail("cannot create " + path + " (" + str(e.strerror) + ")")
+os.unlink(staged)
+dir_fd = os.open(os.path.dirname(path), os.O_RDONLY)
+os.fsync(dir_fd)
+os.close(dir_fd)
+EOF
+  so_first_boot=""
+  echo "sonic-operator: the first boot is complete and the configuration is saved" >&2
+fi
+{{ end }}
+{{ define "save-lock" }}def agents_own(dir_fd):
+    # The host unit directory as the agent leaves it: the script's user's
+    # (root's), no special bit, not writable by others, holding only the
+    # agent's files (only the lock unless it is 0700). The lock is never
+    # created in another directory, nor through a link.
+    st = os.fstat(dir_fd)
+    mode = stat.S_IMODE(st.st_mode)
+    if st.st_uid != os.geteuid() or mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX | stat.S_IWGRP | stat.S_IWOTH):
+        return False
+    for name in os.listdir(dir_fd):
+        if name != ".config-save.lock" and (mode != 0o700 or not name.startswith((".input-", "sonic-operator-host-"))):
+            return False
+    return True
+dir_fd = -1
+if lock:
+    try:
+        dir_fd = os.open(os.path.dirname(lock), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        pass  # Without the directory no agent that takes the lock has run.
+    except OSError:
+        print("sonic-operator: " + os.path.dirname(lock) + " is not a directory; the save lock is not taken", file=sys.stderr)
+if dir_fd >= 0 and not agents_own(dir_fd):
+    print("sonic-operator: " + os.path.dirname(lock) + " is not the agent's own directory; the save lock is not taken there", file=sys.stderr)
+    os.close(dir_fd)
+    dir_fd = -1
+if dir_fd >= 0:
+    fd = os.open(os.path.basename(lock), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
+    os.close(dir_fd)
+    deadline = time.monotonic() + 120
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() > deadline:
+                fail("the agent's save lock " + lock + " is still held after 120s")
+            time.sleep(0.05){{ end }}

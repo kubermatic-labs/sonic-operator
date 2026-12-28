@@ -261,8 +261,14 @@ func runSwitchlet(server *proxyServer, writes ceiling.Ceiling, confirmer *switch
 	go func() { log.Fatalf("switchlet stopped: %v", <-done) }()
 }
 
-// startSwitchlet enrolls if needed and runs the switchlet until ctx ends.
+// startSwitchlet waits until SONiC's ZTP has finished, enrolls if needed and
+// runs the switchlet until ctx ends.
 func startSwitchlet(ctx context.Context, server *proxyServer, writes ceiling.Ceiling, confirmer *switchletConfirmer, o switchletOptions) error {
+	if b, ok := server.SwitchAgent.(ztpStateBackend); ok {
+		if err := newZTPGate(b, o.Logf).wait(ctx); err != nil {
+			return err
+		}
+	}
 	creds, err := switchlet.OpenCredentials(o.CredentialsDir)
 	if err != nil {
 		return err
