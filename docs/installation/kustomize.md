@@ -1,7 +1,8 @@
 # Install with Kustomize
 
 The operator is installed from the kustomizations in this repository. There is
-no Helm chart and no release bundle yet. This page installs the cluster side:
+no Helm chart, and a release contains images and binaries but no install
+manifest. This page installs the cluster side:
 the manager, the CSR approver, their CRDs, RBAC and namespaces. The switches
 install their side themselves at their first boot; see
 [First switch](/installation/first-switch).
@@ -56,11 +57,18 @@ kinds cluster-wide, so memory grows with the number of objects. Check
 - `kubectl` with its built-in kustomize (kustomize v5; checked with kubectl
   1.34), and permission to create CRDs, ClusterRoles, namespaces and admission
   policies.
-- The manager image. There is no release yet. Every push to `main` that
-  changes more than documentation publishes
-  `ghcr.io/kubermatic-labs/sonic-operator-controller-manager` with the tags
-  `latest`, `main` and `sha-<short commit>`. The profile uses `latest`; pin a
-  `sha-` tag before you install. If your cluster cannot pull from there, build
+- One version for everything: the manifests, the manager image and the
+  programs on the switches. Take a [release
+  tag](https://github.com/kubermatic-labs/sonic-operator/releases) such as
+  `v0.2.0-beta.1`, and read the documentation of that tag. All releases so far are
+  pre-releases, for tests on bench switches. `main` can already contain breaking
+  changes that no release has.
+- The manager image
+  `ghcr.io/kubermatic-labs/sonic-operator-controller-manager`. A release has the
+  tag `<version>`, and its digest is in `images.txt` of the release. Every push to
+  `main` that changes more than documentation publishes the tags `latest`, `main`
+  and `sha-<short commit>`. The profile uses `latest`; pin a release or a `sha-`
+  tag before you install. If your cluster cannot pull from there, build
   and push the image yourself: `make docker-build docker-push
   IMG=<registry>/sonic-operator:<tag>`.
 - The switchlet and the rollback watchdog as files on an HTTP or HTTPS server
@@ -104,7 +112,7 @@ resources:
 - ../sonic-operator/config/install/switchlet
 images:
 - name: ghcr.io/kubermatic-labs/sonic-operator-controller-manager
-  newTag: sha-<commit>
+  newTag: <version>   # or sha-<short commit>
 patches:
 - target:
     kind: Service
@@ -115,8 +123,8 @@ patches:
       value: LoadBalancer
 ```
 
-A remote base works too, pinned to a commit:
-`github.com/kubermatic-labs/sonic-operator//config/install/switchlet?ref=<commit>`.
+A remote base works too, pinned to the same version:
+`github.com/kubermatic-labs/sonic-operator//config/install/switchlet?ref=<version or commit>`.
 DHCP, DNS and the file server are not part of the operator.
 
 To serve SONiC installers, fill the ConfigMap `sonic-operator-provisioning-onie`
@@ -180,9 +188,11 @@ spec:
 
 ## Upgrade
 
-1. Read the release notes of the new version, if any.
-2. Set the new image tag in your overlay, and the URLs and digests of the new
-   switchlet and watchdog in the ConfigMap `sonic-operator-switchlet-install`.
+1. Read the notes of the new
+   [release](https://github.com/kubermatic-labs/sonic-operator/releases).
+2. Set the new version of the manifests and the image tag in your overlay, and
+   the URLs and digests of the new switchlet and watchdog in the ConfigMap
+   `sonic-operator-switchlet-install`.
    They are for switches that run ZTP from now on. Restart the manager if only
    the ConfigMap changed.
 3. Apply the overlay again. This updates the CRDs, RBAC, the manager and the CSR

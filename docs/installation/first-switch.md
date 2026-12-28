@@ -84,7 +84,7 @@ generation is that of the switch's `SwitchConfig`, which is still empty.
 | `SwitchletConnected` `False`, `LeaseExpired` | It enrolled and stopped renewing: `journalctl -u sonic-operator-agent` on the switch. |
 | `DeviceReported` `Unknown`, `NotReported` | The report takes up to a minute after the enrollment. |
 
-See [Switchlet mode](/usage/switchlet) for every reason.
+See [The switchlet](/usage/switchlet) for every reason.
 
 ## 6. Manage one object
 

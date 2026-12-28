@@ -2,7 +2,8 @@
 
 sonic-operator defines the custom resources below in the API group
 `sonic.k8c.io/v1alpha1`. All of them are
-**cluster-scoped** except `SwitchArtifact`, which is namespaced.
+**cluster-scoped** except `SwitchConfig`, `SwitchCommand`, `SwitchArtifact` and
+`SwitchArtifactRollout`, which live in the namespace `sonic-switches`.
 
 For the full schema of every resource, see the [API Reference](/api-reference/api).
 
@@ -15,7 +16,10 @@ Represents a physical switch and its management connectivity.
 Spec fields:
 
 - `management.host`: switch management host or IP address, for you; the manager does not connect to it.
-- `macAddress`: MAC address assigned to the switch.
+- `macAddress` and `serialNumber`: the hardware identity of the switch. Its join token is bound to both.
+- `provisioningGeneration`: a positive value lets the switch [enroll](/usage/provisioning#enrollment); a higher one gives it a new identity.
+- `baseConfiguration`: the FRR mode and port breakouts, set [when the switch is installed](/usage/provisioning#base-configuration).
+- `paused`: holds back every new write to the switch. See [Pausing a switch](/usage/switch-pause).
 - `ports[]`: declared list of physical port names.
 - `ztp`: the source address that identifies the switch when it requests its ZTP script
   (see [Provisioning](/usage/provisioning)).
@@ -27,6 +31,8 @@ Status fields:
 - `firmwareVersion`: observed SONiC OS version.
 - `sku`: observed hardware SKU.
 - `ports[]`: observed ports and interface references.
+- `switchConfigGeneration` and `appliedSwitchConfigGeneration`: the generation of the `SwitchConfig`, and the last one the switch applied.
+- `conditions`: among others `SwitchletConnected`, `DeviceReported` and `Compiled`. See [The switchlet](/usage/switchlet).
 
 ### SwitchInterface
 
@@ -52,8 +58,8 @@ Status fields:
 | Resource | Purpose | Documentation |
 | --- | --- | --- |
 | `SwitchVLAN` | Layer-2 VLAN and its members on one switch | [Layer-2 VLANs](/usage/vlans) |
-| `SwitchSystem` | Switch system settings | [Network resources](/usage/network-resources) |
-| `SwitchManagement` | Management-plane settings | [Network resources](/usage/network-resources) |
+| `SwitchSystem` | Switch system settings | [Host resources](/usage/host-resources) |
+| `SwitchManagement` | Management-plane settings | [Host resources](/usage/host-resources) |
 | `SwitchVRF` | VRF | [Network resources](/usage/network-resources) |
 | `SwitchPortChannel` | Port channel (LAG) | [Network resources](/usage/network-resources), [LAG and Layer 3](/usage/lag-l3-mappings) |
 | `SwitchL3Interface` | Layer-3 interface addressing | [Network resources](/usage/network-resources), [LAG and Layer 3](/usage/lag-l3-mappings) |
@@ -75,13 +81,20 @@ Status fields:
 | `SwitchEVPNPeer` | EVPN peer | [EVPN/VXLAN](/usage/evpn-vxlan) |
 | `SwitchVXLANTunnel` | VXLAN tunnel endpoint | [EVPN/VXLAN](/usage/evpn-vxlan) |
 | `SwitchVLANVNI` | VLAN-to-VNI mapping | [EVPN/VXLAN](/usage/evpn-vxlan) |
-| `SwitchArtifact` (namespaced) | The switchlet version that one switch runs | [API Reference](/api-reference/api) |
+
+## Operations
+
+| Resource | Purpose | Documentation |
+| --- | --- | --- |
+| `SwitchCommand` | One command for one switch, and its result. Written by `kubectl sonic` | [Operator commands](/usage/switchcommand) |
+| `SwitchArtifact` | The switchlet version that one switch runs | [Switchlet upgrade](/site-artifacts#switchlet-upgrade) |
+| `SwitchArtifactRollout` | The switchlet version of many switches, released in batches | [Fleet rollout](/site-artifacts#fleet-rollout) |
 
 ## Compiled resources
 
 ### SwitchConfig
 
-With `--enable-switchconfig-compiler`, the manager compiles the feature resources of each `Switch` into one `SwitchConfig` named after the switch in the `sonic-switches` namespace. This is step 1 of the [target architecture](/design/target-architecture-revised).  The [switchlet](/usage/switchlet) of the switch watches it and applies it. Nothing else configures a switch.
+With `--enable-switchconfig-compiler`, the manager compiles the feature resources of each `Switch` into one `SwitchConfig` named after the switch in the `sonic-switches` namespace. The [switchlet](/usage/switchlet) of the switch watches it and applies it. Nothing else configures a switch.
 
 The compiler is off by default; the profile `config/install/switchlet` turns it on. It needs `config/switchconfig` (`kubectl apply -k config/switchconfig`), which creates the `sonic-switches` namespace and a Role there that lets the manager write `SwitchConfig`s and per-switch Secrets; the manager gets no cluster-wide write access to Secrets. When enabled, the compiler adds `Compiled` and `Applied` conditions to every source object and a `Compiled` condition to each `Switch`.
 

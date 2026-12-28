@@ -12,7 +12,7 @@ SONiC switches, plus the agent that runs on each switch.
 | Path | What it is |
 | --- | --- |
 | `api/v1alpha1` | CRD types. Generated from them: `zz_generated.*`, the applyconfigurations, the CRDs in `config/crd` and `docs/api-reference/api.md` |
-| `cmd/` | Binaries: the manager (`main.go`), `agent`, `kubectl-sonic`, `provisioning-server`, `host-recovery` and `artifact-supervisor` |
+| `cmd/` | Binaries: the manager (`main.go`), `agent`, `kubectl-sonic`, `host-recovery` and `artifact-supervisor` |
 | `internal/controller` | Manager controllers: Switch, SwitchConfig delivery, the intent compiler, SwitchArtifact and its rollouts, the CSR approver and switch access |
 | `internal/agent/txn` | The agent's transaction engine: snapshot, journal, watchdog, apply, verify, confirm and rollback |
 | `internal/agent/sonic` | CONFIG_DB backends: the network journal and ownership, the breakout journal and the host journal |

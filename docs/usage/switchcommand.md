@@ -5,8 +5,11 @@ log apply to them. There is no other command path to a switch: the
 `kubectl sonic` plugin writes the switch's `SwitchCommand` object, the
 switch's switchlet runs the request and writes the result to its status.
 
-This needs a switch in switchlet mode (see [Switchlet mode](switchlet.md))
-whose agent runs with `--switchlet-commands`, which is off by default.
+This needs an enrolled switch whose [switchlet](switchlet.md) runs with
+`--switchlet-commands`. The flag is off by default, and the units that the ZTP
+script and a [switchlet upgrade](../site-artifacts.md#switchlet-upgrade) write
+do not set it: add it to `sonic-operator-agent.service` on the switch. Without it
+a request stays unanswered; `kubectl sonic status` and `preflight` work.
 
 ## SwitchCommand
 
@@ -115,7 +118,7 @@ status:
   reports the `Running` status as `Interrupted`. The kernel releases the
   lock when the process ends, so a `Running` request left by a process that
   died is judged as after a restart. A `Reboot` runs at most once either
-  way. Run one agent in switchlet mode per switch.
+  way. Run one switchlet per switch.
 - The switch runs requests only from a `SwitchCommand` whose controller
   owner reference is its own `Switch` object: the tag in the switch's
   identity is derived from that object's UID. A `SwitchCommand` left behind
@@ -546,7 +549,7 @@ policies are independent; without the second one,
 
 The switch itself holds `get`, `list` and `watch` on its own
 `SwitchCommand` and `get`, `update` and `patch` on its status, restricted by
-name (the per-switch Role, see [Switchlet mode](switchlet.md)). It cannot
+name (the per-switch Role, see [The switchlet](switchlet.md)). It cannot
 issue a request, create a `SwitchCommand` or touch another switch's.
 
 ## Upgrading
@@ -652,4 +655,5 @@ writes only `SwitchCommand`, with one exception: `preflight` reads other objects
 of the cluster and, with `--sign-test-certificate`, creates, approves and
 deletes one CertificateSigningRequest. The plugin never connects to a switch.
 `diff`, `show`, `run` and `reboot` need a switchlet with `--switchlet-commands`,
-which the ZTP installation sets.
+which the ZTP installation does not set (see [the top of this
+page](#operator-commands-and-kubectl-sonic)).

@@ -1,6 +1,6 @@
 # MLAG and L2 EVPN/VXLAN resources
 
-Four cluster-scoped resources manage MLAG pairs and L2 EVPN/VXLAN overlays: `SwitchMLAG`, `SwitchVXLANTunnel`, `SwitchVLANVNI` and `SwitchEVPNPeer`.
+Five cluster-scoped resources manage MLAG pairs and L2 EVPN/VXLAN overlays: `SwitchMLAG`, `SwitchVXLANTunnel`, `SwitchVLANVNI`, `SwitchEVPN` and `SwitchEVPNPeer`. This page covers all but `SwitchEVPN`, which is described in [EVPN/VXLAN](evpn-vxlan.md).
 
 See the [Observe-only samples](../../config/samples/redundancy.yaml) for complete examples. The samples are validated against the generated CRDs in envtest.
 
