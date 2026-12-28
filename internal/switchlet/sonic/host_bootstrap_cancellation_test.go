@@ -106,10 +106,10 @@ func TestCanceledRedisReleasesWriterLocks(t *testing.T) {
 			address, entered, unblock := stalledQualificationRedis(t, stallAt)
 			root := t.TempDir()
 			cfg := host.FleetRecoveryConfig()
-			m := &SonicBackend{journalDir: filepath.Join(root, cfg.VLANJournalDir), breakoutJournalDir: filepath.Join(root, cfg.BreakoutJournalDir), networkJournalDir: filepath.Join(root, cfg.NetworkJournalDir)}
+			m := &SonicBackend{legacyVLANDir: filepath.Join(root, cfg.VLANJournalDir), legacyBreakoutDir: filepath.Join(root, cfg.BreakoutJournalDir), networkJournalDir: filepath.Join(root, cfg.NetworkJournalDir)}
 			fence := &ArtifactWriterFence{backend: m}
 			hostDir := filepath.Join(root, cfg.JournalDir)
-			for _, dir := range []string{m.journalDir, m.breakoutJournalDir, m.networkJournalDir, hostDir} {
+			for _, dir := range []string{m.legacyVLANDir, m.legacyBreakoutDir, m.networkJournalDir, hostDir} {
 				if err := os.MkdirAll(dir, 0700); err != nil {
 					t.Fatal(err)
 				}

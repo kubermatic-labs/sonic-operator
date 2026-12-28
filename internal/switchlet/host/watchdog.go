@@ -9,8 +9,11 @@ import (
 const RecoveryConfigFile = "/etc/sonic/sonic-operator-host-recovery.json"
 
 type RecoveryConfig struct {
-	JournalDir         string `json:"journalDir"`
-	RedisAddress       string `json:"redisAddress"`
+	JournalDir   string `json:"journalDir"`
+	RedisAddress string `json:"redisAddress"`
+	// VLANJournalDir and BreakoutJournalDir may hold records of
+	// earlier releases. They are only checked. They stay in the configuration, because
+	// a switchlet and a watchdog of different releases compare it.
 	VLANJournalDir     string `json:"vlanJournalDir,omitempty"`
 	BreakoutJournalDir string `json:"breakoutJournalDir,omitempty"`
 	NetworkJournalDir  string `json:"networkJournalDir,omitempty"`

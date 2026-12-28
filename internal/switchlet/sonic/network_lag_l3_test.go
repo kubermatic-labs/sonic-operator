@@ -112,44 +112,6 @@ func TestNetworkLAGL3Rejects(t *testing.T) {
 	}
 }
 
-func TestNetworkLAGVLANAcceptance(t *testing.T) {
-	db := lagL3Fixture()
-	db["PORTCHANNEL|PortChannel10"] = map[string]string{"admin_status": "up"}
-	db["PORTCHANNEL_MEMBER|PortChannel10|Ethernet0"] = map[string]string{"NULL": "NULL"}
-	r := &swtypes.VLANAuthorityRequest{OwnerID: "owner", VLAN: &swtypes.VLAN{ID: 100, Members: []swtypes.VLANMember{{InterfaceName: "PortChannel10", TaggingMode: "tagged"}}}}
-	if err := validateVLANAuthority(r); err != nil {
-		t.Fatal(err)
-	}
-	if err := vlanAuthoritySafe(db, 100, vlanAuthorityDesired(r)); err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{"PORTCHANNEL_INTERFACE|PortChannel10", "INTERFACE|Ethernet0", "VLAN_MEMBER|Vlan100|Ethernet0"} {
-		t.Run(key, func(t *testing.T) {
-			db[key] = map[string]string{"NULL": "NULL"}
-			defer delete(db, key)
-			if err := vlanAuthoritySafe(db, 100, vlanAuthorityDesired(r)); err == nil {
-				t.Fatal("accepted conflicting LAG member")
-			}
-		})
-	}
-}
-
-func TestNetworkLAGBreakoutDependency(t *testing.T) {
-	db := lagL3Fixture()
-	delete(db, "VRF|VrfBlue")
-	db["PORTCHANNEL|PortChannel10"] = map[string]string{"admin_status": "up"}
-	db["PORTCHANNEL_MEMBER|PortChannel10|Ethernet4"] = map[string]string{"NULL": "NULL"}
-	db["VLAN_MEMBER|Vlan100|PortChannel10"] = map[string]string{"tagging_mode": "tagged"}
-	p := &breakoutPlatform{Port: "Ethernet0", Modes: map[string]vlanChangeDB{"mode": {"Ethernet0": {}}}}
-	if _, err := breakoutDependencies(db, p, "mode", "mode", nil); err != nil {
-		t.Fatalf("unrelated LAG blocks breakout: %v", err)
-	}
-	db["PORTCHANNEL_MEMBER|PortChannel10|Ethernet0"] = map[string]string{"NULL": "NULL"}
-	if _, err := breakoutDependencies(db, p, "mode", "mode", nil); err == nil {
-		t.Fatal("affected LAG must block breakout")
-	}
-}
-
 func TestNetworkLAGL3RuntimeEvidence(t *testing.T) {
 	read := func(_ context.Context, key string) (map[string]string, error) {
 		switch key {

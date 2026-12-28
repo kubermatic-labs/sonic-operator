@@ -421,8 +421,8 @@ Apply and verify must finish within the deadline minus the confirm window
 - **Writes are frozen** while a generation is in flight, from before its snapshot
   is taken: nothing outside it is written until it is confirmed or rolled back.
 - **A generation waits for unfinished operations.** While a management
-  change awaits its confirmation, or a network, VLAN, breakout or artifact
-  operation is pending, a generation is not attempted. It is not latched as failed; the switchlet tries it again. An artifact operation that starts
+  change awaits its confirmation, or a network or artifact operation or a
+  VLAN or breakout record of an earlier release is unfinished, a generation is not attempted. It is not latched as failed; the switchlet tries it again. An artifact operation that starts
   while a generation is being applied still fails that generation; its
   rollback finishes.
 - **Outside changes are kept.** A rollback does not touch resources the

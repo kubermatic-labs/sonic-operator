@@ -87,10 +87,7 @@ func NewFleetArtifactWriterFence() (*ArtifactWriterFence, error) {
 
 func newArtifactWriterFence(cfg host.RecoveryConfig) (*ArtifactWriterFence, error) {
 	m := &SonicBackend{}
-	if err := m.ConfigureVLANAuthorityJournal(cfg.VLANJournalDir); err != nil {
-		return nil, err
-	}
-	if err := m.ConfigureBreakoutJournal(cfg.BreakoutJournalDir); err != nil {
+	if err := m.ConfigureLegacyRecords(cfg.VLANJournalDir, cfg.BreakoutJournalDir); err != nil {
 		return nil, err
 	}
 	if err := m.ConfigureNetworkJournal(cfg.NetworkJournalDir); err != nil {
@@ -129,31 +126,16 @@ func (f *ArtifactWriterFence) withLocks(ctx context.Context, dependency bool, ac
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	vlan, err := m.lockVLANAuthorityJournal(ctx)
-	if err != nil {
-		return err
-	}
-	defer vlan.close()
-	if err := vlan.checkPendingMode(0, dependency); err != nil {
-		return err
-	}
-	breakout, err := m.lockBreakoutJournal(ctx)
-	if err != nil {
-		return err
-	}
-	defer breakout.close()
-	br, err := loadBreakoutRecord(breakout)
-	if err != nil {
-		return err
-	}
-	if br != nil && br.Pending && !dependency {
-		return fmt.Errorf("%w: breakout", artifactstate.ErrForeignPending)
-	}
 	network, err := m.lockNetworkJournal(ctx)
 	if err != nil {
 		return err
 	}
 	defer network.close()
+	// Under the lock: a switchlet of an earlier release holds it while it writes
+	// such a record.
+	if err := m.checkLegacyRecords(); err != nil && (!dependency || !errors.Is(err, artifactstate.ErrForeignPending)) {
+		return err
+	}
 	records, err := loadNetworkJournal(network)
 	if err != nil {
 		return err

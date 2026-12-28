@@ -4,11 +4,13 @@
 package sonic
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -121,38 +123,46 @@ func TestHostWatchdogResolvesLegacyDualPendingWithoutCluster(t *testing.T) {
 	}
 }
 
-func TestHostWatchdogResolvesLegacyVLANPendingWithoutCluster(t *testing.T) {
-	f, _, _ := hostNetworkFixture(t)
-	dir := filepath.Join(f.dir, "vlan")
-	_ = os.Mkdir(dir, 0700)
-	_ = os.WriteFile(filepath.Join(dir, ".lock"), nil, 0600)
-	f.backend.journalDir = dir
-	f.backend.verifyVLANRuntime = func(context.Context, uint32, vlanChangeDB) error { return nil }
-	current, st := f.backend.GetVLANAuthority(t.Context(), 100)
-	if st != nil {
-		t.Fatal(st.Message)
-	}
-	save := f.backend.saveConfig
-	f.backend.saveConfig = func(context.Context) *swtypes.Status { return &swtypes.Status{Code: 500} }
-	if _, st = f.backend.ReconcileVLANAuthority(t.Context(), &swtypes.VLANAuthorityRequest{OwnerID: "vlan-owner", VLAN: &swtypes.VLAN{ID: 100}, AdoptionDigest: current.Digest}); st == nil {
-		t.Fatal("VLAN save failure not retained")
-	}
-	f.backend.saveConfig = save
-	k := f.kernel()
-	delete(k.Routes, hostRoute("10.0.0.0/24", ""))
-	f.putKernel(k)
-	seedLegacyHostPending(t, f)
-	e, err := host.NewEngine(filepath.Join(f.dir, "journal"), f.native)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	if err = e.RecoverExpired(ctx); err != nil {
-		t.Fatal("legacy VLAN dependency did not recover", err)
-	}
-	if err = host.CheckPending(filepath.Join(f.dir, "journal")); err != nil {
-		t.Fatal(err)
+// An unfinished record of an earlier release next to a pending host transaction
+// stops the recovery with a message that names it, and nothing is changed.
+func TestHostRecoveryStopsAtUnfinishedLegacyRecord(t *testing.T) {
+	for _, tc := range []struct{ name, file, fixture string }{
+		{"vlan", "vlan-100.json", "vlan-unfinished.json"},
+		{"breakout", legacyBreakoutFile, "breakout-unfinished.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, _, _ := hostNetworkFixture(t)
+			dir := legacyRecordDir(t, tc.file, tc.fixture)
+			if tc.name == "vlan" {
+				f.backend.legacyVLANDir = dir
+			} else {
+				f.backend.legacyBreakoutDir = dir
+			}
+			seedLegacyHostPending(t, f)
+			before, err := f.fullDB()
+			if err != nil {
+				t.Fatal(err)
+			}
+			journal := filepath.Join(f.dir, "journal")
+			pending, err := os.ReadFile(filepath.Join(journal, "host.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			e, err := host.NewEngine(journal, f.native)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := e.RecoverExpired(t.Context()); !errors.Is(err, host.ErrConflict) || !strings.Contains(err.Error(), tc.file) || !strings.Contains(err.Error(), "Install the switch again") {
+				t.Fatalf("recovery next to an unfinished record of an earlier release: %v", err)
+			}
+			after, err := f.fullDB()
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("stopped recovery changed CONFIG_DB: %v", err)
+			}
+			if now, err := os.ReadFile(filepath.Join(journal, "host.json")); err != nil || !bytes.Equal(pending, now) {
+				t.Fatalf("stopped recovery changed the host journal: %v", err)
+			}
+		})
 	}
 }
 

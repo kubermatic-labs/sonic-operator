@@ -44,7 +44,7 @@ func TestHostJournalRejectsNestedDependencyOrArtifactRoots(t *testing.T) {
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range []*SonicBackend{{networkJournalDir: root}, {artifactStateDir: root}, {breakoutJournalDir: filepath.Join(dir, "child")}} {
+	for _, m := range []*SonicBackend{{networkJournalDir: root}, {artifactStateDir: root}, {legacyBreakoutDir: filepath.Join(dir, "child")}} {
 		if err := m.ConfigureHostJournal(dir); err == nil {
 			t.Fatal("nested state ownership accepted")
 		}

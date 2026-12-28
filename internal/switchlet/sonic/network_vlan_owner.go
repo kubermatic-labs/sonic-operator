@@ -80,12 +80,12 @@ func (m *SonicBackend) prepareNetworkVLANs(ctx context.Context, requests []*swty
 	if !txn.IsWithin(ctx) {
 		return nil, fmt.Errorf("VLANs are written only through the transaction engine (--switchconfig-transactions)")
 	}
-	locks, unlock, err := m.lockNetworkVLANs(ctx, true)
+	journal, unlock, err := m.lockNetworkVLANs(ctx, true)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	state, err := loadNetworkJournal(locks.network)
+	state, err := loadNetworkJournal(journal)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +121,7 @@ func (m *SonicBackend) prepareNetworkVLANs(ctx context.Context, requests []*swty
 		}
 	}
 	if !reflect.DeepEqual(next.Records, state.Records) {
-		if err := storeNetworkJournal(locks.network, &next); err != nil {
+		if err := storeNetworkJournal(journal, &next); err != nil {
 			return nil, fmt.Errorf("network journal: %w", err)
 		}
 	}
@@ -188,12 +188,12 @@ func droppedPortChannels(state *networkJournalState, dropped []string) map[strin
 // network journal only.
 func (m *SonicBackend) AdoptNetworkVLANOwners(ctx context.Context, owners []NetworkVLANOwner) error {
 	g := &networkGroup{m: m}
-	locks, unlock, err := g.lock(ctx)
+	journal, unlock, err := g.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	state, err := loadNetworkJournal(locks.network)
+	state, err := loadNetworkJournal(journal)
 	if err != nil {
 		return err
 	}
@@ -217,11 +217,11 @@ func (m *SonicBackend) AdoptNetworkVLANOwners(ctx context.Context, owners []Netw
 	if err := m.checkTransactionGuard(ctx); err != nil {
 		return err
 	}
-	if err := g.checkOtherWriters(ctx, locks); err != nil {
+	if err := g.checkOtherWriters(ctx); err != nil {
 		return err
 	}
 	state.Records = records
-	return storeNetworkJournal(locks.network, state)
+	return storeNetworkJournal(journal, state)
 }
 
 // NetworkVLANMembers returns the members of the VLANs ids by VLAN and

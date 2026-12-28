@@ -12,8 +12,9 @@ import (
 // executable. RecoveryConfig is the sole source of journal locations.
 type RecoveryBackend interface {
 	ConfigureHostJournal(string) error
-	ConfigureVLANAuthorityJournal(string) error
-	ConfigureBreakoutJournal(string) error
+	// ConfigureLegacyRecords sets the directories that may hold records of
+	// earlier releases: of authoritative VLANs, and of a port breakout.
+	ConfigureLegacyRecords(vlanDir, breakoutDir string) error
 	ConfigureNetworkJournal(string) error
 	NewHostNative() *Native
 }
@@ -40,15 +41,8 @@ func NewRecoveryNative(cfg RecoveryConfig, backend RecoveryBackend) (*Native, er
 	if err := backend.ConfigureHostJournal(cfg.JournalDir); err != nil {
 		return nil, err
 	}
-	if cfg.VLANJournalDir != "" {
-		if err := backend.ConfigureVLANAuthorityJournal(cfg.VLANJournalDir); err != nil {
-			return nil, err
-		}
-	}
-	if cfg.BreakoutJournalDir != "" {
-		if err := backend.ConfigureBreakoutJournal(cfg.BreakoutJournalDir); err != nil {
-			return nil, err
-		}
+	if err := backend.ConfigureLegacyRecords(cfg.VLANJournalDir, cfg.BreakoutJournalDir); err != nil {
+		return nil, err
 	}
 	if cfg.NetworkJournalDir != "" {
 		if err := backend.ConfigureNetworkJournal(cfg.NetworkJournalDir); err != nil {

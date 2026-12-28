@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/vishvananda/netlink"
 )
 
@@ -38,11 +39,11 @@ func lagL3LinkObservationError(ctx context.Context, name string, err error) (boo
 }
 
 func (m *SonicBackend) lagL3ReadApp(ctx context.Context, key string) (map[string]string, error) {
-	return m.breakoutDB("APPL_DB").HGetAll(ctx, key).Result()
+	return m.switchDB("APPL_DB").HGetAll(ctx, key).Result()
 }
 
 func (m *SonicBackend) lagL3ReadState(ctx context.Context, key string) (map[string]string, error) {
-	return m.breakoutDB("STATE_DB").HGetAll(ctx, key).Result()
+	return m.switchDB("STATE_DB").HGetAll(ctx, key).Result()
 }
 
 // Do not embed bytes.Buffer: its promoted ReadFrom would bypass Write's limit
@@ -285,4 +286,17 @@ func lagL3RouteRuntime(ctx context.Context, vrf, prefix string, hops []lagL3Next
 	}
 	observed, _ := json.Marshal(map[string]any{"vrf": vrf, "prefix": prefix, "routes": routes[prefix]})
 	return valid, observed, ctx.Err()
+}
+
+// Unlike Connect, these clients never perform unbounded background health probes.
+func (m *SonicBackend) switchDB(name string) *redis.Client {
+	m.poolMutex.Lock()
+	defer m.poolMutex.Unlock()
+	if m.clientPool == nil {
+		m.clientPool = map[string]*redis.Client{}
+	}
+	if m.clientPool[name] == nil {
+		m.clientPool[name] = redis.NewClient(&redis.Options{Addr: m.redisAddr, DB: getRedisDBIDByName(name), DialTimeout: RedisDefaultTimeout, ReadTimeout: RedisDefaultTimeout, WriteTimeout: RedisDefaultTimeout, PoolTimeout: RedisDefaultTimeout, MaxRetries: -1, ContextTimeoutEnabled: true, DisableIndentity: true})
+	}
+	return m.clientPool[name]
 }

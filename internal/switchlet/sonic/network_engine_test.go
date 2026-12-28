@@ -271,46 +271,23 @@ func TestNetworkEngineOwnedPeerScalar(t *testing.T) {
 	}
 }
 
-func TestNetworkEngineOtherJournalGuards(t *testing.T) {
+func TestNetworkEngineLegacyRecordGuards(t *testing.T) {
 	m, db, req, saves := networkEngineFixture(t)
-	a, _ := authorityBackend(t, db, "")
-	j, err := a.lockVLANAuthorityJournal(t.Context())
-	if err != nil {
-		t.Fatal(err)
+	refused := func(step, name string) {
+		t.Helper()
+		_, st := m.EnsureNetworkResource(t.Context(), req)
+		if st == nil || !strings.Contains(st.Message, name) || *saves != 0 || db.Exists(t.Context(), "VRF|VrfTest").Val() != 0 {
+			t.Fatalf("%s: status %+v, %d saves", step, st, *saves)
+		}
 	}
-	before := vlanChangeDB{}
-	after := vlanChangeDB{"VLAN|Vlan100": {"vlanid": "100"}}
-	err = j.store(&vlanAuthorityRecord{Version: 1, VLANID: 100, OwnerID: "vlan-owner", Pending: &vlanAuthorityPending{Request: swtypes.VLANAuthorityRequest{OwnerID: "vlan-owner", VLAN: &swtypes.VLAN{ID: 100}}, Before: before, After: after, PreHash: vlanAuthorityHash(before), PostHash: vlanAuthorityHash(after)}})
-	j.close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.journalDir = a.journalDir
-	if _, st := m.EnsureNetworkResource(t.Context(), req); st == nil || *saves != 0 {
-		t.Fatal("pending VLAN did not block network")
-	}
-	m.journalDir = ""
-	b, _, _, _ := breakoutFixture(t)
-	b.saveConfig = func(context.Context) *swtypes.Status { return &swtypes.Status{Code: 500} }
-	if _, st := b.ReconcilePortBreakout(t.Context(), splitRequest()); st == nil {
-		t.Fatal("breakout save should fail")
-	}
-	m.breakoutJournalDir = b.breakoutJournalDir
-	if _, st := m.EnsureNetworkResource(t.Context(), req); st == nil || *saves != 0 {
-		t.Fatal("pending breakout did not block network")
-	}
-	m.breakoutJournalDir = ""
-	m.saveConfig = func(context.Context) *swtypes.Status { return &swtypes.Status{Code: 500} }
-	if _, st := m.EnsureNetworkResource(t.Context(), req); st == nil {
-		t.Fatal("network save should fail")
-	}
-	b.networkJournalDir = m.networkJournalDir
-	if _, st := b.ReconcilePortBreakout(t.Context(), splitRequest()); st == nil || !strings.Contains(st.Message, "network") {
-		t.Fatalf("breakout bypassed network: %v", st)
-	}
-	a.networkJournalDir = m.networkJournalDir
-	if _, st := a.ReconcileVLANAuthority(t.Context(), &swtypes.VLANAuthorityRequest{OwnerID: "vlan-owner", VLAN: &swtypes.VLAN{ID: 100}}); st == nil || !strings.Contains(st.Message, "network") {
-		t.Fatalf("authority bypassed network: %v", st)
+	m.legacyVLANDir = legacyRecordDir(t, "vlan-100.json", "vlan-unfinished.json")
+	refused("unfinished VLAN record", "vlan-100.json")
+	m.legacyVLANDir = legacyRecordDir(t, "vlan-100.json", "vlan-finished.json")
+	m.legacyBreakoutDir = legacyRecordDir(t, legacyBreakoutFile, "breakout-unfinished.json")
+	refused("unfinished breakout record", legacyBreakoutFile)
+	m.legacyBreakoutDir = legacyRecordDir(t, legacyBreakoutFile, "breakout-finished.json")
+	if _, st := m.EnsureNetworkResource(t.Context(), req); st != nil {
+		t.Fatalf("finished records block an unrelated write: %+v", st)
 	}
 }
 

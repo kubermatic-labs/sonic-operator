@@ -103,7 +103,7 @@ func (m *SonicBackend) NetworkVLANVNIs(ctx context.Context, requests []*swtypes.
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	locks, unlock, err := m.lockNetworkVLANs(ctx, write)
+	journal, unlock, err := m.lockNetworkVLANs(ctx, write)
 	if err != nil {
 		if networkNotReady(err) {
 			return fail(swerrors.NOT_READY, fmt.Errorf("not written, the switch is busy: %w", err))
@@ -112,8 +112,8 @@ func (m *SonicBackend) NetworkVLANVNIs(ctx context.Context, requests []*swtypes.
 	}
 	defer unlock()
 	state := &networkJournalState{Version: 1, Records: map[string]*networkRecord{}}
-	if locks.network != nil {
-		if state, err = loadNetworkJournal(locks.network); err != nil {
+	if journal != nil {
+		if state, err = loadNetworkJournal(journal); err != nil {
 			return fail(swerrors.SERVER_ERROR, err)
 		}
 	}
@@ -121,7 +121,7 @@ func (m *SonicBackend) NetworkVLANVNIs(ctx context.Context, requests []*swtypes.
 		m.observeNetworkVLANVNIs(ctx, state, requests, results, statuses)
 		return results, statuses
 	}
-	writes, err := m.writeNetworkVLANVNIs(ctx, locks.network, state, requests)
+	writes, err := m.writeNetworkVLANVNIs(ctx, journal, state, requests)
 	if err != nil {
 		code := uint32(swerrors.SERVER_ERROR)
 		var written *vlanVNIWriteError

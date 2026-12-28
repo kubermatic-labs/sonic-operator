@@ -407,7 +407,7 @@ func (n *Native) InstallationReceipt(confirmed bool) (InstallationReceipt, error
 				return InstallationReceipt{}, ErrStorage
 			}
 		}
-		for _, dir := range []string{RecoveryBootstrapDir, cfg.JournalDir, cfg.VLANJournalDir, cfg.BreakoutJournalDir, cfg.NetworkJournalDir} {
+		for _, dir := range []string{RecoveryBootstrapDir, cfg.JournalDir, cfg.NetworkJournalDir} {
 			info, err := os.Lstat(dir)
 			if err != nil || secureFile(info, true) != nil {
 				return InstallationReceipt{}, ErrStorage

@@ -320,6 +320,10 @@ func lagL3Members(db vlanChangeDB, name string) ([]string, error) {
 	return members, nil
 }
 
+// SONiC 202511 portconfig.py BRKOUT_PATTERN, fully anchored and requiring
+// positive counts/speeds and nonempty lists. Platform capability is not inferred.
+var vlanAuthorityBreakoutMode = regexp.MustCompile(`^[1-9][0-9]{0,5}x[1-9][0-9]{0,5}G?(\[[1-9][0-9]{0,5}G?(,[1-9][0-9]{0,5}G?)*\])?(\([1-9][0-9]{0,5}\))?(\+[1-9][0-9]{0,5}x[1-9][0-9]{0,5}G?(\[[1-9][0-9]{0,5}G?(,[1-9][0-9]{0,5}G?)*\])?(\([1-9][0-9]{0,5}\))?)*$`)
+
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
 func lagL3PortFree(db vlanChangeDB, name, ownLAG string) error {
 	if err := lagL3InterfaceExists(db, name); err != nil {

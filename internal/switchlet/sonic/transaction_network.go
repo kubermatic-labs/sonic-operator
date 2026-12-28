@@ -138,87 +138,48 @@ func (g *networkGroup) Name() string { return NetworkTableGroup }
 // Deadline: network writes are CONFIG_DB writes; the default deadline applies.
 func (g *networkGroup) Deadline() time.Duration { return 0 }
 
-// lock takes configMutex and the cooperating journal locks in the order every
-// writer uses, and returns the locked network journal.
-func (g *networkGroup) lock(ctx context.Context) (hostWriterLocks, func(), error) {
+// lock takes configMutex and the network journal lock, which every writer
+// takes, and returns the locked network journal.
+func (g *networkGroup) lock(ctx context.Context) (*vlanAuthorityJournal, func(), error) {
 	m := g.m
 	for !m.configMutex.TryLock() {
 		if err := txn.Backoff(ctx, 5*time.Millisecond); err != nil {
-			return hostWriterLocks{}, nil, err
+			return nil, nil, err
 		}
-	}
-	var locks hostWriterLocks
-	var closers []func()
-	unlock := func() {
-		for i := len(closers) - 1; i >= 0; i-- {
-			closers[i]()
-		}
-		m.configMutex.Unlock()
-	}
-	if m.journalDir != "" {
-		j, err := m.lockVLANAuthorityJournal(ctx)
-		if err != nil {
-			unlock()
-			return hostWriterLocks{}, nil, err
-		}
-		locks.vlan = j
-		closers = append(closers, j.close)
-	}
-	if m.breakoutJournalDir != "" {
-		j, err := m.lockBreakoutJournal(ctx)
-		if err != nil {
-			unlock()
-			return hostWriterLocks{}, nil, err
-		}
-		locks.breakout = j
-		closers = append(closers, j.close)
 	}
 	j, err := m.lockNetworkJournal(ctx)
 	if err != nil {
-		unlock()
-		return hostWriterLocks{}, nil, err
+		m.configMutex.Unlock()
+		return nil, nil, err
 	}
-	closers = append(closers, j.close)
-	locks.network = j
-	return locks, unlock, nil
+	return j, func() { j.close(); m.configMutex.Unlock() }, nil
 }
 
 // checkOtherWriters refuses a transaction while an operation outside the
-// engine is unfinished: a management change that awaits its confirmation, or
-// a pending VLAN, breakout or artifact operation. The generation's writes
-// would be refused then, and the generation latched as failed although
-// nothing is wrong with it.
-func (g *networkGroup) checkOtherWriters(ctx context.Context, locks hostWriterLocks) error {
+// engine is unfinished: a management change that awaits its confirmation, an
+// unfinished record of an earlier release, or a pending artifact operation. The
+// generation's writes would be refused then, and the generation latched as
+// failed although nothing is wrong with it.
+func (g *networkGroup) checkOtherWriters(ctx context.Context) error {
 	if err := host.CheckPending(g.m.hostJournalDir); err != nil {
 		return fmt.Errorf("a management change is unfinished: %w", err)
 	}
-	if locks.vlan != nil {
-		if err := locks.vlan.checkPending(0); err != nil {
-			return err
-		}
-	}
-	if locks.breakout != nil {
-		r, err := loadBreakoutRecord(locks.breakout)
-		if err != nil {
-			return err
-		}
-		if r != nil && r.Pending {
-			return fmt.Errorf("breakout of %s is pending; complete it before a transaction", r.Request.Port)
-		}
+	if err := g.m.checkLegacyRecords(); err != nil {
+		return err
 	}
 	return g.m.artifactAdmission(ctx)
 }
 
 func (g *networkGroup) Snapshot(ctx context.Context) ([]byte, error) {
-	locks, unlock, err := g.lock(ctx)
+	journal, unlock, err := g.lock(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	if err := g.checkOtherWriters(ctx, locks); err != nil {
+	if err := g.checkOtherWriters(ctx); err != nil {
 		return nil, err
 	}
-	state, err := loadNetworkJournal(locks.network)
+	state, err := loadNetworkJournal(journal)
 	if err != nil {
 		return nil, err
 	}
@@ -394,12 +355,12 @@ func (g *networkGroup) Restore(ctx context.Context, data []byte) error {
 	}
 	m := g.m
 	ctx = context.WithValue(ctx, artifactRecoveryKey{}, true)
-	locks, unlock, err := g.lock(ctx)
+	journal, unlock, err := g.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	current, err := loadNetworkJournal(locks.network)
+	current, err := loadNetworkJournal(journal)
 	if err != nil {
 		return err
 	}
@@ -420,7 +381,7 @@ func (g *networkGroup) Restore(ctx context.Context, data []byte) error {
 		if err := artifactstate.CheckRecovery(m.artifactStateDir); err != nil {
 			return fmt.Errorf("network journal restore: %w", err)
 		}
-		if err := writeNetworkJournal(locks.network, &restored); err != nil {
+		if err := writeNetworkJournal(journal, &restored); err != nil {
 			return fmt.Errorf("network journal restore: %w", err)
 		}
 	}

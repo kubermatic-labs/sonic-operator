@@ -161,10 +161,9 @@ func lagL3BufferKeyCovers(key, name string) bool {
 // lagL3BufferGrammar accepts the buffer rows that can stay next to a routed
 // interface or a LAG member: pools and profiles, which name no port, and PG and
 // queue bindings of existing physical ports, alone or in SONiC's comma-separated
-// list. The caller refuses rows that name the interface itself. It shares its
-// checks with vlanAuthorityBufferDependency, but also accepts the headroom fields
-// a SwitchBufferProfile writes. lagL3TrafficGrammar checks the
-// BUFFER_PORT_*_PROFILE_LIST tables.
+// list. The caller refuses rows that name the interface itself. It also
+// accepts the headroom fields a SwitchBufferProfile writes. lagL3TrafficGrammar
+// checks the BUFFER_PORT_*_PROFILE_LIST tables.
 func lagL3BufferGrammar(db vlanChangeDB, key string, fields map[string]string) error {
 	table, name, _ := strings.Cut(key, "|")
 	switch table {

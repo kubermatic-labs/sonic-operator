@@ -15,7 +15,7 @@ SONiC switches, plus the switchlet that runs on each switch.
 | `cmd/` | Binaries: the manager (`main.go`), `switchlet`, `kubectl-sonic`, `host-recovery` and `artifact-supervisor` |
 | `internal/controller` | Manager controllers: Switch, SwitchConfig delivery, the intent compiler, SwitchArtifact and its rollouts, the CSR approver and switch access |
 | `internal/switchlet/txn` | The switchlet's transaction engine: snapshot, journal, watchdog, apply, verify, confirm and rollback |
-| `internal/switchlet/sonic` | CONFIG_DB backends: the network journal and ownership, the breakout journal and the host journal |
+| `internal/switchlet/sonic` | CONFIG_DB backends: the network journal and ownership, the check for records of earlier releases, and the host journal |
 | `internal/switchlet/server` | The switchlet process: start-up, and its apply, verify, ownership and read path. It must not import gRPC |
 | `internal/switchlet` | The switchlet, which delivers configuration on the switch side when the switch enrolls itself |
 | `internal/enrollment`, `internal/ztp`, `internal/onie` | Enrollment, ZTP script rendering and ONIE |

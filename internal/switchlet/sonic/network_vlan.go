@@ -5,6 +5,7 @@ package sonic
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -88,12 +89,42 @@ func decodeNetworkVLAN(r *swtypes.NetworkRequest) (*networkVLANPlan, error) {
 	for _, m := range spec.Members {
 		p.members = append(p.members, swtypes.VLANMember{InterfaceName: m.InterfaceName, TaggingMode: m.TaggingMode})
 	}
-	request := &swtypes.VLANAuthorityRequest{OwnerID: "plan", VLAN: &swtypes.VLAN{ID: p.id, Members: p.members}}
-	if err := validateVLANAuthority(request); err != nil {
+	vlan := &swtypes.VLAN{ID: p.id, Members: p.members}
+	if err := validateVLANMembership(vlan); err != nil {
 		return nil, err
 	}
-	p.desired = vlanAuthorityDesired(request)
+	p.desired = vlanMembershipRows(vlan)
 	return p, nil
+}
+
+func validateVLANMembership(v *swtypes.VLAN) error {
+	if v.ID < 1 || v.ID > 4094 {
+		return fmt.Errorf("VLAN ID must be between 1 and 4094")
+	}
+	seen := map[string]bool{}
+	for _, member := range v.Members {
+		if !vlanMemberNameValid(member.InterfaceName) {
+			return fmt.Errorf("member must use a canonical Ethernet or PortChannel name")
+		}
+		if member.TaggingMode != "tagged" && member.TaggingMode != "untagged" {
+			return fmt.Errorf("tagging mode must be tagged or untagged")
+		}
+		if seen[member.InterfaceName] {
+			return fmt.Errorf("duplicate desired member")
+		}
+		seen[member.InterfaceName] = true
+	}
+	return nil
+}
+
+// vlanMembershipRows are the CONFIG_DB rows of v and its members.
+func vlanMembershipRows(v *swtypes.VLAN) vlanChangeDB {
+	target := vlanChangeDB{}
+	target[fmt.Sprintf("VLAN|Vlan%d", v.ID)] = map[string]string{"vlanid": fmt.Sprint(v.ID)}
+	for _, member := range v.Members {
+		target[fmt.Sprintf("VLAN_MEMBER|Vlan%d|%s", v.ID, member.InterfaceName)] = map[string]string{"tagging_mode": member.TaggingMode}
+	}
+	return target
 }
 
 func (p *networkVLANPlan) vlan() string { return fmt.Sprintf("Vlan%d", p.id) }
@@ -251,7 +282,7 @@ func (m *SonicBackend) NetworkVLANs(ctx context.Context, requests []*swtypes.Net
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	locks, unlock, err := m.lockNetworkVLANs(ctx, write)
+	journal, unlock, err := m.lockNetworkVLANs(ctx, write)
 	if err != nil {
 		if networkNotReady(err) {
 			// Nothing was written: another writer was busy.
@@ -261,15 +292,15 @@ func (m *SonicBackend) NetworkVLANs(ctx context.Context, requests []*swtypes.Net
 	}
 	defer unlock()
 	state := &networkJournalState{Version: 1, Records: map[string]*networkRecord{}}
-	if locks.network != nil {
-		if state, err = loadNetworkJournal(locks.network); err != nil {
+	if journal != nil {
+		if state, err = loadNetworkJournal(journal); err != nil {
 			return fail(swerrors.SERVER_ERROR, err)
 		}
 	}
 	plans := make([]*networkVLANPlan, len(requests))
 	seen := map[string]bool{}
 	for i, r := range requests {
-		p, code, err := planRecordedVLAN(locks, state, r, write)
+		p, code, err := m.planRecordedVLAN(state, r, write)
 		if err == nil && seen[p.identity] {
 			code, err = swerrors.BAD_REQUEST, fmt.Errorf("%s is requested twice", p.vlan())
 		}
@@ -284,10 +315,10 @@ func (m *SonicBackend) NetworkVLANs(ctx context.Context, requests []*swtypes.Net
 		plans[i] = p
 	}
 	if !write {
-		m.observeNetworkVLANs(ctx, locks.network, state, plans, results, statuses)
+		m.observeNetworkVLANs(ctx, journal, state, plans, results, statuses)
 		return results, statuses
 	}
-	failed, err := m.writeNetworkVLANs(ctx, locks.network, state, requests, plans)
+	failed, err := m.writeNetworkVLANs(ctx, journal, state, requests, plans)
 	if err != nil {
 		if failed >= 0 {
 			statuses[failed] = swerrors.NewErrorStatus(swerrors.BAD_REQUEST, err.Error())
@@ -305,41 +336,33 @@ func (m *SonicBackend) NetworkVLANs(ctx context.Context, requests []*swtypes.Net
 
 // lockNetworkVLANs takes the locks every cooperating writer takes, and for a
 // write checks that no other operation is unfinished.
-func (m *SonicBackend) lockNetworkVLANs(ctx context.Context, write bool) (hostWriterLocks, func(), error) {
+func (m *SonicBackend) lockNetworkVLANs(ctx context.Context, write bool) (*vlanAuthorityJournal, func(), error) {
 	if m.networkJournalDir == "" {
 		if write {
-			return hostWriterLocks{}, nil, fmt.Errorf("network writes require --network-journal-dir")
+			return nil, nil, fmt.Errorf("network writes require --network-journal-dir")
 		}
 		// A switchlet that only observes may keep no journal.
 		m.configMutex.Lock()
-		if m.journalDir == "" {
-			return hostWriterLocks{}, m.configMutex.Unlock, nil
-		}
-		j, err := m.lockVLANAuthorityJournal(ctx)
-		if err != nil {
-			m.configMutex.Unlock()
-			return hostWriterLocks{}, nil, err
-		}
-		return hostWriterLocks{vlan: j}, func() { j.close(); m.configMutex.Unlock() }, nil
+		return nil, m.configMutex.Unlock, nil
 	}
 	g := &networkGroup{m: m}
-	locks, unlock, err := g.lock(ctx)
+	journal, unlock, err := g.lock(ctx)
 	if err != nil || !write {
-		return locks, unlock, err
+		return journal, unlock, err
 	}
 	err = m.checkTransactionGuard(ctx)
 	if err == nil {
-		err = g.checkOtherWriters(ctx, locks)
+		err = g.checkOtherWriters(ctx)
 	}
 	if err != nil {
 		unlock()
-		return hostWriterLocks{}, nil, err
+		return nil, nil, err
 	}
-	return locks, unlock, nil
+	return journal, unlock, nil
 }
 
 // planRecordedVLAN validates a request and its claim to the VLAN.
-func planRecordedVLAN(locks hostWriterLocks, state *networkJournalState, r *swtypes.NetworkRequest, write bool) (*networkVLANPlan, uint32, error) {
+func (m *SonicBackend) planRecordedVLAN(state *networkJournalState, r *swtypes.NetworkRequest, write bool) (*networkVLANPlan, uint32, error) {
 	if err := swtypes.ValidateNetworkRequest(r, write); err != nil {
 		return nil, swerrors.BAD_REQUEST, err
 	}
@@ -347,14 +370,11 @@ func planRecordedVLAN(locks hostWriterLocks, state *networkJournalState, r *swty
 	if err != nil {
 		return nil, swerrors.BAD_REQUEST, err
 	}
-	if locks.vlan != nil {
-		record, err := locks.vlan.load(p.id)
-		if err != nil {
-			return nil, swerrors.SERVER_ERROR, err
+	if err := m.checkLegacyVLAN(p.id); err != nil {
+		if errors.Is(err, errLegacyVLAN) {
+			return nil, swerrors.ALREADY_EXISTS, err
 		}
-		if record != nil {
-			return nil, swerrors.ALREADY_EXISTS, fmt.Errorf("VLAN has authoritative ownership; release it before another SwitchVLAN manages the VLAN")
-		}
+		return nil, swerrors.SERVER_ERROR, err
 	}
 	if record := state.Records[p.identity]; record != nil && (record.OwnerID != r.OwnerID || record.Kind != r.Kind) && (write || !vlanOwnerSucceeds(record, r.OwnerID)) {
 		return nil, swerrors.ALREADY_EXISTS, fmt.Errorf("network identity owned by a different UID or kind; ownership cannot transfer")
