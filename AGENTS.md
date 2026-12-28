@@ -16,7 +16,8 @@ SONiC switches, plus the agent that runs on each switch.
 | `internal/controller` | Manager controllers: Switch, SwitchConfig delivery, the intent compiler, SwitchArtifact and its rollouts, the CSR approver and switch access |
 | `internal/agent/txn` | The agent's transaction engine: snapshot, journal, watchdog, apply, verify, confirm and rollback |
 | `internal/agent/sonic` | CONFIG_DB backends: the network journal and ownership, the breakout journal and the host journal |
-| `internal/agent/agent_server` | The agent's gRPC server |
+| `internal/agent/agent_server` | The agent process: start-up, and the apply, verify, ownership and read path that the switchlet and the gRPC server share. It must not import gRPC |
+| `internal/agent/grpcserver` | The agent's gRPC server for push delivery, a thin layer over `agent_server` |
 | `internal/switchlet` | The switchlet, which delivers configuration on the switch side when the switch enrolls itself |
 | `internal/enrollment`, `internal/ztp`, `internal/onie` | Enrollment, ZTP script rendering and ONIE |
 | `test/vlab` | The virtual lab: SONiC-VS VMs, the scenarios and `run.sh`. See [test/vlab/README.md](test/vlab/README.md) |

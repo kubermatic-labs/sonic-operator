@@ -10,11 +10,11 @@ import (
 	"slices"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
 
 // networkVLANOwnerBackend is what VLAN ownership of the switchlet needs from

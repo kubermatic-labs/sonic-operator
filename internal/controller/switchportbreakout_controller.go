@@ -15,7 +15,6 @@ import (
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
-	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	corev1 "k8s.io/api/core/v1"
@@ -237,7 +236,7 @@ func (r *SwitchPortBreakoutReconciler) Reconcile(ctx context.Context, req ctrl.R
 	writeCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	response, err := bc.ReconcilePortBreakout(writeCtx, &agent.PortBreakoutRequest{Port: b.Spec.Port, Mode: b.Spec.Mode, ChildAdminState: string(state), AdoptOnly: adoptOnly})
 	cancel()
-	if _, paused := switchPaused(err); paused || agenterrors.IsSwitchletRefusal(err) {
+	if _, paused := switchPaused(err); paused || agentclient.IsSwitchletRefusal(err) {
 		// Refused before any handler ran (or, for the pause, before the
 		// call left the manager): nothing was written, nothing is pending,
 		// and the observation of this pass stands.

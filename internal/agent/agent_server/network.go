@@ -8,12 +8,10 @@ import (
 	"path/filepath"
 	"slices"
 
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 func (s *proxyServer) GetNetworkResource(ctx context.Context, request *pb.NetworkRequest) (*pb.NetworkResponse, error) {
@@ -31,20 +29,20 @@ func (s *proxyServer) RecoverNetworkResource(ctx context.Context, request *pb.Ne
 func (s *proxyServer) networkResource(ctx context.Context, request *pb.NetworkRequest, operation string) (*pb.NetworkResponse, error) {
 	r := &agent.NetworkRequest{Kind: request.GetKind(), OwnerID: request.GetOwnerId(), Spec: request.GetSpecJson()}
 	if err := agent.ValidateNetworkRequest(r, operation != "get"); err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, callError(CodeInvalidArgument, err.Error())
 	}
 	var result *agent.NetworkResult
 	var st *agent.Status
 	if operation == "recover" {
 		backend, ok := s.SwitchAgent.(agent.NetworkRecoveryAgent)
 		if !ok {
-			return nil, status.Error(codes.Unimplemented, "backend does not support network recovery")
+			return nil, callError(CodeUnimplemented, "backend does not support network recovery")
 		}
 		result, st = backend.RecoverNetworkResource(ctx, r)
 	} else {
 		backend, ok := s.SwitchAgent.(agent.NetworkAgent)
 		if !ok {
-			return nil, status.Error(codes.Unimplemented, "backend does not support network resources")
+			return nil, callError(CodeUnimplemented, "backend does not support network resources")
 		}
 		if operation == "ensure" {
 			result, st = backend.EnsureNetworkResource(ctx, r)
@@ -62,7 +60,7 @@ func networkResponse(result *agent.NetworkResult, st *agent.Status) (*pb.Network
 	}
 	if result == nil {
 		if out.Status.Code == 0 {
-			return nil, status.Error(codes.Internal, "backend returned no network result")
+			return nil, callError(CodeInternal, "backend returned no network result")
 		}
 		return out, nil
 	}

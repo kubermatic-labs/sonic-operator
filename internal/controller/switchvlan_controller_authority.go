@@ -17,7 +17,6 @@ import (
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	agentclient "github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
-	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	switchUtil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
 	corev1 "k8s.io/api/core/v1"
@@ -255,7 +254,7 @@ func (r *SwitchVLANReconciler) reconcileVLANAuthority(ctx context.Context, req c
 					return result, err
 				}
 				response, err := vc.ReconcileVLANAuthority(ctx, &agent.VLANAuthorityRequest{OwnerID: owner, VLAN: &agent.VLAN{ID: v.Spec.VLANID}, Delete: true})
-				if _, paused := switchPaused(err); paused || agenterrors.IsSwitchletRefusal(err) {
+				if _, paused := switchPaused(err); paused || agentclient.IsSwitchletRefusal(err) {
 					// Nothing was written: the observation stands.
 					return result, err
 				}
@@ -366,7 +365,7 @@ func (r *SwitchVLANReconciler) reconcileVLANAuthority(ctx context.Context, req c
 		return result, err
 	}
 	response, err := vc.ReconcileVLANAuthority(ctx, &agent.VLANAuthorityRequest{OwnerID: owner, VLAN: desired, AdoptionDigest: v.Spec.AdoptionDigest})
-	if _, paused := switchPaused(err); paused || agenterrors.IsSwitchletRefusal(err) {
+	if _, paused := switchPaused(err); paused || agentclient.IsSwitchletRefusal(err) {
 		// Nothing was written: the observation stands.
 		return result, err
 	}

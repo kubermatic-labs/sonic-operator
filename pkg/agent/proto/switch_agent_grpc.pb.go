@@ -9,6 +9,7 @@ package switchagentproto
 import (
 	context "context"
 
+	agentpb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"
@@ -47,13 +48,13 @@ const (
 //
 // The interface service definition.
 type SwitchAgentServiceClient interface {
-	GetDeviceInfo(ctx context.Context, in *GetDeviceInfoRequest, opts ...grpc.CallOption) (*GetDeviceInfoResponse, error)
-	ListInterfaces(ctx context.Context, in *ListInterfacesRequest, opts ...grpc.CallOption) (*ListInterfacesResponse, error)
+	GetDeviceInfo(ctx context.Context, in *agentpb.GetDeviceInfoRequest, opts ...grpc.CallOption) (*agentpb.GetDeviceInfoResponse, error)
+	ListInterfaces(ctx context.Context, in *agentpb.ListInterfacesRequest, opts ...grpc.CallOption) (*agentpb.ListInterfacesResponse, error)
 	SetInterfaceAdminStatus(ctx context.Context, in *SetInterfaceAdminStatusRequest, opts ...grpc.CallOption) (*SetInterfaceAdminStatusResponse, error)
 	SetInterfaceAliasName(ctx context.Context, in *SetInterfaceAliasNameRequest, opts ...grpc.CallOption) (*SetInterfaceAliasNameResponse, error)
-	GetInterface(ctx context.Context, in *GetInterfaceRequest, opts ...grpc.CallOption) (*GetInterfaceResponse, error)
-	GetInterfaceNeighbor(ctx context.Context, in *GetInterfaceNeighborRequest, opts ...grpc.CallOption) (*GetInterfaceNeighborResponse, error)
-	ListPorts(ctx context.Context, in *ListPortsRequest, opts ...grpc.CallOption) (*ListPortsResponse, error)
+	GetInterface(ctx context.Context, in *agentpb.GetInterfaceRequest, opts ...grpc.CallOption) (*agentpb.GetInterfaceResponse, error)
+	GetInterfaceNeighbor(ctx context.Context, in *agentpb.GetInterfaceNeighborRequest, opts ...grpc.CallOption) (*agentpb.GetInterfaceNeighborResponse, error)
+	ListPorts(ctx context.Context, in *agentpb.ListPortsRequest, opts ...grpc.CallOption) (*agentpb.ListPortsResponse, error)
 	// gNOI alternatives
 	SaveConfig(ctx context.Context, in *SaveConfigRequest, opts ...grpc.CallOption) (*SaveConfigResponse, error)
 	GetVLAN(ctx context.Context, in *GetVLANRequest, opts ...grpc.CallOption) (*GetVLANResponse, error)
@@ -63,11 +64,11 @@ type SwitchAgentServiceClient interface {
 	ReleaseVLANAuthority(ctx context.Context, in *ReleaseVLANAuthorityRequest, opts ...grpc.CallOption) (*ReleaseVLANAuthorityResponse, error)
 	GetPortBreakout(ctx context.Context, in *GetPortBreakoutRequest, opts ...grpc.CallOption) (*PortBreakoutResponse, error)
 	ReconcilePortBreakout(ctx context.Context, in *PortBreakoutRequest, opts ...grpc.CallOption) (*PortBreakoutResponse, error)
-	GetNetworkResource(ctx context.Context, in *NetworkRequest, opts ...grpc.CallOption) (*NetworkResponse, error)
-	EnsureNetworkResource(ctx context.Context, in *NetworkRequest, opts ...grpc.CallOption) (*NetworkResponse, error)
-	RecoverNetworkResource(ctx context.Context, in *NetworkRequest, opts ...grpc.CallOption) (*NetworkResponse, error)
+	GetNetworkResource(ctx context.Context, in *agentpb.NetworkRequest, opts ...grpc.CallOption) (*agentpb.NetworkResponse, error)
+	EnsureNetworkResource(ctx context.Context, in *agentpb.NetworkRequest, opts ...grpc.CallOption) (*agentpb.NetworkResponse, error)
+	RecoverNetworkResource(ctx context.Context, in *agentpb.NetworkRequest, opts ...grpc.CallOption) (*agentpb.NetworkResponse, error)
 	// Applies a whole SwitchConfig generation through the per-kind backends.
-	ApplySwitchConfig(ctx context.Context, in *ApplySwitchConfigRequest, opts ...grpc.CallOption) (*ApplySwitchConfigResponse, error)
+	ApplySwitchConfig(ctx context.Context, in *agentpb.ApplySwitchConfigRequest, opts ...grpc.CallOption) (*agentpb.ApplySwitchConfigResponse, error)
 }
 
 type switchAgentServiceClient struct {
@@ -78,9 +79,9 @@ func NewSwitchAgentServiceClient(cc grpc.ClientConnInterface) SwitchAgentService
 	return &switchAgentServiceClient{cc}
 }
 
-func (c *switchAgentServiceClient) GetDeviceInfo(ctx context.Context, in *GetDeviceInfoRequest, opts ...grpc.CallOption) (*GetDeviceInfoResponse, error) {
+func (c *switchAgentServiceClient) GetDeviceInfo(ctx context.Context, in *agentpb.GetDeviceInfoRequest, opts ...grpc.CallOption) (*agentpb.GetDeviceInfoResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(GetDeviceInfoResponse)
+	out := new(agentpb.GetDeviceInfoResponse)
 	err := c.cc.Invoke(ctx, SwitchAgentService_GetDeviceInfo_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -88,9 +89,9 @@ func (c *switchAgentServiceClient) GetDeviceInfo(ctx context.Context, in *GetDev
 	return out, nil
 }
 
-func (c *switchAgentServiceClient) ListInterfaces(ctx context.Context, in *ListInterfacesRequest, opts ...grpc.CallOption) (*ListInterfacesResponse, error) {
+func (c *switchAgentServiceClient) ListInterfaces(ctx context.Context, in *agentpb.ListInterfacesRequest, opts ...grpc.CallOption) (*agentpb.ListInterfacesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListInterfacesResponse)
+	out := new(agentpb.ListInterfacesResponse)
 	err := c.cc.Invoke(ctx, SwitchAgentService_ListInterfaces_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -118,9 +119,9 @@ func (c *switchAgentServiceClient) SetInterfaceAliasName(ctx context.Context, in
 	return out, nil
 }
 
-func (c *switchAgentServiceClient) GetInterface(ctx context.Context, in *GetInterfaceRequest, opts ...grpc.CallOption) (*GetInterfaceResponse, error) {
+func (c *switchAgentServiceClient) GetInterface(ctx context.Context, in *agentpb.GetInterfaceRequest, opts ...grpc.CallOption) (*agentpb.GetInterfaceResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(GetInterfaceResponse)
+	out := new(agentpb.GetInterfaceResponse)
 	err := c.cc.Invoke(ctx, SwitchAgentService_GetInterface_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -128,9 +129,9 @@ func (c *switchAgentServiceClient) GetInterface(ctx context.Context, in *GetInte
 	return out, nil
 }
 
-func (c *switchAgentServiceClient) GetInterfaceNeighbor(ctx context.Context, in *GetInterfaceNeighborRequest, opts ...grpc.CallOption) (*GetInterfaceNeighborResponse, error) {
+func (c *switchAgentServiceClient) GetInterfaceNeighbor(ctx context.Context, in *agentpb.GetInterfaceNeighborRequest, opts ...grpc.CallOption) (*agentpb.GetInterfaceNeighborResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(GetInterfaceNeighborResponse)
+	out := new(agentpb.GetInterfaceNeighborResponse)
 	err := c.cc.Invoke(ctx, SwitchAgentService_GetInterfaceNeighbor_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -138,9 +139,9 @@ func (c *switchAgentServiceClient) GetInterfaceNeighbor(ctx context.Context, in 
 	return out, nil
 }
 
-func (c *switchAgentServiceClient) ListPorts(ctx context.Context, in *ListPortsRequest, opts ...grpc.CallOption) (*ListPortsResponse, error) {
+func (c *switchAgentServiceClient) ListPorts(ctx context.Context, in *agentpb.ListPortsRequest, opts ...grpc.CallOption) (*agentpb.ListPortsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListPortsResponse)
+	out := new(agentpb.ListPortsResponse)
 	err := c.cc.Invoke(ctx, SwitchAgentService_ListPorts_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -228,9 +229,9 @@ func (c *switchAgentServiceClient) ReconcilePortBreakout(ctx context.Context, in
 	return out, nil
 }
 
-func (c *switchAgentServiceClient) GetNetworkResource(ctx context.Context, in *NetworkRequest, opts ...grpc.CallOption) (*NetworkResponse, error) {
+func (c *switchAgentServiceClient) GetNetworkResource(ctx context.Context, in *agentpb.NetworkRequest, opts ...grpc.CallOption) (*agentpb.NetworkResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(NetworkResponse)
+	out := new(agentpb.NetworkResponse)
 	err := c.cc.Invoke(ctx, SwitchAgentService_GetNetworkResource_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -238,9 +239,9 @@ func (c *switchAgentServiceClient) GetNetworkResource(ctx context.Context, in *N
 	return out, nil
 }
 
-func (c *switchAgentServiceClient) EnsureNetworkResource(ctx context.Context, in *NetworkRequest, opts ...grpc.CallOption) (*NetworkResponse, error) {
+func (c *switchAgentServiceClient) EnsureNetworkResource(ctx context.Context, in *agentpb.NetworkRequest, opts ...grpc.CallOption) (*agentpb.NetworkResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(NetworkResponse)
+	out := new(agentpb.NetworkResponse)
 	err := c.cc.Invoke(ctx, SwitchAgentService_EnsureNetworkResource_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -248,9 +249,9 @@ func (c *switchAgentServiceClient) EnsureNetworkResource(ctx context.Context, in
 	return out, nil
 }
 
-func (c *switchAgentServiceClient) RecoverNetworkResource(ctx context.Context, in *NetworkRequest, opts ...grpc.CallOption) (*NetworkResponse, error) {
+func (c *switchAgentServiceClient) RecoverNetworkResource(ctx context.Context, in *agentpb.NetworkRequest, opts ...grpc.CallOption) (*agentpb.NetworkResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(NetworkResponse)
+	out := new(agentpb.NetworkResponse)
 	err := c.cc.Invoke(ctx, SwitchAgentService_RecoverNetworkResource_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -258,9 +259,9 @@ func (c *switchAgentServiceClient) RecoverNetworkResource(ctx context.Context, i
 	return out, nil
 }
 
-func (c *switchAgentServiceClient) ApplySwitchConfig(ctx context.Context, in *ApplySwitchConfigRequest, opts ...grpc.CallOption) (*ApplySwitchConfigResponse, error) {
+func (c *switchAgentServiceClient) ApplySwitchConfig(ctx context.Context, in *agentpb.ApplySwitchConfigRequest, opts ...grpc.CallOption) (*agentpb.ApplySwitchConfigResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ApplySwitchConfigResponse)
+	out := new(agentpb.ApplySwitchConfigResponse)
 	err := c.cc.Invoke(ctx, SwitchAgentService_ApplySwitchConfig_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -274,13 +275,13 @@ func (c *switchAgentServiceClient) ApplySwitchConfig(ctx context.Context, in *Ap
 //
 // The interface service definition.
 type SwitchAgentServiceServer interface {
-	GetDeviceInfo(context.Context, *GetDeviceInfoRequest) (*GetDeviceInfoResponse, error)
-	ListInterfaces(context.Context, *ListInterfacesRequest) (*ListInterfacesResponse, error)
+	GetDeviceInfo(context.Context, *agentpb.GetDeviceInfoRequest) (*agentpb.GetDeviceInfoResponse, error)
+	ListInterfaces(context.Context, *agentpb.ListInterfacesRequest) (*agentpb.ListInterfacesResponse, error)
 	SetInterfaceAdminStatus(context.Context, *SetInterfaceAdminStatusRequest) (*SetInterfaceAdminStatusResponse, error)
 	SetInterfaceAliasName(context.Context, *SetInterfaceAliasNameRequest) (*SetInterfaceAliasNameResponse, error)
-	GetInterface(context.Context, *GetInterfaceRequest) (*GetInterfaceResponse, error)
-	GetInterfaceNeighbor(context.Context, *GetInterfaceNeighborRequest) (*GetInterfaceNeighborResponse, error)
-	ListPorts(context.Context, *ListPortsRequest) (*ListPortsResponse, error)
+	GetInterface(context.Context, *agentpb.GetInterfaceRequest) (*agentpb.GetInterfaceResponse, error)
+	GetInterfaceNeighbor(context.Context, *agentpb.GetInterfaceNeighborRequest) (*agentpb.GetInterfaceNeighborResponse, error)
+	ListPorts(context.Context, *agentpb.ListPortsRequest) (*agentpb.ListPortsResponse, error)
 	// gNOI alternatives
 	SaveConfig(context.Context, *SaveConfigRequest) (*SaveConfigResponse, error)
 	GetVLAN(context.Context, *GetVLANRequest) (*GetVLANResponse, error)
@@ -290,11 +291,11 @@ type SwitchAgentServiceServer interface {
 	ReleaseVLANAuthority(context.Context, *ReleaseVLANAuthorityRequest) (*ReleaseVLANAuthorityResponse, error)
 	GetPortBreakout(context.Context, *GetPortBreakoutRequest) (*PortBreakoutResponse, error)
 	ReconcilePortBreakout(context.Context, *PortBreakoutRequest) (*PortBreakoutResponse, error)
-	GetNetworkResource(context.Context, *NetworkRequest) (*NetworkResponse, error)
-	EnsureNetworkResource(context.Context, *NetworkRequest) (*NetworkResponse, error)
-	RecoverNetworkResource(context.Context, *NetworkRequest) (*NetworkResponse, error)
+	GetNetworkResource(context.Context, *agentpb.NetworkRequest) (*agentpb.NetworkResponse, error)
+	EnsureNetworkResource(context.Context, *agentpb.NetworkRequest) (*agentpb.NetworkResponse, error)
+	RecoverNetworkResource(context.Context, *agentpb.NetworkRequest) (*agentpb.NetworkResponse, error)
 	// Applies a whole SwitchConfig generation through the per-kind backends.
-	ApplySwitchConfig(context.Context, *ApplySwitchConfigRequest) (*ApplySwitchConfigResponse, error)
+	ApplySwitchConfig(context.Context, *agentpb.ApplySwitchConfigRequest) (*agentpb.ApplySwitchConfigResponse, error)
 	mustEmbedUnimplementedSwitchAgentServiceServer()
 }
 
@@ -305,10 +306,10 @@ type SwitchAgentServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedSwitchAgentServiceServer struct{}
 
-func (UnimplementedSwitchAgentServiceServer) GetDeviceInfo(context.Context, *GetDeviceInfoRequest) (*GetDeviceInfoResponse, error) {
+func (UnimplementedSwitchAgentServiceServer) GetDeviceInfo(context.Context, *agentpb.GetDeviceInfoRequest) (*agentpb.GetDeviceInfoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetDeviceInfo not implemented")
 }
-func (UnimplementedSwitchAgentServiceServer) ListInterfaces(context.Context, *ListInterfacesRequest) (*ListInterfacesResponse, error) {
+func (UnimplementedSwitchAgentServiceServer) ListInterfaces(context.Context, *agentpb.ListInterfacesRequest) (*agentpb.ListInterfacesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListInterfaces not implemented")
 }
 func (UnimplementedSwitchAgentServiceServer) SetInterfaceAdminStatus(context.Context, *SetInterfaceAdminStatusRequest) (*SetInterfaceAdminStatusResponse, error) {
@@ -317,13 +318,13 @@ func (UnimplementedSwitchAgentServiceServer) SetInterfaceAdminStatus(context.Con
 func (UnimplementedSwitchAgentServiceServer) SetInterfaceAliasName(context.Context, *SetInterfaceAliasNameRequest) (*SetInterfaceAliasNameResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetInterfaceAliasName not implemented")
 }
-func (UnimplementedSwitchAgentServiceServer) GetInterface(context.Context, *GetInterfaceRequest) (*GetInterfaceResponse, error) {
+func (UnimplementedSwitchAgentServiceServer) GetInterface(context.Context, *agentpb.GetInterfaceRequest) (*agentpb.GetInterfaceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetInterface not implemented")
 }
-func (UnimplementedSwitchAgentServiceServer) GetInterfaceNeighbor(context.Context, *GetInterfaceNeighborRequest) (*GetInterfaceNeighborResponse, error) {
+func (UnimplementedSwitchAgentServiceServer) GetInterfaceNeighbor(context.Context, *agentpb.GetInterfaceNeighborRequest) (*agentpb.GetInterfaceNeighborResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetInterfaceNeighbor not implemented")
 }
-func (UnimplementedSwitchAgentServiceServer) ListPorts(context.Context, *ListPortsRequest) (*ListPortsResponse, error) {
+func (UnimplementedSwitchAgentServiceServer) ListPorts(context.Context, *agentpb.ListPortsRequest) (*agentpb.ListPortsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListPorts not implemented")
 }
 func (UnimplementedSwitchAgentServiceServer) SaveConfig(context.Context, *SaveConfigRequest) (*SaveConfigResponse, error) {
@@ -350,16 +351,16 @@ func (UnimplementedSwitchAgentServiceServer) GetPortBreakout(context.Context, *G
 func (UnimplementedSwitchAgentServiceServer) ReconcilePortBreakout(context.Context, *PortBreakoutRequest) (*PortBreakoutResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReconcilePortBreakout not implemented")
 }
-func (UnimplementedSwitchAgentServiceServer) GetNetworkResource(context.Context, *NetworkRequest) (*NetworkResponse, error) {
+func (UnimplementedSwitchAgentServiceServer) GetNetworkResource(context.Context, *agentpb.NetworkRequest) (*agentpb.NetworkResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetNetworkResource not implemented")
 }
-func (UnimplementedSwitchAgentServiceServer) EnsureNetworkResource(context.Context, *NetworkRequest) (*NetworkResponse, error) {
+func (UnimplementedSwitchAgentServiceServer) EnsureNetworkResource(context.Context, *agentpb.NetworkRequest) (*agentpb.NetworkResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method EnsureNetworkResource not implemented")
 }
-func (UnimplementedSwitchAgentServiceServer) RecoverNetworkResource(context.Context, *NetworkRequest) (*NetworkResponse, error) {
+func (UnimplementedSwitchAgentServiceServer) RecoverNetworkResource(context.Context, *agentpb.NetworkRequest) (*agentpb.NetworkResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RecoverNetworkResource not implemented")
 }
-func (UnimplementedSwitchAgentServiceServer) ApplySwitchConfig(context.Context, *ApplySwitchConfigRequest) (*ApplySwitchConfigResponse, error) {
+func (UnimplementedSwitchAgentServiceServer) ApplySwitchConfig(context.Context, *agentpb.ApplySwitchConfigRequest) (*agentpb.ApplySwitchConfigResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ApplySwitchConfig not implemented")
 }
 func (UnimplementedSwitchAgentServiceServer) mustEmbedUnimplementedSwitchAgentServiceServer() {}
@@ -384,7 +385,7 @@ func RegisterSwitchAgentServiceServer(s grpc.ServiceRegistrar, srv SwitchAgentSe
 }
 
 func _SwitchAgentService_GetDeviceInfo_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetDeviceInfoRequest)
+	in := new(agentpb.GetDeviceInfoRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -396,13 +397,13 @@ func _SwitchAgentService_GetDeviceInfo_Handler(srv interface{}, ctx context.Cont
 		FullMethod: SwitchAgentService_GetDeviceInfo_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SwitchAgentServiceServer).GetDeviceInfo(ctx, req.(*GetDeviceInfoRequest))
+		return srv.(SwitchAgentServiceServer).GetDeviceInfo(ctx, req.(*agentpb.GetDeviceInfoRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
 func _SwitchAgentService_ListInterfaces_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListInterfacesRequest)
+	in := new(agentpb.ListInterfacesRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -414,7 +415,7 @@ func _SwitchAgentService_ListInterfaces_Handler(srv interface{}, ctx context.Con
 		FullMethod: SwitchAgentService_ListInterfaces_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SwitchAgentServiceServer).ListInterfaces(ctx, req.(*ListInterfacesRequest))
+		return srv.(SwitchAgentServiceServer).ListInterfaces(ctx, req.(*agentpb.ListInterfacesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -456,7 +457,7 @@ func _SwitchAgentService_SetInterfaceAliasName_Handler(srv interface{}, ctx cont
 }
 
 func _SwitchAgentService_GetInterface_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetInterfaceRequest)
+	in := new(agentpb.GetInterfaceRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -468,13 +469,13 @@ func _SwitchAgentService_GetInterface_Handler(srv interface{}, ctx context.Conte
 		FullMethod: SwitchAgentService_GetInterface_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SwitchAgentServiceServer).GetInterface(ctx, req.(*GetInterfaceRequest))
+		return srv.(SwitchAgentServiceServer).GetInterface(ctx, req.(*agentpb.GetInterfaceRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
 func _SwitchAgentService_GetInterfaceNeighbor_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetInterfaceNeighborRequest)
+	in := new(agentpb.GetInterfaceNeighborRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -486,13 +487,13 @@ func _SwitchAgentService_GetInterfaceNeighbor_Handler(srv interface{}, ctx conte
 		FullMethod: SwitchAgentService_GetInterfaceNeighbor_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SwitchAgentServiceServer).GetInterfaceNeighbor(ctx, req.(*GetInterfaceNeighborRequest))
+		return srv.(SwitchAgentServiceServer).GetInterfaceNeighbor(ctx, req.(*agentpb.GetInterfaceNeighborRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
 func _SwitchAgentService_ListPorts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListPortsRequest)
+	in := new(agentpb.ListPortsRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -504,7 +505,7 @@ func _SwitchAgentService_ListPorts_Handler(srv interface{}, ctx context.Context,
 		FullMethod: SwitchAgentService_ListPorts_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SwitchAgentServiceServer).ListPorts(ctx, req.(*ListPortsRequest))
+		return srv.(SwitchAgentServiceServer).ListPorts(ctx, req.(*agentpb.ListPortsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -654,7 +655,7 @@ func _SwitchAgentService_ReconcilePortBreakout_Handler(srv interface{}, ctx cont
 }
 
 func _SwitchAgentService_GetNetworkResource_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(NetworkRequest)
+	in := new(agentpb.NetworkRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -666,13 +667,13 @@ func _SwitchAgentService_GetNetworkResource_Handler(srv interface{}, ctx context
 		FullMethod: SwitchAgentService_GetNetworkResource_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SwitchAgentServiceServer).GetNetworkResource(ctx, req.(*NetworkRequest))
+		return srv.(SwitchAgentServiceServer).GetNetworkResource(ctx, req.(*agentpb.NetworkRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
 func _SwitchAgentService_EnsureNetworkResource_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(NetworkRequest)
+	in := new(agentpb.NetworkRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -684,13 +685,13 @@ func _SwitchAgentService_EnsureNetworkResource_Handler(srv interface{}, ctx cont
 		FullMethod: SwitchAgentService_EnsureNetworkResource_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SwitchAgentServiceServer).EnsureNetworkResource(ctx, req.(*NetworkRequest))
+		return srv.(SwitchAgentServiceServer).EnsureNetworkResource(ctx, req.(*agentpb.NetworkRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
 func _SwitchAgentService_RecoverNetworkResource_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(NetworkRequest)
+	in := new(agentpb.NetworkRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -702,13 +703,13 @@ func _SwitchAgentService_RecoverNetworkResource_Handler(srv interface{}, ctx con
 		FullMethod: SwitchAgentService_RecoverNetworkResource_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SwitchAgentServiceServer).RecoverNetworkResource(ctx, req.(*NetworkRequest))
+		return srv.(SwitchAgentServiceServer).RecoverNetworkResource(ctx, req.(*agentpb.NetworkRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
 func _SwitchAgentService_ApplySwitchConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ApplySwitchConfigRequest)
+	in := new(agentpb.ApplySwitchConfigRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -720,7 +721,7 @@ func _SwitchAgentService_ApplySwitchConfig_Handler(srv interface{}, ctx context.
 		FullMethod: SwitchAgentService_ApplySwitchConfig_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SwitchAgentServiceServer).ApplySwitchConfig(ctx, req.(*ApplySwitchConfigRequest))
+		return srv.(SwitchAgentServiceServer).ApplySwitchConfig(ctx, req.(*agentpb.ApplySwitchConfigRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }

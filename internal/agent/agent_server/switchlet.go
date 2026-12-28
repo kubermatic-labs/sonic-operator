@@ -12,9 +12,7 @@ import (
 	"slices"
 	"time"
 
-	"google.golang.org/grpc"
-
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/agent_client/client"
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
@@ -22,7 +20,6 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
 	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
 
 var (
@@ -49,45 +46,28 @@ var errSwitchletDelivery = errors.New("the agent runs as switchlet and receives 
 // handler, write gates and transaction engine as the gRPC ApplySwitchConfig.
 type switchletApplier struct {
 	server *proxyServer
-	gate   grpc.UnaryServerInterceptor
+	writes ceiling.Ceiling
 }
 
 func newSwitchletApplier(server *proxyServer, c ceiling.Ceiling) *switchletApplier {
-	interceptors := []grpc.UnaryServerInterceptor{ceilingWriteGate(c), baseWriteGate(c)}
-	if c.ObserveOnly() {
-		interceptors = append(interceptors, readOnlyInterceptor)
-	}
-	return &switchletApplier{server: server, gate: chainUnary(interceptors...)}
-}
-
-// chainUnary chains interceptors the way grpc.ChainUnaryInterceptor does.
-func chainUnary(interceptors ...grpc.UnaryServerInterceptor) grpc.UnaryServerInterceptor {
-	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		next := handler
-		for i := len(interceptors) - 1; i >= 0; i-- {
-			ic, h := interceptors[i], next
-			next = func(ctx context.Context, req any) (any, error) { return ic(ctx, req, info, h) }
-		}
-		return next(ctx, req)
-	}
+	return &switchletApplier{server: server, writes: c}
 }
 
 func (a *switchletApplier) ApplySwitchConfig(ctx context.Context, d *agent.SwitchConfigDelivery) (switchlet.ApplyResult, error) {
 	if err := agent.ValidateSwitchConfigDelivery(d); err != nil {
 		return switchlet.ApplyResult{}, err
 	}
-	req := &pb.ApplySwitchConfigRequest{SwitchConfigUid: d.SwitchConfigUID, Generation: d.Generation, Ownership: client.SwitchConfigOwnershipToProto(d.Ownership), RequireTransaction: d.RequireTransaction, ConfirmOnly: d.ConfirmOnly}
+	req := &pb.ApplySwitchConfigRequest{SwitchConfigUid: d.SwitchConfigUID, Generation: d.Generation, Ownership: agent.SwitchConfigOwnershipToProto(d.Ownership), RequireTransaction: d.RequireTransaction, ConfirmOnly: d.ConfirmOnly}
 	for _, e := range d.Entries {
 		req.Entries = append(req.Entries, &pb.SwitchConfigEntry{Source: e.Source, Network: &pb.NetworkRequest{Kind: e.Network.Kind, OwnerId: e.Network.OwnerID, SpecJson: e.Network.Spec}})
 	}
-	ctx = context.WithValue(ctx, localApply{}, true)
-	out, err := a.gate(ctx, req, &grpc.UnaryServerInfo{Server: a.server, FullMethod: pb.SwitchAgentService_ApplySwitchConfig_FullMethodName}, func(ctx context.Context, req any) (any, error) {
-		return a.server.ApplySwitchConfig(ctx, req.(*pb.ApplySwitchConfigRequest))
-	})
+	if err := AdmitSwitchConfig(a.writes, req); err != nil {
+		return switchlet.ApplyResult{}, err
+	}
+	resp, err := a.server.ApplySwitchConfig(context.WithValue(ctx, localApply{}, true), req)
 	if err != nil {
 		return switchlet.ApplyResult{}, err
 	}
-	resp := out.(*pb.ApplySwitchConfigResponse)
 	res := switchlet.ApplyResult{Code: resp.GetStatus().GetCode(), Message: resp.GetStatus().GetMessage(), Ownership: resp.GetOwnership(), Deleted: resp.GetDeleted(), DeleteBlocked: resp.GetDeleteBlocked()}
 	if res.Code == 0 && !resp.GetTransactional() {
 		return res, errors.New("the generation was not applied through the transaction engine")

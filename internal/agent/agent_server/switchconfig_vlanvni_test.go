@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
 
 // vlanVNIBatchBackend writes VLANs and VLANVNI entries in batches and
@@ -51,7 +51,7 @@ func TestApplySwitchConfigWritesVLANVNIRunsInOrder(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			b := &vlanVNIBatchBackend{}
 			request := switchConfigRequest(tc.entries...)
-			out := NewProxyServer(b).(*proxyServer).dispatchSwitchConfig(txn.Within(t.Context()), request)
+			out := NewProxyServer(b).dispatchSwitchConfig(txn.Within(t.Context()), request)
 			if !slices.Equal(b.ensured, tc.want) {
 				t.Fatalf("writes %v, want %v", b.ensured, tc.want)
 			}
@@ -72,7 +72,7 @@ func TestApplySwitchConfigWritesVLANVNIRunsInOrder(t *testing.T) {
 func TestApplySwitchConfigWritesVLANVNIAloneOutsideTransaction(t *testing.T) {
 	t.Parallel()
 	b := &vlanVNIBatchBackend{}
-	s := NewProxyServer(b).(*proxyServer)
+	s := NewProxyServer(b)
 	request := switchConfigRequest([2]string{"VLANVNI", "n1"}, [2]string{"VLANVNI", "n2"})
 	s.dispatchSwitchConfig(t.Context(), request)
 	if want := []string{"n1", "n2"}; !slices.Equal(b.ensured, want) {
@@ -92,7 +92,7 @@ func TestApplySwitchConfigLeavesRefusedVLANVNIsOut(t *testing.T) {
 	b := &vlanVNIBatchBackend{}
 	request := switchConfigRequest([2]string{"VLAN", "v1"}, [2]string{"VLANVNI", "n1"}, [2]string{"VLANVNI", "n2"}, [2]string{"VLANVNI", "n3"})
 	request.Ownership = &pb.SwitchConfigOwnership{Observed: []*pb.SwitchConfigObservedTable{{Table: "VLAN_MEMBER", Keys: []string{"n2"}}}}
-	out := NewProxyServer(b).(*proxyServer).dispatchSwitchConfig(txn.Within(t.Context()), request)
+	out := NewProxyServer(b).dispatchSwitchConfig(txn.Within(t.Context()), request)
 	if want := []string{"v1", "vni:n1+n3"}; !slices.Equal(b.ensured, want) {
 		t.Fatalf("writes %v, want %v", b.ensured, want)
 	}
@@ -122,7 +122,7 @@ func TestApplySwitchConfigReportsWrittenRunAfterInterruption(t *testing.T) {
 	defer cancel()
 	b := &cancellingVNIBackend{cancel: cancel}
 	request := switchConfigRequest([2]string{"VLANVNI", "n1"}, [2]string{"VLANVNI", "n2"}, [2]string{"VLANVNI", "n3"}, [2]string{"EVPN", "e"})
-	out := NewProxyServer(b).(*proxyServer).dispatchSwitchConfig(ctx, request)
+	out := NewProxyServer(b).dispatchSwitchConfig(ctx, request)
 	if want := []string{"vni:n1+n2+n3"}; !slices.Equal(b.ensured, want) {
 		t.Fatalf("writes %v, want %v", b.ensured, want)
 	}
@@ -141,7 +141,7 @@ func TestApplySwitchConfigReportsWrittenRunAfterInterruption(t *testing.T) {
 func TestGenerationResourcesDoesNotWriteEntryLeftOutOfItsGroup(t *testing.T) {
 	t.Parallel()
 	b := &vlanVNIBatchBackend{}
-	s := NewProxyServer(b).(*proxyServer)
+	s := NewProxyServer(b)
 	request := switchConfigRequest([2]string{"VLANVNI", "n1"}, [2]string{"VLANVNI", "n2"})
 	resource, handled := s.generationResources(txn.Within(t.Context()), request, "ensure", generationGroups(request), func(i int) bool { return i != 1 })
 	if response, err := resource(0); err != nil || response.GetStatus().GetCode() != 0 {

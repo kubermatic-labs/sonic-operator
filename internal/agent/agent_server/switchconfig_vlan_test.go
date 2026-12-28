@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	pb "github.com/kubermatic-labs/sonic-operator/internal/agent/agentpb"
 	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
-	pb "github.com/kubermatic-labs/sonic-operator/pkg/agent/proto"
 )
 
 // vlanBatchBackend records what is written, in order.
@@ -85,4 +85,4 @@ func TestApplySwitchConfigLeavesRefusedVLANsOut(t *testing.T) {
 	}
 }
 
-func vlanBatchServer(b *vlanBatchBackend) *proxyServer { return NewProxyServer(b).(*proxyServer) }
+func vlanBatchServer(b *vlanBatchBackend) *proxyServer { return NewProxyServer(b) }
