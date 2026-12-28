@@ -146,7 +146,8 @@ kubectl sonic preflight --switches 500 --enrollment-apiserver-url https://api.ex
 If the manager's pod does not start, `kubectl -n sonic-operator-system describe
 pod` names the missing Secret, ConfigMap or key.
 
-Then install a switch: [First switch](/installation/first-switch).
+Then install a switch: [First switch](/installation/first-switch), or [Install the
+switchlet over SSH](/installation/existing-switch) if it runs SONiC already.
 
 ## Optional components
 
