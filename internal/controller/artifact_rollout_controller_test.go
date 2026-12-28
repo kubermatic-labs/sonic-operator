@@ -725,15 +725,15 @@ func TestArtifactRolloutEmitsAnEventWhenTheStatusIsRejected(t *testing.T) {
 	}
 }
 
-// A rollout that an earlier release stored with files is reported, and
-// releases nothing; the SwitchArtifact it wrote holds back no other switch.
-func TestArtifactRolloutOfPushDelivery(t *testing.T) {
+// A rollout stored without a switchlet release is reported, and releases
+// nothing; the SwitchArtifact it wrote holds back no other switch.
+func TestArtifactRolloutWithoutASwitchlet(t *testing.T) {
 	ro := newRollout(rolloutTemplate(binA))
 	ro.Spec.Template.Switchlet = nil
 	l := newRolloutLab(t, ro, rolloutSwitch("sw-1", nil))
 	got := l.step()
 	expectPhase(t, got, api.ArtifactRolloutDegraded, api.ArtifactRolloutReasonInvalidSpec)
-	if !strings.Contains(got.Status.Message, "push delivery, which was removed") || len(l.children()) != 0 {
+	if !strings.Contains(got.Status.Message, "spec.template.switchlet is not set") || len(l.children()) != 0 {
 		t.Fatalf("message %q children %d", got.Status.Message, len(l.children()))
 	}
 

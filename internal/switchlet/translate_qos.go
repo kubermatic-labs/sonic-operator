@@ -22,10 +22,10 @@ func unsupportedACLTables(spec *api.SwitchConfigSpec) []string {
 	return parts
 }
 
-// addTraffic adds the ACL, QoS and buffer entries of spec, in the order of
-// the push delivery: every object follows the ones it refers to. An owner
-// depends on the target push delivery claims for the kind, so a binding of
-// another port, queue range or priority group range is another object.
+// addTraffic adds the ACL, QoS and buffer entries of spec, in an order in
+// which every object follows the ones it refers to. An owner depends on the
+// target of the kind, so a binding of another port, queue range or priority
+// group range is another object.
 //
 //nolint:gocyclo // One loop per kind, in delivery order.
 func addTraffic(spec *api.SwitchConfigSpec, common api.NetworkResourceSpec, add func(kind, target string, spec any) error) error {

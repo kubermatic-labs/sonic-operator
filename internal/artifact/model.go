@@ -49,7 +49,7 @@ type AgentOptions struct {
 	// can narrow, never widen; a group the flags above do not permit is
 	// rejected instead of being silently dropped.
 	WriteCeiling []string `json:"writeCeiling,omitempty"`
-	// Switchlet runs the agent as switchlet instead of as push agent.
+	// Switchlet runs the agent as switchlet.
 	Switchlet *SwitchletOptions `json:"switchlet,omitempty"`
 }
 

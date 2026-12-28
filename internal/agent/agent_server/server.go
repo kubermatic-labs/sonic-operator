@@ -9,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"os"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -19,7 +18,6 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/nativeprog"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
-	"github.com/kubermatic-labs/sonic-operator/internal/removedflags"
 
 	switchAgent "github.com/kubermatic-labs/sonic-operator/internal/agent/interface"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
@@ -355,14 +353,9 @@ func requireJournalDirs(writes ceiling.Ceiling) {
 
 // StartServer runs the switchlet. It does not return.
 func StartServer() {
-	if err := removedflags.Check(os.Args[1:], removedFlags); err != nil {
-		log.Fatal(err)
-	}
 	flag.Parse()
 	if !*switchletMode {
-		// Not a default: an agent that was installed for push delivery must
-		// not become a switchlet with an update of its binary.
-		log.Fatal("--switchlet is required: push delivery was removed, and an agent without it has nothing to do")
+		log.Fatal("--switchlet=false is not possible: the agent runs only as switchlet; remove the flag")
 	}
 	writes, err := resolveWriteCeiling(flag.CommandLine)
 	if err != nil {

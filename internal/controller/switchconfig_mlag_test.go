@@ -52,8 +52,8 @@ var _ = Describe("MLAG release to switchlets", func() {
 		a, b = fmt.Sprintf("mlag-%d-a", n), fmt.Sprintf("mlag-%d-b", n)
 		r = &SwitchConfigReconciler{Client: k8sClient, APIReader: k8sClient}
 		for i, name := range []string{a, b} {
-			sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet,
-				Management: api.Management{Host: fmt.Sprintf("203.0.113.%d", i+1), Port: "50051"}}}
+			sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchSpec{
+				Management: api.Management{Host: fmt.Sprintf("203.0.113.%d", i+1)}}}
 			Expect(k8sClient.Create(ctx, sw)).To(Succeed())
 		}
 		mlagA, mlagB = mlagSpecPair(a, b)
@@ -256,7 +256,7 @@ var _ = Describe("MLAG release to switchlets", func() {
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: b}, sw)).To(Succeed())
 			sw.Spec.Management.Host = "203.0.113.1"
 			Expect(k8sClient.Update(ctx, sw)).To(Succeed())
-		}, "the same management endpoint"),
+		}, "the same management address"),
 		Entry("two SwitchMLAGs on the peer", func() {
 			second, _ := mlagSpecPair(b, a)
 			second.Name, second.Spec.DomainID, second.Spec.PeerLink = b+"-second", 7, "PortChannel101"
@@ -265,7 +265,7 @@ var _ = Describe("MLAG release to switchlets", func() {
 		}, "has 2 SwitchMLAGs"),
 	)
 
-	It("refuses a peer that is not there, does not manage or is still set to push delivery", func() {
+	It("refuses a peer that is not there or does not manage", func() {
 		Expect(k8sClient.Create(ctx, mlagA)).To(Succeed())
 		compile()
 		apply(a, b)
@@ -278,12 +278,6 @@ var _ = Describe("MLAG release to switchlets", func() {
 		compile()
 		Expect(mode(a)).To(BeEquivalentTo("none"))
 		Expect(compiled(mlagA).Message).To(ContainSubstring("managementPolicy Manage"))
-
-		edit(mlagB, func(s *api.SwitchMLAGSpec) { s.ManagementPolicy = api.NetworkManagementPolicyManage })
-		managedByPush(b)
-		compile()
-		Expect(mode(a)).To(BeEquivalentTo("none"))
-		Expect(compiled(mlagA).Message).To(ContainSubstring("still set to push delivery"))
 	})
 
 	DescribeTable("does not release on",
@@ -374,9 +368,6 @@ var _ = Describe("MLAG release to switchlets", func() {
 		Entry("the peer Switch is deleted", func() {
 			Expect(k8sClient.Delete(ctx, &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: b}})).To(Succeed())
 		}, "does not exist"),
-		Entry("the peer turns out to be managed by push", func() {
-			managedByPush(b)
-		}, "still set to push delivery"),
 	)
 
 	It("keeps the released section while its own SwitchMLAG does not match or is ambiguous", func() {
@@ -556,8 +547,8 @@ func TestMLAGPairConvergesThroughWatches(t *testing.T) {
 	}
 	mlagA, mlagB := mlagSpecPair("leaf-a", "leaf-b")
 	create(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: api.SwitchConfigNamespace}},
-		&api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf-a"}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}},
-		&api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf-b"}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}},
+		&api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf-a"}},
+		&api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf-b"}},
 		mlagA, mlagB)
 
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}, Controller: ctrlconfig.Controller{SkipNameValidation: ptrTo(true)}})

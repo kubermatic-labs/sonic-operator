@@ -12,8 +12,6 @@ Use another page for:
 
 - a switch without SONiC, or one you want to erase: [First
   switch](/installation/first-switch);
-- a switch that an earlier release configured by push: it must be reinstalled,
-  see [Moving a switch to the switchlet](/usage/switchlet-migration);
 - a switch without `/etc/sonic/config_db.json`: see [First
   boot](/usage/provisioning#first-boot). The script stops there, unless SONiC's
   ZTP is active.
@@ -88,7 +86,6 @@ spec:
   hostname: leaf-01                  # the name of the object if left out
   macAddress: "aa:bb:cc:00:00:01"
   serialNumber: "ABC1234567"
-  configDelivery: Switchlet
   provisioningGeneration: 1
   ztp:
     sourceAddress: "192.0.2.11"

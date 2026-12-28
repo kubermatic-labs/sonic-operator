@@ -120,7 +120,7 @@ func (s *Switchlet) wantedClaims(ctx context.Context, sc *api.SwitchConfig) ([]s
 
 // reportApplied reports sc's generation as applied, and the configuration of
 // dropped objects that the switch kept as Configured=False, reason
-// DeleteBlocked, like the manager's push delivery. What was kept is read from
+// DeleteBlocked. What was kept is read from
 // the switch's records on every pass, so that the report survives a restart
 // and goes once the claims are released.
 func (s *Switchlet) reportApplied(ctx context.Context, sc *api.SwitchConfig, st *api.SwitchConfigStatus) time.Duration {

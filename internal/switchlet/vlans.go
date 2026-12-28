@@ -42,7 +42,7 @@ type VLANOwner struct {
 const vlanStatusBudget = 512 * 1024
 
 // vlanPolicies returns the policies of the request for v. A missing policy
-// is Additive and Orphan; Orphan is not sent, as in push delivery.
+// is Additive and Orphan; Orphan is not sent.
 func vlanPolicies(v *api.SwitchConfigVLAN) (api.VLANReconcilePolicy, api.VLANDeletionPolicy, error) {
 	policy := api.VLANReconcilePolicyAdditive
 	if v.ReconcilePolicy == api.SwitchConfigVLANReconcilePolicyOwned {

@@ -6,10 +6,6 @@ the manager, the CSR approver, their CRDs, RBAC and namespaces. The switches
 install their side themselves at their first boot; see
 [First switch](/installation/first-switch).
 
-An installation of an older release that pushes configuration to its switches has
-to be prepared first: [Upgrading from a release with push
-delivery](/installation/remove-push).
-
 ## The profile
 
 `config/install/switchlet` installs everything with one command. Each switch
@@ -199,10 +195,19 @@ spec:
 Switches keep their configuration while the manager is away, and a generation in
 flight does not need it.
 
-### From a release with push delivery
+### Removed fields and flags
 
-This release can no longer push. Follow [Upgrading from a release with push
-delivery](/installation/remove-push) before you upgrade.
+Take these out of your manifests and overlays before you apply a new version:
+
+- `spec.configDelivery`, `spec.management.port` and `spec.management.credentials`
+  of a `Switch`. `kubectl apply` rejects a manifest with an unknown field. The
+  API server drops the fields from stored objects by itself, and a switch needs
+  no change.
+- The manager flags `--enable-switchlet-delivery`, `--deliver-switchconfig`,
+  `--switchconfig-ownership`, `--switchconfig-recovery-on-switch` and
+  `--allow-*` other than `--allow-switchlet-upgrades`. The manager does not start
+  with a flag it does not know. What the switchlet may write is set with
+  `--switchlet-write-ceiling`.
 
 ## Uninstall
 

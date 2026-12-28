@@ -9,11 +9,6 @@ ZTP](usage/provisioning.md#installing-the-switchlet). Other files of a site,
 such as platform packages, are part of the SONiC image or of the installation:
 they change when the switch is installed again.
 
-Earlier releases also installed declared files over a connection from the
-manager. A `SwitchArtifact` of that kind has no effect any more; see
-[Upgrading from a release with push
-delivery](installation/remove-push.md#5-save-and-delete-file-based-switchartifacts).
-
 ## Switchlet upgrade
 
 A `SwitchArtifact` can replace the switchlet of a switch. The switch goes back
@@ -219,6 +214,6 @@ spec:
 - **Creating a rollout writes SwitchArtifacts.** The first batch is released as soon as the rollout exists, so permission to create a `SwitchArtifactRollout` amounts to permission to create and update `SwitchArtifact`s in its namespace. Grant it like that, and create a rollout with `spec.paused: true` to review its first batch in the status before anything is written.
 - **A SwitchArtifact deleted in flight** keeps its finalizer, and with it the gate of its groups, until the switch settled (see [Declaring a release](#declaring-a-release)). If the finalizer is removed by hand, or the `Switch` is gone, the release stays in the batch until the progress deadline, marked as deleted in the message, and is not recreated; then the rollout pauses with reason `ProgressDeadlineExceeded` and the release moves to `status.stalled`, where it stays until `spec.resume` is set to a new value. Until then no rollout releases another member of the switch's groups, as they were recorded in the release (`spine`, `mlagGroup`). Check that the switch settled, then resume. Deleting the rollout that holds the record lifts this protection.
 - **A deleted SwitchArtifact is recreated.** If a `SwitchArtifact` the rollout wrote is deleted while its switch is still selected, the next batch that reaches the switch creates a new one. Take the switch out of the selection first if that is not wanted.
-- **An invalid spec** (a selector the controller cannot parse, or a rollout of an older release that declares files) is reported with phase `Degraded`, reason `InvalidSpec` and the error in the message, and nothing is released. During a pause that only a resume ends (`Failed`, `ProgressDeadlineExceeded`), the reason is kept and the message keeps the pause, so fixing the spec does not end the pause. A resume set in the same edit as an invalid spec takes effect once the spec is valid again.
+- **An invalid spec** (a selector the controller cannot parse, or a rollout without `spec.template.switchlet`) is reported with phase `Degraded`, reason `InvalidSpec` and the error in the message, and nothing is released. During a pause that only a resume ends (`Failed`, `ProgressDeadlineExceeded`), the reason is kept and the message keeps the pause, so fixing the spec does not end the pause. A resume set in the same edit as an invalid spec takes effect once the spec is valid again.
 - **Status writes rejected by the schema.** On API servers without CRD validation ratcheting, a rollout stored before a schema rule it breaks (for example an empty `spineSelector`, stored before the rule existed) has every status write rejected, so `InvalidSpec` cannot be shown in its status. The controller then emits a `Warning` Event with reason `StatusRejected` on the rollout (`kubectl get events --field-selector involvedObject.name=<rollout>`); fix the spec so that it passes the current schema.
 - `kubectl get switchartifactrollouts` shows the phase, reason, batch number and the pending and updated switch counts; `-o wide` adds the revision and the message.

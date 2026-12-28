@@ -171,9 +171,6 @@ func (r *ArtifactReconciler) releaseSwitchlet(ctx context.Context, obj *api.Swit
 	if !sw.DeletionTimestamp.IsZero() {
 		return fmt.Errorf("the Switch %s is being deleted", sw.Name), nil
 	}
-	if !sw.UsesSwitchlet() {
-		return errors.New("the Switch is still set to push delivery, which was removed"), nil
-	}
 	if !meta.IsStatusConditionTrue(sw.Status.Conditions, api.SwitchConditionSwitchletConnected) {
 		return errors.New("the switchlet is not connected"), nil
 	}

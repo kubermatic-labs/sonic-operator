@@ -278,8 +278,8 @@ directory private (0700).
   verified (configuration, runtime, gateway, persistence) is not sent again.
 - **Claims.** A setting that the switch's host record holds for another object is
   refused (`ConflictingClaim`). The configuration stays when its object is deleted.
-- **Unfinished change of an older release.** While a management change of push
-  delivery awaits its recovery, no generation is applied. The watchdog rolls it back
+- **Unfinished management change.** While the host journal holds a management
+  change that awaits its recovery, no generation is applied. The watchdog rolls it back
   at its deadline.
 - **External programs.** The host kinds need the switch's programs
   (`sonic-cfggen`, `python3` for the daemon check, `chronyd`, `chronyc` or

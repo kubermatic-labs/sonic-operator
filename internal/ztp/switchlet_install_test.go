@@ -116,7 +116,7 @@ func newZTPHost(t *testing.T) *ztpHost {
 		ObjectMeta: metav1.ObjectMeta{Name: "leaf-1", UID: "uid-1"},
 		Spec: networkingv1alpha1.SwitchSpec{
 			ZTP: &networkingv1alpha1.ZTP{SourceAddress: "192.0.2.10"}, ProvisioningGeneration: 1,
-			MacAddress: "aa:bb:cc:00:00:01", SerialNumber: "SN-1", ConfigDelivery: networkingv1alpha1.ConfigDeliverySwitchlet,
+			MacAddress: "aa:bb:cc:00:00:01", SerialNumber: "SN-1",
 		},
 	}
 	for _, dir := range []string{"host", "usr/local/sbin", "etc/systemd/system"} {
@@ -469,16 +469,16 @@ func TestFRRModeCheckKnowsTheTransactionJournal(t *testing.T) {
 	}
 }
 
-// Only an enrolling switch delivered by its switchlet gets the installation,
+// Only an enrolling switch gets the installation,
 // and not one whose container already is the switchlet.
 func TestSwitchletInstallSelection(t *testing.T) {
 	h := newZTPHost(t)
 	const marker = "sonic-operator-host-recovery.timer"
-	h.sw.Spec.ConfigDelivery = "Push"
+	h.sw.Spec.ProvisioningGeneration = 0
 	if code, body := h.script(); code != http.StatusOK || strings.Contains(body, marker) {
-		t.Errorf("a push-delivered switch gets the switchlet (%d)", code)
+		t.Errorf("a switch that does not enroll gets the switchlet (%d)", code)
 	}
-	h.sw.Spec.ConfigDelivery = networkingv1alpha1.ConfigDeliverySwitchlet
+	h.sw.Spec.ProvisioningGeneration = 1
 	h.sw.Spec.Containers = []networkingv1alpha1.Container{{Name: "agent", Image: "agent", Args: []string{"--switchlet"}}}
 	if code, body := h.script(); code != http.StatusOK || strings.Contains(body, marker) || !strings.Contains(body, "already runs the agent as switchlet") {
 		t.Errorf("a second switchlet is installed next to a container (%d)", code)
@@ -501,7 +501,7 @@ func TestSwitchletInstallValidate(t *testing.T) {
 		"password in URL":  func(i *SwitchletInstall) { i.Watchdog.URL = "https://u:secret@files.example/a" },
 		"no digest":        func(i *SwitchletInstall) { i.Switchlet.Digest = "" },
 		"observe-only":     func(i *SwitchletInstall) { i.WriteCeiling = "observe-only" },
-		"push-only group":  func(i *SwitchletInstall) { i.WriteCeiling = "base,network,breakout" },
+		"unused group":     func(i *SwitchletInstall) { i.WriteCeiling = "base,network,breakout" },
 		"ceiling argument": func(i *SwitchletInstall) { i.WriteCeiling = "base,network --allow-artifacts" },
 	} {
 		i := valid
@@ -514,7 +514,7 @@ func TestSwitchletInstallValidate(t *testing.T) {
 
 func unifiedHost(t *testing.T) *ztpHost {
 	h := newZTPHost(t)
-	h.sw.Spec.ConfigDelivery = "Push"
+	h.sw.Spec.ProvisioningGeneration = 0
 	h.sw.Spec.BaseConfiguration = &networkingv1alpha1.BaseConfiguration{FRRMode: networkingv1alpha1.FRRModeUnified}
 	return h
 }

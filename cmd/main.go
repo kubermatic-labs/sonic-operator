@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
-	"github.com/kubermatic-labs/sonic-operator/internal/removedflags"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -129,10 +128,6 @@ func main() {
 		Development: true,
 	}
 	opts.BindFlags(flag.CommandLine)
-	if err := removedflags.Check(os.Args[1:], removedFlags); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
-	}
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))

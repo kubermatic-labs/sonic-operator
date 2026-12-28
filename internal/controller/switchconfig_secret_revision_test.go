@@ -69,7 +69,7 @@ var _ = Describe("SwitchConfig secret revision", func() {
 	}
 	setup := func(name string, labels map[string]string) {
 		GinkgoHelper()
-		sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}}
+		sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}}
 		Expect(k8sClient.Create(ctx, sw)).To(Succeed())
 		Expect(k8sClient.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name + "-snmp", Namespace: "default"},
 			Data: map[string][]byte{"community": []byte("marker-1"), "unrelated": []byte("x")}})).To(Succeed())

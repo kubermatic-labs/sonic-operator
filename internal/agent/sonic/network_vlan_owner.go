@@ -19,7 +19,7 @@ import (
 // UID of the SwitchVLAN. An earlier switchlet derived it from the VLAN ID
 // alone, the VLAN's own key. This file moves records between the two, and
 // hands a VLAN over when one generation replaces its SwitchVLAN by another.
-// Records of the push delivery, whose owners are UIDs, are never touched.
+// Records with an owner that the switchlet did not derive are never touched.
 
 // NetworkVLANOwner is the owner that the applied generation names for a VLAN.
 type NetworkVLANOwner struct {

@@ -36,8 +36,8 @@ func TestSwitchStatusKeepsAConcurrentlyOpenedWindow(t *testing.T) {
 	sw := &api.Switch{
 		ObjectMeta: metav1.ObjectMeta{Name: "leaf-1", UID: "uid-1", Generation: 2, Finalizers: []string{api.SwitchFinalizer}},
 		Spec: api.SwitchSpec{
-			ProvisioningGeneration: 1, ConfigDelivery: api.ConfigDeliverySwitchlet,
-			SerialNumber: "SN-1", MacAddress: "22:16:73:64:28:6a",
+			ProvisioningGeneration: 1,
+			SerialNumber:           "SN-1", MacAddress: "22:16:73:64:28:6a",
 		},
 		Status: api.SwitchStatus{State: api.SwitchStateReady},
 	}

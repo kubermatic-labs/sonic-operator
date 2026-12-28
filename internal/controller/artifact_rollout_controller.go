@@ -804,7 +804,7 @@ func (r *ArtifactRolloutReconciler) input(ctx context.Context, ro *api.SwitchArt
 		desired: map[string]*api.SwitchArtifactSpec{}, held: map[string]string{},
 	}
 	if ro.Spec.Template.Switchlet == nil {
-		return nil, reconcile.TerminalError(errors.New("spec.template declares files for push delivery, which was removed; declare spec.template.switchlet, or delete the rollout"))
+		return nil, reconcile.TerminalError(errors.New("spec.template.switchlet is not set: declare a switchlet release, or delete the rollout"))
 	}
 	if ro.Namespace != api.SwitchConfigNamespace {
 		return nil, reconcile.TerminalError(fmt.Errorf("a rollout of a switchlet release must be in the namespace %s, where switches read their SwitchArtifact", api.SwitchConfigNamespace))
@@ -977,7 +977,7 @@ func readArtifactGroups(ctx context.Context, reader client.Reader, own *api.Swit
 		sw := a.Spec.SwitchName
 		g.names[a.Namespace+"/"+a.Name] = true
 		if a.Spec.Switchlet == nil {
-			// Files for push delivery: nothing changes a switch for it.
+			// It declares no release (errArtifactNoSwitchlet).
 			continue
 		}
 		g.artifacts[sw] = append(g.artifacts[sw], a)

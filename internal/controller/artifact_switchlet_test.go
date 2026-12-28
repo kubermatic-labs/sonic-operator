@@ -39,7 +39,7 @@ func newUpgradeLab(t *testing.T) *upgradeLab {
 	objs := []client.Object{}
 	for _, name := range []string{"leaf-a", "leaf-b"} {
 		objs = append(objs,
-			&api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID("sw-" + name)}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet},
+			&api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID("sw-" + name)},
 				Status: api.SwitchStatus{Conditions: []metav1.Condition{{Type: api.SwitchConditionSwitchletConnected, Status: metav1.ConditionTrue}}}},
 			&api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: api.SwitchConfigNamespace},
 				Status: api.SwitchConfigStatus{Driver: &api.SwitchConfigDriverStatus{Capabilities: []string{api.SwitchConfigCapabilitySwitchletUpgrade}}}},
@@ -175,9 +175,6 @@ func TestSwitchletReleaseGates(t *testing.T) {
 	}{
 		"flag off":     {func(l *upgradeLab) { l.r.AllowSwitchletUpgrades = false }, "Blocked", "--allow-switchlet-upgrades"},
 		"observe only": {func(l *upgradeLab) { l.r.ObserveOnly = true }, "Blocked", "--observe-only"},
-		"push delivery": {func(l *upgradeLab) {
-			l.setSwitch(func(s *api.Switch) { s.Spec.ConfigDelivery = "Push" })
-		}, "Blocked", "push delivery"},
 		"paused":       {func(l *upgradeLab) { l.setSwitch(func(s *api.Switch) { s.Spec.Paused = true }) }, reasonSwitchPaused, ""},
 		"disconnected": {func(l *upgradeLab) { l.setSwitch(func(s *api.Switch) { s.Status.Conditions = nil }) }, "Blocked", "not connected"},
 		"no supervisor": {func(l *upgradeLab) {

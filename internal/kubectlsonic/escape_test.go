@@ -187,7 +187,6 @@ func TestHostileClusterStringsAreEscapedEverywhere(t *testing.T) {
 	objects := func(output string) []client.Object {
 		sw := leaf()
 		sw.Labels = map[string]string{"l": hostile}
-		sw.Spec.ConfigDelivery = api.ConfigDelivery("Switchlet" + hostile)
 		sw.Status.SKU, sw.Status.FirmwareVersion, sw.Status.State = hostile, hostile, api.SwitchState(hostile)
 		sw.Status.Conditions = append(cond, metav1.Condition{Type: api.SwitchConditionSwitchletConnected, Status: metav1.ConditionFalse, Reason: hostile})
 		other := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "spine" + hostile, UID: "uid-spine"}}

@@ -19,8 +19,7 @@ import (
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 )
 
-// The policies of a VLAN are sent as push delivery sends them, and the owner
-// follows the UID of the SwitchVLAN, not the VLAN ID.
+// The policies of a VLAN are sent, and its owner follows the UID of the SwitchVLAN, not the VLAN ID.
 func TestTranslateVLANPoliciesAndOwner(t *testing.T) {
 	translate := func(owner string) map[string]*agent.NetworkRequest {
 		sc := vlanSwitchConfig()
@@ -50,7 +49,7 @@ func TestTranslateVLANPoliciesAndOwner(t *testing.T) {
 		"VLAN/10": `{"vlanID":10,"reconcilePolicy":"Owned","members":[{"interfaceName":"Ethernet8","taggingMode":"untagged"}]}`,
 		"VLAN/20": `{"vlanID":20,"reconcilePolicy":"Owned","deletionPolicy":"Delete","members":[{"interfaceName":"Ethernet0","taggingMode":"tagged"},{"interfaceName":"PortChannel1","taggingMode":"tagged"}]}`,
 		"VLAN/21": `{"vlanID":21,"reconcilePolicy":"Owned","members":[{"interfaceName":"Ethernet0","taggingMode":"tagged"},{"interfaceName":"PortChannel1","taggingMode":"untagged"}]}`,
-		"VLAN/30": pushVLANSpecs["30"],
+		"VLAN/30": wantVLANSpecs["30"],
 	} {
 		if got := string(first[source].Spec); got != want {
 			t.Errorf("%s:\n got %s\nwant %s", source, got, want)

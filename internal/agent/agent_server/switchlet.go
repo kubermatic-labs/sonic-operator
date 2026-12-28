@@ -23,7 +23,7 @@ import (
 )
 
 var (
-	switchletMode           = flag.Bool("switchlet", false, "Run as switchlet: watch this switch's SwitchConfig in kube-apiserver with the client certificate from enrollment, apply each generation through the transaction engine and confirm it by writing status over a new connection. Required, and requires --switchconfig-transactions")
+	switchletMode           = flag.Bool("switchlet", true, "The agent always runs as switchlet: it watches this switch's SwitchConfig in kube-apiserver with the client certificate from enrollment, applies each generation through the transaction engine and confirms it by writing status over a new connection. The flag may be left out; the generated units set it. Requires --switchconfig-transactions")
 	switchletBootstrapFile  = flag.String("switchlet-bootstrap-file", enrollment.BootstrapPath, "Bootstrap written by the generated ZTP script: switch name, identity, join token, kube-apiserver URL and CA")
 	switchletCredentialsDir = flag.String("switchlet-credentials-dir", "/var/lib/sonic-operator/switchlet", "Private (0700) directory of the switch's private key and client certificate; the key is generated here and never leaves the switch")
 	switchletSerialNumber   = flag.String("switchlet-serial-number", "", "Serial number the join token is bound to (Switch spec.serialNumber)")

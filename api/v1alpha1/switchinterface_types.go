@@ -102,8 +102,8 @@ type SwitchInterfaceStatus struct {
 	// +optional
 	State SwitchInterfaceState `json:"state,omitempty"`
 
-	// AdminStateManaged reports whether the explicit admin opt-in and the manager
-	// write gate were enabled for this reconciliation. It does not prove success;
+	// AdminStateManaged reports whether the explicit admin opt-in was set
+	// for this reconciliation. It does not prove success;
 	// require AdminPersistenceReady=True for the current request and generation.
 	// False or absent means observed/read-only, not managed ownership.
 	// +optional

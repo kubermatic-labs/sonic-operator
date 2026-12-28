@@ -111,7 +111,6 @@ func TestArtifactRolloutSchemaAndAPIServer(t *testing.T) {
 	for _, name := range []string{"sw-1", "sw-2"} {
 		sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{"fleet": "yes"}}}
 		sw.Spec.Management.Host = "198.51.100.10"
-		sw.Spec.Management.Port = "57400"
 		if err := c.Create(ctx, sw); err != nil {
 			t.Fatal(err)
 		}

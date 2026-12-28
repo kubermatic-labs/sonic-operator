@@ -46,7 +46,8 @@ func TestCompileVLANOwnership(t *testing.T) {
 	})
 	// Its SwitchPortChannel is gone (#140).
 	vlan("lists-a-deleted-lag", 15, policies(owned, deletes), api.SwitchVLANMember{InterfaceName: "PortChannel1", TaggingMode: "tagged"})
-	vlan("authoritative", 16, policies("Authoritative", ""))
+	// A policy this release does not know is not taken for another one.
+	vlan("unknown-policy", 16, policies("Unknown", ""))
 	vlan("contested-a", 17, policies(owned, deletes))
 	vlan("contested-b", 17, policies(owned, deletes))
 
@@ -63,7 +64,7 @@ func TestCompileVLANOwnership(t *testing.T) {
 			held     bool
 		}{
 			{none, "", "defaults", false}, {none, "", "additive", false}, {sharedOwned, "", "owned", false}, {sharedOwned, deletes, "deleted", false},
-			{none, "", "observe", true}, {none, "", "lists-a-deleted-lag", true}, {none, "", "authoritative", true}, {none, "", "contested-a", true},
+			{none, "", "observe", true}, {none, "", "lists-a-deleted-lag", true}, {none, "", "unknown-policy", true}, {none, "", "contested-a", true},
 		} {
 			got := spec.VLANs[i]
 			observed := spec.Ownership != nil && slices.ContainsFunc(spec.Ownership.Observed, func(o api.SwitchConfigObservedTable) bool {
@@ -80,7 +81,7 @@ func TestCompileVLANOwnership(t *testing.T) {
 
 // The Downgraded condition follows what the switchlet reports.
 func TestVLANDowngradedFollowsTheCapabilities(t *testing.T) {
-	sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf-7"}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}}
+	sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf-7"}}
 	config := func(capabilities ...string) *api.SwitchConfig {
 		return &api.SwitchConfig{Status: api.SwitchConfigStatus{Driver: &api.SwitchConfigDriverStatus{Capabilities: capabilities}}}
 	}
@@ -184,19 +185,19 @@ func TestMemberGoneOnASwitchletSwitch(t *testing.T) {
 func TestVLANDeliveryOfASwitch(t *testing.T) {
 	scheme := vlanDeliveryScheme(t)
 	switchlet := func(name string) *api.Switch {
-		return &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet}}
+		return &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name}}
 	}
 	config := func(name string, capabilities ...string) *api.SwitchConfig {
 		return &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: name}, Status: api.SwitchConfigStatus{Driver: &api.SwitchConfigDriverStatus{Capabilities: capabilities}}}
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&corev1.Namespace{ObjectMeta: om(api.SwitchConfigNamespace)},
-		&api.Switch{ObjectMeta: om("push"), Spec: api.SwitchSpec{ConfigDelivery: "Push"}}, switchlet("new"), switchlet("old"), switchlet("fresh"), config("new", api.SwitchConfigCapabilityVLANOwnership), config("old", "vlans")).Build()
+		switchlet("new"), switchlet("old"), switchlet("fresh"), config("new", api.SwitchConfigCapabilityVLANOwnership), config("old", "vlans")).Build()
 	c := &IntentCompiler{Client: cl, APIReader: cl}
-	got, err := c.vlanDeliveries(t.Context(), []string{"push", "gone", "new", "old", "fresh"})
+	got, err := c.vlanDeliveries(t.Context(), []string{"gone", "new", "old", "fresh"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, removes := range map[string]bool{"push": false, "gone": false, "new": true, "old": false, "fresh": false} {
+	for name, removes := range map[string]bool{"gone": false, "new": true, "old": false, "fresh": false} {
 		policy := api.VLANReconcilePolicyAdditive
 		if removes {
 			policy = api.VLANReconcilePolicyOwned

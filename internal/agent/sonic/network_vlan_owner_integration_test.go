@@ -285,8 +285,8 @@ func TestSwitchletVLANOfAnotherSwitchVLAN(t *testing.T) {
 }
 
 // With an unknown ownership the claim of the replaced SwitchVLAN is not
-// dropped, and nothing is removed for it. Records of the push delivery are
-// never passed on.
+// dropped, and nothing is removed for it. Records that no switchlet
+// wrote are never passed on.
 func TestSwitchletVLANSuccessionNeedsTheDroppedClaim(t *testing.T) {
 	b, m, _ := networkVLANFixture(t, nil)
 	ctx := txn.Within(t.Context())
@@ -300,15 +300,15 @@ func TestSwitchletVLANSuccessionNeedsTheDroppedClaim(t *testing.T) {
 	}
 	wantRows(t, b, map[string]bool{"VLAN_MEMBER|Vlan10|Ethernet0": true})
 
-	push := networkVLANRequest(20, "Owned", "Ethernet4=tagged")
-	if err := networkVLANEnsure(ctx, m, push); err != nil {
+	foreign := networkVLANRequest(20, "Owned", "Ethernet4=tagged")
+	if err := networkVLANEnsure(ctx, m, foreign); err != nil {
 		t.Fatal(err)
 	}
-	if settled, err := m.PrepareNetworkVLANs(ctx, []*agent.NetworkRequest{switchletVLAN(20, "b", "Owned")}, []string{"VLAN/" + push.OwnerID}); err != nil || len(settled) != 0 {
+	if settled, err := m.PrepareNetworkVLANs(ctx, []*agent.NetworkRequest{switchletVLAN(20, "b", "Owned")}, []string{"VLAN/" + foreign.OwnerID}); err != nil || len(settled) != 0 {
 		t.Fatalf("settled %v: %v", settled, err)
 	}
 	if err := networkVLANWrite(ctx, m, switchletVLAN(20, "b", "Owned")); err == nil {
-		t.Fatal("took over a VLAN of the push delivery")
+		t.Fatal("took over a VLAN that no switchlet owns")
 	}
 }
 

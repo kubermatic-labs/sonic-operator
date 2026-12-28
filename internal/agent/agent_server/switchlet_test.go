@@ -108,7 +108,7 @@ func newSwitchletEnv(t *testing.T, name string, opts ...switchletEnvOptions) *sw
 	if err := admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: switchletTestNamespace}}); err != nil {
 		t.Fatal(err)
 	}
-	sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchSpec{MacAddress: "aa:bb:cc:00:00:01", SerialNumber: "SN1", ProvisioningGeneration: 1, ConfigDelivery: api.ConfigDeliverySwitchlet}}
+	sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchSpec{MacAddress: "aa:bb:cc:00:00:01", SerialNumber: "SN1", ProvisioningGeneration: 1}}
 	if err := admin.Create(ctx, sw); err != nil {
 		t.Fatal(err)
 	}

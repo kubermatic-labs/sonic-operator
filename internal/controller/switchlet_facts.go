@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -285,10 +284,6 @@ func (r *SwitchInterfaceReconciler) observe(ctx context.Context, i *api.SwitchIn
 		}
 		return "", nil, err
 	}
-	if !s.UsesSwitchlet() {
-		return api.SwitchInterfaceStateFailed, &metav1.Condition{Status: metav1.ConditionUnknown, Reason: reasonPushRemoved,
-			Message: fmt.Sprintf("Switch %s is still set to push delivery, which was removed: nothing reports the port; see the condition %s of the Switch", name, api.SwitchConditionDeliverySupported)}, nil
-	}
 	sc, missing, err := switchletReport(ctx, r.Client, api.SwitchConfigNamespace, s)
 	if err != nil {
 		return "", nil, err
@@ -405,19 +400,12 @@ func changedPorts(before, after []api.SwitchConfigInterfaceStatus) map[string]bo
 }
 
 // enqueueSwitchletInterfaces maps a Switch whose switchlet connected or
-// stopped, or whose delivery changed, to its SwitchInterfaces.
+// stopped to its SwitchInterfaces.
 func (r *SwitchInterfaceReconciler) enqueueSwitchletInterfaces() handler.EventHandler {
-	key := func(s *api.Switch) string {
-		c := meta.FindStatusCondition(s.Status.Conditions, api.SwitchConditionSwitchletConnected)
-		if c == nil {
-			return string(s.Spec.ConfigDelivery)
-		}
-		return strings.Join([]string{string(s.Spec.ConfigDelivery), string(c.Status), c.Reason}, "/")
-	}
 	return handler.Funcs{UpdateFunc: func(ctx context.Context, e event.UpdateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
 		before, ok1 := e.ObjectOld.(*api.Switch)
 		after, ok2 := e.ObjectNew.(*api.Switch)
-		if ok1 && ok2 && key(before) != key(after) {
+		if ok1 && ok2 && connectionKey(before) != connectionKey(after) {
 			r.enqueueInterfaces(ctx, after.Name, nil, q)
 		}
 	}}

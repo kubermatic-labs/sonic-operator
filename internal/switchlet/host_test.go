@@ -169,8 +169,8 @@ func TestTranslatePorts(t *testing.T) {
 	}
 }
 
-func TestPushDeliveryClaimsIncludePortsAndHostKinds(t *testing.T) {
-	got := PushDeliveryClaims([]string{"Port/uid", "Management/uid", "System/uid", "System/" + OwnerID("System", "system"), "Port/*"})
+func TestForeignClaimsIncludePortsAndHostKinds(t *testing.T) {
+	got := ForeignClaims([]string{"Port/uid", "Management/uid", "System/uid", "System/" + OwnerID("System", "system"), "Port/*"})
 	if !slices.Equal(got, []string{"Management/uid", "Port/uid", "System/uid"}) {
 		t.Fatalf("%v", got)
 	}

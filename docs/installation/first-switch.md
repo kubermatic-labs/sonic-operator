@@ -34,7 +34,6 @@ metadata:
 spec:
   macAddress: "aa:bb:cc:00:00:01"    # system MAC address, on the label or from ONIE
   serialNumber: "ABC1234567"         # as decode-syseeprom -s prints it
-  configDelivery: Switchlet          # the default for a new Switch
   provisioningGeneration: 1
   ztp:
     sourceAddress: "2001:db8:100::11" # the address of step 2

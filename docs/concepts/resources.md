@@ -15,7 +15,6 @@ Represents a physical switch and its management connectivity.
 Spec fields:
 
 - `management.host`: switch management host or IP address, for you; the manager does not connect to it.
-- `management.port`, `management.credentials`: no effect. They were used by push delivery.
 - `macAddress`: MAC address assigned to the switch.
 - `ports[]`: declared list of physical port names.
 - `ztp`: the source address that identifies the switch when it requests its ZTP script

@@ -13,37 +13,37 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet"
 )
 
-// A released section becomes the request push delivery sends for the same
+// A released section becomes the request recorded for the same
 // SwitchMLAG.
-func TestSwitchletSendsTheMLAGPushDeliverySends(t *testing.T) {
+func TestSwitchletSendsTheRecordedMLAG(t *testing.T) {
 	compiled := compileSwitchConfig(1, []compileSource{{Kind: "MLAG", Obj: mlagParityObject().Obj}}, fixtureResolver)
 	m := compiled.Spec.MLAG
 	if m == nil || m.Mode != "" || m.PeerSwitch != "" || m.CheckID != "" {
-		t.Fatalf("the compiled section, which push delivery gets, changed: %+v", m)
+		t.Fatalf("the compiled section changed: %+v", m)
 	}
 	m.PeerSwitch, m.Mode, m.CheckID = "leaf2", api.SwitchConfigMLAGApply, "id"
 	d, err := switchlet.Translate(&api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Name: "leaf1", UID: "sc", Generation: 1}, Spec: compiled.Spec}, 0, nil)
 	if err != nil || len(d.Entries) != 1 {
 		t.Fatalf("%+v %v", d, err)
 	}
-	recorded := recordedPushRequests(t, "mlag")
+	recorded := recordedRequests(t, "mlag")
 	if len(recorded) != 1 {
 		t.Fatalf("%d recorded requests", len(recorded))
 	}
-	push := recorded[0]
+	rec := recorded[0]
 	var got, want any
-	if json.Unmarshal(d.Entries[0].Network.Spec, &got) != nil || json.Unmarshal(push.Spec, &want) != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("switchlet sends %s\npush sends     %s", d.Entries[0].Network.Spec, push.Spec)
+	if json.Unmarshal(d.Entries[0].Network.Spec, &got) != nil || json.Unmarshal(rec.Spec, &want) != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("switchlet sends %s\nrecorded is     %s", d.Entries[0].Network.Spec, rec.Spec)
 	}
-	if d.Entries[0].Source != push.Source {
-		t.Fatalf("source %s, push delivery's is %s", d.Entries[0].Source, push.Source)
+	if d.Entries[0].Source != rec.Source {
+		t.Fatalf("source %s, the recorded one is %s", d.Entries[0].Source, rec.Source)
 	}
 }
 
 func mlagParityObject() parityObject {
 	obj, _ := mlagSpecPair("leaf1", "leaf2")
 	obj.UID = "mlag-uid"
-	// Push sends members in the order of the object, the SwitchConfig sorts.
+	// The recorded members are in the order of the object, the SwitchConfig sorts.
 	obj.Spec.Members = []api.MLAGPortChannel{"PortChannel10", "PortChannel20"}
 	return parityObject{Kind: "MLAG", Source: "MLAG/1", Obj: obj}
 }

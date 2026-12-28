@@ -85,10 +85,10 @@ fi
 )
 
 // breakoutHost is a switch with platform files on which Ethernet0 is to be
-// split. It is not a switchlet, so the script installs nothing.
+// split. It does not enroll, so the script installs nothing.
 func breakoutHost(t *testing.T) *ztpHost {
 	h := newZTPHost(t)
-	h.sw.Spec.ConfigDelivery = "Push"
+	h.sw.Spec.ProvisioningGeneration = 0
 	h.sw.Spec.BaseConfiguration = &networkingv1alpha1.BaseConfiguration{Breakouts: []networkingv1alpha1.BaseBreakout{{Port: "Ethernet0", Mode: "4x25G"}}}
 	h.write(testSaved, breakoutConfig, 0o644)
 	h.write("live.json", breakoutConfig, 0o644)
@@ -183,7 +183,7 @@ func TestGeneratedScriptBreaksOutPorts(t *testing.T) {
 // ports come first, then the mode, then the switchlet.
 func TestGeneratedScriptOrdersTheBaseConfiguration(t *testing.T) {
 	h := breakoutHost(t)
-	h.sw.Spec.ConfigDelivery = networkingv1alpha1.ConfigDeliverySwitchlet
+	h.sw.Spec.ProvisioningGeneration = 1
 	h.sw.Spec.BaseConfiguration.FRRMode = networkingv1alpha1.FRRModeUnified
 	h.sw.Spec.BaseConfiguration.Breakouts = append(h.sw.Spec.BaseConfiguration.Breakouts, networkingv1alpha1.BaseBreakout{Port: "Ethernet4", Mode: "2x50G"})
 	if out, err := h.run(); err != nil {

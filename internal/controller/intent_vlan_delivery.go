@@ -31,14 +31,11 @@ type vlanDelivery struct {
 }
 
 // vlanDelivery returns the delivery of the switch named name. A switch that
-// does not exist, or is still set to push delivery, removes nothing.
+// does not exist removes nothing.
 func (c *IntentCompiler) vlanDelivery(ctx context.Context, name string) (vlanDelivery, error) {
 	sw := &api.Switch{}
 	if err := c.reader().Get(ctx, client.ObjectKey{Name: name}, sw); err != nil {
 		return vlanDelivery{}, client.IgnoreNotFound(err)
-	}
-	if !sw.UsesSwitchlet() {
-		return vlanDelivery{}, nil
 	}
 	sc := &api.SwitchConfig{}
 	if err := c.reader().Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, sc); err != nil {

@@ -81,8 +81,7 @@ spec:
                 description: |-
                   Switchlet declares the switchlet release of the switch. The switch
                   reads this object itself, so it must be named after the switch and live
-                  in the sonic-switches namespace. It is required; only an object that an
-                  earlier release stored for push delivery is without it.
+                  in the sonic-switches namespace.
                 properties:
                   sha256:
                     description: |-
@@ -104,10 +103,8 @@ spec:
                 type: object
             required:
             - switchName
+            - switchlet
             type: object
-            x-kubernetes-validations:
-            - message: 'declare switchlet: files for push delivery were removed'
-              rule: has(self.switchlet)
           status:
             properties:
               conditions:
@@ -256,9 +253,9 @@ spec:
         - spec
         type: object
         x-kubernetes-validations:
-        - message: 'a SwitchArtifact with switchlet must be named after its switch:
-            the switch may read only the object of its own name'
-          rule: '!has(self.spec.switchlet) || self.metadata.name == self.spec.switchName'
+        - message: 'a SwitchArtifact must be named after its switch: the switch may
+            read only the object of its own name'
+          rule: self.metadata.name == self.spec.switchName
     served: true
     storage: true
     subresources:

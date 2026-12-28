@@ -6,8 +6,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
 
 // firstBootBreakoutHost is breakoutHost while SONiC's ZTP runs the script:
@@ -51,7 +49,7 @@ func TestFirstBootBreaksOutPorts(t *testing.T) {
 	}
 
 	// The switchlet's download fails after the breakout.
-	h.sw.Spec.ConfigDelivery = networkingv1alpha1.ConfigDeliverySwitchlet
+	h.sw.Spec.ProvisioningGeneration = 1
 	delete(h.served, "/watchdog")
 	fails("HTTP status 404", 1)
 	h.served["/watchdog"] = h.watchdog

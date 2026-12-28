@@ -11,7 +11,6 @@ spec:
   serialNumber: "ABC1234567"
 
   # The switch fetches its configuration from kube-apiserver itself.
-  configDelivery: Switchlet
   # A positive value opens the provisioning window; increase it to enroll the
   # switch anew.
   provisioningGeneration: 1

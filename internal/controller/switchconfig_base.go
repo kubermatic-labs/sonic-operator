@@ -14,7 +14,7 @@ const compileKindBase = "BaseConfiguration"
 // its base configuration names the FRR mode. The compiler and the staged rollout both add it, so that the
 // compile inputs digest of both covers it.
 func baseConfigurationSource(sw *api.Switch) []compileSource {
-	if sw.Spec.BaseConfiguration == nil || sw.Spec.BaseConfiguration.FRRMode == "" || !sw.UsesSwitchlet() {
+	if sw.Spec.BaseConfiguration == nil || sw.Spec.BaseConfiguration.FRRMode == "" {
 		return nil
 	}
 	return []compileSource{{Kind: compileKindBase, Obj: sw}}

@@ -410,9 +410,8 @@ sl::enrolled() {
 # over from its switchlet.
 sl::device_reported() { [[ "$(sl::condition "${SL_SW}" DeviceReported status)" == "True" ]]; }
 
-# sl::is_switchlet succeeds if SL_SW is delivered by an enrolled switchlet.
+# sl::is_switchlet succeeds if SL_SW runs an enrolled switchlet.
 sl::is_switchlet() {
-  [[ "$(sl::switch_field "${SL_SW}" '{.spec.configDelivery}')" == "Switchlet" ]] || return 1
   sl::agent_ok
 }
 
@@ -435,7 +434,7 @@ sl::open_window() {
   src="$(sl::ztp_source_address)"
   [[ -n "${mac}" && -n "${host}" ]] || vlab::die "${SL_SW}: cannot read the MAC address of eth0 or the hostname"
   patch="$(jq -n --arg mac "${mac}" --arg serial "$(sl::serial)" --arg host "${host}" --arg src "${src}" --argjson gen "${next}" \
-    '{spec: {macAddress: $mac, serialNumber: $serial, hostname: $host, ztp: {sourceAddress: $src}, configDelivery: "Switchlet", provisioningGeneration: $gen}}')"
+    '{spec: {macAddress: $mac, serialNumber: $serial, hostname: $host, ztp: {sourceAddress: $src}, provisioningGeneration: $gen}}')"
   kubectl patch switch "${SL_SW}" --type=merge -p "${patch}" >/dev/null
   # shellcheck disable=SC2329 # called by vlab::wait_for
   window_open() { [[ "$(sl::condition "${SL_SW}" ProvisioningWindowOpen status)" == "True" ]]; }

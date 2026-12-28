@@ -9,7 +9,6 @@ The rollout is off by default. It needs the manager flags `--enable-switchconfig
 - Only changes are staged. The first `SwitchConfig` of a switch is written at once: there is no previous revision to keep.
 - While a switch waits for its batch, the compiler keeps its current `SwitchConfig` and per-switch Secret. See [Changes during a rollout](#changes-during-a-rollout) for what this means for a switch whose released revision has not applied yet.
 - Writing a generation delivers it: the switchlet watches its `SwitchConfig`, and nothing can hold back a generation once it is written. It reports `attemptedGeneration` only when it confirms or reports a result. A written generation therefore always counts as in progress: an abort cannot stop it (the switch is listed as stalled until it applies it, also while a newer revision is held for it), and a released revision that a newer one supersedes before the switch applied it is waited for, up to the progress deadline.
-- A switch that is still set to push delivery of an older release is not a member of the rollout; see [A switch that is still set to push](/installation/remove-push#a-switch-that-is-still-set-to-push).
 - With no rollout configured, or for a switch outside a staged fabric, the compiler behaves exactly as without the flag.
 
 ## Configure a fabric

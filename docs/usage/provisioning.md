@@ -223,7 +223,7 @@ waits until `frrcfgd` runs. Without `frrMode` the mode is left as it is. A
 switch that is in this mode already is left alone, whatever else it is
 configured with.
 
-On a switch with `configDelivery: Switchlet` that runs BGP, the mode is also
+On a switch that runs BGP, the mode is also
 checked later: the switchlet applies no generation while the switch is in
 another mode (`RoutingModeMismatch`, see
 [System and management](switchlet.md#system-and-management)).
@@ -313,8 +313,27 @@ This boot-lifecycle setup is rendered before hostname and bootstrap-container
 steps, and remains strict: a failure to configure it stops the script.
 
 Every later reboot then installs SONiC again. Leave the field out for a switch
-that is to be reinstalled once, for example to [move it to the
-switchlet](switchlet-migration.md).
+that is to be reinstalled once.
+
+### Reinstall a switch
+
+1. Open the [provisioning window](#enrollment) right before the reboot: set
+   `spec.provisioningGeneration` to its current value plus one.
+2. Boot the switch into ONIE install mode, from its boot menu or, on a platform
+   that boots with GRUB, on the switch:
+
+   ```sh
+   sudo mkdir -p /onieboot && sudo mount LABEL=ONIE-BOOT /onieboot
+   sudo grub-editenv /onieboot/grub/grubenv set onie_mode=install
+   sudo grub-editenv /host/grub/grubenv set next_entry=ONIE
+   sudo reboot
+   ```
+
+An installation from ONIE is expected to create `/host` again, and with it the
+agent's journals are gone. That is up to the installer of the platform: check
+`sudo ls -la /host/sonic-operator-*` on the first switch of each platform.
+`sonic-installer install` from a running SONiC keeps `/host` and does not replace
+a reinstall.
 
 ### Global control kubeconfig
 
@@ -356,9 +375,8 @@ delivery is protected by HTTPS and a short-lived bootstrap flow.
 With the four artifact flags below, the script installs the switchlet
 (`cmd/agent`) and the independent rollback watchdog (`cmd/host-recovery`),
 without which the switchlet refuses to apply. It does so on every `Switch` with
-`spec.configDelivery: Switchlet` and `spec.provisioningGeneration` above 0. On a
-switch that runs SONiC already, run the script [over
-SSH](/installation/existing-switch).
+`spec.provisioningGeneration` above 0. On a switch that runs SONiC already, run
+the script [over SSH](/installation/existing-switch).
 
 ```sh
 --switchlet-artifact-url=https://files.example/v0.2.0/host-artifact-agent-linux-amd64
@@ -386,8 +404,8 @@ saved configuration, after the last step):
 2. downloads both binaries and checks their digests. A binary with another
    digest is neither installed nor run;
 3. looks at every file it is about to install. A file with other content that
-   an earlier run did not write stops it, and is left unchanged. So does an installation that push delivery
-   of an earlier release made (`/host/sonic-operator-host-bootstrap`);
+   an earlier run did not write stops it, and is left unchanged. So does an installation of the agent
+   that this script did not make (`/host/sonic-operator-host-bootstrap`);
 4. creates the journal directories on `/host`, private to
    root. An existing one must be so already;
 5. installs the watchdog, its configuration and its systemd units, and the

@@ -34,9 +34,6 @@ ConfigMap with the addresses of your site and a certificate first:
 kubectl apply --server-side -k config/install/switchlet
 ```
 
-If you come from a release that could push configuration to its switches, read
-[docs/installation/remove-push.md](docs/installation/remove-push.md) first.
-
 The full guide, with these values, the flags, optional components, upgrade and
 uninstall, is
 [docs/installation/kustomize.md](docs/installation/kustomize.md). To bring the

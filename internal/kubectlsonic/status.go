@@ -64,10 +64,10 @@ func FleetStatus(ctx context.Context, c client.Reader, namespace string, out io.
 		view(commands.Items[i].Name).command = &commands.Items[i]
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "SWITCH\tSTATE\tDELIVERY\tCONNECTED\tCONFIG\tAPPLIED\tFAILED\tCONFIGURED\tCOMMAND")
+	_, _ = fmt.Fprintln(w, "SWITCH\tSTATE\tCONNECTED\tCONFIG\tAPPLIED\tFAILED\tCONFIGURED\tCOMMAND")
 	for _, name := range slices.Sorted(maps.Keys(views)) {
 		v := views[name]
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", cells(esc(name), esc(v.state()), esc(v.delivery()), esc(v.connected()), esc(v.configGeneration()),
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", cells(esc(name), esc(v.state()), esc(v.connected()), esc(v.configGeneration()),
 			esc(v.applied()), esc(v.failed()), esc(v.configured()), esc(v.lastCommand()))...)
 	}
 	return w.Flush()
@@ -107,7 +107,6 @@ func SwitchStatus(ctx context.Context, c client.Reader, namespace, name string, 
 	row("Switch", esc(name))
 	if v.sw != nil {
 		row("State", esc(v.state()))
-		row("Delivery", esc(v.delivery()))
 		if v.sw.Spec.Paused {
 			paused := "yes: the manager starts no new write to the switch; set spec.paused to false to resume"
 			if v.sw.Spec.PauseReason != "" {
@@ -220,16 +219,6 @@ func (v *switchView) state() string {
 		return dash(string(v.sw.Status.State)) + ",Paused"
 	}
 	return dash(string(v.sw.Status.State))
-}
-
-func (v *switchView) delivery() string {
-	if v.sw == nil {
-		return "-"
-	}
-	if v.sw.ManagedByPush() {
-		return "PushRemoved"
-	}
-	return string(api.ConfigDeliverySwitchlet)
 }
 
 func (v *switchView) connected() string {

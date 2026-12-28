@@ -5,10 +5,6 @@ switch from kube-apiserver, the way a kubelet does. The manager opens no
 connection to a switch. The design is in
 `docs/design/target-architecture-revised.md`, "The switchlet".
 
-Releases before this one could also push configuration to a switch. If you come
-from one, read [Upgrading from a release with push
-delivery](/installation/remove-push).
-
 ## Requirements
 
 - A cluster that meets the
@@ -37,15 +33,9 @@ spec:
   macAddress: "aa:bb:cc:00:00:01"
   serialNumber: "ABC1234567"
   provisioningGeneration: 1
-  configDelivery: Switchlet   # the only value; set by the manager if missing
 ```
 
-A `Switch` that an earlier release delivered by push is not taken for a
-switchlet: it is `Failed`, with the condition `DeliverySupported=False` and the
-reason `PushRemoved`. See [A switch that is still set to
-push](/installation/remove-push#a-switch-that-is-still-set-to-push).
-
-For every other Switch the manager:
+For every `Switch` the manager:
 
 - compiles the SwitchConfig and copies `status.appliedGeneration` into the Switch
   status;
@@ -224,13 +214,12 @@ read `Ready` and `observedGeneration` work.
 | `True` | `Applied` | See above. |
 | `Unknown` | `Pending` | The switchlet has not finished the generation yet. |
 | `False` | `RolledBack` | The switch rolled the generation back. The switchlet's message names the entry that failed: the object of that entry says that it failed, the others name that object. If it names none (a deadline passed, for example), every object has the whole message. |
-| `False` | a reason of the SwitchConfig, such as `SecretMissing`, `InvalidSpec`, `NotSupportedBySwitchlet` or `PushDeliveryState` | The switchlet does not apply the generation. |
+| `False` | a reason of the SwitchConfig, such as `SecretMissing`, `InvalidSpec`, `NotSupportedBySwitchlet` or `ForeignJournalRecords` | The switchlet does not apply the generation. |
 | `False` | the reason of `Compiled`, such as `InvalidConfiguration`, `ConflictingClaim` or `NotRepresentable` | The object is not in the SwitchConfig. |
 | `False` | `SwitchPaused`, `RolloutPending`, `SwitchConfigTooLarge` and other reasons of a held SwitchConfig | The object as it is declared now is held back. Objects that the hold does not touch keep the status of the generation the switch has. |
 | `Unknown` | `ObserveNotReported` | The object has `managementPolicy: Observe`. The switchlet leaves its configuration alone and does not report it, so the object is neither written nor observed. This is not an error. |
 | `Unknown` | `SwitchletNotConnected` | The switchlet is not connected. The message has the last known state. |
 | `Unknown` | `SwitchletObserving` | The manager has just started and has not seen the switchlet renew its Lease yet. An object that was ready before stays ready meanwhile. |
-| `Unknown` or `False` | `SwitchletRecoveryPending`, `SwitchletAuthorityPending` | The object has a [finalizer of push delivery](/installation/remove-push#finalizers-of-push-delivery). |
 
 The other conditions and fields:
 
@@ -721,12 +710,14 @@ generation no longer lists stays on the switch. Set peers
 to `Down` before you remove them. Mappings added to an advertisement that is
 already applied are refused by the agent and the generation is rolled back.
 
-#### Push-delivery state
+#### Records that no switchlet wrote
 
-A switch whose journals hold records that push delivery of an earlier release
-wrote is refused with reason `PushDeliveryState`. The switchlet does not take
-over such a switch: reinstall it, see [Moving a switch to the
-switchlet](switchlet-migration.md).
+A switch whose journals hold records that no switchlet wrote is refused with
+reason `ForeignJournalRecords`: the switchlet cannot tell whose configuration
+they stand for, so it writes nothing. [Reinstall the
+switch](provisioning.md#reinstall-a-switch) through ONIE, which clears the
+journals. Do not delete them by hand: the configuration
+they record would then belong to nobody.
 
 The switchlet looks at the network journal and at the ownership record, for
 the kinds it applies. It does not look at the VLAN authority and breakout

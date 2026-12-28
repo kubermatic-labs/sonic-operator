@@ -71,7 +71,7 @@ var _ = Describe("Switch Controller", func() {
 
 			updated := &networkingv1alpha1.Switch{}
 			Expect(k8sClient.Get(ctx, typeNamespacedName, updated)).To(Succeed())
-			Expect(updated.Spec.ConfigDelivery).To(Equal(networkingv1alpha1.ConfigDeliverySwitchlet))
+			Expect(updated.Finalizers).To(ConsistOf(networkingv1alpha1.SwitchFinalizer))
 			Expect(updated.Status.State).To(Equal(networkingv1alpha1.SwitchStatePending), "no switchlet has connected")
 		})
 	})

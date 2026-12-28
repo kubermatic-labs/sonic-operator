@@ -1298,10 +1298,8 @@ func (r *FabricRolloutReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if err := r.List(ctx, switches, client.MatchingLabels{api.FabricLabel: fabric.Name}); err != nil {
 		return ctrl.Result{}, err
 	}
-	// A switch that is still set to push gets no SwitchConfig (see
-	// pushRemoved). It is no member, or the rollout would wait for it.
 	for i := range switches.Items {
-		if sw := &switches.Items[i]; sw.DeletionTimestamp.IsZero() && sw.UsesSwitchlet() {
+		if sw := &switches.Items[i]; sw.DeletionTimestamp.IsZero() {
 			in.members[sw.Name] = sw
 		}
 	}

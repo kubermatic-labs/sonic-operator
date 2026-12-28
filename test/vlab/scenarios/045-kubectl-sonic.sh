@@ -5,7 +5,7 @@
 
 # Scenario: kubectl sonic.
 #
-# kubectl sonic status lists every lab switch with its state, delivery and
+# kubectl sonic status lists every lab switch with its state and
 # the generation of its SwitchConfig that the switch applied, exactly as the
 # objects say, and the per-switch view shows the SwitchConfig's conditions.
 #
@@ -62,7 +62,7 @@ fail=0
 out="$(sonic status)"
 vlab::log "kubectl sonic status:"$'\n'"${out}"
 header="$(head -n1 <<<"${out}")"
-[[ "${header}" == SWITCH*STATE*DELIVERY*CONNECTED*CONFIG*APPLIED*FAILED*CONFIGURED*COMMAND ]] ||
+[[ "${header}" == SWITCH*STATE*CONNECTED*CONFIG*APPLIED*FAILED*CONFIGURED*COMMAND ]] ||
   vlab::die "unexpected header: ${header}"
 # fleet_column NAME ROW prints the value of column NAME of a row of the fleet
 # table, cut at the column positions of the header: a value may contain
@@ -70,7 +70,7 @@ header="$(head -n1 <<<"${out}")"
 # the row is not split on white space.
 fleet_column() {
   awk -v hdr="${header}" -v name="$1" -v row="$2" 'BEGIN {
-    n = split("SWITCH STATE DELIVERY CONNECTED CONFIG APPLIED FAILED CONFIGURED COMMAND", cols, " ")
+    n = split("SWITCH STATE CONNECTED CONFIG APPLIED FAILED CONFIGURED COMMAND", cols, " ")
     # The first match of each name, in order: CONFIG is found before
     # CONFIGURED.
     from = 1
@@ -94,14 +94,13 @@ for sw in "${switches[@]}"; do
     continue
   fi
   state="$(fleet_column STATE "${row}")"
-  delivery="$(fleet_column DELIVERY "${row}")"
   config="$(fleet_column CONFIG "${row}")"
   applied="$(fleet_column APPLIED "${row}")"
   want_state="$(kubectl get switch "${sw}" -o jsonpath='{.status.state}')"
   want_config="$(sc_field "${sw}" '{.metadata.generation}')"
   want_applied="$(sc_field "${sw}" '{.status.appliedGeneration}')"
-  if [[ "${state}" != "${want_state}" || "${delivery}" != Switchlet || "${config}" != "${want_config}" || "${applied}" != "${want_applied}" ]]; then
-    vlab::log "${sw}: row '${row}' does not match state ${want_state}, delivery Switchlet, config ${want_config}, applied ${want_applied}"
+  if [[ "${state}" != "${want_state}" || "${config}" != "${want_config}" || "${applied}" != "${want_applied}" ]]; then
+    vlab::log "${sw}: row '${row}' does not match state ${want_state}, config ${want_config}, applied ${want_applied}"
     fail=1
   fi
   detail="$(sonic status "${sw}")"

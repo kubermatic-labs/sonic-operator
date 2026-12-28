@@ -13,10 +13,9 @@ import (
 )
 
 // The parity tests compare the requests the switchlet derives from a compiled
-// SwitchConfig with those push delivery sent for the same device objects.
-// Push delivery's requests are recorded in testdata/push-requests, one file
-// per fixture. Push delivery is gone, so nothing can record them again: a
-// change of a request that is meant to differ is edited by hand.
+// SwitchConfig with the requests recorded for the same device objects in
+// testdata/recorded-requests, one file per fixture. Nothing records them
+// again: a change of a request that is meant to differ is edited by hand.
 
 // parityObject is a device object of a parity fixture, and the source of the
 // entry in which the switchlet sends it (kind/target).
@@ -25,28 +24,27 @@ type parityObject struct {
 	Obj          client.Object
 }
 
-// pushRequest is one recorded request: the spec push delivery sent, whole and
-// in its own order of lists, for the object behind Source. A System or
+// recordedRequest is one recorded request: the whole spec, in its own
+// order of lists, for the object behind Source. A System or
 // Management request is recorded without owner, target and revision, which
 // identify the object and not its configuration.
-type pushRequest struct {
+type recordedRequest struct {
 	Source string          `json:"source"`
 	Spec   json.RawMessage `json:"spec"`
 }
 
-func pushRequestsPath(fixture string) string {
-	return filepath.Join("testdata", "push-requests", fixture+".golden.json")
+func recordedRequestsPath(fixture string) string {
+	return filepath.Join("testdata", "recorded-requests", fixture+".golden.json")
 }
 
-// recordedPushRequests reads the requests of a fixture, in the order push
-// delivery sent them.
-func recordedPushRequests(t *testing.T, fixture string) []pushRequest {
+// recordedRequests reads the requests of a fixture, in their recorded order.
+func recordedRequests(t *testing.T, fixture string) []recordedRequest {
 	t.Helper()
-	raw, err := os.ReadFile(pushRequestsPath(fixture))
+	raw, err := os.ReadFile(recordedRequestsPath(fixture))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out []pushRequest
+	var out []recordedRequest
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatal(err)
 	}

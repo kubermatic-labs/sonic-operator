@@ -28,9 +28,8 @@ rules:
   - create
   - patch
   - update
-# The Switch controller sets SwitchletConnected from each switchlet's Lease
-# (spec.configDelivery: Switchlet). Read only: the approver creates the
-# Lease and the switch renews it.
+# The Switch controller sets SwitchletConnected from each switchlet's Lease.
+# Read only: the approver creates the Lease and the switch renews it.
 - apiGroups:
   - coordination.k8s.io
   resources:

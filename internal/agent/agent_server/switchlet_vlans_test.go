@@ -105,7 +105,7 @@ func TestSwitchletVLANsArePreparedBeforeTheDeletes(t *testing.T) {
 	a10, b10, a20 := agent.SwitchletVLANOwnerID(10, "a"), agent.SwitchletVLANOwnerID(10, "b"), agent.SwitchletVLANOwnerID(20, "a")
 	apply(t, s, vlanGeneration(1, []string{"VLAN/" + a10, "VLAN/" + a20}, a10, a20))
 	b.order, b.settle = nil, []string{"VLAN/" + a10}
-	apply(t, s, vlanGeneration(2, []string{"VLAN/" + b10, "VLAN/pushed"}, b10, "pushed"))
+	apply(t, s, vlanGeneration(2, []string{"VLAN/" + b10, "VLAN/foreign"}, b10, "foreign"))
 	if !slices.Equal(b.order, []string{"prepare", "delete " + a20}) || !slices.Equal(b.owners, []string{b10}) {
 		t.Fatalf("order %v, prepared %v", b.order, b.owners)
 	}
@@ -117,11 +117,11 @@ func TestSwitchletVLANsArePreparedBeforeTheDeletes(t *testing.T) {
 	if got := recordedClaims(t, path); slices.Contains(got, "VLAN/"+a10) || !slices.Contains(got, "VLAN/"+b10) {
 		t.Fatalf("recorded %v", got)
 	}
-	// Push delivery is not touched.
+	// A VLAN no switchlet owns is not touched.
 	b.order, b.settle = nil, nil
-	apply(t, s, vlanGeneration(3, []string{"VLAN/" + b10, "VLAN/pushed"}, "pushed"))
+	apply(t, s, vlanGeneration(3, []string{"VLAN/" + b10, "VLAN/foreign"}, "foreign"))
 	if len(b.order) != 0 {
-		t.Fatalf("prepared for push delivery: %v", b.order)
+		t.Fatalf("prepared for a foreign VLAN: %v", b.order)
 	}
 }
 

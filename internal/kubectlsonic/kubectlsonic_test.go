@@ -180,7 +180,6 @@ func TestPrintPartialDiff(t *testing.T) {
 
 func TestStatus(t *testing.T) {
 	sw := leaf()
-	sw.Spec.ConfigDelivery = api.ConfigDeliverySwitchlet
 	meta.SetStatusCondition(&sw.Status.Conditions, metav1.Condition{Type: api.SwitchConditionSwitchletConnected, Status: metav1.ConditionFalse, Reason: "LeaseExpired"})
 	sc := &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "leaf", Generation: 4}, Status: api.SwitchConfigStatus{AppliedGeneration: 3, FailedGeneration: 4}}
 	meta.SetStatusCondition(&sc.Status.Conditions, metav1.Condition{Type: api.SwitchConfigConditionConfigured, Status: metav1.ConditionFalse, Reason: "RolledBack", Message: "generation 4 rolled back"})
@@ -194,7 +193,7 @@ func TestStatus(t *testing.T) {
 	if len(lines) != 3 || !strings.HasPrefix(lines[1], "gone") || !strings.Contains(lines[1], "<no Switch>") {
 		t.Fatalf("fleet:\n%s", out.String())
 	}
-	for _, want := range []string{"Switchlet", "False (LeaseExpired)", "False (RolledBack)"} {
+	for _, want := range []string{"False (LeaseExpired)", "False (RolledBack)"} {
 		if !strings.Contains(lines[2], want) {
 			t.Fatalf("missing %q in %q", want, lines[2])
 		}
@@ -373,7 +372,7 @@ func TestStatusCellsCannotShiftColumns(t *testing.T) {
 	sw.Status.SKU = "sku\nForged: row"
 	sw.Status.Conditions = []metav1.Condition{{Type: "Ready\tX", Status: metav1.ConditionTrue, Reason: "R\v\f\r\xffY", Message: "m"}}
 	other := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "spine", UID: "uid-spine"}}
-	other.Status.State = api.SwitchState("Ready\nfake-switch\tReady\tPush")
+	other.Status.State = api.SwitchState("Ready\nfake-switch\tReady\tTrue")
 	c := fakeClient(t, sw, other)
 	out, err := plugin(t.Context(), c, time.Now(), true, "status")
 	if err != nil {
@@ -384,7 +383,7 @@ func TestStatusCellsCannotShiftColumns(t *testing.T) {
 		t.Fatalf("rows: %q", out)
 	}
 	for _, l := range lines[1:] {
-		if f := strings.Fields(l); len(f) != 9 {
+		if f := strings.Fields(l); len(f) != 8 {
 			t.Fatalf("a value from the cluster shifted the columns: %q", l)
 		}
 	}
