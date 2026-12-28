@@ -81,6 +81,19 @@ func TestHostEntryErrorsCarryNoValues(t *testing.T) {
 	}
 }
 
+// The system request of a generation reaches the snapshot of its table
+// group, which checks it before anything is written.
+func TestSystemCandidateReachesTheSnapshot(t *testing.T) {
+	request := &pb.ApplySwitchConfigRequest{Entries: []*pb.SwitchConfigEntry{hostEntry(t, managementRequest()), hostEntry(t, systemRequest())}}
+	q, ok := host.SystemCandidate(withHostCandidates(t.Context(), request))
+	if !ok || q.System == nil || q.System.SNMP == nil {
+		t.Fatalf("no system candidate: %+v", ok)
+	}
+	if _, ok := host.SystemCandidate(withHostCandidates(t.Context(), &pb.ApplySwitchConfigRequest{Entries: request.GetEntries()[:1]})); ok {
+		t.Fatal("a generation without system settings has a system candidate")
+	}
+}
+
 func TestHostNetworkResult(t *testing.T) {
 	q := managementRequest()
 	ready := host.Result{Owner: q.Owner, ConfigurationVerified: true, RuntimeVerified: true, GatewayVerified: true, PersistenceVerified: true}

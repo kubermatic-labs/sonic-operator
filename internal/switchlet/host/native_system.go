@@ -251,7 +251,7 @@ func (n *Native) ApplySystem(ctx context.Context, q Request) error {
 			if e = n.write(snmpBootstrapPath, bootstrap, 0600); e != nil {
 				return e
 			}
-			if e = n.activateDaemon(ctx, q, p, "snmp", "snmp.service", snmp); e != nil {
+			if e = n.activateDaemon(ctx, q, p, "snmp", snmpService, snmp); e != nil {
 				return e
 			}
 		}

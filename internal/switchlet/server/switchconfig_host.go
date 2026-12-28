@@ -138,15 +138,20 @@ func hostTableGroups(request *pb.ApplySwitchConfigRequest) []string {
 	return out
 }
 
-// withManagementCandidate records the management configuration of the
-// request in ctx for the management snapshot.
-func withManagementCandidate(ctx context.Context, request *pb.ApplySwitchConfigRequest) context.Context {
+// withHostCandidates records the management and system configuration of the
+// request in ctx for the snapshots of the host table groups.
+func withHostCandidates(ctx context.Context, request *pb.ApplySwitchConfigRequest) context.Context {
 	for _, e := range request.GetEntries() {
-		if e.GetNetwork().GetKind() != kindManagement {
+		if !swtypes.HostKind(e.GetNetwork().GetKind()) {
 			continue
 		}
-		if q, err := hostEntryRequest(e.GetNetwork()); err == nil && q.Management != nil {
-			return host.WithManagementCandidate(ctx, *q.Management)
+		q, err := hostEntryRequest(e.GetNetwork())
+		switch {
+		case err != nil:
+		case q.Management != nil:
+			ctx = host.WithManagementCandidate(ctx, *q.Management)
+		case q.System != nil:
+			ctx = host.WithSystemCandidate(ctx, q)
 		}
 	}
 	return ctx

@@ -304,12 +304,12 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 	plan := s.switchConfigPlan(request, digest, round, &applied, &verified)
 	var report txn.Report
 	if request.GetConfirmOnly() {
-		report, err = s.transactions.Confirm(withManagementCandidate(ctx, request), plan, conn)
+		report, err = s.transactions.Confirm(withHostCandidates(ctx, request), plan, conn)
 		if errors.Is(err, txn.ErrNotInFlight) {
 			return switchConfigNotInFlight(request, fmt.Sprintf("generation %d is not in flight with these entries, and the request is confirm-only; it is not applied as a new transaction", request.GetGeneration()))
 		}
 	} else {
-		report, err = s.transactions.Apply(withManagementCandidate(ctx, request), plan, conn)
+		report, err = s.transactions.Apply(withHostCandidates(ctx, request), plan, conn)
 	}
 	if err != nil && report.Outcome == "" {
 		out := switchConfigNotAttempted(request, "transaction: "+err.Error())
