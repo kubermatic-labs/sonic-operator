@@ -3,24 +3,18 @@ package artifact
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"path"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
 )
 
 type Native struct {
-	Engine   *Engine
-	Run      func(context.Context, string, ...string) ([]byte, error)
-	RunInput func(context.Context, []byte, string, ...string) ([]byte, error)
+	Engine *Engine
+	Run    func(context.Context, string, ...string) ([]byte, error)
 
 	// recordLockHeld is host.RecordLockHeld, except in tests.
 	recordLockHeld func(dir string) bool
@@ -35,6 +29,27 @@ func nativeCommandContext(ctx context.Context, name string, args ...string) ([]b
 	}
 	return out, nil
 }
+func (n *Native) command(ctx context.Context, name string, args ...string) ([]byte, error) {
+	ctx, release := n.Engine.boundContext(ctx)
+	defer release()
+	if n.Run != nil {
+		return n.Run(ctx, name, args...)
+	}
+	return nativeCommandContext(ctx, name, args...)
+}
+func (n *Native) activationContext(j *journal) (context.Context, context.CancelFunc) {
+	budget := 90 * time.Second
+	if j.Phase != "RollingBack" && j.Phase != "RecoveringBoot" && !j.Deadline.IsZero() {
+		remaining := time.Until(j.Deadline)
+		if n.Engine.Uptime != nil {
+			remaining = time.Duration(j.DeadlineUptime) - n.Engine.Uptime()
+		}
+		if remaining < budget {
+			budget = remaining
+		}
+	}
+	return context.WithTimeout(context.Background(), budget)
+}
 func (n *Native) Baseline() error {
 	b, _, err := n.Engine.read("etc/sonic/sonic_version.yml")
 	if err != nil || !shaPattern.MatchString(n.Engine.Policy.ImageSHA256) || Digest(b) != n.Engine.Policy.ImageSHA256 {
@@ -42,169 +57,28 @@ func (n *Native) Baseline() error {
 	}
 	return nil
 }
-func runtimePath(slot string, r RuntimeFile) bool {
-	if r.Container != "syncd" && r.Container != "pmon" {
-		return false
-	}
-	if path.Clean(r.Path) != r.Path || !path.IsAbs(r.Path) {
-		return false
-	}
-	p := r.Path
-	if strings.HasPrefix(p, "/usr/share/sonic/platform/") {
-		p = "/usr/share/sonic/device/runtime/" + strings.TrimPrefix(p, "/usr/share/sonic/platform/")
-	}
-	if strings.HasPrefix(p, "/usr/share/sonic/hwsku/") {
-		p = "/usr/share/sonic/device/runtime/" + strings.TrimPrefix(p, "/usr/share/sonic/hwsku/")
-	}
-	return validPlatformPath(slot, p)
-}
-
-//nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
-func (n *Native) Preflight(b Bundle) error {
-	if b.Provisioned {
-		if err := n.Engine.verifyProvisioned(); err != nil {
-			return err
-		}
-	} else if b.Bootstrap == nil {
-		return fmt.Errorf("bootstrap declaration must be Kubernetes-owned")
-	} else if err := n.Engine.verifyBootstrap(b.Owner, b.Target, b.Bootstrap); err != nil {
+func (n *Native) Preflight(Bundle) error {
+	if err := n.Engine.verifyProvisioned(); err != nil {
 		return err
 	}
 	if err := n.Baseline(); err != nil {
 		return err
 	}
-	if err := validatePlatformWheel(b.Files); err != nil {
-		return err
+	// Only a unit the supervisor generated can be restored. Its exact bytes also
+	// mean that no journal of the installed agent is dropped or moved.
+	unit, _, err := n.Engine.read(agentUnitPath)
+	if err != nil {
+		return fmt.Errorf("installed agent unit unreadable")
 	}
-	for _, f := range b.Files {
-		p, _, _ := Destination(f.Slot)
-		if p == "" {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			err := n.consumerBaseline(ctx)
-			cancel()
-			if err != nil {
-				return err
-			}
-			break
-		}
-	}
-	if b.RetireLegacyHook {
-		if _, err := retirementFiles(b); err != nil {
-			return err
-		}
-		for p, want := range map[string]string{legacyHookPath: legacyHookSHA, legacyScriptPath: legacyScriptSHA} {
-			data, _, err := n.Engine.read(p)
-			if err != nil || (Digest(data) != want && string(data) != legacyRetiredMarker) {
-				return fmt.Errorf("legacy restore files differ from qualified baseline")
-			}
-		}
-	}
-	for _, f := range b.Files {
-		p, _, err := Destination(f.Slot)
-		if err != nil {
-			return err
-		}
-		if p != "" {
-			continue
-		}
-		if b.Activation != "PlatformNextBoot" {
-			destination, mode, err := n.Engine.destination(f.Slot)
-			if err != nil {
-				return err
-			}
-			current, currentMode, err := n.Engine.read(destination)
-			if err != nil || Digest(current) != f.SHA256 || mode != currentMode {
-				return fmt.Errorf("platform changes require explicit PlatformNextBoot activation")
-			}
-		}
-		moduleName, isModule := platformModules[f.Slot]
-		if f.Slot == "PlatformWheel" || isModule {
-			wanted := coreWheel
-			if isModule {
-				wanted = "/usr/local/lib/python3.13/dist-packages/sonic_platform/" + moduleName
-			}
-			if n.Engine.Policy.ImageSHA256 != "0cd0ea6266506346ed0b456976bfa6ce6a6cca01f0494edf051cbe1d31a47906" || n.Engine.Policy.Platform[f.Slot] != wanted {
-				return fmt.Errorf("platform package layout differs from qualified image")
-			}
-		} else if !runtimePath(f.Slot, n.Engine.Policy.Runtime[f.Slot]) {
-			return fmt.Errorf("platform runtime consumer is not in the approved baseline")
-		}
-		// The legacy hook writes its historical version at boot. Until its
-		// bounded migration is qualified, it must never race a changed bundle.
-		if legacy, _, err := n.Engine.read(legacyHookPath); err == nil && string(legacy) != legacyRetiredMarker {
-			if Digest(legacy) != legacyHookSHA {
-				return fmt.Errorf("unqualified legacy restoration hook")
-			}
-			destination, _, err := n.Engine.destination(f.Slot)
-			if err != nil {
-				return err
-			}
-			current, _, err := n.Engine.read(destination)
-			if err != nil || Digest(current) != f.SHA256 {
-				return fmt.Errorf("legacy site restore hook migration required before platform changes")
-			}
-		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("legacy restore hook cannot be safely inspected")
-		}
-	}
-	unit, _, err := n.Engine.read("etc/systemd/system/sonic-operator-agent.service")
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return agentUnitTransition(b.Agent, unit)
+	_, err = releaseSwitchletOptions(unit)
+	return err
 }
 
-// agentUnitTransition checks that the declared agent options may replace the
-// installed agent unit: the managed agent keeps artifact confirmation, and
-// no journal the installed unit names is dropped (host guard) or moved.
-func agentUnitTransition(agent *AgentOptions, unit []byte) error {
-	switchlet := agent != nil && agent.Switchlet != nil
-	if switchlet && runsSwitchlet(unit) {
-		if _, err := releaseSwitchletOptions(unit); err != nil {
-			return err
-		}
-	}
-	if agent != nil && !switchlet && (agent.ReadOnly || !agent.Artifacts) {
-		return fmt.Errorf("managed agent must retain artifact confirmation capability")
-	}
-	if agent != nil && !switchlet {
-		if c, err := agent.EffectiveCeiling(); err != nil || !c.Allows(ceiling.Artifacts) {
-			return fmt.Errorf("managed agent must retain artifact confirmation capability: writeCeiling must include artifacts")
-		}
-	}
-	if agent != nil {
-		for _, arg := range strings.Fields(string(unit)) {
-			if strings.HasPrefix(arg, "--host-journal-dir=") && (arg != "--host-journal-dir=/host/sonic-operator-host-journal" || (!agent.HostConfig && !agent.HostGuard)) {
-				return fmt.Errorf("existing host recovery guard cannot be removed or rebound")
-			}
-		}
-	}
-	for _, arg := range strings.Fields(string(unit)) {
-		// A transaction journal or ownership record at another path may hold
-		// an unfinished transaction or the claims of the last generation; a
-		// unit that moved them would lose both.
-		for flag, dir := range map[string]string{"--vlan-authority-journal-dir=": "/host/sonic-operator-vlan-journal", "--breakout-journal-dir=": "/host/sonic-operator-breakout-journal", "--network-journal-dir=": "/host/sonic-operator-network-journal", "--transaction-journal-dir=": host.FleetTransactionJournalDir, "--switchconfig-ownership-file=": OwnershipFile} {
-			if strings.HasPrefix(arg, flag) && arg != flag+dir {
-				return fmt.Errorf("agent journals differ from qualified artifact writer fence: the installed agent unit has %s, the generated unit uses %s%s; move the agent to the fixed path by hand first, with no transaction in flight", arg, flag, dir)
-			}
-		}
-	}
-	return nil
-}
 func (n *Native) Finalize() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_, err := n.command(ctx, "/usr/bin/systemctl", "daemon-reload")
 	return err
-}
-func (n *Native) RetirementCheck() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	state, err := n.command(ctx, "/usr/bin/systemctl", "show", "--property=SubState", "--value", "rc-local.service")
-	if err != nil || strings.TrimSpace(string(state)) != "exited" {
-		return fmt.Errorf("legacy rc-local writer has not finished")
-	}
-	return nil
 }
 func (n *Native) PID() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -280,12 +154,7 @@ func (n *Native) health(agentOnly bool) error {
 		}
 		j = &copy
 	}
-	if j.Provisioned {
-		err = e.verifyProvisioned()
-	} else {
-		err = e.verifyBootstrap(j.Owner, j.Target, nil)
-	}
-	if err != nil {
+	if err := e.verifyProvisioned(); err != nil {
 		return err
 	}
 	for _, service := range []string{"sonic-operator-agent.service", "sonic-operator-artifact-supervisor.service"} {
@@ -310,11 +179,11 @@ func (n *Native) health(agentOnly bool) error {
 	if err != nil || len(data) > MaxBundleBytes {
 		return fmt.Errorf("running agent executable unreadable")
 	}
-	installed, _, err := e.read("usr/local/sbin/sonic-operator-agent")
+	installed, _, err := e.read(agentBinaryPath)
 	if err != nil || Digest(data) != Digest(installed) {
 		return fmt.Errorf("running and installed agent executables differ")
 	}
-	if err := ValidateAgentRelease(e.policyFor(j), Digest(data)); err != nil {
+	if err := validateRelease(e.accepted(j), Digest(data)); err != nil {
 		return err
 	}
 	for _, f := range j.Files {
@@ -323,31 +192,7 @@ func (n *Native) health(agentOnly bool) error {
 				continue
 			}
 		}
-		if SecretSlot(f.Slot) {
-			args, err := os.ReadFile("/proc/" + pid + "/cmdline")
-			if err != nil {
-				return fmt.Errorf("agent TLS process arguments unavailable")
-			}
-			if err := verifyAgentTLSArguments(args); err != nil {
-				return err
-			}
-			// Check the process mount namespace as well as host file readback.
-			// Fixed paths and a validated numeric PID prevent arbitrary reads.
-			file, err := os.Open("/proc/" + pid + "/root/" + f.Path)
-			if err != nil {
-				return fmt.Errorf("agent namespace TLS file unavailable")
-			}
-			data, err := io.ReadAll(io.LimitReader(file, MaxBundleBytes+1))
-			_ = file.Close()
-			hash := f.Hash
-			if j.Phase == "RollingBack" {
-				hash = f.PreviousHash
-			}
-			if err != nil || Digest(data) != hash {
-				return fmt.Errorf("agent namespace TLS content differs from declaration")
-			}
-		}
-		if f.Slot == "AgentUnit" {
+		if f.Slot == slotUnit {
 			unit, _, err := e.read(f.Path)
 			if err != nil {
 				return err
@@ -362,16 +207,19 @@ func (n *Native) health(agentOnly bool) error {
 			if err != nil || expected == "" || strings.Join(strings.Split(strings.TrimRight(string(commandLine), "\x00"), "\x00"), " ") != expected {
 				return fmt.Errorf("active agent options differ from declared unit")
 			}
-			continue
 		}
 	}
-	if err := n.verifyLoadedTLS(j); err != nil {
+	return nil
+}
+
+// RestoreBootRuntime ends the restoration of the confirmed switchlet after a
+// boot once that switchlet runs.
+func (n *Native) RestoreBootRuntime() error {
+	j, err := n.Engine.load()
+	if err != nil || j == nil || j.Active == nil {
 		return err
 	}
-	if agentOnly {
-		return nil
-	}
-	return n.platformHealth(ctx, j)
+	return n.Engine.Health()
 }
 func (n *Native) ActivateAgentRecovery() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -390,9 +238,6 @@ func (n *Native) Activate() error {
 	}
 	ctx, cancel := n.activationContext(j)
 	defer cancel()
-	if err := n.activatePlatformContext(ctx, j); err != nil {
-		return err
-	}
 	if _, err := n.command(ctx, "/usr/bin/systemctl", "daemon-reload"); err != nil {
 		return err
 	}

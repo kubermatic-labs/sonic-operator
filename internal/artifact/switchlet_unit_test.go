@@ -2,7 +2,6 @@
 package artifact
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -53,9 +52,7 @@ func TestSwitchletUnitRejectsInvalidOptions(t *testing.T) {
 		"serial with a space":  func(o *AgentOptions) { o.Switchlet.SerialNumber = "A --write-ceiling=reboot" },
 		"serial with newline":  func(o *AgentOptions) { o.Switchlet.SerialNumber = "A\nUser=x" },
 		"serial with percent":  func(o *AgentOptions) { o.Switchlet.SerialNumber = "%h" },
-		"listener":             func(o *AgentOptions) { o.BindAddress, o.Port = "0.0.0.0", 50051 },
-		"deprecated flag":      func(o *AgentOptions) { o.Network = true },
-		"artifact operations":  func(o *AgentOptions) { o.Artifacts = true },
+		"not a switchlet":      func(o *AgentOptions) { o.Switchlet = nil },
 		"artifacts group":      func(o *AgentOptions) { o.WriteCeiling = append(o.WriteCeiling, "artifacts") },
 		"no ceiling":           func(o *AgentOptions) { o.WriteCeiling = nil },
 		"ceiling with a comma": func(o *AgentOptions) { o.WriteCeiling = []string{"base,network"} },
@@ -72,23 +69,5 @@ func TestSwitchletUnitRejectsInvalidOptions(t *testing.T) {
 				t.Fatal("accepted")
 			}
 		})
-	}
-}
-
-// The new option does not change the identity of a bundle without it, or
-// every push switch would restart its agent with the next manager.
-func TestSwitchletOptionKeepsOtherIdentities(t *testing.T) {
-	raw, err := json.Marshal(AgentOptions{BindAddress: "0.0.0.0", Port: 1})
-	if err != nil || strings.Contains(string(raw), "switchlet") {
-		t.Fatalf("%s %v", raw, err)
-	}
-	raw, err = json.Marshal(journal{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"switchlet", "attempt", "unproven", "restoredReached"} {
-		if strings.Contains(string(raw), name) {
-			t.Fatalf("the journal of a push agent has the new field %s, which an older supervisor refuses", name)
-		}
 	}
 }

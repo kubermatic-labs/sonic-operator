@@ -75,7 +75,6 @@ rules:
   resources:
   - externals/finalizers
   - subnets/finalizers
-  - switchcredentials/finalizers
   - switches/finalizers
   - switchinterfaces/finalizers
   - vpcs/finalizers
@@ -97,7 +96,6 @@ rules:
   - switchbufferpools/status
   - switchbufferprofiles/status
   - switchbufferqueues/status
-  - switchcredentials/status
   - switchdhcprelays/status
   - switches/status
   - switchevpnpeers/status
@@ -126,7 +124,6 @@ rules:
   - sonic.k8c.io
   resources:
   - interfaces
-  - switchcredentials
   - switches
   - switchinterfaces
   verbs:

@@ -301,13 +301,6 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "SwitchInterface")
 		os.Exit(1)
 	}
-	if err := (&controller.SwitchCredentialsReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "SwitchCredentials")
-		os.Exit(1)
-	}
 	// The result of the last check of the intent layer's admission policy,
 	// shared by the intent compiler, the orphan sweeper and the monitor.
 	productPolicy := &controller.ProductPolicyState{}

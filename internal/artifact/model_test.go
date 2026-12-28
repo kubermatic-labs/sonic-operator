@@ -2,78 +2,67 @@
 package artifact
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
 
-func TestTypedDestinationsAndIdentity(t *testing.T) {
-	for _, slot := range []string{"PlatformComponent", "PlatformFanDrawer"} {
-		if _, _, err := Destination(slot); err != nil {
-			t.Fatalf("observed platform module missing: %s", slot)
+func TestDestinationsAreFixed(t *testing.T) {
+	for _, slot := range []string{"", "../../etc/passwd", "/usr/local/sbin/sonic-operator-agent", "SupervisorBinary", "AgentKey", "PlatformJSON", "LegacySiteHook"} {
+		if _, _, err := destination(slot); err == nil {
+			t.Fatalf("accepted destination %q", slot)
 		}
 	}
-	for _, slot := range []string{"../../etc/passwd", "/usr/local/sbin/sonic-operator-agent", "AgentUnit", "SupervisorBinary", "PlatformModule:../../evil"} {
-		if _, _, err := Destination(slot); err == nil {
-			t.Fatalf("accepted arbitrary destination %q", slot)
-		}
-	}
-	path, mode, err := Destination("AgentKey")
-	if err != nil || path != "/etc/sonic-operator-agent/tls.key" || mode != 0600 {
-		t.Fatalf("key destination: %s %o %v", path, mode, err)
-	}
-	b := testBundle()
-	if err := b.Validate(true); err != nil {
+}
+
+func TestBundleValidation(t *testing.T) {
+	b := recordedRelease()
+	if err := b.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	b.Files[0].Data = []byte("tampered")
-	if err := b.Validate(true); err == nil {
-		t.Fatal("accepted content hash mismatch")
-	}
-	b = testBundle()
-	b.Owner = ""
-	if err := b.Validate(true); err == nil {
-		t.Fatal("accepted missing owner")
-	}
-	b = testBundle()
-	b.Files = append(b.Files, b.Files[0])
-	if err := b.Validate(true); err == nil {
-		t.Fatal("accepted duplicate slot")
-	}
-}
-
-func TestGeneratedAgentUnitIsBounded(t *testing.T) {
-	o := AgentOptions{BindAddress: "10.0.0.2", Port: 50051, Network: true, Artifacts: true}
-	text, err := AgentUnit(o)
-	if err != nil || !strings.Contains(string(text), "--allow-network-config=true") || !strings.Contains(string(text), "--tls-key-file=/etc/sonic-operator-agent/tls.key") {
-		t.Fatalf("unit: %s %v", text, err)
-	}
-	o.BindAddress = "1.2.3.4\nExecStart=/bin/sh"
-	if _, err := AgentUnit(o); err == nil {
-		t.Fatal("accepted command injection")
+	for name, change := range map[string]func(*Bundle){
+		"not requested by a switch": func(b *Bundle) { b.Provisioned = false },
+		"no agent":                  func(b *Bundle) { b.Agent = nil },
+		"not a switchlet":           func(b *Bundle) { b.Agent.Switchlet = nil },
+		"no owner":                  func(b *Bundle) { b.Owner = "" },
+		"no generation":             func(b *Bundle) { b.Generation = 0 },
+		"tampered":                  func(b *Bundle) { b.Files[0].Data = []byte("tampered") },
+		"no content":                func(b *Bundle) { b.Files[0].Data = nil },
+		"site file":                 func(b *Bundle) { b.Files[0].Slot = "PlatformJSON" },
+		"certificate":               func(b *Bundle) { b.Files = append(b.Files, File{Slot: "AgentCertificate"}) },
+		"duplicate slot":            func(b *Bundle) { b.Files = append(b.Files, b.Files[0]) },
+	} {
+		b := recordedRelease()
+		change(&b)
+		if b.Validate() == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }
 
-func TestAgentHostCapabilityUsesBoundedPersistentJournal(t *testing.T) {
-	unit, err := AgentUnit(AgentOptions{BindAddress: "10.0.0.21", Port: 50051, HostConfig: true})
-	if err != nil || !strings.Contains(string(unit), "--allow-host-config=true --host-journal-dir=/host/sonic-operator-host-journal") {
-		t.Fatalf("host coordination flags missing: %s %v", unit, err)
+func TestPublishedSupervisorUnitMatchesGeneratedBaseline(t *testing.T) {
+	raw, err := os.ReadFile("../../config/agent/sonic-operator-artifact-supervisor.service")
+	if err != nil {
+		t.Fatal(err)
 	}
-	unit, err = AgentUnit(AgentOptions{BindAddress: "10.0.0.21", Port: 50051, HostGuard: true})
-	if err != nil || !strings.Contains(string(unit), "--allow-host-config=false --host-journal-dir=/host/sonic-operator-host-journal") {
-		t.Fatal("cooperating guard not retained with writes disabled")
-	}
-}
-
-func TestAgentBindAddressCannotInjectSystemdThroughIPv6Zone(t *testing.T) {
-	if _, err := AgentUnit(AgentOptions{BindAddress: "fe80::1%eth0\nExecStart=/bin/sh", Port: 50051}); err == nil {
-		t.Fatal("IPv6 zone injected unit directives")
-	}
-	if _, err := AgentUnit(AgentOptions{BindAddress: "0.0.0.0", Port: 50051}); err != nil {
-		t.Fatal("typed wildcard listener needed for managed address transitions was rejected")
+	if string(raw) != SupervisorUnit {
+		t.Fatal("published supervisor unit differs from immutable protocol generator")
 	}
 }
 
-func testBundle() Bundle {
-	data := []byte(`{"ports":[]}`)
-	return Bundle{Owner: "resource-uid", Target: "switch-uid@endpoint", Generation: 1, Baseline: "test-baseline", Files: []File{{Slot: "PlatformJSON", SHA256: Digest(data), Data: data}}}
+// The policy of an agent or of site files is refused as a whole.
+func TestPolicyOfAnEarlierReleaseIsRefused(t *testing.T) {
+	good, err := ProvisionedPolicy(strings.Repeat("a", 64), strings.Repeat("b", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p Policy
+	if err := Decode(good, &p); err != nil || p.SwitchletUpgrades.validate() != nil {
+		t.Fatalf("policy of ZTP: %v", err)
+	}
+	for _, field := range []string{`"agentBuilds":{}`, `"platform":{}`, `"consumerSHA256":{}`, `"runtime":{}`} {
+		if Decode([]byte(`{"baseline":"site",`+field+`}`), &Policy{}) == nil {
+			t.Errorf("accepted %s", field)
+		}
+	}
 }

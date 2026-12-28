@@ -31,8 +31,7 @@ func NewNativeEngine(root, state string, policy Policy, fence WriterFence) (*Eng
 	n.Engine = e
 	e.BootID, e.Preflight, e.ProcessID, e.Uptime = n.BootID, n.Preflight, n.PID, n.Uptime
 	e.DeferActivation, e.PauseRuntime = true, true
-	e.Finalize, e.RetirementCheck = n.Finalize, n.RetirementCheck
-	e.PlanPlatform, e.PlanTLS, e.RecoveryInput = n.PlanPlatform, n.PlanTLS, n.LoadedRecoveryInput
+	e.Finalize = n.Finalize
 	e.MutationGuard = func(ctx context.Context, action func() error) error {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
@@ -48,7 +47,7 @@ func NewNativeEngine(root, state string, policy Policy, fence WriterFence) (*Eng
 		}, action)
 	}
 	e.ActivateAgentRecovery, e.AgentRecoveryHealth = n.ActivateAgentRecovery, n.AgentRecoveryHealth
-	e.RestorePackages, e.BootRuntimeRestore, e.ValidatePlatformBoot = n.RestorePackages, n.RestoreBootRuntime, n.ColdPlatformBoot
+	e.BootRuntimeRestore = n.RestoreBootRuntime
 	return e, n, nil
 }
 

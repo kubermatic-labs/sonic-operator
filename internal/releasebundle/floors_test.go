@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
-	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
 )
 
 // floorRepo creates a throwaway repository with a linear history
@@ -89,7 +88,7 @@ func TestReleaseCapabilityFloors(t *testing.T) {
 	withFloors(t, []string{legacyFloor}, []string{macFloor})
 	release := func(mac bool) Release {
 		b := Binary{Info: infoAt(strings.Repeat("c", 40), mac), SHA256: strings.Repeat("d", 64), Size: 1, GoVersion: "go1.26.0"}
-		r := Release{Format: Format, ReviewRequired: true, Builds: map[string]Binary{}, Fallbacks: []Binary{b}, AgentBuilds: map[string]artifact.ReleaseBuild{b.SHA256: b.Info}}
+		r := Release{Format: Format, ReviewRequired: true, Builds: map[string]Binary{}, Fallbacks: []Binary{b}, AgentBuilds: map[string]releaseinfo.Info{b.SHA256: b.Info}}
 		for _, role := range []string{"agent", "supervisor", "watchdog", "controller"} {
 			r.Builds[role] = b
 		}

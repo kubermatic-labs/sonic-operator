@@ -52,12 +52,12 @@ type Binary struct {
 	GoVersion string `json:"goVersion"`
 }
 type Release struct {
-	Format         string                           `json:"format"`
-	ReviewRequired bool                             `json:"reviewRequired"`
-	Builds         map[string]Binary                `json:"builds"`
-	Fallbacks      []Binary                         `json:"fallbacks"`
-	AgentBuilds    map[string]artifact.ReleaseBuild `json:"agentBuilds"`
-	SourceFloors   []string                         `json:"sourceFloors"`
+	Format         string                      `json:"format"`
+	ReviewRequired bool                        `json:"reviewRequired"`
+	Builds         map[string]Binary           `json:"builds"`
+	Fallbacks      []Binary                    `json:"fallbacks"`
+	AgentBuilds    map[string]releaseinfo.Info `json:"agentBuilds"`
+	SourceFloors   []string                    `json:"sourceFloors"`
 }
 
 func ReadBounded(path string, limit int64) ([]byte, error) {
@@ -176,7 +176,7 @@ func inspectBinaryBytes(repo, role string, raw []byte) (Binary, error) {
 }
 
 func NewRelease(repo string, paths map[string]string, fallbackPaths []string) (Release, error) {
-	r := Release{Format: Format, ReviewRequired: true, Builds: map[string]Binary{}, AgentBuilds: map[string]artifact.ReleaseBuild{}, Fallbacks: []Binary{}}
+	r := Release{Format: Format, ReviewRequired: true, Builds: map[string]Binary{}, AgentBuilds: map[string]releaseinfo.Info{}, Fallbacks: []Binary{}}
 	commit, err := CheckCleanSource(repo)
 	if err != nil {
 		return r, err
@@ -232,7 +232,7 @@ func ValidateRelease(r Release) error {
 		}
 		seenFloors[s] = true
 	}
-	expected := map[string]artifact.ReleaseBuild{}
+	expected := map[string]releaseinfo.Info{}
 	commit := ""
 	for _, role := range []string{"controller", "agent", "supervisor", "watchdog"} {
 		b := r.Builds[role]

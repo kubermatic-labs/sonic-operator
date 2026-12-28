@@ -8,8 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Covers package before/candidate metadata, atomic rollback replacements and
-// journal durability independently of the uploaded/staged payload allocation.
+// Covers atomic rollback replacements and journal durability independently of the uploaded/staged payload allocation.
 const RecoveryReserveBytes uint64 = 512 << 20
 
 type stagedPlan struct {

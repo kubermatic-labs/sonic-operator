@@ -209,6 +209,18 @@ Take these out of your manifests and overlays before you apply a new version:
   with a flag it does not know. What the switchlet may write is set with
   `--switchlet-write-ceiling`.
 
+### The removed kind SwitchCredentials
+
+`SwitchCredentials` is gone; nothing ever read its objects. Remove them from your
+manifests. `kubectl apply` does not delete the old CRD, and its objects can hold
+passwords. Look at what is there, then delete the CRD, which deletes the objects
+too:
+
+```sh
+kubectl get switchcredentials
+kubectl delete crd switchcredentials.sonic.k8c.io
+```
+
 ## Uninstall
 
 Uninstalling the cluster side changes no switch. Each keeps its last applied

@@ -25,12 +25,4 @@ resources:
   kind: SwitchInterface
   path: github.com/kubermatic-labs/sonic-operator/api/v1alpha1
   version: v1alpha1
-- api:
-    crdVersion: v1
-  controller: true
-  domain: k8c.io
-  group: sonic
-  kind: SwitchCredentials
-  path: github.com/kubermatic-labs/sonic-operator/api/v1alpha1
-  version: v1alpha1
 version: "3"

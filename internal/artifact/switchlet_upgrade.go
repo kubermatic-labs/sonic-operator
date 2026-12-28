@@ -72,16 +72,13 @@ var errNotTheSwitchlet = errors.New("the report is not from the main process of 
 // stageSwitchlet completes the journal of a staged switchlet upgrade. old is
 // the journal it replaces.
 func (e *Engine) stageSwitchlet(j, old *journal, b Bundle) error {
-	if b.Agent == nil || b.Agent.Switchlet == nil {
-		return nil
-	}
 	for _, f := range b.Files {
-		if f.Slot == "AgentBinary" && !bytes.Contains(f.Data, []byte(SwitchletProofProtocol)) {
+		if f.Slot == slotBinary && !bytes.Contains(f.Data, []byte(SwitchletProofProtocol)) {
 			return fmt.Errorf("the candidate cannot prove itself to the supervisor; it is older than the switchlet upgrade and would always be rolled back")
 		}
 	}
 	j.Switchlet, j.Attempt = true, 1
-	if old != nil && old.Switchlet && old.Phase == "RolledBack" && old.Identity == j.Identity {
+	if old != nil && old.Phase == "RolledBack" && old.Identity == j.Identity {
 		j.Attempt = old.Attempt + 1
 	}
 	// The restart is part of the proof, also when the files are the
@@ -93,7 +90,7 @@ func (e *Engine) stageSwitchlet(j, old *journal, b Bundle) error {
 // restageable reports whether a rolled back candidate may be staged again.
 func (j *journal) restageable() error {
 	switch {
-	case !j.Switchlet || !j.Unproven:
+	case !j.Unproven:
 		return fmt.Errorf("candidate rolled back; declare a new generation")
 	case j.Attempt >= maxSwitchletAttempts:
 		return fmt.Errorf("the switchlet candidate was not proven in %d attempts and is not installed again; declare a new generation", j.Attempt)
@@ -108,18 +105,13 @@ func (j *journal) restageable() error {
 // a switchlet candidate and is not counted.
 func (j *journal) abandonStaged() {
 	j.Phase = "RolledBack"
-	if j.Switchlet {
-		j.Reason = reasonUnproven
-		j.Unproven, j.RestoredReached, j.Attempt = true, true, j.Attempt-1
-	}
+	j.Reason = reasonUnproven
+	j.Unproven, j.RestoredReached, j.Attempt = true, true, j.Attempt-1
 }
 
 // judgeSwitchlet records, before the rollback that tick starts for j, whether
 // the candidate is condemned. The rollback saves it with its first write.
 func (e *Engine) judgeSwitchlet(j *journal) {
-	if !j.Switchlet {
-		return
-	}
 	switch j.Phase {
 	case "Installing", "Activating", "AwaitingConfirmation":
 	default:
@@ -165,7 +157,7 @@ func (e *Engine) switchletReport(ctx context.Context, pid string, r SwitchletRep
 	if err != nil {
 		return nil, err
 	}
-	if j == nil || !j.Switchlet {
+	if j == nil {
 		return &SwitchletUpgrade{Settled: true}, nil
 	}
 	awaiting := j.Phase == "AwaitingConfirmation" && pid != j.PreviousPID

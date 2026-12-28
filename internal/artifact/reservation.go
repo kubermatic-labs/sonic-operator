@@ -32,7 +32,7 @@ func (e *Engine) release(j *journal) error {
 	return e.save(j)
 }
 
-// Dependency restoration never changes a platform input, CONFIG_DB or a foreign
+// Dependency restoration never changes CONFIG_DB or a foreign
 // journal. Its authority is the already-published reservation and validated old
 // Agent* content. The restored agent may then finish existing foreign recovery.
 //
@@ -108,9 +108,6 @@ func (e *Engine) restoreAgentDependencyContext(ctx context.Context, now time.Tim
 			return err
 		}
 		for i, f := range replay {
-			if !agentRecoverySlot(f.Slot) {
-				continue
-			}
 			if !f.Existed {
 				return fmt.Errorf("no previous working agent input")
 			}
@@ -118,8 +115,8 @@ func (e *Engine) restoreAgentDependencyContext(ctx context.Context, now time.Tim
 			if err != nil || Digest(data) != f.PreviousHash {
 				return fmt.Errorf("agent recovery content invalid")
 			}
-			if f.Slot == "AgentBinary" {
-				if err := ValidateAgentRelease(e.policyFor(j), Digest(data)); err != nil {
+			if f.Slot == slotBinary {
+				if err := validateRelease(e.accepted(j), Digest(data)); err != nil {
 					return err
 				}
 				found = true
@@ -130,9 +127,6 @@ func (e *Engine) restoreAgentDependencyContext(ctx context.Context, now time.Tim
 		}
 		if !j.DependencyActivated {
 			for i, f := range replay {
-				if !agentRecoverySlot(f.Slot) {
-					continue
-				}
 				data, _, _ := e.read(e.storage(&source, which, i))
 				if err := e.atomic(f.Path, data, f.PreviousMode); err != nil {
 					return err

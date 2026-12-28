@@ -31,12 +31,15 @@ func TestNativeAssemblyBindsConfirmationCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer e.Close()
-	if n.Engine != e || e.BootID == nil || e.Preflight == nil || e.ProcessID == nil || e.Uptime == nil || e.PlanTLS == nil || e.RecoveryInput == nil || e.RestorePackages == nil || e.BootRuntimeRestore == nil || e.ValidatePlatformBoot == nil || e.Finalize == nil || e.RetirementCheck == nil || e.AgentRecoveryGuard == nil || e.ActivateAgentRecovery == nil || e.AgentRecoveryHealth == nil || !e.DeferActivation || !e.PauseRuntime {
+	if n.Engine != e || e.BootID == nil || e.Preflight == nil || e.ProcessID == nil || e.Uptime == nil || e.BootRuntimeRestore == nil || e.Finalize == nil || e.AgentRecoveryGuard == nil || e.ActivateAgentRecovery == nil || e.AgentRecoveryHealth == nil || !e.DeferActivation || !e.PauseRuntime {
 		t.Fatal("incomplete production assembly")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { _, err := e.ConfirmContext(ctx, testBundle(), "token", time.Now()); done <- err }()
+	go func() {
+		_, err := e.SwitchletReport(ctx, "1", SwitchletReport{Protocol: SwitchletProofProtocol, Reached: true}, time.Now())
+		done <- err
+	}()
 	<-f.entered
 	cancel()
 	select {

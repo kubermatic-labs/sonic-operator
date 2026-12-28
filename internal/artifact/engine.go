@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
 	"debug/elf"
 	"encoding/hex"
 	"encoding/json"
@@ -25,25 +23,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Policy is installed locally with the supervisor, not accepted over RPC.
-// Platform maps finite slots to exact baseline-reviewed files. Unknown slots or
-// paths are rejected, including during recovery after a policy change.
+// Policy is installed locally with the supervisor by ZTP, not accepted over its
+// socket.
 type Policy struct {
-	AgentBuilds    map[string]ReleaseBuild `json:"agentBuilds,omitempty"`
-	ConsumerSHA256 map[string]string       `json:"consumerSHA256,omitempty"`
-	Baseline       string                  `json:"baseline"`
-	Platform       map[string]string       `json:"platform,omitempty"`
-	ImageSHA256    string                  `json:"imageSHA256,omitempty"`
-	Runtime        map[string]RuntimeFile  `json:"runtime,omitempty"`
-	// SwitchletUpgrades lets the switchlet request releases for itself. Only
-	// ZTP writes it; see switchlet_request.go.
+	Baseline    string `json:"baseline"`
+	ImageSHA256 string `json:"imageSHA256,omitempty"`
+	// SwitchletUpgrades lets the switchlet request releases for itself; see
+	// switchlet_request.go.
 	SwitchletUpgrades *SwitchletUpgradePolicy `json:"switchletUpgrades,omitempty"`
-	// accepted are the binaries a journal accepted under SwitchletUpgrades.
-	accepted []string
-}
-type RuntimeFile struct {
-	Container string `json:"container"`
-	Path      string `json:"path"`
 }
 type savedFile struct {
 	ObservedHash    string      `json:"observedHash,omitempty"`
@@ -59,39 +46,40 @@ type savedFile struct {
 }
 
 // journal intentionally has no Bundle, Data, PEM, source reference or error field.
+//
+// An older supervisor reads it after a rollback and refuses fields it does not
+// know, so a new field must stay absent until it is needed, and no field that is
+// written today may go. testdata/switchlet-journals.jsonl pins the format.
 type journal struct {
-	BootRuntimeIdentity  string            `json:"bootRuntimeIdentity,omitempty"`
-	BootRuntimeApplied   bool              `json:"bootRuntimeApplied,omitempty"`
-	PackagesPrepared     bool              `json:"packagesPrepared"`
-	LauncherManifest     string            `json:"launcherManifest,omitempty"`
-	Packages             []packageRecovery `json:"packages,omitempty"`
-	BootPriorPhase       string            `json:"bootPriorPhase,omitempty"`
-	Version              int               `json:"version"`
-	Reserved             bool              `json:"reserved,omitempty"`
-	DependencyActivated  bool              `json:"dependencyActivated,omitempty"`
-	Reason               string            `json:"reason,omitempty"`
-	RuntimePlatformDrift bool              `json:"runtimePlatformDrift,omitempty"`
-	RuntimeAgentDrift    bool              `json:"runtimeAgentDrift,omitempty"`
-	DeadlineUptime       int64             `json:"deadlineUptime,omitempty"`
-	ActivationBootID     string            `json:"activationBootID,omitempty"`
-	RollbackPID          string            `json:"rollbackPID,omitempty"`
-	Active               *bootManifest     `json:"active,omitempty"`
-	RollbackActivated    bool              `json:"rollbackActivated,omitempty"`
-	PreviousPID          string            `json:"previousPID,omitempty"`
-	Activation           string            `json:"activation,omitempty"`
-	BootID               string            `json:"bootID,omitempty"`
-	Owner                string            `json:"owner"`
-	Target               string            `json:"target"`
-	Baseline             string            `json:"baseline"`
-	Generation           int64             `json:"generation"`
-	Identity             string            `json:"identity"`
-	Token                string            `json:"token"`
-	Phase                string            `json:"phase"`
-	Deadline             time.Time         `json:"deadline"`
-	Changed              bool              `json:"changed"`
-	Files                []savedFile       `json:"files"`
+	// PackagesPrepared is always false: earlier supervisors wrote it for the
+	// platform packages they could install.
+	PackagesPrepared    bool          `json:"packagesPrepared"`
+	BootPriorPhase      string        `json:"bootPriorPhase,omitempty"`
+	Version             int           `json:"version"`
+	Reserved            bool          `json:"reserved,omitempty"`
+	DependencyActivated bool          `json:"dependencyActivated,omitempty"`
+	Reason              string        `json:"reason,omitempty"`
+	RuntimeAgentDrift   bool          `json:"runtimeAgentDrift,omitempty"`
+	DeadlineUptime      int64         `json:"deadlineUptime,omitempty"`
+	ActivationBootID    string        `json:"activationBootID,omitempty"`
+	RollbackPID         string        `json:"rollbackPID,omitempty"`
+	Active              *bootManifest `json:"active,omitempty"`
+	RollbackActivated   bool          `json:"rollbackActivated,omitempty"`
+	PreviousPID         string        `json:"previousPID,omitempty"`
+	BootID              string        `json:"bootID,omitempty"`
+	Owner               string        `json:"owner"`
+	Target              string        `json:"target"`
+	Baseline            string        `json:"baseline"`
+	Generation          int64         `json:"generation"`
+	Identity            string        `json:"identity"`
+	Token               string        `json:"token"`
+	Phase               string        `json:"phase"`
+	Deadline            time.Time     `json:"deadline"`
+	Changed             bool          `json:"changed"`
+	Files               []savedFile   `json:"files"`
 	// Switchlet marks an upgrade that only the candidate itself confirms;
-	// see switchlet_upgrade.go for this and the three fields below.
+	// see switchlet_upgrade.go for this and the three fields below. It is always
+	// set: load refuses any other journal.
 	Switchlet bool `json:"switchlet,omitempty"`
 	// Attempt counts the installations of the same candidate.
 	Attempt int `json:"attempt,omitempty"`
@@ -100,32 +88,25 @@ type journal struct {
 	// RestoredReached says that kube-apiserver was reached again after it.
 	RestoredReached bool `json:"restoredReached,omitempty"`
 	// Provisioned marks a release that the switchlet of a switch installed
-	// by ZTP requested; Accepted are the binaries it may install and restore.
+	// by ZTP requested, and is always set too; Accepted are the binaries it may
+	// install and restore.
 	Provisioned bool     `json:"provisioned,omitempty"`
 	Accepted    []string `json:"accepted,omitempty"`
 }
 type bootManifest struct {
-	Packages         []packageRecovery `json:"packages,omitempty"`
-	LauncherManifest string            `json:"launcherManifest,omitempty"`
-	Token            string            `json:"token"`
-	Files            []savedFile       `json:"files"`
-	BootID           string            `json:"bootID,omitempty"`
+	Token  string      `json:"token"`
+	Files  []savedFile `json:"files"`
+	BootID string      `json:"bootID,omitempty"`
 }
 type Engine struct {
 	AvailableSpace        func(string) (uint64, error)
-	PlanTLS               func(Bundle) (bool, error)
-	RecoveryInput         func(string) ([]byte, fs.FileMode, bool, error)
 	BootRuntimeRestore    func() error
-	RestorePackages       func() error
 	AgentRecoveryGuard    func(context.Context, string, string, string, func() error) error
 	ActivateAgentRecovery func() error
 	AgentRecoveryHealth   func() error
-	ValidatePlatformBoot  func() error
 	MutationGuard         func(context.Context, func() error) error
-	PlanPlatform          func(Bundle) (bool, error)
 	PauseRuntime          bool
 	Finalize              func() error
-	RetirementCheck       func() error
 	DeferActivation       bool
 	mu                    requestMutex
 	requestContext        context.Context
@@ -154,12 +135,6 @@ func openStore(root, state string, policy Policy, health, activate func() error,
 		return nil, err
 	}
 	e := &Engine{root: r, state: strings.TrimPrefix(state, "/"), Policy: policy, Health: health, Activate: activate}
-	for slot, p := range policy.Platform {
-		if !validPlatformPath(slot, p) {
-			_ = r.Close()
-			return nil, fmt.Errorf("invalid baseline destination allowlist")
-		}
-	}
 	if err := e.safe(e.state); err != nil {
 		_ = r.Close()
 		return nil, err
@@ -206,39 +181,6 @@ func (e *Engine) Close() {
 	if e.root != nil {
 		_ = e.root.Close()
 	}
-}
-
-func validPlatformPath(slot, p string) bool {
-	fixed, _, err := Destination(slot)
-	if err != nil || fixed != "" || path.Clean(p) != p || !path.IsAbs(p) {
-		return false
-	}
-	names := map[string]string{"PlatformJSON": "platform.json", "HWSKUJSON": "hwsku.json", "PortConfig": "port_config.ini", "SAIProfile": "sai.profile", "BroadcomConfig": "dc-flex-with-sfp.config.bcm", "PlatformInit": "__init__.py", "PlatformChassis": "chassis.py", "PlatformSFP": "sfp.py", "PlatformEEPROM": "eeprom.py", "PlatformPSU": "psu.py", "PlatformFan": "fan.py", "PlatformThermal": "thermal.py", "PlatformAPI": "platform.py"}
-	names["PlatformComponent"] = "component.py"
-	names["PlatformFanDrawer"] = "fan_drawer.py"
-	if slot == "PlatformWheel" {
-		return strings.HasPrefix(p, "/usr/share/sonic/device/") && strings.HasSuffix(path.Base(p), ".whl")
-	}
-	if path.Base(p) != names[slot] {
-		return false
-	}
-	return strings.HasPrefix(p, "/usr/share/sonic/device/") || (strings.HasPrefix(slot, "Platform") && strings.Contains(p, "/sonic_platform/") && (strings.HasPrefix(p, "/usr/local/lib/python3.") || strings.HasPrefix(p, "/usr/lib/python3/")))
-}
-func (e *Engine) destination(slot string) (string, fs.FileMode, error) {
-	if p, mode, ok := generatedDestination(slot); ok {
-		return p, mode, nil
-	}
-	p, m, err := Destination(slot)
-	if err != nil {
-		return "", 0, err
-	}
-	if p == "" {
-		p = e.Policy.Platform[slot]
-		if p == "" {
-			return "", 0, fmt.Errorf("platform slot not approved by installed baseline")
-		}
-	}
-	return strings.TrimPrefix(p, "/"), m, nil
 }
 
 // OpenRoot confines resolution even if a path changes; additionally refuse all
@@ -370,57 +312,34 @@ func (e *Engine) load() (*journal, error) {
 	if _, err := hex.DecodeString(j.Token); err != nil {
 		return nil, fmt.Errorf("invalid recovery token")
 	}
-	if err := e.validateManifest(j.Files); err != nil {
+	if !j.Switchlet || !j.Provisioned {
+		return nil, fmt.Errorf("the recovery journal belongs to an agent or a file that this supervisor does not install; reinstall SONiC through ONIE")
+	}
+	if err := validateManifest(j.Files); err != nil {
 		return nil, err
-	}
-	if err := validatePackageRecords(j.Packages); err != nil {
-		return nil, err
-	}
-	if j.LauncherManifest != "" && !shaPattern.MatchString(j.LauncherManifest) {
-		return nil, fmt.Errorf("invalid launcher identity")
-	}
-	if j.BootRuntimeIdentity != "" && !shaPattern.MatchString(j.BootRuntimeIdentity) {
-		return nil, fmt.Errorf("invalid boot runtime identity")
 	}
 	if j.Active != nil {
-		if err := validatePackageRecords(j.Active.Packages); err != nil {
-			return nil, err
-		}
 		if len(j.Active.Token) != 32 {
 			return nil, fmt.Errorf("invalid active recovery token")
 		}
 		if _, err := hex.DecodeString(j.Active.Token); err != nil {
 			return nil, fmt.Errorf("invalid active recovery token")
 		}
-		if err := e.validateManifest(j.Active.Files); err != nil {
-			return nil, err
-		}
-	}
-	var presence struct {
-		PackagesPrepared *bool `json:"packagesPrepared"`
-	}
-	if err := json.Unmarshal(b, &presence); err != nil {
-		return nil, err
-	}
-	if presence.PackagesPrepared == nil {
-		if err := e.normalizeLegacyPackages(j); err != nil {
+		if err := validateManifest(j.Active.Files); err != nil {
 			return nil, err
 		}
 	}
 	return j, nil
 }
-func (e *Engine) validateManifest(files []savedFile) error {
-	if len(files) < 1 || len(files) > 67 {
+
+// validateManifest accepts exactly the two files of a switchlet release.
+func validateManifest(files []savedFile) error {
+	if len(files) != 2 {
 		return fmt.Errorf("invalid recovery manifest size")
 	}
 	seen := map[string]bool{}
 	for _, f := range files {
-		p, mode, err := e.destination(f.Slot)
-		if f.Slot == "AgentUnit" {
-			p = "etc/systemd/system/sonic-operator-agent.service"
-			mode = 0644
-			err = nil
-		}
+		p, mode, err := destination(f.Slot)
 		if err != nil || p != f.Path || !shaPattern.MatchString(f.Hash) || f.Mode != mode || seen[p] || (f.Existed && (!shaPattern.MatchString(f.PreviousHash) || f.PreviousMode&^0777 != 0)) {
 			return fmt.Errorf("recovery destination changed")
 		}
@@ -456,7 +375,7 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 	}
 	defer e.mu.Unlock()
 	defer e.bindRequest(ctx)()
-	if err := b.Validate(true); err != nil {
+	if err := b.Validate(); err != nil {
 		return nil, err
 	}
 	if e.Preflight != nil {
@@ -479,20 +398,19 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 			_ = e.pruneAbandoned()
 		}
 	}()
-	runtimeDrift := false
 	if old != nil {
 		if err := old.supersedable(b); err != nil {
 			return nil, err
 		}
 	}
-	if old != nil && !(b.Provisioned && old.settled() && old.Owner != b.Owner) {
+	if old != nil && !(old.settled() && old.Owner != b.Owner) {
 		if old.Owner != b.Owner || old.Target != b.Target || old.Generation > b.Generation {
 			return nil, fmt.Errorf("artifact ownership conflict")
 		}
 		if old.Generation == b.Generation && old.Identity != b.Identity() {
 			return nil, fmt.Errorf("artifact identity changed without a new generation")
 		}
-		if old.Phase != "Confirmed" && old.Phase != "RolledBack" && !(b.Provisioned && old.Phase == "Conflict") {
+		if !old.settled() {
 			if old.Identity != b.Identity() {
 				return nil, fmt.Errorf("artifact recovery pending")
 			}
@@ -503,52 +421,16 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 				return nil, err
 			}
 		}
-		// Removing a slot cannot silently relinquish durable ownership.
-		slots := map[string]bool{}
-		for _, f := range b.Files {
-			slots[f.Slot] = true
-		}
-		slots["AgentUnit"] = b.Agent != nil
-		slots["LegacySiteHook"] = b.RetireLegacyHook
-		slots["LegacySiteRestore"] = b.RetireLegacyHook
-		for _, f := range old.Files {
-			if !slots[f.Slot] {
-				return nil, fmt.Errorf("removing owned artifact slots is unsupported")
-			}
-		}
 		r, err := e.observe(b, old)
-		if err == nil && old.Identity == b.Identity() && !r.Runtime {
-			runtimeDrift = true
-		}
 		if err == nil && r.Configuration && r.Runtime && r.Persistence && old.Identity == b.Identity() {
 			return r, nil
 		}
 	}
-	files := append([]File(nil), b.Files...)
-	forcePlatform := false
-	forceTLS := false
-	if e.PlanTLS != nil {
-		forceTLS, err = e.PlanTLS(b)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if e.PlanPlatform != nil {
-		var err error
-		forcePlatform, err = e.PlanPlatform(b)
-		if err != nil {
-			return nil, err
-		}
-	}
-	retired, err := retirementFiles(b)
+	unit, err := AgentUnit(*b.Agent)
 	if err != nil {
 		return nil, err
 	}
-	files = append(files, retired...)
-	if b.Agent != nil {
-		unit, _ := AgentUnit(*b.Agent)
-		files = append(files, File{Slot: "AgentUnit", SHA256: Digest(unit), Data: unit})
-	}
+	files := append(append([]File(nil), b.Files...), File{Slot: slotUnit, SHA256: Digest(unit), Data: unit})
 	if err := validateCandidates(files); err != nil {
 		return nil, err
 	}
@@ -557,41 +439,24 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 		return nil, err
 	}
 	j := &journal{Version: 1, Owner: b.Owner, Target: b.Target, Baseline: b.Baseline, Generation: b.Generation, Identity: b.Identity(), Token: hex.EncodeToString(token), Phase: "Staged", Deadline: now.Add(5 * time.Minute), Provisioned: b.Provisioned}
-	j.Changed = runtimeDrift
-	j.RuntimePlatformDrift = forcePlatform
-	j.RuntimeAgentDrift = runtimeDrift && !forcePlatform
-	j.RuntimeAgentDrift = j.RuntimeAgentDrift || forceTLS
-	j.Changed = j.Changed || forcePlatform
-	j.Changed = j.Changed || forceTLS
 	if err := e.armDeadline(j, now); err != nil {
 		return nil, err
 	}
 	if old != nil {
 		j.Active = old.Active
 	}
-	j.Activation = b.Activation
 	if e.BootID != nil {
 		j.BootID = e.BootID()
 	}
 	if e.ProcessID != nil {
 		j.PreviousPID = e.ProcessID()
 	}
-	seen := map[string]bool{}
 	plans := make([]stagedPlan, 0, len(files))
 	for _, f := range files {
-		p, m, err := e.destination(f.Slot)
-		if f.Slot == "AgentUnit" {
-			p = "etc/systemd/system/sonic-operator-agent.service"
-			m = 0644
-			err = nil
-		}
+		p, m, err := destination(f.Slot)
 		if err != nil {
 			return nil, err
 		}
-		if seen[p] {
-			return nil, fmt.Errorf("duplicate baseline destination")
-		}
-		seen[p] = true
 		previous, mode, err := e.read(p)
 		exists := err == nil
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -621,26 +486,15 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 			}
 		}
 		if sf.Existed {
-			if j.Active == nil && e.RecoveryInput != nil {
-				data, mode, ok, err := e.RecoveryInput(f.Slot)
-				if err != nil {
-					return nil, err
-				}
-				if ok {
-					previous = data
-					sf.PreviousMode = mode
-				}
-			}
 			sf.PreviousHash = Digest(previous)
 		}
 		plans = append(plans, stagedPlan{file: f, record: sf, previous: previous})
-		j.Changed = j.Changed || (!retirementSlot(f.Slot) && (!exists || sf.ObservedHash != sf.Hash || mode != m))
 		j.Files = append(j.Files, sf)
 	}
 	if err := e.acceptRelease(j, plans); err != nil {
 		return nil, err
 	}
-	if err := validateAgentPlans(e.policyFor(j), plans); err != nil {
+	if err := validateAgentPlans(e.accepted(j), plans); err != nil {
 		return nil, err
 	}
 	if err := e.stageSwitchlet(j, old, b); err != nil {
@@ -659,9 +513,6 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 			return nil, err
 		}
 	}
-	if err := e.inheritPackages(j); err != nil {
-		return nil, err
-	}
 	if err := e.save(j); err != nil {
 		return nil, err
 	}
@@ -671,77 +522,26 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 	return &Result{Phase: j.Phase, Token: j.Token, Identity: j.Identity}, nil
 }
 
-//nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
 func validateCandidates(files []File) error {
-	if err := validatePlatformWheel(files); err != nil {
-		return err
-	}
-	certs := map[string][]byte{}
 	for _, f := range files {
-		if f.Slot == "SAIProfile" {
-			if err := validateSAIProfile(f.Data); err != nil {
-				return err
-			}
+		if f.Slot != slotBinary {
+			continue
 		}
-		if SecretSlot(f.Slot) {
-			certs[f.Slot] = f.Data
-		}
-		if (f.Slot == "PlatformJSON" || f.Slot == "HWSKUJSON") && !json.Valid(f.Data) {
-			return fmt.Errorf("invalid platform JSON candidate")
-		}
-		if f.Slot == "AgentBinary" {
-			binary, err := elf.NewFile(bytes.NewReader(f.Data))
-			if err != nil {
-				return fmt.Errorf("agent candidate is not a valid ELF executable")
-			}
-			valid := (binary.Type == elf.ET_EXEC || binary.Type == elf.ET_DYN) && binary.Machine == elf.EM_X86_64 && binary.Class == elf.ELFCLASS64 && len(binary.Progs) > 0
-			_ = binary.Close()
-			if !valid {
-				return fmt.Errorf("agent candidate does not match supported x86-64 baseline")
-			}
-		}
-	}
-	if len(certs) > 0 {
-		pair, err := tls.X509KeyPair(certs["AgentCertificate"], certs["AgentKey"])
+		binary, err := elf.NewFile(bytes.NewReader(f.Data))
 		if err != nil {
-			return fmt.Errorf("invalid certificate/key candidate")
+			return fmt.Errorf("agent candidate is not a valid ELF executable")
 		}
-		roots := x509.NewCertPool()
-		if !roots.AppendCertsFromPEM(certs["AgentCA"]) {
-			return fmt.Errorf("invalid CA candidate")
-		}
-		leaf, err := x509.ParseCertificate(pair.Certificate[0])
-		if err != nil {
-			return fmt.Errorf("invalid certificate candidate")
-		}
-		// AgentCA is the server's client-auth trust bundle. The server issuer
-		// may be a different external PKI; its trust is proved by the controller's
-		// fresh mTLS handshake, not by incorrectly treating client CAs as issuers.
-		now := time.Now()
-		if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
-			return fmt.Errorf("server certificate candidate is not currently valid")
-		}
-		usageOK := len(leaf.ExtKeyUsage) == 0
-		for _, usage := range leaf.ExtKeyUsage {
-			usageOK = usageOK || usage == x509.ExtKeyUsageServerAuth || usage == x509.ExtKeyUsageAny
-		}
-		if !usageOK {
-			return fmt.Errorf("certificate candidate lacks server authentication usage")
-		}
-		previous := leaf
-		for _, der := range pair.Certificate[1:] {
-			certificate, err := x509.ParseCertificate(der)
-			if err != nil {
-				return fmt.Errorf("invalid intermediate certificate candidate")
-			}
-			if previous.CheckSignatureFrom(certificate) != nil || now.Before(certificate.NotBefore) || !now.Before(certificate.NotAfter) {
-				return fmt.Errorf("invalid server certificate chain")
-			}
-			previous = certificate
+		valid := (binary.Type == elf.ET_EXEC || binary.Type == elf.ET_DYN) && binary.Machine == elf.EM_X86_64 && binary.Class == elf.ELFCLASS64 && len(binary.Progs) > 0
+		_ = binary.Close()
+		if !valid {
+			return fmt.Errorf("agent candidate does not match supported x86-64 baseline")
 		}
 	}
 	return nil
 }
+
+// ErrActivationPending says that a step waits until the supervisor is ready.
+var ErrActivationPending = errors.New("activation waits for the supervisor to be ready")
 
 // Tick is invoked only by the external supervisor, never by the agent process.
 // A partially installed transaction is rolled back after any supervisor crash.
@@ -823,23 +623,11 @@ func (e *Engine) tick(ctx context.Context, now time.Time) error {
 			return e.release(j)
 		}
 	}
-	if j.Phase == "Staged" && j.Activation == "PlatformNextBoot" && e.BootID != nil {
-		if j.Changed && j.BootID == e.BootID() {
-			return nil
-		}
-		if err := e.armDeadline(j, now); err != nil {
-			return err
-		}
-		if j.BootID != e.BootID() {
-			j.PreviousPID = ""
-		}
-		j.BootID = e.BootID()
-	}
 	if j.Phase == "Staged" && e.expired(j, now) {
 		j.abandonStaged()
 		return e.save(j)
 	}
-	if j.Phase == "Installing" || j.Phase == "Retiring" || j.Phase == "RollingBack" || j.Phase == "RestoringAgent" || j.Phase == "WaitingForeign" || ((j.Phase == "AwaitingConfirmation" || j.Phase == "Activating") && e.expired(j, now)) {
+	if j.Phase == "Installing" || j.Phase == "RollingBack" || j.Phase == "RestoringAgent" || j.Phase == "WaitingForeign" || ((j.Phase == "AwaitingConfirmation" || j.Phase == "Activating") && e.expired(j, now)) {
 		e.judgeSwitchlet(j)
 		return e.rollback(j)
 	}
@@ -853,18 +641,7 @@ func (e *Engine) tick(ctx context.Context, now time.Time) error {
 			} else {
 				return errors.Join(err, loadErr)
 			}
-			if errors.Is(err, ErrActivationPending) {
-				j.Reason = "WaitingConsumers"
-				_ = e.save(j)
-				return nil
-			}
 			j.Reason = "CandidateActivation"
-			if errors.Is(err, ErrConsumerMismatch) {
-				j.Reason = "ConsumerMismatch"
-			}
-			if errors.Is(err, ErrPackageRepair) {
-				j.Reason = "PackageRepair"
-			}
 			return e.rollback(j)
 		}
 		j, err = e.load()
@@ -883,11 +660,6 @@ func (e *Engine) tick(ctx context.Context, now time.Time) error {
 	if err := e.validateProtectedAgent(j, "old", j.Files); err != nil {
 		return err
 	}
-	if platformMutation(j) && e.ValidatePlatformBoot != nil {
-		if err := e.ValidatePlatformBoot(); err != nil {
-			return err
-		}
-	}
 	// Check every old value before the first mutation; a conflict belongs to
 	// the local writer and must not be overwritten by rollback.
 	for _, f := range j.Files {
@@ -901,15 +673,13 @@ func (e *Engine) tick(ctx context.Context, now time.Time) error {
 			return fmt.Errorf("artifact staging compare-and-swap conflict")
 		}
 	}
-	if j.Switchlet {
-		// The time for the proof does not include the wait for other writers.
-		if err := e.armDeadline(j, now); err != nil {
-			return err
-		}
-		// Nor may a process that was started during the wait give it.
-		if e.ProcessID != nil {
-			j.PreviousPID = e.ProcessID()
-		}
+	// The time for the proof does not include the wait for other writers.
+	if err := e.armDeadline(j, now); err != nil {
+		return err
+	}
+	// Nor may a process that was started during the wait give it.
+	if e.ProcessID != nil {
+		j.PreviousPID = e.ProcessID()
 	}
 	if err := e.reserve(j); err != nil {
 		return err
@@ -919,12 +689,6 @@ func (e *Engine) tick(ctx context.Context, now time.Time) error {
 		return err
 	}
 	for i, f := range j.Files {
-		if retirementSlot(f.Slot) {
-			continue
-		}
-		if packageGeneratedSlot(j, f.Slot) || f.Slot == "PlatformWheel" {
-			continue
-		}
 		data, _, err := e.read(e.storage(j, "new", i))
 		if err != nil || Digest(data) != f.Hash {
 			return e.rollback(j)
@@ -980,9 +744,6 @@ func (e *Engine) rollback(j *journal) error {
 		return e.release(j)
 	}
 	for i, f := range j.Files {
-		if packageGeneratedSlot(j, f.Slot) {
-			continue
-		}
 		if f.Existed {
 			b, _, err := e.read(e.storage(j, "old", i))
 			if err != nil || Digest(b) != f.PreviousHash {
@@ -1001,16 +762,6 @@ func (e *Engine) rollback(j *journal) error {
 			if err := e.syncDir(path.Dir(f.Path)); err != nil {
 				return err
 			}
-		}
-	}
-	if e.PauseRuntime && len(j.Packages) > 0 {
-		return ErrActivationPending
-	}
-	if e.RestorePackages != nil {
-		if err := e.RestorePackages(); err != nil {
-			j.Reason = "PackageRepair"
-			_ = e.save(j)
-			return err
 		}
 	}
 	if j.Changed || rollbackChanged(j) {
@@ -1044,38 +795,14 @@ func (e *Engine) rollback(j *journal) error {
 	}
 	return e.release(j)
 }
-func (e *Engine) Observe(b Bundle) (*Result, error) {
-	return e.ObserveContext(context.Background(), b)
-}
-func (e *Engine) ObserveContext(ctx context.Context, b Bundle) (*Result, error) {
-	if err := e.mu.LockContext(ctx); err != nil {
-		return nil, err
-	}
-	defer e.mu.Unlock()
-	defer e.bindRequest(ctx)()
-	if err := b.Validate(false); err != nil {
-		return nil, err
-	}
-	j, err := e.load()
-	if err != nil {
-		return nil, err
-	}
-	return e.observe(b, j)
-}
+
+// observe reports j, the journal of an earlier or the same request as b.
 func (e *Engine) observe(b Bundle, j *journal) (*Result, error) {
-	r := &Result{Phase: "Unowned", Identity: b.Identity()}
-	if j == nil {
-		return r, nil
-	}
 	if j.Owner != b.Owner || j.Target != b.Target {
 		return nil, fmt.Errorf("artifact ownership conflict")
 	}
-	r.Phase = j.Phase
-	r.Reason = j.Reason
-	r.Token = j.Token
-	r.Identity = j.Identity
 	if j.Identity != b.Identity() {
-		return r, nil
+		return &Result{Phase: j.Phase, Reason: j.Reason, Token: j.Token, Identity: j.Identity}, nil
 	}
 	return e.observeOwned(j)
 }
@@ -1087,7 +814,7 @@ func (e *Engine) observeOwned(j *journal) (*Result, error) {
 	r.Persistence = true
 	for i, f := range j.Files {
 		data, mode, err := e.read(f.Path)
-		if (!retirementSlot(f.Slot) || j.Phase == "Confirmed") && (err != nil || Digest(data) != f.Hash || mode != f.Mode) {
+		if err != nil || Digest(data) != f.Hash || mode != f.Mode {
 			r.Configuration = false
 		}
 		data, _, err = e.read(e.storage(j, "new", i))
@@ -1099,49 +826,6 @@ func (e *Engine) observeOwned(j *journal) (*Result, error) {
 	r.Persistence = r.Persistence && j.Phase == "Confirmed"
 	return r, nil
 }
-func (e *Engine) Confirm(b Bundle, token string, now time.Time) (*Result, error) {
-	return e.ConfirmContext(context.Background(), b, token, now)
-}
-func (e *Engine) ConfirmContext(ctx context.Context, b Bundle, token string, now time.Time) (*Result, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if e.MutationGuard != nil {
-		var result *Result
-		err := e.MutationGuard(ctx, func() error { var err error; result, err = e.confirm(ctx, b, token, now); return err })
-		return result, err
-	}
-	return e.confirm(ctx, b, token, now)
-}
-func (e *Engine) confirm(ctx context.Context, b Bundle, token string, now time.Time) (*Result, error) {
-	started := time.Now()
-	if err := e.mu.LockContext(ctx); err != nil {
-		return nil, err
-	}
-	defer e.mu.Unlock()
-	defer e.bindRequest(ctx)()
-	if err := b.Validate(false); err != nil {
-		return nil, err
-	}
-	j, err := e.load()
-	if err != nil {
-		return nil, err
-	}
-	if j == nil || j.Owner != b.Owner || j.Target != b.Target || j.Identity != b.Identity() || j.Token != token || j.Phase != "AwaitingConfirmation" || e.expired(j, now) {
-		return nil, fmt.Errorf("stale or expired artifact confirmation")
-	}
-	if j.Switchlet {
-		return nil, fmt.Errorf("a switchlet upgrade is confirmed by the new switchlet itself only")
-	}
-	r, err := e.observe(b, j)
-	if err != nil || !r.Configuration || !r.Runtime {
-		return nil, fmt.Errorf("candidate health not verified")
-	}
-	if err := e.commit(j, now, started); err != nil {
-		return nil, err
-	}
-	return e.observe(b, j)
-}
 
 // commit makes the healthy candidate of j the confirmed one. now is the time
 // of the confirmation, whose verification began at started.
@@ -1152,14 +836,11 @@ func (e *Engine) commit(j *journal, now, started time.Time) error {
 			return fmt.Errorf("candidate persistence not verified")
 		}
 	}
-	if err := e.retireLegacy(j); err != nil {
-		return err
-	}
 	j.Phase = "Confirmed"
 	if e.expired(j, now.Add(time.Since(started))) {
 		return fmt.Errorf("artifact confirmation expired during health verification")
 	}
-	j.Active = &bootManifest{Token: j.Token, Files: append([]savedFile(nil), j.Files...), BootID: j.BootID, Packages: append([]packageRecovery(nil), j.Packages...), LauncherManifest: j.LauncherManifest}
+	j.Active = &bootManifest{Token: j.Token, Files: append([]savedFile(nil), j.Files...), BootID: j.BootID}
 	if err := e.save(j); err != nil {
 		return err
 	}

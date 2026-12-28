@@ -13,8 +13,5 @@
 # Re-include template files for go:embed
 !**/*.gotmpl
 
-# Re-include Python scripts embedded with go:embed
-!internal/artifact/*.py
-
 # Re-include the host profiles embedded with go:embed
 !config/agent/profiles/*.json

@@ -6,7 +6,6 @@ package sonic
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/artifactstate"
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
 	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
 )
 
@@ -62,38 +60,17 @@ func combinedFixture(t *testing.T, f *hostDeviceFixture) host.RecoveryConfig {
 	return cfg
 }
 
-func combinedAgentBytes() []byte {
-	elf := make([]byte, 120)
-	copy(elf, []byte{'\x7f', 'E', 'L', 'F', 2, 1, 1})
-	binary.LittleEndian.PutUint16(elf[16:], 2)
-	binary.LittleEndian.PutUint16(elf[18:], 62)
-	binary.LittleEndian.PutUint32(elf[20:], 1)
-	binary.LittleEndian.PutUint64(elf[32:], 64)
-	binary.LittleEndian.PutUint16(elf[52:], 64)
-	binary.LittleEndian.PutUint16(elf[54:], 56)
-	binary.LittleEndian.PutUint16(elf[56:], 1)
-	binary.LittleEndian.PutUint32(elf[64:], 1)
-	return elf
-}
-
 // Use command assembly and its real two-level fencing; substitute the native
 // process/image probes (no fixture executable is ever run). Native qualification
-// and package/TLS authority retain their component lifecycle suites.
+// retains its own suites.
 func combinedArtifactEngine(t *testing.T, root string, m *SonicAgent) *artifact.Engine {
 	t.Helper()
-	info := releaseinfo.Current()
-	info.SourceCommit = strings.Repeat("a", 40)
-	policy := artifact.Policy{Baseline: "test", AgentBuilds: map[string]artifact.ReleaseBuild{artifact.Digest(combinedAgentBytes()): info, artifact.Digest(append(combinedAgentBytes(), []byte("old")...)): info}}
-	e, _, err := artifact.NewNativeEngine(root, "/host/sonic-operator-artifacts", policy, &ArtifactWriterFence{agent: m})
+	e, _, err := artifact.NewNativeEngine(root, "/host/sonic-operator-artifacts", switchletPolicy(agentELF("old")), &ArtifactWriterFence{agent: m})
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.Preflight = func(artifact.Bundle) error { return nil }
-	e.PlanTLS = nil
-	e.RecoveryInput = nil
-	e.PlanPlatform = nil
 	e.Finalize = nil
-	e.RetirementCheck = nil
 	e.PauseRuntime = false
 	e.BootID = func() string { return "fixture-boot" }
 	e.Uptime = nil
@@ -103,7 +80,7 @@ func combinedArtifactEngine(t *testing.T, root string, m *SonicAgent) *artifact.
 	e.ActivateAgentRecovery = func() error { return nil }
 	e.AgentRecoveryHealth = func() error {
 		data, err := os.ReadFile(filepath.Join(root, "usr/local/sbin/sonic-operator-agent"))
-		if err != nil || !bytes.Equal(data, append(combinedAgentBytes(), []byte("old")...)) {
+		if err != nil || !bytes.Equal(data, agentELF("old")) {
 			return os.ErrInvalid
 		}
 		return nil
@@ -117,12 +94,10 @@ func stageCombinedArtifact(t *testing.T, root string, e *artifact.Engine) {
 	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, append(combinedAgentBytes(), []byte("old")...), 0755); err != nil {
+	if err := os.WriteFile(p, agentELF("old"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	elf := combinedAgentBytes()
-	b := artifact.Bundle{Owner: "artifact", Target: "switch", Baseline: "test", Generation: 1, Files: []artifact.File{{Slot: "AgentBinary", Data: elf, SHA256: artifact.Digest(elf)}}}
-	seedArtifactAgentTLS(t, root, &b)
+	b := switchletRelease(t, root, agentELF("new"))
 	if _, err := e.Ensure(b, time.Now()); err != nil {
 		t.Fatal(err)
 	}
