@@ -167,7 +167,7 @@ requirements required.`,
 		"Check signing: create and approve a CertificateSigningRequest for a user without permissions, and delete it again")
 	cmd.Flags().IntVar(&f.switches, "switches", 0, "Number of switches that the seats of the switch priority level must fit")
 	cmd.Flags().StringVar(&f.apiServer, "enrollment-apiserver-url", "",
-		"The manager's --enrollment-apiserver-url: check that it is a DNS name in the serving certificate. Connects to it from this machine")
+		"The manager's --enrollment-apiserver-url: check that its host is in the serving certificate. Connects to it from this machine")
 	cmd.Flags().StringVar(&f.caFile, "enrollment-apiserver-ca-file", "",
 		"The manager's --enrollment-apiserver-ca-file. Default: the cluster's own CA, from the ConfigMap kube-root-ca.crt")
 	return cmd
@@ -194,7 +194,7 @@ func (p *preflight) run(ctx context.Context) error {
 		{"The admission plugin " + subjectRestrictionPlugin + " is enabled", true, p.checkSubjectRestriction},
 		{"system:authenticated has only the default bindings", true, p.checkBindings},
 		{"The seats of the priority level " + switchPriorityLevel + " fit the number of switches", p.flags.switches > 0, p.checkSeats},
-		{"The API address for switches is a DNS name in the serving certificate", p.flags.apiServer != "", p.checkAPIAddress},
+		{"The API address for switches is in the serving certificate", p.flags.apiServer != "", p.checkAPIAddress},
 		{"The API endpoint for switches ends connections after a maximum age", false, func(context.Context) finding {
 			return notChecked("a client cannot see this, and kube-apiserver has no setting for it",
 				"check the proxy or load balancer in front of kube-apiserver; a limit such as 15 minutes ends watches that a revoked switch still holds")
@@ -416,10 +416,6 @@ func (p *preflight) checkAPIAddress(ctx context.Context) finding {
 	if port == "" {
 		port = "443"
 	}
-	if _, err := netip.ParseAddr(host); err == nil {
-		return notMet(host+" is an IP address",
-			"use a DNS name that is in the serving certificate; a proxy or more control-plane nodes can then be added without running ZTP on every switch again")
-	}
 	var ca []byte
 	if p.flags.caFile != "" {
 		if ca, err = os.ReadFile(p.flags.caFile); err != nil {
@@ -458,14 +454,23 @@ func (p *preflight) checkAPIAddress(ctx context.Context) finding {
 	)
 	switch {
 	case err == nil:
-		return met(fmt.Sprintf("%s is in the serving certificate of %s; whether the switches resolve and reach it cannot be checked from here", host, address))
-	case errors.As(err, &wrongName):
-		names := "no DNS names"
-		if wrongName.Certificate != nil && len(wrongName.Certificate.DNSNames) > 0 {
-			names = "only " + strings.Join(wrongName.Certificate.DNSNames, ", ")
+		f := met(fmt.Sprintf("%s is in the serving certificate of %s; whether the switches resolve and reach it cannot be checked from here", host, address))
+		if _, err := netip.ParseAddr(host); err == nil {
+			f.found = host + " is an IP address; " + f.found
+			f.do = "nothing is required; a DNS name in the serving certificate is recommended, because a proxy or more control-plane nodes can then be added without running ZTP on every switch again"
 		}
-		return notMet(fmt.Sprintf("the serving certificate of %s does not have the name %s; it has %s", address, host, names),
-			"add the name to the serving certificate of kube-apiserver (on kubeadm: apiServer.certSANs), or use a name it has")
+		return f
+	case errors.As(err, &wrongName):
+		names := "no DNS names or IP addresses"
+		if c := wrongName.Certificate; c != nil && len(c.DNSNames)+len(c.IPAddresses) > 0 {
+			all := slices.Clone(c.DNSNames)
+			for _, ip := range c.IPAddresses {
+				all = append(all, ip.String())
+			}
+			names = "only " + strings.Join(all, ", ")
+		}
+		return notMet(fmt.Sprintf("the serving certificate of %s does not have the name or address %s; it has %s", address, host, names),
+			"add it to the serving certificate of kube-apiserver (on kubeadm: apiServer.certSANs), or use a name or address it has")
 	case errors.As(err, &verification):
 		return notMet(fmt.Sprintf("the serving certificate of %s does not verify against the CA that switches get: %v", address, verification.Err),
 			"pass the CA that signed it as --enrollment-apiserver-ca-file, here and to the manager, or fix the certificate")

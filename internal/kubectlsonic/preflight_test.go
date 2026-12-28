@@ -159,8 +159,17 @@ func TestPreflightAPIAddress(t *testing.T) {
 	wantFinding(t, check(preflightFlags{apiServer: "https://example.com:6443"}, root), requirementMet, "example.com:6443")
 	wantFinding(t, check(preflightFlags{apiServer: "https://api.test"}, root), requirementNotMet, "only example.com")
 	wantFinding(t, check(preflightFlags{apiServer: "https://example.com", caFile: otherCA}, root), requirementNotMet, "does not verify against the CA")
-	wantFinding(t, check(preflightFlags{apiServer: "https://127.0.0.1:6443"}, root), requirementNotMet, "is an IP address")
-	wantFinding(t, check(preflightFlags{apiServer: "https://[::1]:6443"}, root), requirementNotMet, "is an IP address")
+	// Switches verify an IP address against the certificate like a name, so
+	// it works; a DNS name is only recommended.
+	for _, u := range []string{"https://127.0.0.1:6443", "https://[::1]:6443"} {
+		f := check(preflightFlags{apiServer: u}, root)
+		wantFinding(t, f, requirementMet, "is an IP address")
+		if !strings.Contains(f.do, "DNS name in the serving certificate is recommended") {
+			t.Errorf("%s: no recommendation: %+v", u, f)
+		}
+	}
+	wantFinding(t, check(preflightFlags{apiServer: "https://192.0.2.1:6443"}, root), requirementNotMet, "does not have the name or address 192.0.2.1")
+	wantFinding(t, check(preflightFlags{apiServer: "https://127.0.0.1", caFile: otherCA}, root), requirementNotMet, "does not verify against the CA")
 	wantFinding(t, check(preflightFlags{apiServer: "http://example.com"}, root), requirementNotMet, "not an https URL")
 	wantFinding(t, check(preflightFlags{apiServer: "https://unreachable"}, root), requirementNotChecked, "no such host")
 	wantFinding(t, check(preflightFlags{apiServer: "https://example.com"}), requirementNotChecked, "kube-root-ca.crt")

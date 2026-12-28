@@ -924,7 +924,8 @@ never `MET`.
 - **API address** is required with `--enrollment-apiserver-url`; give it the
   value of the manager's flag, and `--enrollment-apiserver-ca-file` if the
   manager has it. Preflight connects to the address from your machine; if it
-  cannot reach it, the requirement is `NOT CHECKED`. An IP address is `NOT MET`.
+  cannot reach it, the requirement is `NOT CHECKED`. An IP address is `MET` if the
+  serving certificate has it; preflight then recommends a DNS name.
 - **Maximum connection age** is always `NOT CHECKED`: a client cannot see it.
   It is optional and does not change the exit code.
 
@@ -988,9 +989,9 @@ on average. Many switches reconnecting at once after an outage need more; this
 has not been load tested.
 
 **API address.** `--enrollment-apiserver-url` is written into each switch at
-first boot. Use a DNS name that is in the serving certificate of kube-apiserver,
-not an IP address. You can then put a proxy in front or add control-plane nodes
-later without running ZTP on every switch again.
+first boot. Its host must be in the serving certificate of kube-apiserver. An IP
+address works, but prefer a DNS name: you can then put a proxy in front or add
+control-plane nodes later without running ZTP on every switch again.
 
 ### Approval and switch API access
 
