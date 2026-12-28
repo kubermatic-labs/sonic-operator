@@ -2281,34 +2281,6 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: tunnelName
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.RedundancyName
-- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchCredentials
-  map:
-    fields:
-    - name: apiVersion
-      type:
-        scalar: string
-    - name: data
-      type:
-        map:
-          elementType:
-            scalar: string
-    - name: immutable
-      type:
-        scalar: boolean
-    - name: kind
-      type:
-        scalar: string
-    - name: metadata
-      type:
-        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
-    - name: stringData
-      type:
-        map:
-          elementType:
-            scalar: string
-    - name: type
-      type:
-        namedType: io.k8s.api.core.v1.SecretType
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchDHCPRelay
   map:
     fields:
@@ -3387,8 +3359,6 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: string
       default: ""
     elementRelationship: atomic
-- name: io.k8s.api.core.v1.SecretType
-  scalar: string
 - name: io.k8s.apimachinery.pkg.apis.meta.v1.Condition
   map:
     fields:

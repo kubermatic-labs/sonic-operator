@@ -48,14 +48,6 @@ Status fields:
 - `state` and the condition `Observed`: whether these values are current. See
   [Device facts](/usage/switchlet#device-facts).
 
-### SwitchCredentials
-
-Credentials for accessing switches. The schema mirrors `core/v1.Secret`:
-
-- `data` / `stringData`: secret payload.
-- `type`: secret type.
-- `immutable`: optional immutability flag.
-
 ## Feature resources
 
 | Resource | Purpose | Documentation |

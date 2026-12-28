@@ -13,7 +13,6 @@ resources:
 - bases/sonic.k8c.io_switchevpns.yaml
 - bases/sonic.k8c.io_switches.yaml
 - bases/sonic.k8c.io_switchinterfaces.yaml
-- bases/sonic.k8c.io_switchcredentials.yaml
 - bases/sonic.k8c.io_switchvlans.yaml
 - bases/sonic.k8c.io_switchportchannels.yaml
 - bases/sonic.k8c.io_switchvrfs.yaml

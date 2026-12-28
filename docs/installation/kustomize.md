@@ -198,6 +198,18 @@ spec:
 Switches keep their configuration while the manager is away, and a generation in
 flight does not need it.
 
+### The removed kind SwitchCredentials
+
+`SwitchCredentials` is gone; nothing ever read its objects. Remove them from your
+manifests. `kubectl apply` does not delete the old CRD, and its objects can hold
+passwords. Look at what is there, then delete the CRD, which deletes the objects
+too:
+
+```sh
+kubectl get switchcredentials
+kubectl delete crd switchcredentials.sonic.k8c.io
+```
+
 ### From a release with push delivery
 
 This release can no longer push. Follow [Upgrading from a release with push
