@@ -356,7 +356,9 @@ delivery is protected by HTTPS and a short-lived bootstrap flow.
 With the four artifact flags below, the script installs the switchlet
 (`cmd/agent`) and the independent rollback watchdog (`cmd/host-recovery`),
 without which the switchlet refuses to apply. It does so on every `Switch` with
-`spec.configDelivery: Switchlet` and `spec.provisioningGeneration` above 0.
+`spec.configDelivery: Switchlet` and `spec.provisioningGeneration` above 0. On a
+switch that runs SONiC already, run the script [over
+SSH](/installation/existing-switch).
 
 ```sh
 --switchlet-artifact-url=https://files.example/v0.2.0/host-artifact-agent-linux-amd64

@@ -6,6 +6,7 @@ This directory contains the documentation for sonic-operator.
 - `quickstart.md`: where to start.
 - `installation/kustomize.md`: installation with the kustomize install profile (`installation/helm.md`: there is no chart).
 - `installation/first-switch.md`: bringing the first switch under the operator.
+- `installation/existing-switch.md`: installing the switchlet over SSH on a switch that runs SONiC already.
 - `installation/remove-push.md`: upgrading from a release with push delivery.
 - `architecture.md`: components and high-level flow.
 
