@@ -9,8 +9,6 @@ import (
 	"reflect"
 	"slices"
 	"sort"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -29,30 +27,6 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
-
-// switchConfigDelivers reports whether writes of kind go through
-// SwitchConfig delivery when it is enabled (agent.SwitchConfigDeliveredKind).
-// Each such kind is a network kind whose complete pre-write check sequence
-// (NetworkReconciler) runs for the delivery and whose last checks are
-// repeated immediately before the generation is sent. The agent uses the
-// same list to decide which pending network operations a delivery may
-// complete.
-//
-// The admin state of a SwitchInterface with the manage-admin-state
-// annotation is part of its Port entry (withManagedAdminState), so it is
-// verified, rolled back and staged with the generation; the SwitchInterface
-// reconciler then only observes it.
-//
-// What stays on its own write path:
-//   - FRRMigration: the write is approved against an observation taken in the
-//     same reconcile.
-//   - an authoritative VLAN and PortBreakout: they use their own agent RPCs,
-//     journals and recovery, not EnsureNetworkResource.
-//
-// SwitchManagement and SwitchSystem are delivered (stageHost): their entry
-// carries the host request, and the agent applies it only inside its
-// transaction engine. The host reconciler then only observes them.
-func switchConfigDelivers(kind string) bool { return agent.SwitchConfigDeliveredKind(kind) }
 
 // Reasons of the Applied condition and the SwitchConfig conditions written by
 // the delivery.
@@ -437,11 +411,6 @@ func (d *SwitchConfigDelivery) lastReport(switchName string, generation int64) *
 	return nil
 }
 
-// switchConfigConfirmOwnershipAnnotation on a SwitchConfig confirms the
-// claims of the named generation after the switch reported
-// OwnershipUnknown. Its value is the generation number.
-const switchConfigConfirmOwnershipAnnotation = "sonic.k8c.io/confirm-ownership"
-
 // Reasons of the Configured condition for the switch's ownership report.
 const (
 	switchConfigReasonOwnershipUnknown = api.SwitchConfigReasonOwnershipUnknown
@@ -527,17 +496,6 @@ func (d *SwitchConfigDelivery) ownership(ctx context.Context, sc *api.SwitchConf
 	}
 	out.ConfirmedGeneration = confirmedOwnership(sc)
 	return out
-}
-
-// confirmedOwnership returns the generation an operator confirmed with the
-// confirm-ownership annotation, or 0.
-func confirmedOwnership(sc *api.SwitchConfig) int64 {
-	if value, ok := sc.Annotations[switchConfigConfirmOwnershipAnnotation]; ok {
-		if generation, err := strconv.ParseInt(value, 10, 64); err == nil && generation > 0 {
-			return generation
-		}
-	}
-	return 0
 }
 
 // ownershipFieldShared are tables whose keys the compiler marks observed for
@@ -669,15 +627,6 @@ func pendingApply(message string) sourceApply {
 
 func failedApply(reason, message string) sourceApply {
 	return sourceApply{status: metav1.ConditionFalse, reason: reason, message: message}
-}
-
-// truncateMessage keeps condition messages within the API limit.
-func truncateMessage(m string) string {
-	const limit = 2048
-	if len(m) > limit {
-		return m[:limit-3] + "..."
-	}
-	return m
 }
 
 // deliveryReport is the outcome of one delivery round for one generation.
@@ -1164,24 +1113,6 @@ func (d *SwitchConfigDelivery) inflightIDs(sc *api.SwitchConfig) map[string]bool
 
 // stage runs the full per-kind check sequence for one object. If every check
 // passes, the request is returned for the generation instead of being written.
-// selectedMappings returns the SwitchVLANVNIs named in names as the compiler
-// saw them in sources: name, UID and generation. A name without a source is
-// returned without UID, which no live object matches.
-func selectedMappings(sources []compileSource, names []string) []selectedMapping {
-	out := make([]selectedMapping, 0, len(names))
-	for _, name := range names {
-		m := selectedMapping{Name: name}
-		for _, s := range sources {
-			if s.Kind == "VLANVNI" && s.Obj.GetName() == name {
-				m.UID, m.Generation = s.Obj.GetUID(), s.Obj.GetGeneration()
-				break
-			}
-		}
-		out = append(out, m)
-	}
-	return out
-}
-
 // mappings are the mappings that the object's mappingSelector selected into
 // the generation (compileOutcome.Mappings), for a SwitchEVPN or
 // SwitchEVPNPeer.
@@ -1897,18 +1828,6 @@ func networkApply(st api.NetworkResourceStatus, runtimeManaged bool) sourceApply
 	return s
 }
 
-// deliversSource reports whether the delivery writes the object: its kind is
-// delivered and, for a SwitchInterface, it manages speed, MTU or FEC, or its
-// admin state.
-func deliversSource(s compileSource) bool {
-	port, ok := s.Obj.(*api.SwitchInterface)
-	return switchConfigDelivers(s.Kind) && (!ok || (port.Spec.ManagementPolicy == api.NetworkManagementPolicyManage && managesPortFields(port)) || portAdminManaged(port))
-}
-
-func managesPortFields(port *api.SwitchInterface) bool {
-	return port.Spec.Speed != nil || port.Spec.MTU != nil || port.Spec.FEC != ""
-}
-
 // readyAt reports whether the object's own reconciler reports the condition
 // as True for the object's generation, and a message that says what it does
 // report.
@@ -2101,14 +2020,6 @@ func (r *deliveryReport) summarizeOwnership(generation int64, st *api.SwitchConf
 		c.Reason = switchConfigReasonOwnershipUnknown
 		c.Message = truncateMessage(fmt.Sprintf("Generation %d: the switch lost its record of owned configuration and deletes nothing until an operator confirms the claims: annotate this SwitchConfig with %s=%d. %s", generation, switchConfigConfirmOwnershipAnnotation, generation, c.Message))
 	}
-}
-
-func summarizeIDs(ids []string) string {
-	const shown = 5
-	if len(ids) <= shown {
-		return strings.Join(ids, ", ")
-	}
-	return fmt.Sprintf("%s and %d more", strings.Join(ids[:shown], ", "), len(ids)-shown)
 }
 
 func (d *SwitchConfigDelivery) writeStatus(ctx context.Context, sc *api.SwitchConfig, mutate func(*api.SwitchConfigStatus)) error {

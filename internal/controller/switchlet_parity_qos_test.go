@@ -9,6 +9,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -23,18 +24,57 @@ import (
 // order of kinds. Only the owner and the order inside lists differ: the
 // compiler sorts them, and the agent reads each of them as a set.
 func TestSwitchletSendsTheTrafficPushDeliverySends(t *testing.T) {
+	f, _ := trafficParityFixture()
+	compiled := compileSwitchConfig(1, f.sources, fixtureResolver)
+	for id, o := range compiled.Outcomes {
+		if !o.Compiled {
+			t.Fatalf("%s is not compiled: %s", id, o.Message)
+		}
+	}
+	d, err := switchlet.Translate(&api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Name: "leaf1", UID: "sc", Generation: 1}, Spec: compiled.Spec}, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, order := map[string]pushRequest{}, []string{}
+	for _, push := range recordedPushRequests(t, "traffic") {
+		want[push.Source] = push
+		kind, _, _ := strings.Cut(push.Source, "/")
+		order = append(order, kind)
+	}
+	kinds := []string{}
+	for _, e := range d.Entries {
+		kinds = append(kinds, e.Network.Kind)
+		push, ok := want[e.Source]
+		if !ok {
+			t.Errorf("%s: push delivery sends no such request", e.Source)
+			continue
+		}
+		delete(want, e.Source)
+		if got, want := requestAsSets(t, e.Network.Spec), requestAsSets(t, push.Spec); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s:\n got %v\nwant %v", e.Source, got, want)
+		}
+	}
+	for source := range want {
+		t.Errorf("%s is not sent", source)
+	}
+	if !slices.Equal(kinds, order) {
+		t.Errorf("order of kinds:\n got %v\nwant %v", kinds, order)
+	}
+}
+
+// trafficParityFixture returns the traffic policy objects of a switch, in
+// push delivery's order of kinds.
+func trafficParityFixture() (*compileFixture, []parityObject) {
 	f := &compileFixture{switchName: "leaf1"}
 	manage := f.common(api.NetworkManagementPolicyManage)
 	u32, u64, i32 := ptrTo[uint32], ptrTo[uint64], ptrTo[int32]
 	n := 0
-	want := map[string]client.Object{} // by entry source
-	order := []string{}
+	var objects []parityObject
 	add := func(kind, target string, obj client.Object) {
 		n++
 		obj.SetName(fmt.Sprintf("object-%d", n))
 		f.add(kind, obj)
-		want[kind+"/"+target] = obj
-		order = append(order, kind)
+		objects = append(objects, parityObject{Kind: kind, Source: kind + "/" + target, Obj: obj})
 	}
 	add("ACLPolicy", "EDGE", &api.SwitchACLPolicy{Spec: api.SwitchACLPolicySpec{NetworkResourceSpec: manage, Name: "EDGE", Family: "IPv4", DefaultAction: "Drop", Rules: []api.ACLRule{
 		{Name: "ssh", Priority: 100, Action: "Permit", Source: "192.0.2.0/24", Destination: "10.0.0.0/8", Protocol: u32(6), SourcePort: u32(0), DestinationPort: u32(22)},
@@ -62,43 +102,7 @@ func TestSwitchletSendsTheTrafficPushDeliverySends(t *testing.T) {
 	add("BufferPG", "Ethernet4/0", &api.SwitchBufferPG{Spec: api.SwitchBufferPGSpec{NetworkResourceSpec: manage, InterfaceName: "Ethernet4", Range: "0", Profile: "lossless"}})
 	add("BufferQueue", "Ethernet0/0-2", &api.SwitchBufferQueue{Spec: api.SwitchBufferQueueSpec{NetworkResourceSpec: manage, InterfaceName: "Ethernet0", Range: "0-2", Profile: "egress"}})
 	add("BufferQueue", "Ethernet0/10", &api.SwitchBufferQueue{Spec: api.SwitchBufferQueueSpec{NetworkResourceSpec: manage, InterfaceName: "Ethernet0", Range: "10", Profile: "egress"}})
-
-	compiled := compileSwitchConfig(1, f.sources, fixtureResolver)
-	for id, o := range compiled.Outcomes {
-		if !o.Compiled {
-			t.Fatalf("%s is not compiled: %s", id, o.Message)
-		}
-	}
-	d, err := switchlet.Translate(&api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Name: "leaf1", UID: "sc", Generation: 1}, Spec: compiled.Spec}, 0, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	kinds := []string{}
-	for _, e := range d.Entries {
-		kinds = append(kinds, e.Network.Kind)
-		obj := want[e.Source]
-		if obj == nil {
-			t.Errorf("%s: push delivery sends no such request", e.Source)
-			continue
-		}
-		delete(want, e.Source)
-		push, target, err := networkDesired(e.Network.Kind, obj)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if e.Source != e.Network.Kind+"/"+target {
-			t.Errorf("%s: push delivery's target is %s", e.Source, target)
-		}
-		if got, want := requestAsSets(t, e.Network.Spec), requestAsSets(t, push.Spec); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s:\n got %v\nwant %v", e.Source, got, want)
-		}
-	}
-	for source := range want {
-		t.Errorf("%s is not sent", source)
-	}
-	if !slices.Equal(kinds, order) {
-		t.Errorf("order of kinds:\n got %v\nwant %v", kinds, order)
-	}
+	return f, objects
 }
 
 // requestAsSets decodes a request and sorts its lists. Numbers keep every

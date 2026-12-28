@@ -16,11 +16,7 @@ import (
 // A released section becomes the request push delivery sends for the same
 // SwitchMLAG.
 func TestSwitchletSendsTheMLAGPushDeliverySends(t *testing.T) {
-	obj, _ := mlagSpecPair("leaf1", "leaf2")
-	obj.UID = "mlag-uid"
-	// Push sends members in the order of the object, the SwitchConfig sorts.
-	obj.Spec.Members = []api.MLAGPortChannel{"PortChannel10", "PortChannel20"}
-	compiled := compileSwitchConfig(1, []compileSource{{Kind: "MLAG", Obj: obj}}, fixtureResolver)
+	compiled := compileSwitchConfig(1, []compileSource{{Kind: "MLAG", Obj: mlagParityObject().Obj}}, fixtureResolver)
 	m := compiled.Spec.MLAG
 	if m == nil || m.Mode != "" || m.PeerSwitch != "" || m.CheckID != "" {
 		t.Fatalf("the compiled section, which push delivery gets, changed: %+v", m)
@@ -30,17 +26,26 @@ func TestSwitchletSendsTheMLAGPushDeliverySends(t *testing.T) {
 	if err != nil || len(d.Entries) != 1 {
 		t.Fatalf("%+v %v", d, err)
 	}
-	push, target, err := networkDesired("MLAG", obj)
-	if err != nil {
-		t.Fatal(err)
+	recorded := recordedPushRequests(t, "mlag")
+	if len(recorded) != 1 {
+		t.Fatalf("%d recorded requests", len(recorded))
 	}
+	push := recorded[0]
 	var got, want any
 	if json.Unmarshal(d.Entries[0].Network.Spec, &got) != nil || json.Unmarshal(push.Spec, &want) != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("switchlet sends %s\npush sends     %s", d.Entries[0].Network.Spec, push.Spec)
 	}
-	if d.Entries[0].Source != "MLAG/"+target {
-		t.Fatalf("source %s, target %s", d.Entries[0].Source, target)
+	if d.Entries[0].Source != push.Source {
+		t.Fatalf("source %s, push delivery's is %s", d.Entries[0].Source, push.Source)
 	}
+}
+
+func mlagParityObject() parityObject {
+	obj, _ := mlagSpecPair("leaf1", "leaf2")
+	obj.UID = "mlag-uid"
+	// Push sends members in the order of the object, the SwitchConfig sorts.
+	obj.Spec.Members = []api.MLAGPortChannel{"PortChannel10", "PortChannel20"}
+	return parityObject{Kind: "MLAG", Source: "MLAG/1", Obj: obj}
 }
 
 func TestMLAGCheckID(t *testing.T) {

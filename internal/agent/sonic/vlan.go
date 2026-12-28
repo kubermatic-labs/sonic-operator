@@ -13,12 +13,6 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-type vlanCommand struct{ *redis.Cmd }
-
-// A replay after a lost apply reply could return a validation conflict and hide
-// the first attempt's applied-but-unsaved changes. Let the caller reconcile.
-func (*vlanCommand) NoRetry() bool { return true }
-
 // GetVLAN reads a consistent CONFIG_DB snapshot without saving or changing it.
 // Absence is NOT_FOUND; malformed or unreadable configuration is not absence.
 func (m *SonicAgent) GetVLAN(ctx context.Context, id uint32) (*agent.VLAN, *agent.Status) {

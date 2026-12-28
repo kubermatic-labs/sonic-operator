@@ -8,11 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"net"
-	"net/netip"
 	"reflect"
-	"strconv"
-	"strings"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
@@ -135,18 +131,6 @@ func (r *NetworkReconciler) checkNetworkClaims(ctx context.Context, obj client.O
 		}
 		return nil
 	})
-}
-
-func networkEndpoint(sw *api.Switch) string {
-	host := strings.ToLower(strings.TrimSuffix(sw.Spec.Management.Host, "."))
-	if ip, err := netip.ParseAddr(host); err == nil {
-		host = ip.Unmap().String()
-	}
-	port := sw.Spec.Management.Port
-	if n, err := strconv.Atoi(port); err == nil {
-		port = strconv.Itoa(n)
-	}
-	return net.JoinHostPort(host, port)
 }
 
 // Freeze the selected Switch while the factory resolves its endpoint. All other

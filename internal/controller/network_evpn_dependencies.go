@@ -14,7 +14,6 @@ import (
 	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -144,14 +143,6 @@ func (r *NetworkReconciler) resolveEVPNRequest(ctx context.Context, obj client.O
 	return fresh, err
 }
 
-// selectedMapping is a mapping that the mappingSelector of an EVPN object
-// selected into a SwitchConfig generation, as the compiler saw it.
-type selectedMapping struct {
-	Name       string
-	UID        types.UID
-	Generation int64
-}
-
 // selectionFresh extends fresh, the check that the resolved mappings are
 // unchanged, with the selection itself, repeated directly before the send
 // (#147): every mapping the compiler selected must still be the object it
@@ -220,20 +211,4 @@ func (r *NetworkReconciler) selectsVerifiedMapping(ctx context.Context, switchNa
 		}
 	}
 	return false, nil
-}
-
-// mappingSelector parses the mappingSelector of a SwitchEVPN or
-// SwitchEVPNPeer. A nil selector selects nothing.
-func mappingSelector(s *metav1.LabelSelector) (labels.Selector, error) {
-	if s == nil {
-		return labels.Nothing(), nil
-	}
-	sel, err := metav1.LabelSelectorAsSelector(s)
-	if err != nil {
-		return nil, fmt.Errorf("invalid mappingSelector: %w", err)
-	}
-	if sel.Empty() {
-		return nil, fmt.Errorf("mappingSelector must not be empty: it would select every mapping of the switch")
-	}
-	return sel, nil
 }

@@ -1,0 +1,231 @@
+[
+  {
+    "source": "VXLANTunnel/vtep1",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "vtep1",
+      "sourceAddress": "192.0.2.1",
+      "evpnNVO": "nvo1"
+    }
+  },
+  {
+    "source": "VLANVNI/vtep1/10",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "tunnel": "vtep1",
+      "vlanID": 10,
+      "vni": 1010,
+      "routeDistinguisher": "65001:10",
+      "importRouteTargets": [
+        "65001:10"
+      ],
+      "exportRouteTargets": [
+        "65001:10",
+        "65001:11"
+      ]
+    }
+  },
+  {
+    "source": "VLANVNI/vtep1/20",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "tunnel": "vtep1",
+      "vlanID": 20,
+      "vni": 1020,
+      "routeDistinguisher": "65001:20",
+      "importRouteTargets": [
+        "65001:20"
+      ],
+      "exportRouteTargets": [
+        "65001:20"
+      ]
+    }
+  },
+  {
+    "source": "VLANVNI/vtep1/30",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "tunnel": "vtep1",
+      "vlanID": 30,
+      "vni": 1030,
+      "routeDistinguisher": "65001:30",
+      "importRouteTargets": [
+        "65001:30"
+      ],
+      "exportRouteTargets": [
+        "65001:30"
+      ]
+    }
+  },
+  {
+    "source": "EVPN/default",
+    "spec": {
+      "adminState": "Up",
+      "managementPolicy": "Manage",
+      "mappingRefs": [
+        {
+          "name": "tenant-b"
+        },
+        {
+          "name": "tenant-a"
+        }
+      ],
+      "mappings": [
+        {
+          "name": "tenant-b",
+          "uid": "uid-tenant-b",
+          "generation": 1,
+          "tunnel": "vtep1",
+          "vlanID": 10,
+          "vni": 1010,
+          "routeDistinguisher": "65001:10",
+          "importRouteTargets": [
+            "65001:10"
+          ],
+          "exportRouteTargets": [
+            "65001:10",
+            "65001:11"
+          ]
+        },
+        {
+          "name": "tenant-a",
+          "uid": "uid-tenant-a",
+          "generation": 1,
+          "tunnel": "vtep1",
+          "vlanID": 20,
+          "vni": 1020,
+          "routeDistinguisher": "65001:20",
+          "importRouteTargets": [
+            "65001:20"
+          ],
+          "exportRouteTargets": [
+            "65001:20"
+          ]
+        }
+      ],
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "tunnel": "vtep1"
+    }
+  },
+  {
+    "source": "EVPNPeer/default/192.0.2.2",
+    "spec": {
+      "address": "192.0.2.2",
+      "adminState": "Up",
+      "localAddress": "192.0.2.1",
+      "managementPolicy": "Manage",
+      "mappingRefs": [
+        {
+          "name": "tenant-b"
+        },
+        {
+          "name": "tenant-c"
+        }
+      ],
+      "mappings": [
+        {
+          "name": "tenant-b",
+          "uid": "uid-tenant-b",
+          "generation": 1,
+          "tunnel": "vtep1",
+          "vlanID": 10,
+          "vni": 1010,
+          "routeDistinguisher": "65001:10",
+          "importRouteTargets": [
+            "65001:10"
+          ],
+          "exportRouteTargets": [
+            "65001:10",
+            "65001:11"
+          ]
+        },
+        {
+          "name": "tenant-c",
+          "uid": "uid-tenant-c",
+          "generation": 1,
+          "tunnel": "vtep1",
+          "vlanID": 30,
+          "vni": 1030,
+          "routeDistinguisher": "65001:30",
+          "importRouteTargets": [
+            "65001:30"
+          ],
+          "exportRouteTargets": [
+            "65001:30"
+          ]
+        }
+      ],
+      "remoteASN": 65100,
+      "role": "Leaf",
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "vrf": "default"
+    }
+  },
+  {
+    "source": "EVPNPeer/default/192.0.2.3",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "role": "Transit",
+      "importRouteTargets": [
+        "65001:10",
+        "65001:77"
+      ],
+      "exportRouteTargets": [
+        "65001:20"
+      ],
+      "vrf": "default",
+      "address": "192.0.2.3",
+      "remoteASN": 65100,
+      "localAddress": "192.0.2.1",
+      "adminState": "Down"
+    }
+  },
+  {
+    "source": "DHCPRelay/100",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "vlanID": 100,
+      "vrf": "VrfBlue",
+      "ipv4Servers": [
+        "192.0.2.10",
+        "192.0.2.11"
+      ]
+    }
+  },
+  {
+    "source": "DHCPRelay/20",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "vlanID": 20,
+      "vrf": "default",
+      "ipv6Servers": [
+        "2001:db8::10"
+      ]
+    }
+  }
+]

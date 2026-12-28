@@ -1,0 +1,113 @@
+[
+  {
+    "source": "Port/Ethernet0",
+    "spec": {
+      "adminState": "Up",
+      "fec": "rs",
+      "handle": "all",
+      "managedAdminState": "up",
+      "managementPolicy": "Manage",
+      "mtu": 9100,
+      "nativeName": "Ethernet0",
+      "speed": 100000,
+      "switchRef": {
+        "name": "leaf1"
+      }
+    }
+  },
+  {
+    "source": "Port/Ethernet4",
+    "spec": {
+      "handle": "fields",
+      "nativeName": "Ethernet4",
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "adminState": "Down",
+      "managementPolicy": "Manage",
+      "mtu": 9100
+    }
+  },
+  {
+    "source": "Port/Ethernet8",
+    "spec": {
+      "adminState": "Down",
+      "handle": "admin",
+      "managedAdminState": "down",
+      "managementPolicy": "Manage",
+      "nativeName": "Ethernet8",
+      "switchRef": {
+        "name": "leaf1"
+      }
+    }
+  },
+  {
+    "source": "System/system",
+    "spec": {
+      "kind": "System",
+      "owner": "",
+      "target": "",
+      "system": {
+        "ntp": {
+          "servers": [
+            "192.0.2.123",
+            "192.0.2.124"
+          ],
+          "adminState": "enabled",
+          "dhcp": "disabled",
+          "serverRole": "disabled",
+          "sourceInterface": "eth0",
+          "makeStep": {
+            "thresholdSeconds": 1,
+            "limit": 3
+          }
+        },
+        "snmp": {
+          "location": "rack 1",
+          "contact": "noc",
+          "community": "public-ro-1",
+          "users": [
+            {
+              "name": "monitor",
+              "securityLevel": "authPriv",
+              "authProtocol": "SHA",
+              "authPassword": "auth-passphrase-1",
+              "privProtocol": "AES",
+              "privPassword": "priv-passphrase-1"
+            },
+            {
+              "name": "reader",
+              "securityLevel": "authNoPriv",
+              "authProtocol": "SHA",
+              "authPassword": "auth-passphrase-1"
+            }
+          ]
+        }
+      },
+      "revision": ""
+    }
+  },
+  {
+    "source": "Management/eth0",
+    "spec": {
+      "kind": "Management",
+      "owner": "",
+      "target": "",
+      "management": {
+        "interface": "eth0",
+        "addresses": [
+          {
+            "prefix": "192.0.2.10/24",
+            "gateway": "192.0.2.1"
+          },
+          {
+            "prefix": "2001:db8::10/64"
+          }
+        ],
+        "mac": "02:00:00:00:00:01"
+      },
+      "revision": "",
+      "rollbackSeconds": 120
+    }
+  }
+]

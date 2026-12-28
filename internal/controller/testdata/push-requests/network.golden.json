@@ -1,0 +1,215 @@
+[
+  {
+    "source": "PortChannel/PortChannel1",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "PortChannel1",
+      "members": [
+        "Ethernet8",
+        "Ethernet4"
+      ],
+      "minLinks": 2,
+      "lacpMode": "active",
+      "fastRate": true,
+      "mtu": 9216,
+      "adminState": "Down"
+    }
+  },
+  {
+    "source": "PortChannel/PortChannel2",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "PortChannel2",
+      "members": [
+        "Ethernet12"
+      ],
+      "minLinks": 1,
+      "lacpMode": "active",
+      "mtu": 9100,
+      "adminState": "Up"
+    }
+  },
+  {
+    "source": "VRF/VrfBlue",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "VrfBlue"
+    }
+  },
+  {
+    "source": "L3Interface/Ethernet0",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "Ethernet0",
+      "vrf": "default",
+      "addresses": [
+        "198.51.100.1/31",
+        "2001:db8:1::1/127"
+      ]
+    }
+  },
+  {
+    "source": "L3Interface/Loopback0",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "Loopback0",
+      "vrf": "default",
+      "addresses": [
+        "192.0.2.1/32"
+      ]
+    }
+  },
+  {
+    "source": "L3Interface/PortChannel1",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "name": "PortChannel1",
+      "vrf": "VrfBlue",
+      "addresses": [
+        "203.0.113.1/24"
+      ]
+    }
+  },
+  {
+    "source": "StaticRoute/VrfBlue/10.0.0.0/8",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "vrf": "VrfBlue",
+      "prefix": "10.0.0.0/8",
+      "nextHops": [
+        {
+          "address": "203.0.113.3",
+          "distance": 255
+        },
+        {
+          "address": "203.0.113.2",
+          "interfaceName": "PortChannel1",
+          "distance": 1
+        }
+      ]
+    }
+  },
+  {
+    "source": "StaticRoute/default/2001:db8:2::/48",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "vrf": "default",
+      "prefix": "2001:db8:2::/48",
+      "nextHops": [
+        {
+          "address": "2001:db8:1::",
+          "distance": 1
+        }
+      ]
+    }
+  },
+  {
+    "source": "BGP/VrfBlue",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "vrf": "VrfBlue",
+      "localASN": 65001,
+      "routerID": "192.0.2.1"
+    }
+  },
+  {
+    "source": "BGP/default",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "vrf": "default",
+      "localASN": 4200000001,
+      "routerID": "192.0.2.1",
+      "prefixes": [
+        "2001:db8:3::/64",
+        "192.0.2.1/32"
+      ]
+    }
+  },
+  {
+    "source": "BGPPeer/VrfBlue/203.0.113.2",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "vrf": "VrfBlue",
+      "address": "203.0.113.2",
+      "remoteASN": 65100,
+      "addressFamilies": [
+        "ipv4Unicast"
+      ],
+      "adminState": "Down",
+      "maxPrefixes": 1000
+    }
+  },
+  {
+    "source": "BGPPeer/default/198.51.100.0",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "vrf": "default",
+      "address": "198.51.100.0",
+      "remoteASN": 65101,
+      "localAddress": "198.51.100.1",
+      "addressFamilies": [
+        "ipv4Unicast"
+      ],
+      "adminState": "Up",
+      "maxPrefixes": 500,
+      "importPrefixes": [
+        "10.2.0.0/16",
+        "10.1.0.0/16"
+      ]
+    }
+  },
+  {
+    "source": "BGPPeer/default/2001:db8:1::",
+    "spec": {
+      "switchRef": {
+        "name": "leaf1"
+      },
+      "managementPolicy": "Manage",
+      "vrf": "default",
+      "address": "2001:DB8:1:0::",
+      "remoteASN": 65102,
+      "addressFamilies": [
+        "ipv6Unicast",
+        "ipv4Unicast"
+      ],
+      "adminState": "Up",
+      "maxPrefixes": 1000
+    }
+  }
+]
