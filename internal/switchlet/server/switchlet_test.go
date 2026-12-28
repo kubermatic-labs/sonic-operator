@@ -76,8 +76,11 @@ const switchletTestNamespace = api.SwitchConfigNamespace
 // switchletEnvOptions adjust newSwitchletEnv: env before kube-apiserver
 // starts, config before the switchlet is built.
 type switchletEnvOptions struct {
-	env    func(*envtest.Environment)
-	config func(*switchletEnv, *switchlet.Config)
+	// objectName is the recorded name of the switch's objects; without it the
+	// switch was enrolled by a release that named them after the switch.
+	objectName string
+	env        func(*envtest.Environment)
+	config     func(*switchletEnv, *switchlet.Config)
 }
 
 func newSwitchletEnv(t *testing.T, name string, opts ...switchletEnvOptions) *switchletEnv {
@@ -113,6 +116,11 @@ func newSwitchletEnv(t *testing.T, name string, opts ...switchletEnvOptions) *sw
 		t.Fatal(err)
 	}
 	sw.Status.EnrolledProvisioningGeneration = 1
+	for _, o := range opts {
+		if o.objectName != "" {
+			sw.Status.SwitchObjects = &api.SwitchObjectsStatus{ProvisioningGeneration: 1, Name: o.objectName}
+		}
+	}
 	if err := admin.Status().Update(ctx, sw); err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +172,7 @@ func newSwitchletEnv(t *testing.T, name string, opts ...switchletEnvOptions) *sw
 		t.Fatal(err)
 	}
 	slcfg := switchlet.Config{
-		Endpoint: e.ep, Credentials: creds, Name: sw.Name, Username: username, Applier: newSwitchletApplier(e.server, writes),
+		Endpoint: e.ep, Credentials: creds, Name: sw.Name, ObjectName: sw.ObjectName(), Username: username, Applier: newSwitchletApplier(e.server, writes),
 		DriverVersion: "test", RenewInterval: 200 * time.Millisecond, MinBackoff: 100 * time.Millisecond, MaxBackoff: 500 * time.Millisecond,
 		RequestTimeout: 5 * time.Second, Logf: t.Logf,
 	}
@@ -185,14 +193,14 @@ func (e *switchletEnv) run() {
 	ctx, cancel := context.WithCancel(e.t.Context())
 	e.cancel = cancel
 	done := make(chan struct{})
-	go func() { defer close(done); e.sl.Run(ctx) }()
+	go func() { defer close(done); _ = e.sl.Run(ctx) }()
 	e.t.Cleanup(func() { cancel(); <-done })
 }
 
 func (e *switchletEnv) switchConfig() *api.SwitchConfig {
 	e.t.Helper()
 	sc := &api.SwitchConfig{}
-	if err := e.admin.Get(e.t.Context(), client.ObjectKey{Namespace: switchletTestNamespace, Name: e.sw.Name}, sc); err != nil {
+	if err := e.admin.Get(e.t.Context(), client.ObjectKey{Namespace: switchletTestNamespace, Name: e.sw.ObjectName()}, sc); err != nil {
 		e.t.Fatal(err)
 	}
 	return sc
@@ -201,9 +209,10 @@ func (e *switchletEnv) switchConfig() *api.SwitchConfig {
 func (e *switchletEnv) setSpec(spec api.SwitchConfigSpec) int64 {
 	e.t.Helper()
 	sc := &api.SwitchConfig{}
-	err := e.admin.Get(e.t.Context(), client.ObjectKey{Namespace: switchletTestNamespace, Name: e.sw.Name}, sc)
+	err := e.admin.Get(e.t.Context(), client.ObjectKey{Namespace: switchletTestNamespace, Name: e.sw.ObjectName()}, sc)
 	if err != nil {
-		sc = &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: switchletTestNamespace, Name: e.sw.Name}, Spec: spec}
+		sc = &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: switchletTestNamespace, Name: e.sw.ObjectName(),
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(e.sw, api.GroupVersion.WithKind("Switch"))}}, Spec: spec}
 		if err := e.admin.Create(e.t.Context(), sc); err != nil {
 			e.t.Fatal(err)
 		}
@@ -384,7 +393,8 @@ func TestSwitchletConvergesThroughTheTransactionEngine(t *testing.T) {
 	if err := e.admin.Delete(ctx, old); err != nil {
 		t.Fatal(err)
 	}
-	replacement := &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: switchletTestNamespace, Name: e.sw.Name}, Spec: spec}
+	replacement := &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: switchletTestNamespace, Name: e.sw.ObjectName(),
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(e.sw, api.GroupVersion.WithKind("Switch"))}}, Spec: spec}
 	if err := e.admin.Create(ctx, replacement); err != nil {
 		t.Fatal(err)
 	}

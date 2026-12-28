@@ -44,7 +44,7 @@ import (
 // still the switch's (owned by the Switch, or a binding of only the switch's
 // identities), as approver_rbac_policy.yaml admits.
 const (
-	switchAccessLabelSwitch    = "sonic.k8c.io/switch"
+	switchAccessLabelSwitch    = api.SwitchLabel
 	switchAccessLabelComponent = "app.kubernetes.io/component"
 	switchAccessComponent      = "switch-access"
 	labelManagedBy             = "app.kubernetes.io/managed-by"
@@ -308,16 +308,16 @@ func (r *SwitchAccessReconciler) reportObjects(name string, err error) {
 // SwitchArtifact: it reads which switchlet it should run and reports what
 // became of it; the admission policy sonic-operator-switch-artifact narrows
 // the status write to status.switchlet.
-func switchRules(name string) []rbacv1.PolicyRule {
-	names := []string{name}
+func switchRules(switchName, objectName string) []rbacv1.PolicyRule {
+	names, artifact := []string{objectName}, []string{switchName}
 	return []rbacv1.PolicyRule{
 		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchconfigs"}, ResourceNames: names, Verbs: []string{"get", "list", "watch"}},
 		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchconfigs/status"}, ResourceNames: names, Verbs: []string{"get", "update", "patch"}},
 		{APIGroups: []string{""}, Resources: []string{"secrets"}, ResourceNames: names, Verbs: []string{"get", "list", "watch"}},
 		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchcommands"}, ResourceNames: names, Verbs: []string{"get", "list", "watch"}},
 		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchcommands/status"}, ResourceNames: names, Verbs: []string{"get", "update", "patch"}},
-		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchartifacts"}, ResourceNames: names, Verbs: []string{"get", "list", "watch"}},
-		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchartifacts/status"}, ResourceNames: names, Verbs: []string{"get", "update", "patch"}},
+		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchartifacts"}, ResourceNames: artifact, Verbs: []string{"get", "list", "watch"}},
+		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchartifacts/status"}, ResourceNames: artifact, Verbs: []string{"get", "update", "patch"}},
 		// client-go renews leases with update; patch is not needed.
 		{APIGroups: []string{coordinationv1.GroupName}, Resources: []string{"leases"}, ResourceNames: names, Verbs: []string{"get", "update"}},
 	}
@@ -486,7 +486,7 @@ func switchAccessLabels(name string) map[string]string {
 
 func (r *SwitchAccessReconciler) objectMeta(sw *api.Switch) metav1.ObjectMeta {
 	return metav1.ObjectMeta{
-		Name: sw.Name, Namespace: r.namespace(),
+		Name: sw.ObjectName(), Namespace: r.namespace(),
 		Labels: switchAccessLabels(sw.Name),
 		OwnerReferences: []metav1.OwnerReference{{
 			APIVersion: api.GroupVersion.String(), Kind: "Switch", Name: sw.Name, UID: sw.UID,
@@ -712,7 +712,7 @@ type accessPair struct {
 func (r *SwitchAccessReconciler) accessPairs(sw *api.Switch) []accessPair {
 	identity := api.SwitchIdentityUsername(sw.Name, sw.UID, sw.Spec.ProvisioningGeneration)
 	return []accessPair{
-		{key: client.ObjectKey{Namespace: r.namespace(), Name: SwitchRoleName(identity)}, bindingKind: "RoleBinding", roleKind: "Role", rules: switchRules(sw.Name)},
+		{key: client.ObjectKey{Namespace: r.namespace(), Name: SwitchRoleName(identity)}, bindingKind: "RoleBinding", roleKind: "Role", rules: switchRules(sw.Name, sw.ObjectName())},
 		{key: client.ObjectKey{Name: SwitchRenewalRoleName(identity)}, bindingKind: "ClusterRoleBinding", roleKind: "ClusterRole", rules: renewalRules(sw.Name)},
 	}
 }
@@ -1000,6 +1000,16 @@ func (r *SwitchAccessReconciler) Grant(ctx context.Context, sw *api.Switch) erro
 	}
 	if current.UID != sw.UID || !switchEnrolled(current) || current.Spec.ProvisioningGeneration != sw.Spec.ProvisioningGeneration {
 		return fmt.Errorf("switch %q changed before the access of %s was written; it is not granted", sw.Name, identity)
+	}
+	// The name of the switch's objects is in the status that was just read.
+	sw = current
+	holder, err := switchObjectHolder(ctx, r.reader(), r.namespace(), sw)
+	if err != nil {
+		return transient(err, "checking the name of the objects of switch %q", sw.Name)
+	}
+	if holder != "" {
+		// Access by name would be access to the other switch's objects.
+		return fmt.Errorf("the access of %s is not granted: %s", identity, switchObjectConflictMessage(sw, r.namespace(), holder))
 	}
 
 	pairs := r.accessPairs(sw)
@@ -1818,7 +1828,7 @@ func (r *SwitchAccessReconciler) inPlace(ctx context.Context, sw *api.Switch, sn
 		return true
 	}
 	lease := &coordinationv1.Lease{}
-	if err := r.reader().Get(ctx, client.ObjectKey{Namespace: r.namespace(), Name: sw.Name}, lease); err != nil {
+	if err := r.reader().Get(ctx, client.ObjectKey{Namespace: r.namespace(), Name: sw.ObjectName()}, lease); err != nil {
 		return false
 	}
 	return leaseInPlace(lease, r.objectMeta(sw))
@@ -1877,7 +1887,7 @@ func (r *SwitchAccessReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				return true
 			}
 			return o.Spec.ProvisioningGeneration != n.Spec.ProvisioningGeneration ||
-				o.Status.EnrolledProvisioningGeneration != n.Status.EnrolledProvisioningGeneration ||
+				o.Status.EnrolledProvisioningGeneration != n.Status.EnrolledProvisioningGeneration || o.ObjectName() != n.ObjectName() ||
 				!o.DeletionTimestamp.Equal(n.DeletionTimestamp) || o.UID != n.UID
 		},
 	}

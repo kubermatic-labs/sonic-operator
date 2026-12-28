@@ -338,7 +338,7 @@ func TestNewCertificateReplacesOpenConnections(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			stopped := make(chan struct{})
-			go func() { defer close(stopped); s.Run(ctx) }()
+			go func() { defer close(stopped); _ = s.Run(ctx) }()
 			defer func() {
 				cancel()
 				<-stopped

@@ -248,6 +248,14 @@ func startSwitchlet(ctx context.Context, server *proxyServer, writes ceiling.Cei
 			return err
 		}
 	}
+	// Enrollment reads the bootstrap again on every attempt.
+	if fresh, err := switchlet.LoadBootstrap(o.BootstrapFile); err == nil && fresh.Switch == b.Switch {
+		b = fresh
+	}
+	username, objects, err := certifiedObjects(creds, b)
+	if err != nil {
+		return err
+	}
 	var renewal *switchlet.RenewalConfig
 	if o.Renewal {
 		renewal = &switchlet.RenewalConfig{
@@ -271,7 +279,7 @@ func startSwitchlet(ctx context.Context, server *proxyServer, writes ceiling.Cei
 	}
 	applier := newSwitchletApplier(server, writes)
 	s, err := switchlet.New(switchlet.Config{
-		Endpoint: switchlet.EndpointOf(b), Credentials: creds, Name: b.Switch, Username: b.Username,
+		Endpoint: switchlet.EndpointOf(b), Credentials: creds, Name: b.Switch, ObjectName: objects, Username: username,
 		Applier: applier, Releaser: applier, Facts: server.SwitchBackend, VLANs: applier, MLAGChecker: applier, VLANDeletion: server.ownership != nil, DriverVersion: releaseinfo.Current().SourceCommit, Renewal: renewal,
 		Commander: commander, Upgrader: o.Upgrader, MaxCommandOutput: o.CommandOutput, CommandRecordDir: o.CommandRecordDir, Logf: o.Logf,
 	})
@@ -282,9 +290,32 @@ func startSwitchlet(ctx context.Context, server *proxyServer, writes ceiling.Cei
 	if o.Upgrade != nil {
 		go switchletProver{Prove: s.Prove, Report: o.Upgrade, Logf: o.Logf}.run(ctx)
 	}
-	o.Logf("switchlet: watching SwitchConfig %s as %s at %s", b.Switch, b.Username, b.APIServer)
-	s.Run(ctx)
+	o.Logf("switchlet: watching SwitchConfig %s as %s at %s", objects, username, b.APIServer)
+	if err := s.Run(ctx); err != nil {
+		// The process ends, and systemd starts it again for the new name.
+		return err
+	}
 	return ctx.Err()
+}
+
+// certifiedObjects returns the identity of the client certificate and the name
+// of its objects: the one recorded at its enrollment, or the bootstrap's if that
+// is of the same identity. With neither, a switchlet of an earlier release
+// enrolled it, whose objects have the name of the switch.
+func certifiedObjects(creds *switchlet.Credentials, b *enrollment.Bootstrap) (username, objects string, err error) {
+	username = b.Username
+	if _, leaf := creds.Current(); leaf != nil {
+		username = leaf.Subject.CommonName
+	}
+	objects, err = creds.ObjectName(username)
+	switch {
+	case err != nil || objects != "":
+		return username, objects, err
+	case username == b.Username:
+		return username, b.Objects(), nil
+	default:
+		return username, b.Switch, nil
+	}
 }
 
 // enrollAtStart reports whether the switchlet enrolls as the bootstrap's
@@ -433,6 +464,9 @@ func enrollSwitch(ctx context.Context, creds *switchlet.Credentials, o switchlet
 	now := o.now()
 	if switchlet.Expired(leaf, now) {
 		return fmt.Errorf("%w: the join token of this bootstrap was already redeemed for a certificate that has expired; set spec.enrollment.reopenWindow on the Switch and run ZTP again", switchlet.ErrEnrollmentRefused)
+	}
+	if err := creds.SetObjectName(b.Username, b.Objects()); err != nil {
+		return fmt.Errorf("record the name of the switch's objects: %w", err)
 	}
 	if err := creds.Install(certPEM, b.Username); err != nil {
 		return fmt.Errorf("install the enrolled certificate: %w", err)

@@ -21,6 +21,10 @@ const BootstrapPath = "/etc/sonic-operator/enrollment/bootstrap.json"
 type Bootstrap struct {
 	// Switch is the name of the Switch object.
 	Switch string `json:"switch"`
+	// ObjectName is the name of the switch's SwitchConfig, Secret, Lease and
+	// SwitchCommand for this identity. Empty means the name of the switch, as
+	// in every bootstrap of v0.2.0-beta.1 and earlier.
+	ObjectName string `json:"objectName,omitempty"`
 	// ProvisioningGeneration is the generation the token was issued for.
 	ProvisioningGeneration int64 `json:"provisioningGeneration"`
 	// Username is the identity the switch asks to be certified as.
@@ -49,6 +53,15 @@ type Bootstrap struct {
 	EnrollCABundle string `json:"enrollCABundle,omitempty"`
 	// Switchlet identifies the switchlet artifact to install.
 	Switchlet *SwitchletArtifact `json:"switchlet,omitempty"`
+}
+
+// Objects returns the name of the switch's own objects for the bootstrap's
+// identity.
+func (b *Bootstrap) Objects() string {
+	if b.ObjectName == "" {
+		return b.Switch
+	}
+	return b.ObjectName
 }
 
 // SwitchletArtifact identifies the switchlet artifact the bootstrap installs.

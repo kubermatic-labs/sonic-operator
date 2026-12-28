@@ -11,10 +11,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -36,6 +38,9 @@ const (
 	// enrollmentRequestFile holds the certificate request of client.pem's
 	// key that enrollment sends. It holds no secret.
 	enrollmentRequestFile = "enrollment.csr"
+	// objectNamesFile maps the switch identities the credentials may be for
+	// to the names of their objects (SetObjectName). It holds no secret.
+	objectNamesFile = "object-names.json"
 )
 
 // Credentials is the switch's private key and client certificate in a
@@ -177,6 +182,53 @@ func (c *Credentials) install(key crypto.Signer, certPEM []byte, username string
 	}
 	c.key, c.cert, c.leaf = key, cert, leaf
 	return nil
+}
+
+// SetObjectName records the name of the objects in sonic-switches that username
+// has access to. It is recorded before the certificate for username is
+// installed, next to the name for the current certificate, which stays in use if
+// that fails: the certificate alone does not say it, and the bootstrap may be
+// of another identity by then.
+func (c *Credentials) SetObjectName(username, name string) error {
+	// A file that cannot be read is replaced.
+	names, _ := c.objectNames()
+	next := map[string]string{username: name}
+	if _, leaf := c.Current(); leaf != nil && leaf.Subject.CommonName != username {
+		if current := names[leaf.Subject.CommonName]; current != "" {
+			next[leaf.Subject.CommonName] = current
+		}
+	}
+	if maps.Equal(names, next) {
+		return nil
+	}
+	data, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	return writePrivate(filepath.Join(c.dir, objectNamesFile), data)
+}
+
+// ObjectName returns the name SetObjectName recorded for username, or "" if
+// there is none: the identity was enrolled by a switchlet that did not record
+// it, for objects with the name of the switch.
+func (c *Credentials) ObjectName(username string) (string, error) {
+	names, err := c.objectNames()
+	return names[username], err
+}
+
+func (c *Credentials) objectNames() (map[string]string, error) {
+	data, err := readPrivate(filepath.Join(c.dir, objectNamesFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var names map[string]string
+	if err := json.Unmarshal(data, &names); err != nil {
+		return nil, fmt.Errorf("%s: %w; to replace it, open a provisioning window (spec.enrollment.reopenWindow) and run ZTP on the switch again", objectNamesFile, err)
+	}
+	return names, nil
 }
 
 // RenewalKey returns the key of the pending renewal, generating and storing

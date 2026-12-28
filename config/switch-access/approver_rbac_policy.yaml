@@ -36,7 +36,10 @@
 #     number of at most 9223372036854775807, the largest int64, so that the
 #     controller parses back every name the approver can write). A switch
 #     name has no colon, so the name parses back to one switch and one
-#     identity. Leases are named <switch>. A delete or release of an object
+#     identity. Leases are named <switch>-g<generation>, or <switch> for a
+#     generation that v0.2.0-beta.1 or earlier enrolled; the label says which
+#     switch, because a switch may be named like a-g2 itself. A delete or
+#     release of an object
 #     that carries the per-switch labels needs only the prefix
 #     sonic-switch:<switch>: (sonic-switch-renewal:<switch>:), so that the
 #     switch's objects under a name that is not a valid per-identity name
@@ -45,7 +48,9 @@
 #     or delete on certificatesigningrequests with resourceNames exactly
 #     [sonic-switch-renewal-<switch>], the switch's renewal request;
 #   - a Role has exactly the eight per-switch rules, each with resourceNames
-#     exactly [<switch>];
+#     of one name: <switch> for the SwitchArtifact, and for the other objects
+#     <switch>-g<generation> with the generation in the Role's own name, or
+#     <switch>, the same in every rule;
 #   - a (Cluster)RoleBinding binds the (Cluster)Role of the same name to
 #     exactly one subject, the User of the identity in its name;
 #   - an update or delete is allowed only of an object that already carries
@@ -179,8 +184,17 @@ spec:
   # labels: the delete without them (unlabelledDelete) is admitted only under
   # a valid per-identity or legacy name. Creates and other updates need a
   # valid per-identity name.
+  - name: labelledSwitch
+    expression: "variables.obj.?metadata.?labels['sonic.k8c.io/switch'].orValue('')"
+  # A Lease <switch>-g<generation> of the switch its label names.
+  - name: generationLease
+    expression: >-
+      variables.kind == 'Lease' && variables.labelledSwitch != '' &&
+      variables.name.startsWith(variables.labelledSwitch + '-g') &&
+      variables.name.substring(size(variables.labelledSwitch) + 2).matches('^[1-9][0-9]{0,18}$')
   - name: switchName
     expression: >-
+      variables.generationLease ? variables.labelledSwitch :
       variables.kind == 'Lease' ? (variables.name.contains(':') ? '' : variables.name) :
       variables.perIdentity ? variables.name.split(':')[1] :
       variables.legacy ? (variables.namespaced ? variables.name : variables.name.substring(size('sonic-switch-renewal-'))) :
@@ -190,6 +204,11 @@ spec:
   - name: identity
     expression: >-
       variables.perIdentity ? 'switch:' + variables.name.substring(size(variables.prefix)) : ''
+  # The names the switch's own objects may have at the generation of a
+  # per-identity name.
+  - name: objectNames
+    expression: >-
+      variables.perIdentity ? [string(variables.switchName), string(variables.switchName) + '-g' + string(variables.name.split(':')[3])] : [string(variables.switchName)]
   - name: labels
     expression: >-
       {'sonic.k8c.io/switch': string(variables.switchName),
@@ -211,7 +230,7 @@ spec:
     message: >-
       the CSR approver may write and delete only the per-switch objects: Roles and RoleBindings named
       sonic-switch:<switch>:<tag>:<generation>, ClusterRoles and ClusterRoleBindings named
-      sonic-switch-renewal:<switch>:<tag>:<generation>, and Leases named <switch>
+      sonic-switch-renewal:<switch>:<tag>:<generation>, and Leases named <switch> or <switch>-g<generation>
   - expression: "!variables.legacy || request.operation == 'DELETE' || variables.release"
     message: >-
       the CSR approver may only delete RBAC objects under the names of earlier releases (<switch>,
@@ -260,7 +279,10 @@ spec:
         has(object.rules) && size(object.rules) == 8 &&
         object.rules.all(r,
           !has(r.nonResourceURLs) &&
-          has(r.resourceNames) && r.resourceNames == [variables.switchName] &&
+          has(r.resourceNames) && size(r.resourceNames) == 1 &&
+          (has(r.resources) && r.resources.exists(x, x.startsWith('switchartifacts')) ?
+            r.resourceNames[0] == variables.switchName :
+            r.resourceNames[0] in variables.objectNames && r.resourceNames == object.rules[0].resourceNames) &&
           has(r.apiGroups) && has(r.resources) && has(r.verbs) && (
             (r.apiGroups == ['sonic.k8c.io'] && r.resources == ['switchconfigs'] && r.verbs == ['get', 'list', 'watch']) ||
             (r.apiGroups == ['sonic.k8c.io'] && r.resources == ['switchconfigs/status'] && r.verbs == ['get', 'update', 'patch']) ||

@@ -52,7 +52,7 @@ func (c *compiler) holdVLAN(v *api.SwitchVLAN) {
 // switchletCapable reports whether the switchlet that wrote the status of sc
 // has a capability. sc may be nil.
 func switchletCapable(sc *api.SwitchConfig, capability string) bool {
-	return sc != nil && sc.Status.Driver != nil && slices.Contains(sc.Status.Driver.Capabilities, capability)
+	return slices.Contains(reportedDriver(sc).Capabilities, capability)
 }
 
 // setVLANDowngraded sets the Downgraded condition of a SwitchVLAN of sw, or

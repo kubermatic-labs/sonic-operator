@@ -38,7 +38,7 @@ func (c *IntentCompiler) vlanDelivery(ctx context.Context, name string) (vlanDel
 		return vlanDelivery{}, client.IgnoreNotFound(err)
 	}
 	sc := &api.SwitchConfig{}
-	if err := c.reader().Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, sc); err != nil {
+	if err := c.reader().Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: sw.ObjectName()}, sc); err != nil {
 		if !apierrors.IsNotFound(err) {
 			return vlanDelivery{}, err
 		}
@@ -158,7 +158,7 @@ func (c *IntentCompiler) subnetsOfSwitchConfig() handler.EventHandler {
 		}
 		var reqs []reconcile.Request
 		for i := range list.Items {
-			if _, ok := recordedVLANMembers(&list.Items[i])[obj.GetName()]; ok {
+			if _, ok := recordedVLANMembers(&list.Items[i])[api.SwitchOfObject(obj)]; ok {
 				reqs = append(reqs, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
 			}
 		}

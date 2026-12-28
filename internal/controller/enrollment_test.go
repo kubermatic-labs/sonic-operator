@@ -146,7 +146,7 @@ func (s *fakeSwitch) enroll(b *enrollment.Bootstrap, token string, key *ecdsa.Pr
 	GinkgoHelper()
 	Expect(b.EnrollURL).To(Equal("http://provisioning.example" + enrollment.EnrollPath))
 	body, err := json.Marshal(enrollment.EnrollRequest{
-		Switch: b.Switch, Token: token, SerialNumber: s.serial, MACAddress: s.mac,
+		Switch: b.Switch, Token: token, ObjectName: b.ObjectName, SerialNumber: s.serial, MACAddress: s.mac,
 		CertificateSigningRequest: switchCSR(key, b.Username, b.Group),
 	})
 	Expect(err).NotTo(HaveOccurred())
@@ -317,7 +317,7 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 		rec = s.enroll(b, "not-the-token", key)
 		Expect(rec.Code).To(Equal(http.StatusForbidden))
 		// A request for another identity is refused, again without consuming the token.
-		body, _ := json.Marshal(enrollment.EnrollRequest{Switch: s.name, Token: b.JoinToken, SerialNumber: s.serial, MACAddress: s.mac,
+		body, _ := json.Marshal(enrollment.EnrollRequest{Switch: s.name, Token: b.JoinToken, ObjectName: b.ObjectName, SerialNumber: s.serial, MACAddress: s.mac,
 			CertificateSigningRequest: switchCSR(key, "system:admin", "system:masters")})
 		rec = s.do(http.MethodPost, enrollment.EnrollPath, body)
 		Expect(rec.Code).To(Equal(http.StatusBadRequest), rec.Body.String())
@@ -859,7 +859,7 @@ var _ = Describe("Switch enrollment", Ordered, func() {
 
 func mustRequestBody(s *fakeSwitch, b *enrollment.Bootstrap, csrPEM []byte) []byte {
 	GinkgoHelper()
-	body, err := json.Marshal(enrollment.EnrollRequest{Switch: b.Switch, Token: b.JoinToken, SerialNumber: s.serial, MACAddress: s.mac,
+	body, err := json.Marshal(enrollment.EnrollRequest{Switch: b.Switch, Token: b.JoinToken, ObjectName: b.ObjectName, SerialNumber: s.serial, MACAddress: s.mac,
 		CertificateSigningRequest: string(csrPEM)})
 	Expect(err).NotTo(HaveOccurred())
 	return body

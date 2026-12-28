@@ -38,7 +38,7 @@ func diffSwitchlet(t *testing.T, sc *api.SwitchConfig, c Commander) *Switchlet {
 	if err := inf.GetStore().Add(sc); err != nil {
 		t.Fatal(err)
 	}
-	return &Switchlet{cfg: Config{Name: sc.Name, Namespace: sc.Namespace, Applier: nopApplier{}, Commander: c, Logf: t.Logf}, informer: inf}
+	return &Switchlet{cfg: Config{Name: sc.Name, ObjectName: sc.Name, Namespace: sc.Namespace, Applier: nopApplier{}, Commander: c, Logf: t.Logf}, informer: inf}
 }
 
 // bigSwitchConfig has n static routes and n BGP peers.

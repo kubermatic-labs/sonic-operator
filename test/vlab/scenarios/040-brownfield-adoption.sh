@@ -47,7 +47,7 @@ cdb() { vlab::ssh "${ip}" "sonic-db-cli CONFIG_DB $*" | tr -d '\r'; }
 key_exists() { [[ "$(cdb EXISTS "'$1'")" == "1" ]]; }
 ownership_present() { vlab::ssh "${ip}" "sudo test -s '${ownership_file}'"; }
 
-sc_field() { kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o jsonpath="$1" 2>/dev/null || true; }
+sc_field() { kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" -o jsonpath="$1" 2>/dev/null || true; }
 configured_reason() { sc_field '{.status.conditions[?(@.type=="Configured")].reason}'; }
 
 # applied_after GEN: a generation after GEN is applied.
@@ -60,7 +60,7 @@ applied_after() {
 # wait_applied GEN WHAT: waits until a generation after GEN is applied.
 wait_applied() {
   if ! vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 5 "$2" applied_after "$1"; then
-    kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o yaml >&2 || true
+    kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" -o yaml >&2 || true
     vlab::die "$2: not applied"
   fi
   vlab::log "$2: generation $(sc_field '{.metadata.generation}') applied, Configured reason $(configured_reason)"
@@ -107,7 +107,7 @@ cleanup() {
   if ((switchlet_restarted)); then
     sl::restore_switchlet || vlab::log "ERROR: the switchlet on ${sw} did not come back with its own ceiling"
   fi
-  kubectl annotate switchconfig -n "${SC_NAMESPACE}" "${sw}" "sonic.k8c.io/confirm-ownership-" >/dev/null 2>&1
+  kubectl annotate switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" "sonic.k8c.io/confirm-ownership-" >/dev/null 2>&1
   kubectl delete switchvrf "${P}-adopt" "${P}-new" "${P}-wipe" "${P}-tail" "${P}-ro" --ignore-not-found --wait=false >/dev/null 2>&1
   kubectl delete switchl3interface "${P}-l3" --ignore-not-found --wait=false >/dev/null 2>&1
   if ((seeded)); then
@@ -216,9 +216,9 @@ wait_applied "${generation}" "the next generation with the record back"
 # again, so that a failure here restores the claims of Vrf040tail.
 vlab::ssh "${ip}" "sudo cp -p '${ownership_file}' '${ownership_backup}' && sudo rm -f '${ownership_file}'"
 generation="$(sc_field '{.metadata.generation}')"
-kubectl annotate switchconfig -n "${SC_NAMESPACE}" "${sw}" --overwrite "sonic.k8c.io/confirm-ownership=${generation}" >/dev/null
+kubectl annotate switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" --overwrite "sonic.k8c.io/confirm-ownership=${generation}" >/dev/null
 vlab::wait_for 180 5 "the confirmed record" ownership_present || vlab::die "the confirmation did not rebuild the ownership record"
-kubectl annotate switchconfig -n "${SC_NAMESPACE}" "${sw}" "sonic.k8c.io/confirm-ownership-" >/dev/null
+kubectl annotate switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" "sonic.k8c.io/confirm-ownership-" >/dev/null
 vlab::ssh "${ip}" "sudo rm -f '${ownership_backup}'"
 ownership_backup=""
 generation="$(sc_field '{.metadata.generation}')"
@@ -244,7 +244,7 @@ refused() {
   grep -q "write ceiling" <<<"$(sc_field '{.status.conditions[?(@.type=="Configured")].message}')"
 }
 if ! vlab::wait_for 300 5 "the generation to be refused by the write ceiling" refused; then
-  kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o yaml >&2 || true
+  kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" -o yaml >&2 || true
   vlab::die "the observe-only ceiling did not refuse and report the generation"
 fi
 vlab::log "observe-only: SwitchConfig $(sc_field '{.status.conditions[?(@.type=="Configured")].message}'); ${P}-ro: $(kubectl get switchvrf "${P}-ro" -o jsonpath='{.status.conditions[?(@.type=="Applied")].message}')"

@@ -130,7 +130,7 @@ func (e *Enroller) Enroll(ctx context.Context, b *enrollment.Bootstrap, dev Devi
 	if b.JoinToken == "" || b.EnrollURL == "" || b.CertificateURL == "" {
 		return nil, fmt.Errorf("%w: the bootstrap carries no join token or enrollment URL", ErrEnrollmentRefused)
 	}
-	body, err := json.Marshal(enrollment.EnrollRequest{Switch: b.Switch, Token: b.JoinToken, SerialNumber: dev.SerialNumber, MACAddress: dev.MACAddress, CertificateSigningRequest: string(csrPEM)})
+	body, err := json.Marshal(enrollment.EnrollRequest{Switch: b.Switch, Token: b.JoinToken, SerialNumber: dev.SerialNumber, MACAddress: dev.MACAddress, CertificateSigningRequest: string(csrPEM), ObjectName: b.ObjectName})
 	if err != nil {
 		return nil, err
 	}

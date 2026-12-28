@@ -528,7 +528,7 @@ func TestSwitchletRenewsItsCertificateThroughTheApprover(t *testing.T) {
 	}
 	rctx, stop := context.WithCancel(ctx)
 	ran := make(chan struct{})
-	go func() { defer close(ran); sl.Run(rctx) }()
+	go func() { defer close(ran); _ = sl.Run(rctx) }()
 	t.Cleanup(func() { stop(); <-ran })
 
 	eventually(t, "the first generation is applied and the Lease renewed with the enrolled certificate", func() bool {

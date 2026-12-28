@@ -18,7 +18,8 @@ import (
 // with apply.
 //
 // SwitchConfig is the compiled configuration of one switch. There is one per
-// switch, named after the switch, in the sonic-switches namespace. It is
+// switch in the sonic-switches namespace, named as status.switchObjects of the
+// Switch records: <switch>-g<provisioningGeneration>. It is
 // written by the compiler only; metadata.generation is its version.
 type SwitchConfigApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration `json:",inline"`

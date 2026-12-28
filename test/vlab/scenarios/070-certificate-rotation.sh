@@ -39,7 +39,7 @@ trap cleanup EXIT
 
 epoch() { date -u -d "$1" +%s; }
 cert_date() { sl::cert_field "-$1" | sed 's/^[^=]*=//'; }
-lease_field() { kubectl get lease -n "${SL_NAMESPACE}" "${SL_SW}" -o jsonpath="$1" 2>/dev/null || true; }
+lease_field() { kubectl get lease -n "${SL_NAMESPACE}" "$(vlab::object_name "${SL_SW}")" -o jsonpath="$1" 2>/dev/null || true; }
 not_after_annotation() { lease_field '{.metadata.annotations.sonic\.k8c\.io/client-certificate-not-after}'; }
 
 sl::ensure_switchlet

@@ -593,7 +593,7 @@ var _ = Describe("Switch access of revoked identities and objects of others", Or
 		legacy := []client.Object{
 			&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, OwnerReferences: owner},
 				RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: name}, Subjects: []rbacv1.Subject{user(id)}},
-			&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, OwnerReferences: owner}, Rules: switchRules(name)},
+			&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, OwnerReferences: owner}, Rules: switchRules(name, name)},
 			&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: legacyRenewal, OwnerReferences: owner}, Rules: renewalRules(name)},
 		}
 		DeferCleanup(cleanup, name)
@@ -641,7 +641,7 @@ var _ = Describe("Switch access of revoked identities and objects of others", Or
 		}
 		pair := func(id string) (*rbacv1.Role, *rbacv1.RoleBinding) {
 			n := SwitchRoleName(id)
-			return &rbacv1.Role{ObjectMeta: om(n), Rules: switchRules(name)},
+			return &rbacv1.Role{ObjectMeta: om(n), Rules: switchRules(name, name)},
 				&rbacv1.RoleBinding{ObjectMeta: om(n), RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: n}, Subjects: []rbacv1.Subject{user(id)}}
 		}
 		maxRole, maxRB := pair("switch:" + name + ":" + tag + ":9223372036854775807")
@@ -860,7 +860,7 @@ var _ = Describe("Switch access of revoked identities and objects of others", Or
 		legacy := []client.Object{
 			&rbacv1.RoleBinding{ObjectMeta: m(name, ns), RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: name}, Subjects: []rbacv1.Subject{user(id)}},
 			&rbacv1.ClusterRoleBinding{ObjectMeta: m(legacyRenewal, ""), RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: legacyRenewal}, Subjects: []rbacv1.Subject{user(id)}},
-			&rbacv1.Role{ObjectMeta: m(name, ns), Rules: switchRules(name)},
+			&rbacv1.Role{ObjectMeta: m(name, ns), Rules: switchRules(name, name)},
 			&rbacv1.ClusterRole{ObjectMeta: m(legacyRenewal, ""), Rules: renewalRules(name)},
 		}
 		// Someone bound the old Role to the identity under another name, and
@@ -983,7 +983,7 @@ var _ = Describe("Switch access of revoked identities and objects of others", Or
 		roleName := SwitchRoleName(id)
 		labelled := metav1.ObjectMeta{Namespace: ns, Name: roleName, Labels: switchAccessLabels("zzr-p7"), Finalizers: []string{finalizer, "example.com/other"},
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: api.GroupVersion.String(), Kind: "Switch", Name: "zzr-p7", UID: "u", Controller: ptrTo(true)}}}
-		role := &rbacv1.Role{ObjectMeta: *labelled.DeepCopy(), Rules: switchRules("zzr-p7")}
+		role := &rbacv1.Role{ObjectMeta: *labelled.DeepCopy(), Rules: switchRules("zzr-p7", "zzr-p7")}
 		rb := &rbacv1.RoleBinding{ObjectMeta: *labelled.DeepCopy(), RoleRef: ref("Role", roleName), Subjects: []rbacv1.Subject{user(id)}}
 		for _, o := range []client.Object{role, rb} {
 			Expect(k8sClient.Create(ctx, o)).To(Succeed())

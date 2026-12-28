@@ -77,8 +77,10 @@ var _ = Describe("MLAG release to switchlets", func() {
 	}
 	config := func(name string) *api.SwitchConfig {
 		GinkgoHelper()
+		sw := &api.Switch{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, sw)).To(Succeed())
 		sc := &api.SwitchConfig{}
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, sc)).To(Succeed())
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: sw.ObjectName()}, sc)).To(Succeed())
 		return sc
 	}
 	status := func(name string, edit func(*api.SwitchConfig)) {

@@ -63,6 +63,9 @@ const (
 	ReasonMissingIdentity = "MissingIdentity"
 	ReasonTooManyTokens   = "TooManyTokens"
 	ReasonRateLimited     = "RateLimited"
+	// ReasonObjectNameUnknown: the join token or the switchlet does not know
+	// the name of the switch's own objects, so the switch could not read them.
+	ReasonObjectNameUnknown = "ObjectNameUnknown"
 	// ReasonTokenSecretConflict: a Secret under the switch's join token
 	// name exists that the manager did not create for any Switch.
 	ReasonTokenSecretConflict = "TokenSecretConflict"
@@ -370,6 +373,13 @@ func (s *Server) IssueToken(ctx context.Context, sw *api.Switch) (string, error)
 	if err != nil {
 		return "", refuse(http.StatusForbidden, ReasonMissingIdentity, "%s", err)
 	}
+	objectName, recorded := sw.RecordedObjectName()
+	if !recorded {
+		// The enrollment controller records it before it opens a window, so
+		// this window was opened by an earlier release and the record follows.
+		return "", refuse(http.StatusServiceUnavailable, ReasonObjectNameUnknown,
+			"status.switchObjects of switch %q does not record the name of its objects for provisioning generation %d yet; retry. If it stays like this, the Switch CRD of an earlier release is installed: apply the CRDs of this release", sw.Name, sw.Spec.ProvisioningGeneration)
+	}
 
 	window := WindowKey(sw)
 	// The caller's read of the Switch may predate a newer window. A token
@@ -385,7 +395,7 @@ func (s *Server) IssueToken(ctx context.Context, sw *api.Switch) (string, error)
 	record := &tokenRecord{
 		TokenHash: hash, SerialNumber: serial, MACAddress: mac,
 		ProvisioningGeneration: sw.Spec.ProvisioningGeneration, Window: window,
-		ExpiresAt: sw.Status.Enrollment.WindowExpiresAt.Time, IssuedAt: now,
+		ExpiresAt: sw.Status.Enrollment.WindowExpiresAt.Time, IssuedAt: now, ObjectName: BootstrapObjectName(sw.Name, objectName),
 	}
 
 	reissue := false
@@ -470,6 +480,46 @@ func (s *Server) IssueToken(ctx context.Context, sw *api.Switch) (string, error)
 	return token, nil
 }
 
+// BootstrapObjectName returns the Bootstrap.ObjectName for the objects named
+// objectName of a switch: empty for the name of the switch, so that a bootstrap
+// for it is the same as that of earlier releases.
+func BootstrapObjectName(switchName, objectName string) string {
+	if objectName == switchName {
+		return ""
+	}
+	return objectName
+}
+
+// checkObjectName refuses a token whose bootstrap names other objects than the
+// switch has at its current generation. The approver grants access to those of
+// the current generation only, so a switch enrolled with such a token could not
+// read its configuration.
+func checkObjectName(sw *api.Switch, record *tokenRecord) error {
+	name, recorded := sw.RecordedObjectName()
+	if !recorded && sw.Status.EnrolledProvisioningGeneration != sw.Spec.ProvisioningGeneration {
+		return fmt.Errorf("status.switchObjects of switch %q does not record the name of its objects for provisioning generation %d; the manager writes it, so check that the manager and the CRDs are of the approver's release", sw.Name, sw.Spec.ProvisioningGeneration)
+	}
+	if !recorded {
+		name = sw.ObjectName()
+	}
+	if record.ObjectName != BootstrapObjectName(sw.Name, name) {
+		return fmt.Errorf("the join token of switch %q was issued by an earlier release, which does not tell the switch that its objects are named %s; set spec.enrollment.reopenWindow to a new value and run ZTP on the switch again", sw.Name, name)
+	}
+	return nil
+}
+
+// checkRequestedObjects is checkObjectName, and refuses a switchlet that would
+// look for objects of another name than its token is for.
+func checkRequestedObjects(sw *api.Switch, record *tokenRecord, req *EnrollRequest) error {
+	if err := checkObjectName(sw, record); err != nil || req.ObjectName == record.ObjectName {
+		return err
+	}
+	if record.ObjectName == "" {
+		return fmt.Errorf("the switchlet on switch %q asks for the objects %q, but its join token is for those named %s; run ZTP on the switch again", sw.Name, req.ObjectName, sw.Name)
+	}
+	return fmt.Errorf("the switchlet on switch %q is of an earlier release and does not know that the objects of the switch are named %s; run ZTP on the switch again, which installs the switchlet of this release", sw.Name, record.ObjectName)
+}
+
 // checkWindowUnchanged reads the Switch again and refuses, for a retry, if
 // it no longer reports the given window as current.
 func (s *Server) checkWindowUnchanged(ctx context.Context, sw *api.Switch, window string) error {
@@ -505,6 +555,10 @@ type EnrollRequest struct {
 	// CN=switch:<name>:<tag>:<provisioningGeneration> (the Username of the
 	// bootstrap), O=sonic-operator:switches.
 	CertificateSigningRequest string `json:"certificateSigningRequest"`
+	// ObjectName is Bootstrap.ObjectName as the switchlet read it. A switchlet
+	// that does not know the field does not send it, and is not enrolled for
+	// objects it would not look for.
+	ObjectName string `json:"objectName,omitempty"`
 }
 
 // EnrollResponse is the answer to a successful POST /enroll.
@@ -653,6 +707,13 @@ func (s *Server) Redeem(ctx context.Context, req *EnrollRequest) (*EnrollRespons
 	if csrErr != nil {
 		// The token is not consumed, so the switch can retry with a correct request.
 		return nil, 0, refuse(http.StatusBadRequest, ReasonInvalidRequest, "%s", csrErr)
+	}
+
+	if err := checkRequestedObjects(sw, record, req); err != nil {
+		// The token is not consumed: ZTP installs the switchlet of this
+		// release, which can then redeem it or the token of that ZTP run.
+		s.event(sw, corev1.EventTypeWarning, "EnrollmentRejected", "RedeemJoinToken", "Refused an enrollment request: %s", err)
+		return nil, 0, refuse(http.StatusConflict, ReasonObjectNameUnknown, "%s", err)
 	}
 
 	// Consume the token. The update carries the resourceVersion of the read

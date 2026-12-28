@@ -89,6 +89,7 @@ func newEnrollFixture(t *testing.T, opts ...func(*enrollment.Options)) *enrollFi
 	window := enrollment.NewWindowRecord(sw, now, enrollment.DefaultWindow)
 	window.Annotate(sw)
 	sw.Status.Enrollment = window.Status()
+	sw.Status.SwitchObjects = &api.SwitchObjectsStatus{ProvisioningGeneration: 1, Name: "leaf-1-g1"}
 	// kube-apiserver sets spec.username to the creator; the fake client does
 	// not, so the fixture plays the provisioning server's identity. The
 	// server answers only for requests it created itself.
@@ -156,7 +157,7 @@ func (f *enrollFixture) ztp() {
 	}
 	b := enrollment.Bootstrap{
 		Switch: sw.Name, ProvisioningGeneration: 1, Username: api.SwitchIdentityUsername(sw.Name, sw.UID, 1), Group: api.SwitchIdentityGroup,
-		JoinToken: token, EnrollURL: f.url + enrollment.EnrollPath, CertificateURL: f.url + enrollment.CertificatePath,
+		JoinToken: token, ObjectName: "leaf-1-g1", EnrollURL: f.url + enrollment.EnrollPath, CertificateURL: f.url + enrollment.CertificatePath,
 		APIServer: "https://api.fabric.example:6443", APIServerCABundle: f.caPEM,
 	}
 	data, _ := json.Marshal(b)

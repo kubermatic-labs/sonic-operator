@@ -59,7 +59,7 @@ in_effect() { [[ "$(vlab::ssh "${ip}" "sonic-db-cli APPL_DB EXISTS 'VLAN_MEMBER_
 saved() { # VLAN PORT: the membership is in config_db.json
   vlab::ssh "${ip}" "sudo python3 -c 'import json, sys; sys.exit(0 if \"Vlan$1|$2\" in json.load(open(\"/etc/sonic/config_db.json\")).get(\"VLAN_MEMBER\", {}) else 1)'"
 }
-sc_field() { kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o jsonpath="$1" 2>/dev/null || true; }
+sc_field() { kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" -o jsonpath="$1" 2>/dev/null || true; }
 applied_after() {
   local g
   g="$(sc_field '{.metadata.generation}')"
@@ -67,7 +67,7 @@ applied_after() {
 }
 wait_applied() { # GEN WHAT
   if ! vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 5 "$2" applied_after "$1"; then
-    kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o yaml >&2 || true
+    kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" -o yaml >&2 || true
     kubectl get switchvlan "${P}-1" "${P}-2" -o yaml >&2 || true
     vlab::die "$2: not applied"
   fi
@@ -153,7 +153,7 @@ left() { # MESSAGE: what is left on the switch, and the manual step
 released() {
   local names sc
   names="$(kubectl get switchvlan "${P}-1" "${P}-2" "${P}-3" --ignore-not-found -o name 2>/dev/null)" && [[ -z "${names}" ]] || return 1
-  sc="$(kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" --ignore-not-found -o json 2>/dev/null)" || return 1
+  sc="$(kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" --ignore-not-found -o json 2>/dev/null)" || return 1
   [[ -n "${sc}" ]] || return 0
   jq -e --argjson ids "[${V1}, ${V2}, ${V3}]" \
     '([.spec.vlans[]?.id] - ([.spec.vlans[]?.id] - $ids) == []) and .status.appliedGeneration == .metadata.generation' <<<"${sc}" >/dev/null
@@ -224,7 +224,7 @@ cleanup() {
       left "ports of the scenario stay in its VLANs in APPL_DB, so the ${rows} are not all removed and the routed ports are not put back. Manual step: check vlanmgrd and orchagent, then ${by_hand}"
     fi
   else
-    kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o yaml >&2
+    kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" -o yaml >&2
     left "no generation without the scenario's VLANs was applied (SwitchConfig generation $(sc_field '{.metadata.generation}'), applied $(sc_field '{.status.appliedGeneration}'), failed $(sc_field '{.status.failedGeneration}'); SwitchVLANs left: $(kubectl get switchvlan "${P}-1" "${P}-2" "${P}-3" --ignore-not-found -o name 2>&1 | paste -sd' ')), so the switchlet may still hold them and nothing was removed by hand. Manual step: find out why from the SwitchConfig's status and the switchlet's log, delete the SwitchVLANs and wait until the generation is applied; then ${by_hand}"
   fi
   # The switch is as before the scenario.
@@ -318,7 +318,7 @@ failed() {
   [[ "${g}" != "${generation}" && "$(sc_field '{.status.failedGeneration}')" == "${g}" ]]
 }
 if ! vlab::wait_for 180 5 "the removal to be rolled back" failed; then
-  kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o yaml >&2 || true
+  kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" -o yaml >&2 || true
   vlab::die "the removal without vlanmgrd was not rolled back"
 fi
 configured "${V1}" "${b}" tagged || vlab::die "the rollback did not restore ${b} in Vlan${V1}"
@@ -342,7 +342,7 @@ vlan 2 "${V2}" ""
 vlan 1 "${V1}" "$(member "${b}" tagged), $(member "${a}" untagged)"
 moved() { configured "${V1}" "${a}" untagged && absent "${V2}" "${a}" && applied_after "${generation}"; }
 if ! vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 5 "${a} to move from Vlan${V2} to Vlan${V1}" moved; then
-  kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o yaml >&2 || true
+  kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" -o yaml >&2 || true
   kubectl get switchvlan "${P}-1" "${P}-2" -o yaml >&2 || true
   vlab::die "${a} did not move from Vlan${V2} to Vlan${V1}"
 fi

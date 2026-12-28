@@ -243,7 +243,7 @@ settled() {
 # children_gone succeeds once the switchlet's report lists the parent and none of
 # the ports the breakout added.
 children_gone() {
-  kubectl get switchconfig -n "${SL_NAMESPACE}" "${sw}" -o json | jq -e --arg port "${port}" \
+  kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${sw}")" -o json | jq -e --arg port "${port}" \
     '[.status.interfaces[]?.name] | index($port) != null and all(.[]; IN($ARGS.positional[]) | not)' --args "${children[@]:1}" >/dev/null
 }
 # forget_children deletes the SwitchInterfaces of the ports the breakout added:

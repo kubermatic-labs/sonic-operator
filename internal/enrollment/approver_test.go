@@ -246,6 +246,7 @@ func TestCheckEnrollment(t *testing.T) {
 		w := NewWindowRecord(sw, opened, DefaultWindow)
 		w.Annotate(sw)
 		sw.Status.Enrollment = w.Status()
+		sw.Status.SwitchObjects = &api.SwitchObjectsStatus{ProvisioningGeneration: 2, Name: "a-g2"}
 		return sw
 	}
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -267,7 +268,7 @@ func TestCheckEnrollment(t *testing.T) {
 		secret := newTokenSecret(DefaultNamespace, sw)
 		encodeTokenSecret(secret, &tokenRecord{
 			TokenHash: hashToken("t"), SerialNumber: "SN", MACAddress: "aa:bb:cc:00:00:01", ProvisioningGeneration: 2,
-			Window: WindowKey(sw), ExpiresAt: opened.Add(DefaultWindow), IssuedAt: opened,
+			Window: WindowKey(sw), ExpiresAt: opened.Add(DefaultWindow), IssuedAt: opened, ObjectName: "a-g2",
 			RedeemedAt: opened.Add(time.Minute), CSRHash: csrHash(der), CSRName: name,
 		})
 		return fixture{sw, csr, secret}
@@ -288,6 +289,8 @@ func TestCheckEnrollment(t *testing.T) {
 		mutate func(*fixture)
 		errSub string
 	}{
+		{"objects of another name than the token's", func(f *fixture) { f.sw.Status.SwitchObjects.Name = "a" }, "reopenWindow"},
+		{"no recorded object name", func(f *fixture) { f.sw.Status.SwitchObjects = nil }, "does not record the name"},
 		{"generation bumped since", func(f *fixture) { f.sw.Spec.ProvisioningGeneration = 3 }, "no provisioning window"},
 		{"window reopened since", func(f *fixture) {
 			w := NewWindowRecord(f.sw, opened.Add(time.Hour), DefaultWindow)

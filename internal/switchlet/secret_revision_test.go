@@ -53,7 +53,7 @@ func TestSwitchletAppliesAChangedSecretWithTheNextRevision(t *testing.T) {
 	}
 	done := make(chan struct{})
 	runCtx, stop := context.WithCancel(ctx)
-	go func() { defer close(done); s.Run(runCtx) }()
+	go func() { defer close(done); _ = s.Run(runCtx) }()
 	defer func() { stop(); <-done }()
 
 	wait := func(generation int64, value string) {

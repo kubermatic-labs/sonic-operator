@@ -28,6 +28,12 @@ type switchView struct {
 	command *api.SwitchCommand
 }
 
+// uses reports whether obj has the name of the switch's objects at its current
+// provisioning generation. One of an earlier generation is about to be deleted.
+func (v *switchView) uses(obj metav1.Object) bool {
+	return v.sw != nil && obj.GetName() == v.sw.ObjectName()
+}
+
 // FleetStatus prints one line per switch: every Switch, and every
 // SwitchConfig or SwitchCommand in namespace without one.
 func FleetStatus(ctx context.Context, c client.Reader, namespace string, out io.Writer) error {
@@ -51,7 +57,9 @@ func FleetStatus(ctx context.Context, c client.Reader, namespace string, out io.
 		return fmt.Errorf("list SwitchConfigs: %w", err)
 	}
 	for i := range configs.Items {
-		view(configs.Items[i].Name).config = &configs.Items[i]
+		if v := view(api.SwitchOfObject(&configs.Items[i])); v.config == nil || v.uses(&configs.Items[i]) {
+			v.config = &configs.Items[i]
+		}
 	}
 	commands := &api.SwitchCommandList{}
 	if err := c.List(ctx, commands, client.InNamespace(namespace)); err != nil {
@@ -61,7 +69,9 @@ func FleetStatus(ctx context.Context, c client.Reader, namespace string, out io.
 		}
 	}
 	for i := range commands.Items {
-		view(commands.Items[i].Name).command = &commands.Items[i]
+		if v := view(api.SwitchOfObject(&commands.Items[i])); v.command == nil || v.uses(&commands.Items[i]) {
+			v.command = &commands.Items[i]
+		}
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "SWITCH\tSTATE\tCONNECTED\tCONFIG\tAPPLIED\tFAILED\tCONFIGURED\tCOMMAND")
@@ -84,19 +94,23 @@ func SwitchStatus(ctx context.Context, c client.Reader, namespace, name string, 
 	case !apierrors.IsNotFound(err):
 		return fmt.Errorf("read Switch %s: %w", name, err)
 	}
+	objectName := name
+	if v.sw != nil {
+		objectName = v.sw.ObjectName()
+	}
 	sc := &api.SwitchConfig{}
-	switch err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, sc); {
+	switch err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: objectName}, sc); {
 	case err == nil:
 		v.config = sc
 	case !apierrors.IsNotFound(err):
-		return fmt.Errorf("read SwitchConfig %s/%s: %w", namespace, name, err)
+		return fmt.Errorf("read SwitchConfig %s/%s: %w", namespace, objectName, err)
 	}
 	cmd := &api.SwitchCommand{}
-	switch err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, cmd); {
+	switch err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: objectName}, cmd); {
 	case err == nil:
 		v.command = cmd
 	case !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) && !meta.IsNoMatchError(err):
-		return fmt.Errorf("read SwitchCommand %s/%s: %w", namespace, name, err)
+		return fmt.Errorf("read SwitchCommand %s/%s: %w", namespace, objectName, err)
 	}
 	if v.sw == nil && v.config == nil && v.command == nil {
 		return fmt.Errorf("switch %s not found: no Switch, SwitchConfig or SwitchCommand of that name", name)

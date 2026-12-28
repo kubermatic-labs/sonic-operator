@@ -70,7 +70,7 @@ vtysh_on() { # IP COMMAND...: vtysh in the bgp container
   vlab::ssh "${ip}" "docker exec bgp vtysh${flags}" </dev/null | tr -d '\r'
 }
 dump() {
-  kubectl get switchconfig -n "${SL_NAMESPACE}" "${SL_SW}" -o yaml >&2 || true
+  kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${SL_SW}")" -o yaml >&2 || true
   sl::switchlet_log "" | tail -n 60 >&2 || true
   vtysh_on "${SL_IP}" "show running-config" >&2 || true
   vtysh_on "${SL_IP}" "show bgp summary" >&2 || true
@@ -233,8 +233,6 @@ vtysh_on "${SPINE_IP}" "configure terminal" "router bgp ${spine_asn}" "neighbor 
   "address-family ipv4 unicast" "neighbor ${LEAF_ADDR} activate" >&2
 
 vlab::log "1. ${SL_SW}: unified FRR mode without BGP configuration (config reload)"
-failed_before="$(sc '{.status.failedGeneration}')"
-generation="$(sc '{.metadata.generation}')"
 leaf_changed=yes
 reload_config unified || vlab::die "${SL_SW}: loading the base configuration failed"
 vlab::wait_for 300 10 "frrcfgd on ${SL_SW}" daemon_runs frrcfgd || vlab::die "${SL_SW}: bgp does not run frrcfgd in unified mode"
@@ -292,10 +290,12 @@ compiled() {
 vlab::wait_for 120 3 "a SwitchConfig of ${SL_SW} with the peer Up" compiled || fail "${SL_SW}: the SwitchConfig does not have the peer"
 vlab::log "2. ${SL_SW}: first boot with generation $(sc '{.metadata.generation}'), which has the peer ${SPINE_ADDR} Up"
 sl::first_boot
-sl::wait_applied "${SL_SW}" "${generation}" "${SL_SW}: the first generation, with the peer Up"
+# The new provisioning generation has a new SwitchConfig.
+sl::wait_applied "${SL_SW}" "" "${SL_SW}: the first generation, with the peer Up"
 
 # 3. One generation was enough, and the peer has its policy.
-[[ "$(sc '{.status.failedGeneration}')" == "${failed_before}" ]] || fail "${SL_SW}: a generation was rolled back"
+failed="$(sc '{.status.failedGeneration}')"
+[[ "${failed:-0}" == 0 ]] || fail "${SL_SW}: a generation was rolled back"
 [[ "$(cdb "HGET 'BGP_NEIGHBOR|default|${SPINE_ADDR}' admin_status")" == up ]] || fail "${SL_SW}: the peer is not enabled in CONFIG_DB"
 saved="$(vlab::ssh "${SL_IP}" "sudo python3 -c 'import json; print(json.load(open(\"/etc/sonic/config_db.json\"))[\"BGP_NEIGHBOR\"][\"default|${SPINE_ADDR}\"][\"admin_status\"])'" | tr -d '\r')"
 [[ "${saved}" == up ]] || fail "${SL_SW}: the enabled peer is not in config_db.json"

@@ -572,11 +572,15 @@ spec:
    `sonic.k8c.io/provisioning-window` annotation, and the Switch reports it
    in `status.enrollment` and the `ProvisioningWindowOpen` condition. Zero
    leaves the switch out of enrollment. The generation cannot decrease.
+   Before the window opens, the manager records in `status.switchObjects` how
+   the switch's own objects are named at this generation
+   ([below](#names-of-the-switchs-objects)).
 2. While the window is open, `GET /ztp` in generated mode issues a random join
    token, stores its SHA-256 in a Secret named after the switch in
    `sonic-enrollment` (bound to `spec.serialNumber`, `spec.macAddress` and the
    window), and writes `/etc/sonic-operator/enrollment/bootstrap.json` on the
-   switch (mode `0600`). The bootstrap holds the token, the kube-apiserver URL
+   switch (mode `0600`). The bootstrap holds the token, the name of the
+   switch's objects, the kube-apiserver URL
    and CA bundle, the enrollment URLs and, if configured, the switchlet
    artifact URL, digest and signing key. Fetching the script again before the
    token is redeemed replaces the token and raises a `JoinTokenReissued`
@@ -615,6 +619,78 @@ spec:
    sets it from the creator), or whose request differs from the one the
    token was redeemed for, is never reported as the switch's; the
    redemption is refused with `409` and raises `EnrollmentConflict`.
+
+### Names of the switch's objects
+
+The `SwitchConfig`, Secret, Lease and `SwitchCommand` of a switch in
+`sonic-switches` have one name: `<switch>-g<provisioningGeneration>`, for
+example `leaf-01-g1`. `status.switchObjects.name` of the Switch is that name,
+and the objects carry the label `sonic.k8c.io/switch=<switch>`:
+
+```sh
+kubectl get switchconfig,lease,switchcommand -n sonic-switches -l sonic.k8c.io/switch=leaf-01
+```
+
+Two kinds of switches have objects with the name of the switch, without a
+suffix: those that do not enroll (`spec.provisioningGeneration` 0), and those
+that v0.2.0-beta.1 or earlier enrolled, until their generation is bumped. The
+`SwitchArtifact` of a switch always has the name of the switch.
+
+When `spec.provisioningGeneration` is bumped, the compiler creates the Secret
+and the `SwitchConfig` under the new name with the content of the old ones, and
+then deletes the old `SwitchConfig`, Secret, `SwitchCommand` and Lease. It writes
+nothing to the old objects, so a watch the revoked identity still has open sees
+them deleted and nothing of the next generation. It deletes only objects that
+the Switch controls. What carries over and what does not:
+
+- The specification is the same. A change that a [pause](switch-pause.md) or a
+  [staged rollout](staged-rollout.md) holds back stays held.
+- `metadata.generation` starts at 1 and the status is empty. Once the switch
+  enrolled again, its switchlet applies the new `SwitchConfig` in one ordinary
+  transaction. That changes nothing on the switch if the configuration is the
+  same: which rows the switch owns is recorded on the switch and does not
+  depend on the name.
+- A failed generation is no longer latched: the switch tries the same
+  configuration once more.
+- A pending `SwitchCommand` request and the annotation
+  `sonic.k8c.io/confirm-ownership` do not carry over. Issue or set them again.
+- Until the switch enrolled again there is no Lease, so `SwitchletConnected` is
+  `Unknown` with reason `LeaseMissing`.
+
+A Switch can itself be called `a-g2`, which is also the name for generation 2 of
+a Switch `a`. If `a-g2` has objects under its own name, `a` gets none at
+generation 2: `ProvisioningWindowOpen` and `Compiled` are `False` with reason
+`ObjectNameConflict`, no access is granted, and the objects of both switches stay
+as they are. Set `spec.provisioningGeneration` of `a` to the next value.
+
+A Switch that is deleted and created again under the same name starts with the
+generation you give it. With a generation the deleted one had, its objects have
+the same names again, and a watch the deleted Switch's identity still has open
+sees them. Create it with a higher `spec.provisioningGeneration` if the old
+identity must not see them.
+
+#### Upgrading from v0.2.0-beta.1
+
+Apply the CRDs, RBAC and admission policies of this release first, then update
+the manager, the approver and `kubectl sonic` together. Enrolled switches need
+nothing: the manager records the name of the switch for their generation, and
+their switchlet, `SwitchConfig`, Secret and Lease stay as they are. The first bump
+of `spec.provisioningGeneration` changes the names. The ZTP run that the bump
+needs also installs the switchlet of this release.
+
+- A switchlet of an earlier release does not know the new names. If it tries to
+  enroll at a generation whose objects have them, it is refused with `409`
+  before the join token is used, with the event `EnrollmentRejected`. Run ZTP on
+  the switch again.
+- A switch whose join token was issued before the upgrade and that did not
+  finish enrolling needs a new token: run ZTP again. If the token was redeemed
+  already, set `spec.enrollment.reopenWindow` to a new value first.
+- RBAC rules of your own that name a switch's objects in `resourceNames`
+  (`switchcommands`, for example) have to follow the generation.
+- Do not go back to v0.2.0-beta.1 once a switch enrolled under a new name: that
+  release writes and grants the objects with the name of the switch only.
+
+### Tokens
 
 A token can be redeemed once. Each of the following means that a second
 party holds a token of the window. It is refused with `409`, sets the
@@ -1180,8 +1256,10 @@ ClusterRole and ClusterRoleBinding for its renewal request (below). The
 names change with the identity: a role, once its identity is revoked, is
 never written again under another generation, so a binding of whatever name
 someone made to it (`kubectl create rolebinding debug --role=sonic-switch:...`)
-grants nothing from then on; such a binding is reported (below). Every rule is restricted by `resourceNames` to the switch's
-name:
+grants nothing from then on; such a binding is reported (below). Every rule is
+restricted by `resourceNames` to one name: the
+[name of the switch's objects](#names-of-the-switchs-objects) at that generation,
+and for `switchartifacts` the name of the switch:
 
 | Resource | Verbs |
 | --- | --- |
@@ -1409,13 +1487,16 @@ in exactly the shape the controller writes:
   ClusterRoles and ClusterRoleBindings
   `sonic-switch-renewal:<name>:<tag>:<generation>` (`<tag>` twelve hex
   digits, `<generation>` a positive number no larger than the largest
-  int64, 9223372036854775807), Leases `<name>`. A switch name has no
+  int64, 9223372036854775807), Leases `<name>-g<generation>` or `<name>`, with
+  `<name>` taken from the label. A switch name has no
   colon, so a name stands for exactly one switch and one identity. A delete
   or release of an object that carries the per-switch labels needs only the
   prefix `sonic-switch:<name>:` (`sonic-switch-renewal:<name>:`), so that an
   object of the switch under a name that does not parse is revoked with it;
 - a ClusterRole has exactly the renewal rule above, a Role exactly the eight
-  rules in the table, each restricted to the switch's own objects;
+  rules in the table, each restricted to the switch's own objects: the
+  `SwitchArtifact` `<name>`, and the others all under `<name>-g<generation>` with
+  the generation of the Role, or all under `<name>`;
 - a binding binds the role of its own name to exactly one subject, the user
   its name stands for, `switch:<name>:<tag>:<generation>`;
 - under the names of earlier releases (`<name>`,
@@ -1481,8 +1562,13 @@ of a deleted Switch whose name is used again, never regains access: the
 identity carries a tag of the Switch object's UID, and a re-created Switch
 gets a new UID. Watches the switch opened before stay open until they end
 (30 to 60 minutes with kube-apiserver defaults, longer if the client asks
-for it), so a revoked switch can still see changes to its objects for that
-time; see `docs/design/spikes/k8s-mechanics.md`, Q4. Deleting the RoleBinding
+for it; see `docs/design/spikes/k8s-mechanics.md`, Q4). They show the objects of
+the old generation being deleted, and nothing of the next one, which has
+[other names](#names-of-the-switchs-objects). Two things remain visible to such a
+watch: the `SwitchArtifact`, which keeps the name of the switch and holds the
+URL and digest of a switchlet release, no configuration; and, without the
+compiler, the old objects, which nothing deletes. The switch read its Secret
+before the revocation: rotate the values that were in it. Deleting the RoleBinding
 by hand does not revoke: the approver restores it while the switch is
 enrolled.
 

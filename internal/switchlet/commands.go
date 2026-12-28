@@ -107,7 +107,7 @@ type pendingResult struct {
 }
 
 func (s *Switchlet) newCommandRunner() error {
-	lw := cache.NewListWatchFromClient(s.clients.switchConfigs, "switchcommands", s.cfg.Namespace, fields.OneTermEqualSelector("metadata.name", s.cfg.Name))
+	lw := cache.NewListWatchFromClient(s.clients.switchConfigs, "switchcommands", s.cfg.Namespace, fields.OneTermEqualSelector("metadata.name", s.cfg.ObjectName))
 	r := &commandRunner{wake: make(chan struct{}, 1), record: newExecutedRecord(s.cfg.CommandRecordDir)}
 	if r.record != nil {
 		r.record.elapsed = s.cfg.Elapsed
@@ -330,7 +330,7 @@ func (s *Switchlet) currentCommand() *api.SwitchCommand {
 	if s.commands == nil {
 		return nil
 	}
-	obj, ok, err := s.commands.informer.GetStore().GetByKey(s.cfg.Namespace + "/" + s.cfg.Name)
+	obj, ok, err := s.commands.informer.GetStore().GetByKey(s.cfg.Namespace + "/" + s.cfg.ObjectName)
 	if err != nil || !ok {
 		return nil
 	}
@@ -807,7 +807,7 @@ func (s *Switchlet) checkServerClock(ctx context.Context, req *api.SwitchCommand
 func (s *Switchlet) serverClock(ctx context.Context) (server time.Time, rtt time.Duration, err error) {
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.RequestTimeout)
 	defer cancel()
-	u := s.clients.switchConfigs.Get().Namespace(s.cfg.Namespace).Resource("switchcommands").Name(s.cfg.Name).URL()
+	u := s.clients.switchConfigs.Get().Namespace(s.cfg.Namespace).Resource("switchcommands").Name(s.cfg.ObjectName).URL()
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return time.Time{}, 0, err
@@ -1194,16 +1194,16 @@ func (s *Switchlet) patchCommandStatus(ctx context.Context, uid types.UID, check
 	k := s.clients
 	for attempt := 1; ; attempt++ {
 		cur := &api.SwitchCommand{}
-		err := k.switchConfigs.Get().Namespace(s.cfg.Namespace).Resource("switchcommands").Name(s.cfg.Name).Do(ctx).Into(cur)
+		err := k.switchConfigs.Get().Namespace(s.cfg.Namespace).Resource("switchcommands").Name(s.cfg.ObjectName).Do(ctx).Into(cur)
 		if apierrors.IsNotFound(err) {
-			return fmt.Errorf("%w: SwitchCommand %s/%s with UID %s no longer exists", errCommandGone, s.cfg.Namespace, s.cfg.Name, uid)
+			return fmt.Errorf("%w: SwitchCommand %s/%s with UID %s no longer exists", errCommandGone, s.cfg.Namespace, s.cfg.ObjectName, uid)
 		}
 		if err != nil {
 			s.refused(err)
 			return err
 		}
 		if cur.UID != uid {
-			return fmt.Errorf("%w: SwitchCommand %s/%s now has UID %s, not %s", errCommandGone, s.cfg.Namespace, s.cfg.Name, cur.UID, uid)
+			return fmt.Errorf("%w: SwitchCommand %s/%s now has UID %s, not %s", errCommandGone, s.cfg.Namespace, s.cfg.ObjectName, cur.UID, uid)
 		}
 		if err := check(cur); err != nil {
 			return err
@@ -1219,7 +1219,7 @@ func (s *Switchlet) patchCommandStatus(ctx context.Context, uid types.UID, check
 		}
 		// An update of the status subresource carries the resourceVersion
 		// read above; kube-apiserver refuses it if the object changed.
-		err = k.switchConfigs.Put().Namespace(s.cfg.Namespace).Resource("switchcommands").Name(s.cfg.Name).SubResource("status").Body(body).Do(ctx).Error()
+		err = k.switchConfigs.Put().Namespace(s.cfg.Namespace).Resource("switchcommands").Name(s.cfg.ObjectName).SubResource("status").Body(body).Do(ctx).Error()
 		if err != nil {
 			s.refused(err)
 		}
@@ -1235,7 +1235,7 @@ func (s *Switchlet) patchCommandStatus(ctx context.Context, uid types.UID, check
 func (s *Switchlet) diff(ctx context.Context, out io.Writer, limit int) (note string, err error) {
 	sc := s.current()
 	if sc == nil {
-		return "", fmt.Errorf("the switch has no SwitchConfig %s/%s", s.cfg.Namespace, s.cfg.Name)
+		return "", fmt.Errorf("the switch has no SwitchConfig %s/%s", s.cfg.Namespace, s.cfg.ObjectName)
 	}
 	rep := switchcommand.DiffReport{SwitchConfig: sc.Name, Generation: sc.Generation, AppliedGeneration: sc.Status.AppliedGeneration}
 	var secrets *SecretValues

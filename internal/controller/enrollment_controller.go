@@ -28,6 +28,7 @@ const (
 	windowReasonOpened          = "Opened"
 	windowReasonExpired         = "Expired"
 	windowReasonMissingIdentity = enrollment.ReasonMissingIdentity
+	windowReasonNameConflict    = "ObjectNameConflict"
 	conflictReasonNewWindow     = "NewWindow"
 
 	// windowClockSkew is how far in the future a recorded window may have
@@ -64,6 +65,7 @@ type EnrollmentReconciler struct {
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
+// +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchconfigs,verbs=get
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 func (r *EnrollmentReconciler) now() time.Time {
@@ -105,6 +107,9 @@ func (r *EnrollmentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	if !sw.DeletionTimestamp.IsZero() || sw.Spec.ProvisioningGeneration <= 0 {
 		return ctrl.Result{}, nil
+	}
+	if done, err := r.recordObjectName(ctx, sw); err != nil || !done {
+		return ctrl.Result{RequeueAfter: time.Minute}, err
 	}
 	now := r.now()
 
@@ -178,6 +183,43 @@ func (r *EnrollmentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 	return result, nil
+}
+
+// recordObjectName records in status.switchObjects how the switch's own objects
+// are named at the current provisioning generation, before the generation gets
+// a window, a join token and access. From then on the name does not change until
+// the generation is bumped. A generation that is enrolled without a record was
+// enrolled by an earlier release, and the switch knows its objects by the name
+// of the switch. done is false while another Switch uses the name: nothing is
+// recorded, so nothing is enrolled.
+func (r *EnrollmentReconciler) recordObjectName(ctx context.Context, sw *api.Switch) (done bool, err error) {
+	if _, ok := sw.RecordedObjectName(); ok {
+		return true, nil
+	}
+	name, gen := sw.ObjectName(), sw.Spec.ProvisioningGeneration
+	if name != sw.Name {
+		holder, err := switchObjectHolder(ctx, r.reader(), api.SwitchConfigNamespace, sw)
+		if err != nil {
+			return false, err
+		}
+		if holder != "" {
+			return false, r.setConditions(ctx, sw, nil, metav1.Condition{
+				Type: api.SwitchConditionProvisioningWindowOpen, Status: metav1.ConditionFalse, Reason: windowReasonNameConflict,
+				ObservedGeneration: sw.Generation, Message: switchObjectConflictMessage(sw, api.SwitchConfigNamespace, holder),
+			})
+		}
+	}
+	// Conditional on the version read: the approver of an earlier release may
+	// enroll the generation in between, which changes the name.
+	original := sw.DeepCopy()
+	sw.Status.SwitchObjects = &api.SwitchObjectsStatus{ProvisioningGeneration: gen, Name: name}
+	if err := r.Status().Patch(ctx, sw, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
+		return false, err
+	}
+	if _, ok := sw.RecordedObjectName(); !ok {
+		return false, fmt.Errorf("kube-apiserver dropped status.switchObjects of Switch %s: the Switch CRD is of an earlier release; apply the CRDs of this release", sw.Name)
+	}
+	return true, nil
 }
 
 // unrecordedWindow looks for a window opened for the current spec that the

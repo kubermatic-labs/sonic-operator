@@ -203,6 +203,7 @@ func (h *generatedHandler) enrollmentData(r *http.Request, sw *networkingv1alpha
 	}
 	bootstrap := enrollment.Bootstrap{
 		Switch:                           sw.Name,
+		ObjectName:                       enrollment.BootstrapObjectName(sw.Name, sw.ObjectName()),
 		ProvisioningGeneration:           sw.Spec.ProvisioningGeneration,
 		Username:                         networkingv1alpha1.SwitchIdentityUsername(sw.Name, sw.UID, sw.Spec.ProvisioningGeneration),
 		Group:                            networkingv1alpha1.SwitchIdentityGroup,

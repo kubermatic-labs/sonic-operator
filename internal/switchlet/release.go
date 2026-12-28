@@ -212,7 +212,7 @@ func (s *Switchlet) releaseClaims(ctx context.Context, req *api.SwitchCommandReq
 	}
 	sc := s.current()
 	if sc == nil {
-		return "", fmt.Errorf("%w: the switch sees no SwitchConfig %s/%s, so it cannot tell which claims are still wanted; nothing was released", switchcommand.ErrNotReleasable, s.cfg.Namespace, s.cfg.Name)
+		return "", fmt.Errorf("%w: the switch sees no SwitchConfig %s/%s, so it cannot tell which claims are still wanted; nothing was released", switchcommand.ErrNotReleasable, s.cfg.Namespace, s.cfg.ObjectName)
 	}
 	if err := s.probe(ctx, sc); err != nil {
 		return "", fmt.Errorf("%w: %w; nothing was released. Issue it again once the switch applied the current generation", switchcommand.ErrNotReleasable, err)

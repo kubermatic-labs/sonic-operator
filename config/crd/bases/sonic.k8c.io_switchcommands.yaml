@@ -41,7 +41,8 @@ spec:
       openAPIV3Schema:
         description: |-
           SwitchCommand holds the one pending operator command of a switch. There is
-          one per switch, named after the switch, in the sonic-switches namespace,
+          one per switch in the sonic-switches namespace, with the name of the switch's
+          SwitchConfig (status.switchObjects of the Switch) and
           with a controller owner reference to the Switch: the switch runs requests
           only from a SwitchCommand controlled by its own Switch object, so that a
           request left behind by a deleted Switch never reaches a new switch of the

@@ -1943,7 +1943,8 @@ _Appears in:_
 
 
 SwitchCommand holds the one pending operator command of a switch. There is
-one per switch, named after the switch, in the sonic-switches namespace,
+one per switch in the sonic-switches namespace, with the name of the switch's
+SwitchConfig (status.switchObjects of the Switch) and
 with a controller owner reference to the Switch: the switch runs requests
 only from a SwitchCommand controlled by its own Switch object, so that a
 request left behind by a deleted Switch never reaches a new switch of the
@@ -2085,7 +2086,8 @@ _Appears in:_
 
 
 SwitchConfig is the compiled configuration of one switch. There is one per
-switch, named after the switch, in the sonic-switches namespace. It is
+switch in the sonic-switches namespace, named as status.switchObjects of the
+Switch records: <switch>-g<provisioningGeneration>. It is
 written by the compiler only; metadata.generation is its version.
 
 
@@ -3348,6 +3350,24 @@ _Appears in:_
 | `rollbackSeconds` _integer_ |  | 120 | Maximum: 600 <br />Minimum: 30 <br /> |
 
 
+#### SwitchObjectsStatus
+
+
+
+SwitchObjectsStatus is the name of the switch's own objects in
+sonic-switches at one provisioning generation.
+
+
+
+_Appears in:_
+- [SwitchStatus](#switchstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `provisioningGeneration` _integer_ | ProvisioningGeneration is the generation the name is for. |  | Minimum: 1 <br /> |
+| `name` _string_ | Name is <switch>-g<provisioningGeneration>, or the name of the switch if<br />v0.2.0-beta.1 or earlier enrolled this generation. |  | MaxLength: 253 <br />MinLength: 1 <br /> |
+
+
 #### SwitchPortChannel
 
 
@@ -3648,6 +3668,7 @@ _Appears in:_
 | `pendingSwitchConfig` _[PendingSwitchConfig](#pendingswitchconfig)_ | PendingSwitchConfig is set while the compiler holds back a newer<br />revision of the switch's SwitchConfig until the switch's batch of the<br />Fabric's staged rollout is released. The switch keeps its current<br />SwitchConfig meanwhile. |  |  |
 | `enrollment` _[SwitchEnrollmentStatus](#switchenrollmentstatus)_ | Enrollment reports the provisioning window and enrollment of the<br />current provisioning generation. It is written only while enrollment<br />is enabled. |  |  |
 | `enrolledProvisioningGeneration` _integer_ | EnrolledProvisioningGeneration is the provisioning generation whose<br />enrollment certificate request was approved, by the manager's approver<br />or by an operator. While it equals spec.provisioningGeneration, the<br />manager grants the identity switch:<name>:<generation> access to the<br />switch's own objects in sonic-switches. Bumping<br />spec.provisioningGeneration or deleting the Switch removes that access.<br />It is written only while the CSR approver is enabled. |  |  |
+| `switchObjects` _[SwitchObjectsStatus](#switchobjectsstatus)_ | SwitchObjects records the name of the switch's SwitchConfig, Secret,<br />Lease and SwitchCommand in sonic-switches. The manager writes it once per<br />provisioning generation, before the generation can enroll. |  |  |
 | `pendingEnrollmentGrant` _[PendingEnrollmentGrant](#pendingenrollmentgrant)_ | PendingEnrollmentGrant is set while enrolledProvisioningGeneration was<br />recorded for an enrollment certificate request that is not approved<br />yet: the approver records it, and writes the identity's access, just<br />before it approves the request. If the request is denied, fails or is<br />deleted before a certificate was issued for it (the approver restarted<br />in between and the request no longer passes its checks, someone else<br />denied or deleted it, or the signer failed it after its approval),<br />enrolledProvisioningGeneration is set back, so that it never names a<br />generation for which no certificate was issued. It is removed once the<br />request is approved, denied, failed or deleted; a request for which a<br />certificate was issued keeps the generation. It is written only while<br />the CSR approver is enabled. |  |  |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | The status of each condition is one of True, False, or Unknown. |  |  |
 

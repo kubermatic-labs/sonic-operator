@@ -644,6 +644,29 @@ spec:
                   the manager runs with --switchconfig-staged-rollout.
                 maxLength: 64
                 type: string
+              switchObjects:
+                description: |-
+                  SwitchObjects records the name of the switch's SwitchConfig, Secret,
+                  Lease and SwitchCommand in sonic-switches. The manager writes it once per
+                  provisioning generation, before the generation can enroll.
+                properties:
+                  name:
+                    description: |-
+                      Name is <switch>-g<provisioningGeneration>, or the name of the switch if
+                      v0.2.0-beta.1 or earlier enrolled this generation.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  provisioningGeneration:
+                    description: ProvisioningGeneration is the generation the name
+                      is for.
+                    format: int64
+                    minimum: 1
+                    type: integer
+                required:
+                - name
+                - provisioningGeneration
+                type: object
             type: object
         required:
         - spec

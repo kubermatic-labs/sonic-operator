@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
@@ -174,7 +173,7 @@ func (r *ArtifactReconciler) releaseSwitchlet(ctx context.Context, obj *api.Swit
 	if !meta.IsStatusConditionTrue(sw.Status.Conditions, api.SwitchConditionSwitchletConnected) {
 		return errors.New("the switchlet is not connected"), nil
 	}
-	capable, err := r.switchletUpgradable(ctx, sw.Name)
+	capable, err := r.switchletUpgradable(ctx, sw)
 	if err != nil {
 		return nil, err
 	}
@@ -222,12 +221,12 @@ func (r *ArtifactReconciler) setSwitchletFinalizer(ctx context.Context, obj *api
 	return errArtifactChanged
 }
 
-func (r *ArtifactReconciler) switchletUpgradable(ctx context.Context, name string) (bool, error) {
+func (r *ArtifactReconciler) switchletUpgradable(ctx context.Context, sw *api.Switch) (bool, error) {
 	sc := &api.SwitchConfig{}
-	if err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, sc); err != nil {
+	if err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: sw.ObjectName()}, sc); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	return sc.Status.Driver != nil && slices.Contains(sc.Status.Driver.Capabilities, api.SwitchConfigCapabilitySwitchletUpgrade), nil
+	return switchletCapable(sc, api.SwitchConfigCapabilitySwitchletUpgrade), nil
 }
 
 // finishSwitchlet removes the finalizer of a deleted SwitchArtifact once its
@@ -273,7 +272,7 @@ func (r *ArtifactReconciler) switchletSettled(ctx context.Context, obj *api.Swit
 	}
 	// Late, but it still reports: it settles by itself.
 	if meta.IsStatusConditionTrue(sw.Status.Conditions, api.SwitchConditionSwitchletConnected) {
-		capable, err := r.switchletUpgradable(ctx, sw.Name)
+		capable, err := r.switchletUpgradable(ctx, sw)
 		return !capable, err
 	}
 	return true, nil

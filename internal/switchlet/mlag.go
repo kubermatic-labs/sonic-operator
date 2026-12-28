@@ -171,7 +171,7 @@ func (s *Switchlet) checkMLAG(ctx context.Context, sc *api.SwitchConfig) MLAGChe
 		return failed(errors.New("this switchlet cannot check MLAG"))
 	}
 	m := sc.Spec.MLAG
-	raw, err := json.Marshal(mlagSpecOf(m, api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: sc.Name}, ManagementPolicy: api.NetworkManagementPolicyManage}))
+	raw, err := json.Marshal(mlagSpecOf(m, api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: api.SwitchOfObject(sc)}, ManagementPolicy: api.NetworkManagementPolicyManage}))
 	if err != nil {
 		return failed(err)
 	}

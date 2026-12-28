@@ -86,7 +86,7 @@ var switchletFactsChanged = predicate.Funcs{
 // there is none.
 func switchletReport(ctx context.Context, c client.Reader, namespace string, s *api.Switch) (*api.SwitchConfig, *metav1.Condition, error) {
 	sc := &api.SwitchConfig{}
-	err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: s.Name}, sc)
+	err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: s.ObjectName()}, sc)
 	if client.IgnoreNotFound(err) != nil {
 		return nil, nil, err
 	}
@@ -358,7 +358,7 @@ func (r *SwitchInterfaceReconciler) enqueueInterfaces(ctx context.Context, switc
 func (r *SwitchInterfaceReconciler) enqueueReportedInterfaces() handler.EventHandler {
 	all := func(ctx context.Context, obj client.Object, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
 		if obj.GetNamespace() == api.SwitchConfigNamespace {
-			r.enqueueInterfaces(ctx, obj.GetName(), nil, q)
+			r.enqueueInterfaces(ctx, api.SwitchOfObject(obj), nil, q)
 		}
 	}
 	return handler.Funcs{

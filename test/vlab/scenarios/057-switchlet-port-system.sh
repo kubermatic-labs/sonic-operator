@@ -70,7 +70,7 @@ failed_after() { # GENERATION
   [[ -n "${g}" && "${g}" != "$1" && "$(sc '{.status.failedGeneration}')" == "${g}" ]]
 }
 dump() {
-  kubectl get switchconfig -n "${SL_NAMESPACE}" "${SL_SW}" -o yaml >&2 || true
+  kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${SL_SW}")" -o yaml >&2 || true
   sl::switchlet_log "" | tail -n 60 >&2 || true
 }
 manage() { # MTU
