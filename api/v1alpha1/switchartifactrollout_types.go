@@ -65,11 +65,18 @@ const (
 // SwitchArtifactTemplateSpec is a SwitchArtifact spec without the switch.
 // The rollout writes it, with spec.switchName set, to the SwitchArtifact of
 // each switch it releases.
-// +kubebuilder:validation:XValidation:rule="!has(self.managementPolicy) || self.managementPolicy != 'Manage' || has(self.bootstrap)",message="Manage requires a declared immutable bootstrap baseline"
+// +kubebuilder:validation:XValidation:rule="!has(self.managementPolicy) || self.managementPolicy != 'Manage' || has(self.bootstrap) || has(self.switchlet)",message="Manage requires a declared immutable bootstrap baseline"
 // +kubebuilder:validation:XValidation:rule="!has(self.agent) || !has(self.agent.hostConfig) || !self.agent.hostConfig || (has(self.bootstrap) && has(self.bootstrap.hostRecovery) && has(self.agent.hostGuard) && self.agent.hostGuard)",message="HostConfig requires a complete host baseline and HostGuard"
 // +kubebuilder:validation:XValidation:rule="!has(self.bootstrap) || !has(self.bootstrap.hostRecovery) || (has(self.agent) && has(self.agent.hostGuard) && self.agent.hostGuard)",message="host bootstrap requires retained HostGuard"
 // +kubebuilder:validation:XValidation:rule="!has(self.agent) || !has(self.agent.switchConfigTransactions) || !self.agent.switchConfigTransactions || (has(self.bootstrap) && has(self.bootstrap.hostRecovery) && self.bootstrap.hostRecovery.journalLayout == 'FleetHostV2')",message="switchConfigTransactions requires bootstrap.hostRecovery with journalLayout FleetHostV2, whose rollback watchdog watches the transaction journal; a switch bootstrapped with FleetHostV1 keeps that layout and cannot enable transactions in place (see Switches bootstrapped with FleetHostV1 in docs/usage/agent.md)"
+// +kubebuilder:validation:XValidation:rule="has(self.switchlet) || (has(self.files) && size(self.files) > 0 && has(self.baseline))",message="declare switchlet, or files and baseline"
+// +kubebuilder:validation:XValidation:rule="!has(self.switchlet) || !(has(self.files) || has(self.baseline) || has(self.agent) || has(self.bootstrap) || has(self.bootstrapMigrationFrom) || (has(self.retireLegacyHook) && self.retireLegacyHook) || (has(self.activation) && self.activation != 'AgentRestart'))",message="switchlet stands alone: remove files, baseline, agent, bootstrap, bootstrapMigrationFrom, retireLegacyHook and activation"
 type SwitchArtifactTemplateSpec struct {
+	// Switchlet declares a switchlet release. The rollout must then live in
+	// the sonic-switches namespace; it names each SwitchArtifact after its
+	// switch.
+	// +optional
+	Switchlet *ArtifactSwitchletRelease `json:"switchlet,omitempty"`
 	// +optional
 	Bootstrap *ArtifactBootstrapSpec `json:"bootstrap,omitempty"`
 	// BootstrapMigrationFrom is written to each SwitchArtifact as
@@ -84,8 +91,10 @@ type SwitchArtifactTemplateSpec struct {
 	// +kubebuilder:default=AgentRestart
 	// +kubebuilder:validation:Enum=AgentRestart;PlatformNextBoot
 	Activation string `json:"activation,omitempty"`
+	// Required with files.
 	// +kubebuilder:validation:MinLength=1
-	Baseline string `json:"baseline"`
+	// +optional
+	Baseline string `json:"baseline,omitempty"`
 	// +kubebuilder:default=Observe
 	// +kubebuilder:validation:Enum=Observe;Manage
 	ManagementPolicy string `json:"managementPolicy,omitempty"`
@@ -93,7 +102,8 @@ type SwitchArtifactTemplateSpec struct {
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=map
 	// +listMapKey=slot
-	Files []ArtifactFile `json:"files"`
+	// +optional
+	Files []ArtifactFile `json:"files,omitempty"`
 	// +optional
 	Agent *ArtifactAgentOptions `json:"agent,omitempty"`
 }
@@ -112,8 +122,9 @@ type SwitchArtifactRolloutStage struct {
 // SwitchArtifactRolloutSpec releases one artifact declaration to the
 // switches a label selector selects, in batches, and pauses when a switch
 // rolls the declaration back.
-// +kubebuilder:validation:XValidation:rule="!has(self.retainSlots) || self.template.files.all(f, !(f.slot in self.retainSlots))",message="a retained slot cannot be declared in the template"
-// +kubebuilder:validation:XValidation:rule="self.template.files.all(f, f.slot != 'AgentCertificate' && f.slot != 'AgentKey')",message="the agent's TLS pair is per switch: retain AgentCertificate and AgentKey (retainSlots) instead of declaring them in the template"
+// +kubebuilder:validation:XValidation:rule="!has(self.retainSlots) || !has(self.template.files) || self.template.files.all(f, !(f.slot in self.retainSlots))",message="a retained slot cannot be declared in the template"
+// +kubebuilder:validation:XValidation:rule="!has(self.template.files) || self.template.files.all(f, f.slot != 'AgentCertificate' && f.slot != 'AgentKey')",message="the agent's TLS pair is per switch: retain AgentCertificate and AgentKey (retainSlots) instead of declaring them in the template"
+// +kubebuilder:validation:XValidation:rule="!has(self.template.switchlet) || !has(self.retainSlots) || size(self.retainSlots) == 0",message="a switchlet release has no slots to retain"
 type SwitchArtifactRolloutSpec struct {
 	// Selector selects the Switches the rollout manages by label.
 	Selector metav1.LabelSelector `json:"selector"`

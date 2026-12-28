@@ -88,6 +88,7 @@ func main() {
 	var allowTrafficPolicy bool
 	var allowRedundancy bool
 	var allowArtifacts bool
+	var allowSwitchletUpgrades bool
 	var artifactConcurrency int
 	var disableProvisionsingServer bool
 	var httpServerAddr, onieImagesDir, onieConfigFile, ztpMode, bootstrapControlKubeconfigFile string
@@ -141,6 +142,8 @@ func main() {
 	flag.BoolVar(&allowHostConfig, "allow-host-config", false, "Allow typed management and system configuration with switch-local management rollback; requires observe-only=false and per-resource Manage policy.")
 	flag.IntVar(&artifactConcurrency, "artifact-concurrency", 4, "Number of SwitchArtifacts (switches) reconciled in parallel.")
 	flag.BoolVar(&allowArtifacts, "allow-artifacts", false, "Allow immutable declared artifact lifecycle with an independently installed switch-local recovery supervisor.")
+	flag.BoolVar(&allowSwitchletUpgrades, "allow-switchlet-upgrades", false,
+		"Release the switchlet versions declared in SwitchArtifacts with spec.switchlet. Whoever may create SwitchArtifact objects then decides which program runs as root on the switches: the switch checks the declared SHA-256 digest, not a signature. Requires observe-only=false and enable-switchlet-delivery=true, managementPolicy=Manage, and switches installed by ZTP with --supervisor-artifact-url.")
 	flag.BoolVar(&allowFRRMigration, "allow-frr-migration", false,
 		"Allow approved empty-routing FRR migration. Requires allow-network-config=true, observe-only=false, managementPolicy=Manage, a matching approvedDigest and agent migration/write gates.")
 	flag.BoolVar(&allowTrafficPolicy, "allow-traffic-policy", false,
@@ -191,6 +194,10 @@ func main() {
 		setupLog.Error(nil, "--switchconfig-staged-rollout requires --enable-switchconfig-compiler")
 		os.Exit(1)
 	}
+	if allowSwitchletUpgrades && !enableSwitchletDelivery {
+		setupLog.Error(nil, "--allow-switchlet-upgrades requires --enable-switchlet-delivery")
+		os.Exit(1)
+	}
 	if observeOnly {
 		disableProvisionsingServer = true
 		setupLog.Info("observe-only mode disables the ZTP and ONIE provisioning server")
@@ -206,7 +213,7 @@ func main() {
 		"--observe-only=false": !observeOnly, "--enable-switchconfig-compiler": enableSwitchConfigCompiler,
 		"--deliver-switchconfig": deliverSwitchConfig, "--allow-authoritative-vlans": allowAuthoritativeVLANs,
 		"--allow-breakout": allowBreakout, "--allow-network-config": allowNetworkConfig, "--allow-host-config": allowHostConfig,
-		"--allow-artifacts": allowArtifacts, "--allow-frr-migration": allowFRRMigration,
+		"--allow-artifacts": allowArtifacts, "--allow-switchlet-upgrades": allowSwitchletUpgrades, "--allow-frr-migration": allowFRRMigration,
 		"--allow-traffic-policy": allowTrafficPolicy, "--allow-redundancy": allowRedundancy,
 		"--enable-switchlet-delivery":   enableSwitchletDelivery,
 		"--switchconfig-staged-rollout": switchConfigStagedRollout,
@@ -537,15 +544,15 @@ func main() {
 		}
 	}
 	// +kubebuilder:scaffold:builder
-	if err := (&controller.ArtifactReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), ObserveOnly: observeOnly, AllowArtifacts: allowArtifacts, MaxConcurrentReconciles: artifactConcurrency}).SetupWithManager(mgr); err != nil {
+	if err := (&controller.ArtifactReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), ObserveOnly: observeOnly, AllowArtifacts: allowArtifacts, AllowSwitchletUpgrades: allowSwitchletUpgrades, MaxConcurrentReconciles: artifactConcurrency}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create artifact controller")
 		os.Exit(1)
 	}
 	// The fleet rollout only writes SwitchArtifacts; it runs where the
 	// manager acts on them, so that a rollout never waits for confirmations
 	// that cannot come.
-	if allowArtifacts && !observeOnly {
-		if err := (&controller.ArtifactRolloutReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("sonic-artifact-rollout")}).SetupWithManager(mgr); err != nil {
+	if (allowArtifacts || allowSwitchletUpgrades) && !observeOnly {
+		if err := (&controller.ArtifactRolloutReconciler{AllowArtifacts: allowArtifacts, AllowSwitchletUpgrades: allowSwitchletUpgrades, Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("sonic-artifact-rollout")}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create artifact rollout controller")
 			os.Exit(1)
 		}

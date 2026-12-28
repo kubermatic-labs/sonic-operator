@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
@@ -17,6 +18,9 @@ import (
 type ReleaseBuild = releaseinfo.Info
 
 func ValidateAgentRelease(policy Policy, binarySHA256 string) error {
+	if slices.Contains(policy.accepted, binarySHA256) && shaPattern.MatchString(binarySHA256) {
+		return nil
+	}
 	if !shaPattern.MatchString(binarySHA256) || len(policy.AgentBuilds) == 0 || len(policy.AgentBuilds) > 16 {
 		return fmt.Errorf("accepted agent release required")
 	}
@@ -161,5 +165,5 @@ func (e *Engine) validateProtectedAgent(j *journal, which string, files []savedF
 		}
 		plans = append(plans, stagedPlan{file: File{Slot: f.Slot, Data: data, SHA256: hash}, record: savedFile{Existed: true, PreviousMode: mode}, previous: data})
 	}
-	return validateAgentPlans(e.Policy, plans)
+	return validateAgentPlans(e.policyFor(j), plans)
 }

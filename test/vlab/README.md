@@ -75,8 +75,9 @@ make vlab-down
 | `VLAB_ENROLLMENT` | empty | `1` sets up switch enrollment for `050` to `070` (see below) |
 | `VLAB_CERT_LIFETIME` | `10m` | Lifetime of enrolled switch certificates with `VLAB_ENROLLMENT=1` |
 | `VLAB_PROVISIONING_PORT` | `18090` | Port of the provisioning server with `VLAB_ENROLLMENT=1` |
-| `VLAB_ZTP_INSTALL` | empty | `1`, with `VLAB_ENROLLMENT=1`, makes the generated ZTP script install the switchlet and the rollback watchdog, for `095`, `096` and `097` (see below) |
-| `VLAB_ARTIFACT_PORT` | `18091` | Port on which `up.sh` serves both binaries with `VLAB_ZTP_INSTALL=1` |
+| `VLAB_ZTP_INSTALL` | empty | `1`, with `VLAB_ENROLLMENT=1`, makes the generated ZTP script install the switchlet and the rollback watchdog, for `095`, `096`, `097` and `099` (see below) |
+| `VLAB_SWITCHLET_UPGRADE` | empty | `1`, with `VLAB_ZTP_INSTALL=1`, also builds and installs the artifact supervisor, serves two more releases of the switchlet and starts the manager with `--allow-switchlet-upgrades`, for `099` |
+| `VLAB_ARTIFACT_PORT` | `18091` | Port on which `up.sh` serves the binaries with `VLAB_ZTP_INSTALL=1` |
 
 The lab cluster is `clos-lab-kind`; `up.sh` and `down.sh` switch the current
 kubectl context to it, because the lab scripts use the current context.
@@ -123,9 +124,9 @@ With `VLAB_ZTP_INSTALL=1` as well, `up.sh` builds the switchlet and the
 rollback watchdog, serves them on the kind network's gateway address and
 starts the manager with their URLs and digests, so that the generated ZTP
 script installs both. The other switchlet scenarios run the switchlet as a
-container and are skipped then. `095`, `096` and `097` do not hand the leaf
+container and are skipped then. `095`, `096`, `097` and `099` do not hand the leaf
 back, so run each of them alone and tear the lab down afterwards. The workflow
-does not set the variable, and the three scenarios have not run in the lab yet.
+does not set the variable.
 
 ```sh
 export VLAB_ENROLLMENT=1 VLAB_ZTP_INSTALL=1
@@ -133,6 +134,8 @@ export VLAB_MANAGER_ARGS="--observe-only=false --allow-network-config --enable-s
 test/vlab/up.sh && test/vlab/run.sh 095-ztp-install; test/vlab/down.sh
 test/vlab/up.sh && test/vlab/run.sh 096-first-boot; test/vlab/down.sh
 test/vlab/up.sh && test/vlab/run.sh 097-reprovision; test/vlab/down.sh
+export VLAB_SWITCHLET_UPGRADE=1
+test/vlab/up.sh && test/vlab/run.sh 099-switchlet-upgrade; test/vlab/down.sh
 ```
 
 ## Scenarios
@@ -234,6 +237,7 @@ of a step:
 | `095-ztp-install` | A leaf without the lab's agent container and watchdog runs its generated ZTP script. With a changed switchlet digest the script fails and nothing is installed. Unchanged, it installs the rollback watchdog and the switchlet as systemd services, and the switch enrolls and applies a VRF without another step. A second run restarts nothing. Does not hand the leaf back: needs `VLAB_ENROLLMENT=1` and `VLAB_ZTP_INSTALL=1`, skipped otherwise. Not run in the lab yet |
 | `096-first-boot` | A leaf without `/etc/sonic/config_db.json` runs its generated ZTP script. A run that fails (wrong serial number) saves nothing and leaves no switchlet running; the next one completes, writes the file as its last step without ZTP's table, and the switchlet enrolls and applies a VRF only once ZTP has finished. If the image contains sonic-ztp, its real service runs the script from `/host/ztp/ztp_data_local.json` and repeats it by itself; SONiC images are built without it by default, and then ZTP's state in CONFIG_DB is emulated, and a missing file without that state is shown to be refused. The last line says which one ran. DHCP does not hand out the URL. Does not hand the leaf back: needs `VLAB_ENROLLMENT=1` and `VLAB_ZTP_INSTALL=1`, skipped otherwise. Not run in the lab yet |
 | `097-reprovision` | Moves a push-managed leaf to the switchlet by the steps of [Moving a switch to the switchlet](../../docs/usage/switchlet-migration.md): `kubectl sonic reprovision check`, the new provisioning generation, ZTP, the enrollment. With the network journal of push delivery left on the switch the switchlet reports `PushDeliveryState`; without it, it applies the SwitchConfig. The finalizer cleanup refuses until the SwitchConfig was created again and applied, and the old object can be deleted afterwards. The reinstall is emulated by removing the agent, the journals and the VRF, so it does not show that ONIE clears `/host`, nor the boot into ONIE, SONiC's ZTP service or the base configuration. Does not hand the leaf back: needs `VLAB_ENROLLMENT=1`, `VLAB_ZTP_INSTALL=1` and a manager without `--deliver-switchconfig`, skipped otherwise. Not run in the lab yet |
+| `099-switchlet-upgrade` | A leaf whose ZTP script also installs the artifact supervisor is upgraded through its `SwitchArtifact`. Another build of the switchlet is installed, confirms itself and applies a VRF. A release with a wrong digest is not installed. A release that always exits is rolled back at its deadline, the previous version applies another VRF, and the release is not installed again. Another ZTP run keeps the upgraded version, and the deleted `SwitchArtifact` goes away. A reboot or an outage of kube-apiserver during an upgrade, `SwitchArtifactRollout` and the spine and MLAG gate are not covered. Does not hand the leaf back: needs `VLAB_ENROLLMENT=1`, `VLAB_ZTP_INSTALL=1` and `VLAB_SWITCHLET_UPGRADE=1`, skipped otherwise. Not run in the lab yet |
 
 A `Switch` is `Ready` as soon as the controller accepts it, also when its
 agent is unreachable, so scenarios must not rely on `Ready` alone.

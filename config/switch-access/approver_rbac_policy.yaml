@@ -44,7 +44,7 @@
 #   - a ClusterRole has no aggregation rule and one rule: get, list, watch
 #     or delete on certificatesigningrequests with resourceNames exactly
 #     [sonic-switch-renewal-<switch>], the switch's renewal request;
-#   - a Role has exactly the six per-switch rules, each with resourceNames
+#   - a Role has exactly the eight per-switch rules, each with resourceNames
 #     exactly [<switch>];
 #   - a (Cluster)RoleBinding binds the (Cluster)Role of the same name to
 #     exactly one subject, the User of the identity in its name;
@@ -257,7 +257,7 @@ spec:
     message: a ClusterRole written by the CSR approver may only grant get, list, watch and delete on the renewal request of its switch
   - expression: >-
       !variables.write || variables.release || variables.kind != 'Role' || (
-        has(object.rules) && size(object.rules) == 6 &&
+        has(object.rules) && size(object.rules) == 8 &&
         object.rules.all(r,
           !has(r.nonResourceURLs) &&
           has(r.resourceNames) && r.resourceNames == [variables.switchName] &&
@@ -267,6 +267,8 @@ spec:
             (r.apiGroups == [''] && r.resources == ['secrets'] && r.verbs == ['get', 'list', 'watch']) ||
             (r.apiGroups == ['sonic.k8c.io'] && r.resources == ['switchcommands'] && r.verbs == ['get', 'list', 'watch']) ||
             (r.apiGroups == ['sonic.k8c.io'] && r.resources == ['switchcommands/status'] && r.verbs == ['get', 'update', 'patch']) ||
+            (r.apiGroups == ['sonic.k8c.io'] && r.resources == ['switchartifacts'] && r.verbs == ['get', 'list', 'watch']) ||
+            (r.apiGroups == ['sonic.k8c.io'] && r.resources == ['switchartifacts/status'] && r.verbs == ['get', 'update', 'patch']) ||
             (r.apiGroups == ['coordination.k8s.io'] && r.resources == ['leases'] && r.verbs == ['get', 'update']))))
     message: a Role written by the CSR approver may only grant the per-switch rules, on the objects of its switch
   - expression: >-

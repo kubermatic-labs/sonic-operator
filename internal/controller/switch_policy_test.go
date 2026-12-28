@@ -326,4 +326,82 @@ var _ = Describe("Switch identity admission policies", Ordered, func() {
 		leaseA.Annotations = nil
 		Expect(k8sClient.Update(ctx, leaseA)).To(Succeed())
 	})
+
+	It("lets a switch report on its SwitchArtifact and decide nothing", func() {
+		key := client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: "policy-a"}
+		release := func(name string) *api.SwitchArtifact {
+			return &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: name},
+				Spec: api.SwitchArtifactSpec{SwitchName: name, ManagementPolicy: "Manage", Switchlet: &api.ArtifactSwitchletRelease{URL: "https://releases.example/s", SHA256: strings.Repeat("b", 64)}}}
+		}
+		create(release("policy-a"))
+		create(release("policy-b"))
+		read := func() *api.SwitchArtifact {
+			GinkgoHelper()
+			a := &api.SwitchArtifact{}
+			Expect(clientA.Get(ctx, key, a)).To(Succeed())
+			return a
+		}
+		By("the manager's status write")
+		a := read()
+		a.Status = api.SwitchArtifactStatus{ReleasedGeneration: 1, ObservedGeneration: 1, RecoveryPhase: "Unknown",
+			Conditions: []metav1.Condition{{Type: "Ready", Status: metav1.ConditionFalse, Reason: "WaitingForSwitch", LastTransitionTime: metav1.Now()}}}
+		Expect(k8sClient.Status().Update(ctx, a)).To(Succeed())
+
+		By("the switch's report")
+		a = read()
+		base := a.DeepCopy()
+		a.Status.Switchlet = &api.ArtifactSwitchletStatus{Generation: 1, SHA256: strings.Repeat("b", 64), Phase: "Preparing"}
+		Expect(clientA.Status().Patch(ctx, a, client.MergeFrom(base))).To(Succeed())
+		Expect(read().Status.Switchlet).NotTo(BeNil())
+
+		refused := refusedBy("sonic-operator-switch-artifact")
+		for name, change := range map[string]func(*api.SwitchArtifactStatus){
+			"releasedGeneration":   func(s *api.SwitchArtifactStatus) { s.ReleasedGeneration = 2 },
+			"observedGeneration":   func(s *api.SwitchArtifactStatus) { s.ObservedGeneration = 0 },
+			"confirmedGeneration":  func(s *api.SwitchArtifactStatus) { s.ConfirmedGeneration = 1 },
+			"rolledBackGeneration": func(s *api.SwitchArtifactStatus) { s.RolledBackGeneration = 1 },
+			"recoveryPhase":        func(s *api.SwitchArtifactStatus) { s.RecoveryPhase = "Confirmed" },
+			"runtimeVerified":      func(s *api.SwitchArtifactStatus) { s.RuntimeVerified = true },
+			"conditions":           func(s *api.SwitchArtifactStatus) { s.Conditions = nil },
+		} {
+			a := read()
+			change(&a.Status)
+			Expect(clientA.Status().Update(ctx, a)).To(Satisfy(refused), name)
+		}
+
+		By("another switch's object and the declaration")
+		other := &api.SwitchArtifact{}
+		Expect(apierrors.IsForbidden(clientA.Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: "policy-b"}, other))).To(BeTrue())
+		a = read()
+		a.Spec.Switchlet.SHA256 = strings.Repeat("c", 64)
+		Expect(apierrors.IsForbidden(clientA.Update(ctx, a))).To(BeTrue())
+		// Also where RBAC was granted by mistake.
+		wide := newClient(userA, api.SwitchIdentityGroup, "system:masters")
+		Expect(wide.Update(ctx, a)).To(Satisfy(refused))
+		Expect(wide.Create(ctx, release("policy-c"))).To(Satisfy(refused))
+		Expect(wide.Delete(ctx, a)).To(Satisfy(refused))
+	})
+
+	It("accepts only complete switchlet releases", func() {
+		sha := strings.Repeat("b", 64)
+		for name, mutate := range map[string]func(*api.SwitchArtifact){
+			"other name": func(a *api.SwitchArtifact) { a.Name = "other" },
+			"files too": func(a *api.SwitchArtifact) {
+				a.Spec.Files = []api.ArtifactFile{{Slot: "AgentBinary", SHA256: sha, Chunks: []api.ArtifactContentRef{{Kind: "ConfigMap", Name: "x", Key: "x", UID: "x"}}}}
+			},
+			"baseline too":     func(a *api.SwitchArtifact) { a.Spec.Baseline = "x" },
+			"no release":       func(a *api.SwitchArtifact) { a.Spec.Switchlet = nil; a.Spec.ManagementPolicy = "Observe" },
+			"user in the URL":  func(a *api.SwitchArtifact) { a.Spec.Switchlet.URL = "https://user:pw@releases.example/s" },
+			"other scheme":     func(a *api.SwitchArtifact) { a.Spec.Switchlet.URL = "file:///etc/passwd" },
+			"malformed digest": func(a *api.SwitchArtifact) { a.Spec.Switchlet.SHA256 = "sha256:" + sha },
+			"next boot":        func(a *api.SwitchArtifact) { a.Spec.Activation = "PlatformNextBoot" },
+		} {
+			a := &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: "schema"},
+				Spec: api.SwitchArtifactSpec{SwitchName: "schema", ManagementPolicy: "Manage", Switchlet: &api.ArtifactSwitchletRelease{URL: "https://releases.example/s?sig=x", SHA256: sha}}}
+			valid := a.DeepCopy()
+			Expect(k8sClient.Create(ctx, valid, client.DryRunAll)).To(Succeed())
+			mutate(a)
+			Expect(apierrors.IsInvalid(k8sClient.Create(ctx, a, client.DryRunAll))).To(BeTrue(), name)
+		}
+	})
 })

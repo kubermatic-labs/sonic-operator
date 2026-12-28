@@ -162,12 +162,22 @@ type ArtifactMACHookSpec struct {
 	HelperRef    ArtifactContentRef `json:"helperRef"`
 }
 
-// +kubebuilder:validation:XValidation:rule="!has(self.managementPolicy) || self.managementPolicy != 'Manage' || has(self.bootstrap)",message="Manage requires a declared immutable bootstrap baseline"
+// +kubebuilder:validation:XValidation:rule="!has(self.managementPolicy) || self.managementPolicy != 'Manage' || has(self.bootstrap) || has(self.switchlet)",message="Manage requires a declared immutable bootstrap baseline"
 // +kubebuilder:validation:XValidation:rule="!has(self.agent) || !has(self.agent.hostConfig) || !self.agent.hostConfig || (has(self.bootstrap) && has(self.bootstrap.hostRecovery) && has(self.agent.hostGuard) && self.agent.hostGuard)",message="HostConfig requires a complete host baseline and HostGuard"
 // +kubebuilder:validation:XValidation:rule="!has(self.bootstrap) || !has(self.bootstrap.hostRecovery) || (has(self.agent) && has(self.agent.hostGuard) && self.agent.hostGuard)",message="host bootstrap requires retained HostGuard"
 // +kubebuilder:validation:XValidation:rule="!has(self.agent) || !has(self.agent.switchConfigTransactions) || !self.agent.switchConfigTransactions || (has(self.bootstrap) && has(self.bootstrap.hostRecovery) && self.bootstrap.hostRecovery.journalLayout == 'FleetHostV2')",message="switchConfigTransactions requires bootstrap.hostRecovery with journalLayout FleetHostV2, whose rollback watchdog watches the transaction journal; a switch bootstrapped with FleetHostV1 keeps that layout and cannot enable transactions in place (see Switches bootstrapped with FleetHostV1 in docs/usage/agent.md)"
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.bootstrap) || (has(self.bootstrap) && (self.bootstrap == oldSelf.bootstrap || (has(self.bootstrapMigrationFrom) && self.bootstrapMigrationFrom == oldSelf.bootstrap.policySHA256 && self.bootstrap.unitSHA256 == oldSelf.bootstrap.unitSHA256 && has(self.bootstrap.hostRecovery) == has(oldSelf.bootstrap.hostRecovery) && (!has(self.bootstrap.hostRecovery) || self.bootstrap.hostRecovery == oldSelf.bootstrap.hostRecovery))))",message="bootstrap baseline is immutable; supervisor and policy may only change with bootstrapMigrationFrom set to the replaced policySHA256, and hostRecovery and unitSHA256 unchanged"
+// +kubebuilder:validation:XValidation:rule="has(self.switchlet) || (has(self.files) && size(self.files) > 0 && has(self.baseline))",message="declare switchlet, or files and baseline"
+// +kubebuilder:validation:XValidation:rule="!has(self.switchlet) || !(has(self.files) || has(self.baseline) || has(self.agent) || has(self.bootstrap) || has(self.bootstrapMigrationFrom) || (has(self.retireLegacyHook) && self.retireLegacyHook) || (has(self.activation) && self.activation != 'AgentRestart'))",message="switchlet stands alone: remove files, baseline, agent, bootstrap, bootstrapMigrationFrom, retireLegacyHook and activation"
+// +kubebuilder:validation:XValidation:rule="has(self.switchlet) == has(oldSelf.switchlet)",message="a SwitchArtifact cannot change between a switchlet release and files; create a new one"
 type SwitchArtifactSpec struct {
+	// Switchlet declares the switchlet release of a switch delivered by its
+	// switchlet (spec.configDelivery Switchlet). The switch reads this
+	// object itself, so it must be named after the switch and live in the
+	// sonic-switches namespace. Every other field but switchName and
+	// managementPolicy stays unset.
+	// +optional
+	Switchlet *ArtifactSwitchletRelease `json:"switchlet,omitempty"`
 	// +optional
 	Bootstrap *ArtifactBootstrapSpec `json:"bootstrap,omitempty"`
 	// BootstrapMigrationFrom explicitly approves replacing the bootstrap
@@ -188,8 +198,10 @@ type SwitchArtifactSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="switchName is immutable"
 	SwitchName string `json:"switchName"`
 	// Baseline must match the independently installed supervisor policy.
+	// Required with files.
 	// +kubebuilder:validation:MinLength=1
-	Baseline string `json:"baseline"`
+	// +optional
+	Baseline string `json:"baseline,omitempty"`
 	// +kubebuilder:default=Observe
 	// +kubebuilder:validation:Enum=Observe;Manage
 	ManagementPolicy string `json:"managementPolicy,omitempty"`
@@ -197,17 +209,102 @@ type SwitchArtifactSpec struct {
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=map
 	// +listMapKey=slot
-	Files []ArtifactFile `json:"files"`
+	// +optional
+	Files []ArtifactFile `json:"files,omitempty"`
 	// +optional
 	Agent *ArtifactAgentOptions `json:"agent,omitempty"`
 }
+
+// ArtifactSwitchletRelease names one switchlet binary.
+type ArtifactSwitchletRelease struct {
+	// URL is where the switch downloads the binary (http or https). Every
+	// reader of this object sees it: it must not hold a user name or a
+	// password.
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern=`^https?://[^/?#@\s]+(/[^\s]*)?$`
+	URL string `json:"url"`
+	// SHA256 of the binary. The switch checks it before the binary is
+	// staged and again before it is installed.
+	// +kubebuilder:validation:Pattern=`^[a-f0-9]{64}$`
+	SHA256 string `json:"sha256"`
+}
+
+// Phases of ArtifactSwitchletStatus that the switchlet itself reports. The
+// others are the phases of the switch's artifact supervisor.
+const (
+	// ArtifactSwitchletPreparing: the switch took the release up and
+	// downloads or requests it. Nothing is installed.
+	ArtifactSwitchletPreparing = "Preparing"
+	// ArtifactSwitchletWithdrawn: the release was withdrawn before the
+	// switch installed anything of it.
+	ArtifactSwitchletWithdrawn = "Withdrawn"
+
+	ArtifactPhaseConfirmed  = "Confirmed"
+	ArtifactPhaseRolledBack = "RolledBack"
+	ArtifactPhaseConflict   = "Conflict"
+)
+
+// ArtifactSwitchletStatus is the switch's report about a switchlet release.
+type ArtifactSwitchletStatus struct {
+	// Generation of the SwitchArtifact this report is about.
+	Generation int64 `json:"generation"`
+	// SHA256 of the declared binary.
+	// +kubebuilder:validation:MaxLength=64
+	SHA256 string `json:"sha256"`
+	// Phase is Preparing, Withdrawn or a phase of the switch's supervisor:
+	// Staged, Installing, Activating, AwaitingConfirmation, Confirmed,
+	// RollingBack, RolledBack, Conflict and the boot recovery phases.
+	// +kubebuilder:validation:MaxLength=64
+	Phase string `json:"phase"`
+	// Reason is why the release is not running, for example DownloadFailed,
+	// HealthUnverified or SwitchletUnproven.
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	Reason string `json:"reason,omitempty"`
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	Message string `json:"message,omitempty"`
+	// Attempt counts the installations of this generation.
+	// +optional
+	Attempt int32 `json:"attempt,omitempty"`
+	// Final says that the switch does nothing more for this generation.
+	// +optional
+	Final bool `json:"final,omitempty"`
+	// RunningSHA256 is the binary the reporting switchlet runs.
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	RunningSHA256 string `json:"runningSHA256,omitempty"`
+}
+
+// Settled reports that nothing of the reported generation is in flight on
+// the switch. A settled report that is not Final may be tried again.
+func (s *ArtifactSwitchletStatus) Settled() bool {
+	if s == nil {
+		return true
+	}
+	switch s.Phase {
+	case ArtifactPhaseConfirmed, ArtifactPhaseRolledBack, ArtifactPhaseConflict, ArtifactSwitchletWithdrawn:
+		return true
+	}
+	return false
+}
+
 type SwitchArtifactStatus struct {
-	RecoveryReason        string `json:"recoveryReason,omitempty"`
-	ObservedGeneration    int64  `json:"observedGeneration,omitempty"`
-	ConfigurationVerified bool   `json:"configurationVerified,omitempty"`
-	RuntimeVerified       bool   `json:"runtimeVerified,omitempty"`
-	PersistenceVerified   bool   `json:"persistenceVerified,omitempty"`
-	RecoveryPhase         string `json:"recoveryPhase,omitempty"`
+	// ReleasedGeneration is the generation of a switchlet release that the
+	// manager let go: its checks passed. The switch installs no other
+	// generation. Written by the manager only.
+	// +optional
+	ReleasedGeneration int64 `json:"releasedGeneration,omitempty"`
+	// Switchlet is what the switch reports about a switchlet release. It is
+	// the only status field a switch may write.
+	// +optional
+	Switchlet             *ArtifactSwitchletStatus `json:"switchlet,omitempty"`
+	RecoveryReason        string                   `json:"recoveryReason,omitempty"`
+	ObservedGeneration    int64                    `json:"observedGeneration,omitempty"`
+	ConfigurationVerified bool                     `json:"configurationVerified,omitempty"`
+	RuntimeVerified       bool                     `json:"runtimeVerified,omitempty"`
+	PersistenceVerified   bool                     `json:"persistenceVerified,omitempty"`
+	RecoveryPhase         string                   `json:"recoveryPhase,omitempty"`
 	// Target binds UID, endpoint and credential reference across retries.
 	Target   string `json:"target,omitempty"`
 	Identity string `json:"identity,omitempty"`
@@ -238,6 +335,7 @@ type SwitchArtifactStatus struct {
 // +kubebuilder:printcolumn:name="Generation",type=integer,JSONPath=`.metadata.generation`,priority=1
 // +kubebuilder:printcolumn:name="Confirmed",type=integer,JSONPath=`.status.confirmedGeneration`,priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.switchlet) || self.metadata.name == self.spec.switchName",message="a SwitchArtifact with switchlet must be named after its switch: the switch may read only the object of its own name"
 type SwitchArtifact struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -252,6 +350,12 @@ type SwitchArtifactList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []SwitchArtifact `json:"items"`
 }
+
+// SwitchArtifactFinalizer keeps a SwitchArtifact with a released switchlet
+// while the switch may still be changing for it, so that deleting it does
+// not lift the spine and MLAG gate. The manager removes it once the switch
+// settled, the Switch is gone, or no change can be running any more.
+const SwitchArtifactFinalizer = "sonic.k8c.io/switchlet-upgrade"
 
 func init() {
 	SchemeBuilder.Register(func(s *runtime.Scheme) error {

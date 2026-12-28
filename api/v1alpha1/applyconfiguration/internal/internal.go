@@ -221,6 +221,42 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: sourceHookSHA256
       type:
         scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactSwitchletRelease
+  map:
+    fields:
+    - name: sha256
+      type:
+        scalar: string
+    - name: url
+      type:
+        scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactSwitchletStatus
+  map:
+    fields:
+    - name: attempt
+      type:
+        scalar: numeric
+    - name: final
+      type:
+        scalar: boolean
+    - name: generation
+      type:
+        scalar: numeric
+    - name: message
+      type:
+        scalar: string
+    - name: phase
+      type:
+        scalar: string
+    - name: reason
+      type:
+        scalar: string
+    - name: runningSHA256
+      type:
+        scalar: string
+    - name: sha256
+      type:
+        scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactWriteCeilingGroup
   scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BreakoutManagementPolicy
@@ -1093,6 +1129,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: switchName
       type:
         scalar: string
+    - name: switchlet
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactSwitchletRelease
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchArtifactStatus
   map:
     fields:
@@ -1125,12 +1164,18 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: recoveryReason
       type:
         scalar: string
+    - name: releasedGeneration
+      type:
+        scalar: numeric
     - name: rolledBackGeneration
       type:
         scalar: numeric
     - name: runtimeVerified
       type:
         scalar: boolean
+    - name: switchlet
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactSwitchletStatus
     - name: target
       type:
         scalar: string
@@ -1168,6 +1213,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: retireLegacyHook
       type:
         scalar: boolean
+    - name: switchlet
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactSwitchletRelease
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBGP
   map:
     fields:

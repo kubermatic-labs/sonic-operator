@@ -269,7 +269,7 @@ Certificate rotation must keep a trust overlap that lets the controller connect 
 
 A `SwitchArtifactRollout` releases one declaration to many switches in batches and pauses when a switch rolls it back. It does not talk to a switch: it writes the `SwitchArtifact` of each switch it releases, and the artifact controller and the switch-local supervisor do the rest as for a single `SwitchArtifact`. An unconfirmed candidate is still rolled back by the supervisor at its deadline, whatever the rollout does.
 
-The controller runs when the manager has `--allow-artifacts` and `--observe-only=false`.
+The controller runs when the manager has `--observe-only=false` and `--allow-artifacts`, or `--allow-switchlet-upgrades` for a template with [`switchlet`](#switchlet-upgrade).
 
 ```yaml
 apiVersion: sonic.k8c.io/v1alpha1
@@ -304,7 +304,7 @@ spec:
       chunks: [...]
 ```
 
-- **SwitchArtifacts.** The rollout writes `<rollout>-<switch>` in its own namespace, labelled `sonic.k8c.io/artifact-rollout=<rollout>` and annotated with the revision (`sonic.k8c.io/artifact-rollout-revision`, a digest of the template) and with the groups of the switch at the time of the write: `sonic.k8c.io/artifact-spine: "true"` for a spine, and `sonic.k8c.io/artifact-mlag-group` with the switch and its MLAG peers, comma-separated in name order. It never deletes one, also not when the rollout is deleted or a switch leaves the selection: the `SwitchArtifact`'s UID is the owner the switch recorded (see [Status and ownership](#status-and-ownership)).
+- **SwitchArtifacts.** The rollout writes `<rollout>-<switch>` (for a template with `switchlet`: `<switch>`, and the namespace must be `sonic-switches`) in its own namespace, labelled `sonic.k8c.io/artifact-rollout=<rollout>` and annotated with the revision (`sonic.k8c.io/artifact-rollout-revision`, a digest of the template) and with the groups of the switch at the time of the write: `sonic.k8c.io/artifact-spine: "true"` for a spine, and `sonic.k8c.io/artifact-mlag-group` with the switch and its MLAG peers, comma-separated in name order. It never deletes one, also not when the rollout is deleted or a switch leaves the selection: the `SwitchArtifact`'s UID is the owner the switch recorded (see [Status and ownership](#status-and-ownership)).
 - **Taking over an existing SwitchArtifact.** Label it `sonic.k8c.io/artifact-rollout=<rollout>`. The rollout then writes that object, so the switch keeps its owner. A switch that any other `SwitchArtifact` declares (in any namespace) is held back: phase `Paused`, reason `Held`, and the message names that object.
 - **Per-switch content.** The agent's TLS pair is per switch: the API server refuses a template that declares `AgentCertificate` or `AgentKey`. A bundle that carries them lists them in `retainSlots`, and the rollout takes them from the switch's existing `SwitchArtifact`. `AgentCA` may be retained too, or declared in the template when every switch trusts the same CA. A switch without a `SwitchArtifact` that declares every retained slot is held back.
 - **Naming per-switch TLS Secrets.** Because the rollout retains the TLS pair, the template names no TLS Secret at all; each switch's own `SwitchArtifact` names its pair before the rollout starts. Give each switch its own immutable Secret, named after the switch, for example `<switch>-agent-tls` with keys `tls.crt` and `tls.key`, and reference it from that switch's `SwitchArtifact` only. A pair copied from one `SwitchArtifact` to another, for example by cloning a `SwitchArtifact` to seed a second switch, is refused with `TLSSecretShared` when the rollout releases either switch. Issue a certificate per switch from the same CA, and keep the CA in a shared Secret for the `AgentCA` slot.
@@ -331,7 +331,7 @@ spec:
 - **Resume** (`spec.resume` set to a new value) continues without waiting for failed or stalled switches and ends an abort. **Abort** (`spec.abort` set to a new value) releases nothing until the next resume; switches already released keep their declaration. **`spec.paused: true`** stops new batches; a released batch still completes.
 - **A new template** starts again from the first stage. A paused rollout stays paused until it is resumed: fix the template and resume in one edit.
 - **Creating a rollout writes SwitchArtifacts.** The first batch is released as soon as the rollout exists, so permission to create a `SwitchArtifactRollout` amounts to permission to create and update `SwitchArtifact`s in its namespace. Grant it like that, and create a rollout with `spec.paused: true` to review its first batch in the status before anything is written.
-- **A SwitchArtifact deleted in flight** may leave its candidate running on the switch, and nothing reports when the switch settles. A release whose `SwitchArtifact` the rollout saw written (`written: true` in the batch) and that is then deleted stays in the batch until the progress deadline, marked as deleted in the message, and is not recreated; then the rollout pauses with reason `ProgressDeadlineExceeded` and the release moves to `status.stalled`, where it stays until `spec.resume` is set to a new value. Until then no rollout releases, and the artifact controller does not stage, another member of the switch's groups. The groups are those recorded in the release (`spine`, `mlagGroup`) when it was released, so a later selector edit or `SwitchMLAG` deletion does not take the switch out of them. Check that the switch settled (confirmed or rolled back), then resume. This protection covers only releases a rollout wrote: a hand-written `SwitchArtifact` has no such record, and deleting one while its candidate is in flight lifts the gate for its groups at once. Deleting the rollout that holds the record lifts it too.
+- **A SwitchArtifact deleted in flight** may leave its candidate running on the switch, and nothing reports when the switch settles. A release whose `SwitchArtifact` the rollout saw written (`written: true` in the batch) and that is then deleted stays in the batch until the progress deadline, marked as deleted in the message, and is not recreated; then the rollout pauses with reason `ProgressDeadlineExceeded` and the release moves to `status.stalled`, where it stays until `spec.resume` is set to a new value. Until then no rollout releases, and the artifact controller does not stage, another member of the switch's groups. The groups are those recorded in the release (`spine`, `mlagGroup`) when it was released, so a later selector edit or `SwitchMLAG` deletion does not take the switch out of them. Check that the switch settled (confirmed or rolled back), then resume. This protection covers only releases a rollout wrote: a hand-written `SwitchArtifact` has no such record, and deleting one while its candidate is in flight lifts the gate for its groups at once. (One with `spec.switchlet` is different: its finalizer keeps the object, and the gate, until the switch settled.) Deleting the rollout that holds the record lifts it too.
 - **A deleted SwitchArtifact is recreated.** If a `SwitchArtifact` the rollout wrote is deleted while its switch is still selected, the next batch that reaches the switch creates a new one, with a new UID. The switch recorded the old UID as owner and refuses the new one ("artifact ownership conflict"), so the new `SwitchArtifact` is blocked, nothing is installed, and the rollout pauses at the progress deadline. Migrate the switch's owner, or take the switch out of the selection; do not delete a rollout's `SwitchArtifact`s to undo a release.
 - **An invalid spec** (a selector the controller cannot parse) is reported with phase `Degraded`, reason `InvalidSpec` and the error in the message, and nothing is released. During a pause that only a resume ends (`Failed`, `ProgressDeadlineExceeded`), the reason is kept and the message keeps the pause, so fixing the spec does not end the pause. A resume set in the same edit as an invalid spec takes effect once the spec is valid again.
 - **Status writes rejected by the schema.** On API servers without CRD validation ratcheting, a rollout stored before a schema rule it breaks (for example an empty `spineSelector`, stored before the rule existed) has every status write rejected, so `InvalidSpec` cannot be shown in its status. The controller then emits a `Warning` Event with reason `StatusRejected` on the rollout (`kubectl get events --field-selector involvedObject.name=<rollout>`); fix the spec so that it passes the current schema.
@@ -463,23 +463,108 @@ Each journal parser validates checksums and pending recovery before artifact mut
 
 ## Switchlet upgrade
 
-The supervisor can replace an installed switchlet and goes back to the
-previous version by itself when the new one does not work. **There is no way
-to request it yet:** a `SwitchArtifact` has no field for it, the agent refuses
-every artifact operation as switchlet, and ZTP installs neither the supervisor
-nor its baseline policy. Until that is decided
-([#167](https://github.com/kubermatic-labs/sonic-operator/issues/167)), a
-switchlet is upgraded by [running ZTP
-again](usage/provisioning.md#installing-the-switchlet). This section describes
-what the supervisor does with such a bundle.
+A `SwitchArtifact` can replace the switchlet of a switch. The switch goes back
+to the previous version by itself when the new one does not work. The manager
+never connects to the switch: the running switchlet reads its own
+`SwitchArtifact`, downloads the declared file, checks its digest, and asks the
+artifact supervisor on the switch to install it.
 
-**The bundle.** `agent.switchlet.serialNumber` in the bundle's agent options
-makes the generated unit start the agent as switchlet, with the fixed paths
-that ZTP uses and no gRPC listener. It requires `hostGuard`,
-`switchConfigTransactions`, `switchConfigOwnership`, `sonicContainerAccess`
-and `writeCeiling`, and refuses the listener and the other write options. The
-only file is `AgentBinary`. The credentials of the enrollment, the rollback
-watchdog and every journal stay as they are.
+### Turning it on
+
+It is off by default and needs both sides:
+
+1. The switch has the supervisor and its policy: start the manager with
+   `--supervisor-artifact-url` and `--supervisor-artifact-digest` and [run
+   ZTP](usage/provisioning.md#installing-the-artifact-supervisor). The switch
+   then lists `switchlet-upgrade` in `status.driver.capabilities` of its
+   `SwitchConfig`.
+2. The manager runs with `--allow-switchlet-upgrades`, which needs
+   `--enable-switchlet-delivery`. `--allow-artifacts` is not needed.
+
+Also apply `config/switch-access` of the same release: its admission policies
+and the CSR approver's permissions must match the approver's image.
+
+### Who may declare a release
+
+**Whoever may create or change a `SwitchArtifact` in `sonic-switches`, or a
+`SwitchArtifactRollout` there, decides which program runs as root on the
+switches.** Only the SHA-256 digest is checked, and it comes from the same
+object. Bind the ClusterRole `switchartifact-editor-role`
+(`config/rbac/switchartifact_editor_role.yaml`) with a RoleBinding in
+`sonic-switches`, and only to those who release software for the fleet.
+
+- A switch can only read the `SwitchArtifact` of its own name and report in
+  `status.switchlet`. It can neither declare nor change a release
+  (`config/switch-access/switch_policy.yaml`).
+- The manager's ServiceAccount can write `SwitchArtifact` objects too, because
+  a rollout does.
+- Signatures are not checked: the enrollment bootstrap can carry a public key,
+  but nothing delivers a signature to the switch.
+
+### Declaring a release
+
+```yaml
+apiVersion: sonic.k8c.io/v1alpha1
+kind: SwitchArtifact
+metadata:
+  name: leaf-01             # the name of the Switch
+  namespace: sonic-switches
+spec:
+  switchName: leaf-01
+  managementPolicy: Manage
+  switchlet:
+    url: https://files.example/v0.3.0/host-artifact-agent-linux-amd64
+    sha256: <64 hex digits, without sha256:>
+```
+
+`switchlet` stands alone: such an object declares no files, bootstrap or agent
+options. The switch must reach the URL (`http` or `https`, no user name). Who
+may read the object sees the whole URL, so do not put a lasting credential in
+it. Messages from the switch name only its host.
+
+For many switches use a [`SwitchArtifactRollout`](#fleet-rollout) in
+`sonic-switches` with `template.switchlet`. It names each `SwitchArtifact` after
+its switch and works through the batches as for other artifacts.
+
+The manager releases a generation (`status.releasedGeneration`) when the switch
+is connected, has the capability, and is not paused, and when no other spine or
+MLAG member of its group is changing. Until then `Ready` is False and names the
+reason. Each generation is carried out at most once.
+
+`status.switchlet` is what the switch reports:
+
+| Phase | Reason | Meaning and what to do |
+| --- | --- | --- |
+| `Preparing` | none | The switch downloads the release |
+| `Preparing` | `DownloadFailed` | Tried again. Check that the switch reaches the URL |
+| `Preparing` | `DigestMismatch` | The file is not the declared one. It was deleted, not run. Correct `sha256` or the file; it is tried again |
+| `Preparing` | `Refused` | The supervisor refused; the message says why. Tried again |
+| `Preparing` | `WaitingForPreviousRelease` | A release of an earlier `SwitchArtifact` still ends on the switch |
+| `Staged` to `AwaitingConfirmation` | | The supervisor works; see below |
+| `Confirmed` | none or `AlreadyRunning` | The switch runs the release |
+| `RolledBack` | `HealthUnverified`, `SwitchletUnproven` | The previous version was restored; see below |
+| `Conflict` | | The installed files changed after the release was staged. Nothing was installed. Find out what changed them, then declare a new generation |
+| `Withdrawn` | | The release was changed, set to `Observe` or deleted before anything was installed |
+
+`final: true` means that the switch does not try this generation again.
+`runningSHA256` is the switchlet that runs now. When it differs from a
+confirmed release, for example after a reinstallation, `Ready` is False with
+reason `NotRunning`: set `managementPolicy` to `Observe` and back to `Manage`
+to declare the release again.
+
+**Deleting the `SwitchArtifact`** withdraws a release that the switch has not
+handed to the supervisor. After that the update runs to its end, and the
+finalizer `sonic.k8c.io/switchlet-upgrade` keeps the object, and with it the
+spine and MLAG gate, until the switch reports the end. The finalizer also goes
+when the `Switch` is deleted, or 30 minutes after the deletion if the switch
+is no longer connected. Deleting never changes the installed version.
+
+### What the supervisor does
+
+**Only the binary changes.** The unit keeps its options and flags; the
+credentials of the enrollment, the watchdog and every journal stay as they
+are. The supervisor and the watchdog are upgraded [with
+ZTP](usage/provisioning.md#installing-the-switchlet).
 
 **The new version proves itself.** After the restart the new switchlet asks
 the supervisor over its root-only socket whether a proof is wanted. It then
@@ -511,14 +596,15 @@ confirmed or rolled back. The wait does not shorten the time for the proof. A
 wait of more than five minutes ends the request with nothing installed; the
 same request may be made again and no attempt is counted.
 
-**Checks before anything runs.** The digest of the binary is checked when it
-is staged and again before it is installed, and it must be in the accepted
-releases of the local baseline policy, like the binary it replaces. A binary
-that cannot give the proof is refused. Signatures are not checked: the
-enrollment bootstrap can carry a public key, but nothing delivers a signature
-to the switch. An installed switchlet unit that is not the generated
-one (written by ZTP or by hand), a change between push and switchlet, and
-another serial number are refused.
+**Checks before anything runs.** The digest of the binary is checked after the
+download, when it is staged, and again before it is installed. The version it
+replaces must be one that ZTP installed or an upgrade confirmed. Refused are a
+binary that cannot give the proof or could not be upgraded again (a switchlet
+older than this feature), an installed unit that the supervisor did not
+generate, and a request from any process but the running switchlet.
+
+**After a reboot** the supervisor restores the version confirmed last before
+the switchlet starts.
 
 ## Transaction engine options
 

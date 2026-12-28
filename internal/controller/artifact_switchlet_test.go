@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: Apache-2.0
+package controller
+
+import (
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+
+	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	switchutil "github.com/kubermatic-labs/sonic-operator/internal/switch_util"
+)
+
+// upgradeLab is a manager with two switches of one MLAG pair.
+type upgradeLab struct {
+	t *testing.T
+	c client.Client
+	r *ArtifactReconciler
+}
+
+func newUpgradeLab(t *testing.T) *upgradeLab {
+	t.Helper()
+	switchutil.EnableSwitchletDelivery(true)
+	t.Cleanup(func() { switchutil.EnableSwitchletDelivery(false) })
+	s := runtime.NewScheme()
+	if err := api.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	objs := []client.Object{}
+	for _, name := range []string{"leaf-a", "leaf-b"} {
+		objs = append(objs,
+			&api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID("sw-" + name)}, Spec: api.SwitchSpec{ConfigDelivery: api.ConfigDeliverySwitchlet},
+				Status: api.SwitchStatus{Conditions: []metav1.Condition{{Type: api.SwitchConditionSwitchletConnected, Status: metav1.ConditionTrue}}}},
+			&api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: api.SwitchConfigNamespace},
+				Status: api.SwitchConfigStatus{Driver: &api.SwitchConfigDriverStatus{Capabilities: []string{api.SwitchConfigCapabilitySwitchletUpgrade}}}},
+			&api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: api.SwitchConfigNamespace, UID: types.UID("art-" + name), Generation: 1, Annotations: map[string]string{api.SwitchArtifactMLAGGroupAnnotation: "leaf-a,leaf-b"}},
+				Spec: api.SwitchArtifactSpec{SwitchName: name, ManagementPolicy: "Manage", Switchlet: &api.ArtifactSwitchletRelease{URL: "https://releases.example/s", SHA256: strings.Repeat("b", 64)}}})
+	}
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).WithStatusSubresource(&api.Switch{}, &api.SwitchConfig{}, &api.SwitchArtifact{}).Build()
+	artifactStagingGate.Lock()
+	clear(artifactMarked)
+	artifactStagingGate.Unlock()
+	return &upgradeLab{t: t, c: c, r: &ArtifactReconciler{Client: c, APIReader: c, AllowSwitchletUpgrades: true}}
+}
+
+func (l *upgradeLab) key(name string) client.ObjectKey {
+	return client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}
+}
+
+func (l *upgradeLab) get(name string) *api.SwitchArtifact {
+	l.t.Helper()
+	a := &api.SwitchArtifact{}
+	if err := l.c.Get(l.t.Context(), l.key(name), a); err != nil {
+		l.t.Fatal(err)
+	}
+	return a
+}
+
+// run reconciles until the object rests; two passes are enough: the first
+// may only write the finalizer.
+func (l *upgradeLab) run(name string) *api.SwitchArtifact {
+	l.t.Helper()
+	for range 2 {
+		if _, err := l.r.Reconcile(l.t.Context(), ctrl.Request{NamespacedName: l.key(name)}); err != nil {
+			l.t.Fatal(err)
+		}
+	}
+	return l.get(name)
+}
+
+// release lets leaf-a go first: both wait for each other until each has said
+// that it waits.
+func (l *upgradeLab) release() *api.SwitchArtifact {
+	l.t.Helper()
+	l.run("leaf-a")
+	l.run("leaf-b")
+	a := l.run("leaf-a")
+	if a.Status.ReleasedGeneration != 1 {
+		l.t.Fatalf("not released: %+v", a.Status)
+	}
+	return a
+}
+
+func (l *upgradeLab) report(name string, r api.ArtifactSwitchletStatus) {
+	l.t.Helper()
+	a := l.get(name)
+	r.SHA256 = a.Spec.Switchlet.SHA256
+	a.Status.Switchlet = &r
+	if err := l.c.Status().Update(l.t.Context(), a); err != nil {
+		l.t.Fatal(err)
+	}
+}
+
+func (l *upgradeLab) setSwitch(mod func(*api.Switch)) {
+	l.t.Helper()
+	sw := &api.Switch{}
+	if err := l.c.Get(l.t.Context(), client.ObjectKey{Name: "leaf-a"}, sw); err != nil {
+		l.t.Fatal(err)
+	}
+	status := sw.DeepCopy()
+	mod(status)
+	sw = status.DeepCopy()
+	if err := l.c.Update(l.t.Context(), sw); err != nil {
+		l.t.Fatal(err)
+	}
+	sw.Status = status.Status
+	if err := l.c.Status().Update(l.t.Context(), sw); err != nil {
+		l.t.Fatal(err)
+	}
+}
+
+func wantReady(t *testing.T, a *api.SwitchArtifact, status metav1.ConditionStatus, reason, message string) {
+	t.Helper()
+	c := meta.FindStatusCondition(a.Status.Conditions, "Ready")
+	if c == nil || c.Status != status || c.Reason != reason || !strings.Contains(c.Message, message) {
+		t.Fatalf("Ready is %+v, want %s %s %q", c, status, reason, message)
+	}
+}
+
+func TestSwitchletReleaseLifecycle(t *testing.T) {
+	l := newUpgradeLab(t)
+	a := l.release()
+	if !controllerutil.ContainsFinalizer(a, api.SwitchArtifactFinalizer) {
+		t.Fatalf("not released: %+v %v", a.Status, a.Finalizers)
+	}
+	wantReady(t, a, metav1.ConditionFalse, artifactReasonWaitingForSwitch, "not taken it up")
+	// The MLAG peer waits, through every phase of the first.
+	for _, phase := range []string{"", "Preparing", "Staged", "AwaitingConfirmation", "RollingBack"} {
+		if phase != "" {
+			l.report("leaf-a", api.ArtifactSwitchletStatus{Generation: 1, Phase: phase})
+			l.run("leaf-a")
+		}
+		if b := l.run("leaf-b"); b.Status.ReleasedGeneration != 0 {
+			t.Fatalf("%q: both members of the pair released", phase)
+		} else {
+			wantReady(t, b, metav1.ConditionFalse, artifactReasonWaitingForGroup, "leaf-a")
+		}
+	}
+	l.report("leaf-a", api.ArtifactSwitchletStatus{Generation: 1, Phase: "Confirmed", Final: true, RunningSHA256: strings.Repeat("b", 64)})
+	a = l.run("leaf-a")
+	wantReady(t, a, metav1.ConditionTrue, "Verified", "")
+	if !artifactConfirmed(a) || a.Status.ConfirmedGeneration != 1 || a.Status.RecoveryPhase != "Confirmed" {
+		t.Fatalf("%+v", a.Status)
+	}
+	if b := l.run("leaf-b"); b.Status.ReleasedGeneration != 1 {
+		t.Fatalf("the peer was not released: %+v", b.Status)
+	}
+	// Rolled back: why it failed is on the object, and a rollout sees it.
+	l.report("leaf-b", api.ArtifactSwitchletStatus{Generation: 1, Phase: "RolledBack", Reason: "HealthUnverified", Message: "did not stay running", Final: true, RunningSHA256: strings.Repeat("a", 64)})
+	b := l.run("leaf-b")
+	wantReady(t, b, metav1.ConditionFalse, "HealthUnverified", "did not stay running")
+	if !artifactRolledBack(b) || b.Status.RecoveryReason != "HealthUnverified" {
+		t.Fatalf("%+v", b.Status)
+	}
+	// A reinstalled switch runs something else again.
+	l.report("leaf-a", api.ArtifactSwitchletStatus{Generation: 1, Phase: "Confirmed", Final: true, RunningSHA256: strings.Repeat("a", 64)})
+	wantReady(t, l.run("leaf-a"), metav1.ConditionFalse, "NotRunning", "reinstalled")
+}
+
+func TestSwitchletReleaseGates(t *testing.T) {
+	for name, tc := range map[string]struct {
+		prepare func(*upgradeLab)
+		reason  string
+		want    string
+	}{
+		"flag off":     {func(l *upgradeLab) { l.r.AllowSwitchletUpgrades = false }, "Blocked", "--allow-switchlet-upgrades"},
+		"observe only": {func(l *upgradeLab) { l.r.ObserveOnly = true }, "Blocked", "--observe-only"},
+		"push delivery": {func(l *upgradeLab) {
+			l.setSwitch(func(s *api.Switch) { s.Spec.ConfigDelivery = api.ConfigDeliveryPush })
+		}, "Blocked", "configDelivery"},
+		"paused":       {func(l *upgradeLab) { l.setSwitch(func(s *api.Switch) { s.Spec.Paused = true }) }, reasonSwitchPaused, ""},
+		"disconnected": {func(l *upgradeLab) { l.setSwitch(func(s *api.Switch) { s.Status.Conditions = nil }) }, "Blocked", "not connected"},
+		"no supervisor": {func(l *upgradeLab) {
+			sc := &api.SwitchConfig{}
+			if err := l.c.Get(l.t.Context(), l.key("leaf-a"), sc); err != nil {
+				l.t.Fatal(err)
+			}
+			sc.Status.Driver = nil
+			if err := l.c.Status().Update(l.t.Context(), sc); err != nil {
+				l.t.Fatal(err)
+			}
+		}, "Blocked", "--supervisor-artifact-url"},
+		"second owner": {func(l *upgradeLab) {
+			if err := l.c.Create(l.t.Context(), &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: "other", UID: "x"}, Spec: api.SwitchArtifactSpec{SwitchName: "leaf-a", ManagementPolicy: "Manage"}}); err != nil {
+				l.t.Fatal(err)
+			}
+		}, "Blocked", "conflicting artifact bundle owner"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newUpgradeLab(t)
+			tc.prepare(l)
+			a := l.run("leaf-a")
+			if a.Status.ReleasedGeneration != 0 {
+				t.Fatal("released")
+			}
+			wantReady(t, a, metav1.ConditionFalse, tc.reason, tc.want)
+
+			// The same gate withdraws a release nobody took up, and leaves one
+			// alone that the switch took up.
+			for taken, want := range map[bool]int64{false: 0, true: 1} {
+				l := newUpgradeLab(t)
+				l.release()
+				if taken {
+					l.report("leaf-a", api.ArtifactSwitchletStatus{Generation: 1, Phase: "Preparing"})
+				}
+				tc.prepare(l)
+				if a := l.run("leaf-a"); a.Status.ReleasedGeneration != want {
+					t.Errorf("taken up %t: releasedGeneration %d, want %d", taken, a.Status.ReleasedGeneration, want)
+				}
+			}
+		})
+	}
+}
+
+func TestNewReleaseWaitsForTheOneInFlight(t *testing.T) {
+	l := newUpgradeLab(t)
+	l.release()
+	l.report("leaf-a", api.ArtifactSwitchletStatus{Generation: 1, Phase: "Activating"})
+	a := l.get("leaf-a")
+	a.Generation, a.Spec.Switchlet.SHA256 = 2, strings.Repeat("c", 64)
+	if err := l.c.Update(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	if a = l.run("leaf-a"); a.Status.ReleasedGeneration != 1 {
+		t.Fatalf("released over an upgrade in flight: %+v", a.Status)
+	}
+	wantReady(t, a, metav1.ConditionFalse, artifactReasonWaitingForSwitch, "generation 1 is still in flight")
+	l.report("leaf-a", api.ArtifactSwitchletStatus{Generation: 1, Phase: "RolledBack", Final: true})
+	if a = l.run("leaf-a"); a.Status.ReleasedGeneration != 2 || a.Status.RolledBackGeneration == 2 {
+		t.Fatalf("%+v", a.Status)
+	}
+}
+
+// Deleting the object while the switch changes keeps the gate of its pair,
+// and does not keep the object of a switch that is gone.
+func TestDeletedSwitchletReleaseHoldsTheGate(t *testing.T) {
+	gone := func(l *upgradeLab, name string) bool {
+		if _, err := l.r.Reconcile(l.t.Context(), ctrl.Request{NamespacedName: l.key(name)}); err != nil {
+			l.t.Fatal(err)
+		}
+		return l.c.Get(l.t.Context(), l.key(name), &api.SwitchArtifact{}) != nil
+	}
+	start := func(t *testing.T, phase string) *upgradeLab {
+		l := newUpgradeLab(t)
+		l.release()
+		if phase != "" {
+			l.report("leaf-a", api.ArtifactSwitchletStatus{Generation: 1, Phase: phase})
+		}
+		l.run("leaf-a")
+		a := l.get("leaf-a")
+		a.Generation = 2 // As kube-apiserver does with the deletion.
+		if err := l.c.Update(t.Context(), a); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.c.Delete(t.Context(), a); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	t.Run("in flight", func(t *testing.T) {
+		l := start(t, "Activating")
+		if gone(l, "leaf-a") {
+			t.Fatal("removed while the switch changes")
+		}
+		if b := l.run("leaf-b"); b.Status.ReleasedGeneration != 0 {
+			t.Fatal("the deletion lifted the gate")
+		}
+		l.report("leaf-a", api.ArtifactSwitchletStatus{Generation: 1, Phase: "Confirmed", Final: true})
+		if !gone(l, "leaf-a") {
+			t.Fatal("kept after the switch settled")
+		}
+		if b := l.run("leaf-b"); b.Status.ReleasedGeneration != 1 {
+			t.Fatal("the gate stays closed")
+		}
+	})
+	t.Run("not taken up", func(t *testing.T) {
+		l := start(t, "")
+		if gone(l, "leaf-a") {
+			t.Fatal("removed before the switch said that it did not start")
+		}
+		l.report("leaf-a", api.ArtifactSwitchletStatus{Generation: 1, Phase: api.ArtifactSwitchletWithdrawn})
+		if !gone(l, "leaf-a") {
+			t.Fatal("kept")
+		}
+	})
+	t.Run("switch deleted", func(t *testing.T) {
+		l := start(t, "Activating")
+		if err := l.c.Delete(t.Context(), &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf-a"}}); err != nil {
+			t.Fatal(err)
+		}
+		if !gone(l, "leaf-a") {
+			t.Fatal("stuck on a deleted Switch")
+		}
+	})
+	t.Run("switch silent", func(t *testing.T) {
+		l := start(t, "Activating")
+		late := l.get("leaf-a")
+		long := metav1.NewTime(time.Now().Add(-artifactSettleTime - time.Minute))
+		late.DeletionTimestamp = &long
+		if done, err := l.r.switchletSettled(t.Context(), late); err != nil || done {
+			t.Fatalf("given up on a switch that still reports: %t %v", done, err)
+		}
+		l.setSwitch(func(s *api.Switch) { s.Status.Conditions = nil })
+		if done, err := l.r.switchletSettled(t.Context(), l.get("leaf-a")); err != nil || done {
+			t.Fatalf("given up at once: %t %v", done, err)
+		}
+		if done, err := l.r.switchletSettled(t.Context(), late); err != nil || !done {
+			t.Fatalf("stuck on a silent switch: %t %v", done, err)
+		}
+	})
+}
+
+func TestRolloutOfASwitchletRelease(t *testing.T) {
+	ro := &api.SwitchArtifactRollout{ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: api.SwitchConfigNamespace}}
+	ro.Spec.Template = api.SwitchArtifactTemplateSpec{ManagementPolicy: "Manage", Switchlet: &api.ArtifactSwitchletRelease{URL: "https://releases.example/s", SHA256: strings.Repeat("b", 64)}}
+	spec, why := desiredArtifactSpec(ro, "leaf-a", nil)
+	name, bad := artifactRolloutChildName(ro, "leaf-a")
+	if why != "" || bad != "" || name != "leaf-a" || spec.SwitchName != "leaf-a" || !reflect.DeepEqual(spec.Switchlet, ro.Spec.Template.Switchlet) {
+		t.Fatalf("%q %+v %q %q", name, spec, why, bad)
+	}
+	ro.Namespace = "elsewhere"
+	if _, err := (&ArtifactRolloutReconciler{}).input(t.Context(), ro); err == nil || !strings.Contains(err.Error(), api.SwitchConfigNamespace) {
+		t.Fatalf("a rollout where no switch reads: %v", err)
+	}
+}
+
+// The admission policy lists every status field a switch may not write.
+func TestSwitchArtifactPolicyCoversTheStatus(t *testing.T) {
+	policy, err := os.ReadFile("../../config/switch-access/switch_policy.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := reflect.TypeFor[api.SwitchArtifactStatus]()
+	for i := range st.NumField() {
+		name, _, _ := strings.Cut(st.Field(i).Tag.Get("json"), ",")
+		if listed := strings.Contains(string(policy), "oldObject.?status.?"+name+".orValue("); listed != (name != "switchlet") {
+			t.Errorf("status.%s: in the policy %t", name, listed)
+		}
+	}
+}

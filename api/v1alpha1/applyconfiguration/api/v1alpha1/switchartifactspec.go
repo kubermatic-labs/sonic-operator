@@ -8,7 +8,13 @@ package v1alpha1
 // SwitchArtifactSpecApplyConfiguration represents a declarative configuration of the SwitchArtifactSpec type for use
 // with apply.
 type SwitchArtifactSpecApplyConfiguration struct {
-	Bootstrap *ArtifactBootstrapSpecApplyConfiguration `json:"bootstrap,omitempty"`
+	// Switchlet declares the switchlet release of a switch delivered by its
+	// switchlet (spec.configDelivery Switchlet). The switch reads this
+	// object itself, so it must be named after the switch and live in the
+	// sonic-switches namespace. Every other field but switchName and
+	// managementPolicy stays unset.
+	Switchlet *ArtifactSwitchletReleaseApplyConfiguration `json:"switchlet,omitempty"`
+	Bootstrap *ArtifactBootstrapSpecApplyConfiguration    `json:"bootstrap,omitempty"`
 	// BootstrapMigrationFrom explicitly approves replacing the bootstrap
 	// supervisor and policy. It must equal the policySHA256 being replaced;
 	// hostRecovery and unitSHA256 must stay unchanged. The switch still rejects
@@ -20,6 +26,7 @@ type SwitchArtifactSpecApplyConfiguration struct {
 	Activation       *string `json:"activation,omitempty"`
 	SwitchName       *string `json:"switchName,omitempty"`
 	// Baseline must match the independently installed supervisor policy.
+	// Required with files.
 	Baseline         *string                                 `json:"baseline,omitempty"`
 	ManagementPolicy *string                                 `json:"managementPolicy,omitempty"`
 	Files            []ArtifactFileApplyConfiguration        `json:"files,omitempty"`
@@ -30,6 +37,14 @@ type SwitchArtifactSpecApplyConfiguration struct {
 // apply.
 func SwitchArtifactSpec() *SwitchArtifactSpecApplyConfiguration {
 	return &SwitchArtifactSpecApplyConfiguration{}
+}
+
+// WithSwitchlet sets the Switchlet field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Switchlet field is set to the value of the last call.
+func (b *SwitchArtifactSpecApplyConfiguration) WithSwitchlet(value *ArtifactSwitchletReleaseApplyConfiguration) *SwitchArtifactSpecApplyConfiguration {
+	b.Switchlet = value
+	return b
 }
 
 // WithBootstrap sets the Bootstrap field in the declarative configuration to the given value

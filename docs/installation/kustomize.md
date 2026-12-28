@@ -77,6 +77,7 @@ Left off on purpose:
 | `--switchconfig-ownership` | With it the agent deletes the configuration of objects a generation drops. Without it the agent never deletes: removing an object leaves its configuration on the switch. Turn it on only together with the agent's `--switchconfig-ownership-file`, after you have read [Ownership and deletes](/usage/agent#ownership-and-deletes). |
 | `--enable-switchlet-delivery`, `--enable-enrollment` | The switchlet model, not push. See [Switchlet](/usage/switchlet). |
 | `--allow-artifacts` | Agent and file lifecycle through `SwitchArtifact`. See [Site artifacts](/site-artifacts). |
+| `--allow-switchlet-upgrades` | Lets a `SwitchArtifact` replace the switchlet of a switch. Whoever may create one then decides which program runs as root there. See [Switchlet upgrade](/site-artifacts#switchlet-upgrade). |
 | `--allow-frr-migration` | Changes the FRR management mode of a switch. The BGP kinds require `frrcfgd` already provisioned (unified mode); see [Network resources](/usage/network-resources). |
 | `--allow-breakout` | Port breakout is not on the transaction engine yet (#158). |
 | `--allow-host-config` | Management and system configuration (NTP, SNMP, the management interface). |

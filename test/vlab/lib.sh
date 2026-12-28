@@ -42,11 +42,15 @@ VLAB_TLS_DIR="${VLAB_LAB_DIR}/.lab-tls"
 # Port of the provisioning server (ZTP and enrollment) with VLAB_ENROLLMENT=1.
 : "${VLAB_PROVISIONING_PORT:=18090}"
 # 1 makes the generated ZTP script install the switchlet and the rollback
-# watchdog, built from this checkout (095-ztp-install, 096-first-boot and
-# 097-reprovision, each run alone). Needs VLAB_ENROLLMENT=1. up.sh serves the
-# binaries on the kind network's gateway address at VLAB_ARTIFACT_PORT.
+# watchdog, built from this checkout (095-ztp-install, 096-first-boot,
+# 097-reprovision and 099-switchlet-upgrade, each run alone). Needs
+# VLAB_ENROLLMENT=1. up.sh serves the binaries on the kind network's gateway
+# address at VLAB_ARTIFACT_PORT.
 : "${VLAB_ZTP_INSTALL:=}"
 : "${VLAB_ARTIFACT_PORT:=18091}"
+# 1, with VLAB_ZTP_INSTALL=1, also installs the artifact supervisor and lets
+# the cluster upgrade the switchlet (099-switchlet-upgrade).
+: "${VLAB_SWITCHLET_UPGRADE:=}"
 # Lifetime of enrolled switch certificates with VLAB_ENROLLMENT=1, so that
 # the rotation scenario sees a renewal within minutes. The product default
 # is 30 days; 10m is the shortest the signer accepts.

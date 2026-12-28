@@ -304,7 +304,10 @@ func (r *SwitchAccessReconciler) reportObjects(name string, err error) {
 // (docs/design/target-architecture-revised.md, "The switchlet"). The switch
 // reads its own SwitchCommand and writes only its status: issuing a request
 // (the spec) is for users with write access to SwitchCommand, which is what
-// decides who may run commands on the switch.
+// decides who may run commands on the switch. The same holds for its
+// SwitchArtifact: it reads which switchlet it should run and reports what
+// became of it; the admission policy sonic-operator-switch-artifact narrows
+// the status write to status.switchlet.
 func switchRules(name string) []rbacv1.PolicyRule {
 	names := []string{name}
 	return []rbacv1.PolicyRule{
@@ -313,6 +316,8 @@ func switchRules(name string) []rbacv1.PolicyRule {
 		{APIGroups: []string{""}, Resources: []string{"secrets"}, ResourceNames: names, Verbs: []string{"get", "list", "watch"}},
 		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchcommands"}, ResourceNames: names, Verbs: []string{"get", "list", "watch"}},
 		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchcommands/status"}, ResourceNames: names, Verbs: []string{"get", "update", "patch"}},
+		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchartifacts"}, ResourceNames: names, Verbs: []string{"get", "list", "watch"}},
+		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"switchartifacts/status"}, ResourceNames: names, Verbs: []string{"get", "update", "patch"}},
 		// client-go renews leases with update; patch is not needed.
 		{APIGroups: []string{coordinationv1.GroupName}, Resources: []string{"leases"}, ResourceNames: names, Verbs: []string{"get", "update"}},
 	}

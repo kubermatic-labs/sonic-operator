@@ -28,6 +28,8 @@ type enrollmentFlags struct {
 	switchletKeyFile string
 	watchdogURL      string
 	watchdogDigest   string
+	supervisorURL    string
+	supervisorDigest string
 	switchletCeiling string
 	readFile         func(string) ([]byte, error)
 
@@ -59,6 +61,9 @@ func (f *enrollmentFlags) bind(fs *flag.FlagSet) {
 	fs.StringVar(&f.switchletKeyFile, "switchlet-artifact-signing-key-file", "", "PEM public key that verifies the switchlet artifact signature, written into the enrollment bootstrap.")
 	fs.StringVar(&f.watchdogURL, "watchdog-artifact-url", "", "Download URL (http or https) of the rollback watchdog binary (cmd/host-recovery), without which a switchlet refuses to apply. Set together with --switchlet-artifact-url.")
 	fs.StringVar(&f.watchdogDigest, "watchdog-artifact-digest", "", "Digest (sha256:<hex>) of the rollback watchdog binary. The script installs nothing whose digest differs.")
+	fs.StringVar(&f.supervisorURL, "supervisor-artifact-url", "", "Download URL (http or https) of the artifact supervisor binary (cmd/artifact-supervisor). The generated ZTP script then installs it with the switchlet, "+
+		"with a policy under which the switch takes any switchlet release that its SwitchArtifact declares (see --allow-switchlet-upgrades). Needs --switchlet-artifact-url. Off by default.")
+	fs.StringVar(&f.supervisorDigest, "supervisor-artifact-digest", "", "Digest (sha256:<hex>) of the artifact supervisor binary. The script installs nothing whose digest differs.")
 	fs.StringVar(&f.switchletCeiling, "switchlet-write-ceiling", ztp.DefaultSwitchletWriteCeiling, "Local write ceiling (--write-ceiling) of the switchlets the generated ZTP script installs: base,network and optionally traffic-policy, redundancy, host and reboot.")
 	fs.Float64Var(&f.ratePerSource, "enrollment-rate-per-source", enrollment.DefaultRatePerSource,
 		"Requests per second that /ztp and the enrollment endpoints accept from one source address, with --enable-enrollment. "+
@@ -166,6 +171,9 @@ func (f *enrollmentFlags) ztpOptions(issuer ztp.TokenIssuer, restCAData []byte, 
 // without a switchlet URL. A switchlet without its watchdog refuses to apply,
 // so one artifact without the other is refused.
 func (f *enrollmentFlags) switchletInstall() (*ztp.SwitchletInstall, error) {
+	if (f.supervisorURL == "") != (f.supervisorDigest == "") || (f.supervisorURL != "" && f.switchletURL == "") {
+		return nil, fmt.Errorf("--supervisor-artifact-url and --supervisor-artifact-digest must be set together, and with --switchlet-artifact-url: the supervisor upgrades the switchlet that the ZTP script installs")
+	}
 	if f.switchletURL == "" && f.watchdogURL == "" && f.watchdogDigest == "" {
 		return nil, nil
 	}
@@ -175,6 +183,7 @@ func (f *enrollmentFlags) switchletInstall() (*ztp.SwitchletInstall, error) {
 	install := &ztp.SwitchletInstall{
 		Switchlet:    enrollment.SwitchletArtifact{URL: f.switchletURL, Digest: f.switchletDigest},
 		Watchdog:     enrollment.SwitchletArtifact{URL: f.watchdogURL, Digest: f.watchdogDigest},
+		Supervisor:   enrollment.SwitchletArtifact{URL: f.supervisorURL, Digest: f.supervisorDigest},
 		WriteCeiling: f.switchletCeiling,
 	}
 	if err := install.Validate(); err != nil {

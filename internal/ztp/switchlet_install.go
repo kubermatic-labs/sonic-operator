@@ -45,17 +45,26 @@ const (
 // SwitchletInstall is what the generated ZTP script installs on a switch
 // delivered by its switchlet: the switchlet (cmd/agent) and the independent
 // rollback watchdog (cmd/host-recovery), without which the switchlet refuses
-// to apply. Both are single binaries, pinned by digest.
+// to apply, and optionally the artifact supervisor. All are single binaries,
+// pinned by digest.
 type SwitchletInstall struct {
 	Switchlet enrollment.SwitchletArtifact
 	Watchdog  enrollment.SwitchletArtifact
+	// Supervisor is the artifact supervisor (cmd/artifact-supervisor), with
+	// which the switch takes switchlet releases declared in its
+	// SwitchArtifact. Zero installs none.
+	Supervisor enrollment.SwitchletArtifact
 	// WriteCeiling is the switchlet's --write-ceiling.
 	WriteCeiling string
 }
 
 // Validate checks everything that does not depend on the switch.
 func (i *SwitchletInstall) Validate() error {
-	for name, a := range map[string]enrollment.SwitchletArtifact{"switchlet": i.Switchlet, "watchdog": i.Watchdog} {
+	artifacts := map[string]enrollment.SwitchletArtifact{"switchlet": i.Switchlet, "watchdog": i.Watchdog}
+	if i.Supervisor != (enrollment.SwitchletArtifact{}) {
+		artifacts["supervisor"] = i.Supervisor
+	}
+	for name, a := range artifacts {
 		u, err := url.Parse(a.URL)
 		// The parse error repeats the URL, which may hold a credential.
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -108,7 +117,24 @@ type generatedInstallData struct {
 	// stages them as, and Unit is the switchlet's.
 	Files []generatedFile
 	Unit  generatedFile
+	// Supervisor is nil when none is installed.
+	Supervisor *generatedSupervisor
+	// SupervisorJournal is read whether or not this run installs one.
+	SupervisorJournal string
 }
+
+// generatedSupervisor is the artifact supervisor of the script.
+type generatedSupervisor struct {
+	Artifact    generatedArtifact
+	UnitName    string
+	Unit        generatedFile
+	Policy      generatedFile
+	Placeholder string
+}
+
+// policyImage stands for the digest of the switch's SONiC image, which only
+// the script knows.
+const policyImage = "@IMAGE@"
 
 type generatedArtifact struct {
 	URL, Display, SHA256, Path, Program string
@@ -154,12 +180,34 @@ func switchletInstallData(sw *networkingv1alpha1.Switch, install *SwitchletInsta
 		return nil, "", err
 	}
 	encode := base64.StdEncoding.EncodeToString
+	unit := switchletServiceUnit(cfg, sw.Spec.SerialNumber, c.String())
+	var supervisor *generatedSupervisor
+	if install.Supervisor.URL != "" {
+		// An upgrade replaces only a unit that the supervisor generates.
+		unit, err = artifact.AgentUnit(artifact.AgentOptions{HostGuard: true, Transactions: true, Ownership: true, ContainerAccess: true,
+			WriteCeiling: strings.Split(c.String(), ","), Switchlet: &artifact.SwitchletOptions{SerialNumber: sw.Spec.SerialNumber}})
+		if err != nil {
+			return nil, "", err
+		}
+		policy, err := artifact.ProvisionedPolicy(policyImage, strings.TrimPrefix(install.Switchlet.Digest, "sha256:"))
+		if err != nil {
+			return nil, "", err
+		}
+		supervisor = &generatedSupervisor{
+			Artifact: newGeneratedArtifact(install.Supervisor, artifact.SupervisorFile, "sonic-operator-artifact-supervisor"),
+			UnitName: path.Base(artifact.SupervisorUnitFile), Placeholder: policyImage,
+			Unit:   generatedFile{"supervisor.service", artifact.SupervisorUnitFile, "0644", encode([]byte(artifact.SupervisorUnit))},
+			Policy: generatedFile{"policy", artifact.PolicyFile, "0600", encode(policy)},
+		}
+	}
 	return &generatedInstallData{
-		Serial:       sw.Spec.SerialNumber,
-		Switchlet:    newGeneratedArtifact(install.Switchlet, switchletBinary, "sonic-operator-agent"),
-		Watchdog:     newGeneratedArtifact(install.Watchdog, host.RecoveryBinaryFile, "sonic-operator-host-recovery"),
-		Profiles:     known,
-		NeedsProfile: c.Allows(ceiling.Host),
+		Supervisor:        supervisor,
+		SupervisorJournal: artifact.StateDir + "/journal.json",
+		Serial:            sw.Spec.SerialNumber,
+		Switchlet:         newGeneratedArtifact(install.Switchlet, switchletBinary, "sonic-operator-agent"),
+		Watchdog:          newGeneratedArtifact(install.Watchdog, host.RecoveryBinaryFile, "sonic-operator-host-recovery"),
+		Profiles:          known,
+		NeedsProfile:      c.Allows(ceiling.Host),
 		JournalDirs: []string{cfg.JournalDir, cfg.VLANJournalDir, cfg.BreakoutJournalDir, cfg.NetworkJournalDir,
 			cfg.TransactionJournalDir, artifact.OwnershipDir, switchletHostUnitDir, switchletCredentialsDir},
 		TxnJournal:    cfg.TransactionJournalDir,
@@ -174,7 +222,7 @@ func switchletInstallData(sw *networkingv1alpha1.Switch, install *SwitchletInsta
 			{"watchdog.service", host.RecoveryServiceFile, "0644", encode(host.RecoveryServiceUnit())},
 			{"watchdog.timer", host.RecoveryTimerFile, "0644", encode(host.RecoveryTimerUnit())},
 		},
-		Unit: generatedFile{"switchlet.service", "/etc/systemd/system/" + switchletUnit, "0644", encode(switchletServiceUnit(cfg, sw.Spec.SerialNumber, c.String()))},
+		Unit: generatedFile{"switchlet.service", "/etc/systemd/system/" + switchletUnit, "0644", encode(unit)},
 	}, "", nil
 }
 

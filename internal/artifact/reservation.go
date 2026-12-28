@@ -119,7 +119,7 @@ func (e *Engine) restoreAgentDependencyContext(ctx context.Context, now time.Tim
 				return fmt.Errorf("agent recovery content invalid")
 			}
 			if f.Slot == "AgentBinary" {
-				if err := ValidateAgentRelease(e.Policy, Digest(data)); err != nil {
+				if err := ValidateAgentRelease(e.policyFor(j), Digest(data)); err != nil {
 					return err
 				}
 				found = true
