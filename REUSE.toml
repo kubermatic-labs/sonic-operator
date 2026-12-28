@@ -12,6 +12,7 @@ SPDX-PackageDownloadLocation = "https://github.com/ironcore-dev/sonic-operator"
 	    "CODEOWNERS",
 	    "Dockerfile",
 	    "Makefile",
+	    "OWNERS",
 	    "PROJECT",
 	    "config/**",
 	    "go.mod",
