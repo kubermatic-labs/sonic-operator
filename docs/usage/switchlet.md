@@ -4,9 +4,9 @@ In switchlet mode the agent on the switch fetches its configuration from
 kube-apiserver, the way a kubelet does, instead of waiting for the manager to
 push it over gRPC. The manager opens no connection to such a switch. The
 design is in `docs/design/target-architecture-revised.md`, "The switchlet".
-Switchlet mode is off by default: the agent flag `--switchlet`, the manager
-flag `--enable-switchlet-delivery` and the Switch field
-`spec.configDelivery: Switchlet` all have to be set.
+It is the default for new switches. The other way, push delivery, is deprecated
+and removed in the next release; see [Moving a switch to the
+switchlet](switchlet-migration.md).
 
 ## Requirements
 
@@ -36,13 +36,31 @@ spec:
   macAddress: "aa:bb:cc:00:00:01"
   serialNumber: "ABC1234567"
   provisioningGeneration: 1
-  configDelivery: Switchlet   # default Push
+  configDelivery: Switchlet   # set by the manager on a new Switch
 ```
 
-The manager honours the field only when it runs with
-`--enable-switchlet-delivery` (default `false`). Without the flag every
-Switch is delivered by push as before, whatever the field says, so that
-editing a Switch alone cannot stop push delivery to it. A Switch that asks
+If a Switch does not set the field, the manager sets it when it first sees the
+Switch:
+
+- to `Switchlet` on a new Switch;
+- to `Push` on a Switch that a manager of an earlier release already handled.
+  Push was the default then, and nothing was stored for it. Such a Switch has
+  the finalizer `sonic.k8c.io/sonic-operator` or a `status.state`. An upgrade
+  therefore never changes how an existing switch is delivered.
+
+The CRD has no default, because kube-apiserver would also apply it to the
+stored Switches of push delivery. Nothing dials a switch before the field is set.
+`status.configDelivery` shows how the manager delivers to the switch. If the
+field is removed later (`kubectl replace` with a manifest without it), the
+manager sets it to that value again.
+
+While a Switch is delivered by push, its condition `DeliverySupported` is `True`
+with reason `PushDeprecated`, and the manager emits an event with the same
+reason and logs a warning after each start.
+
+The manager honours the field only while it runs with
+`--enable-switchlet-delivery` (default `true`). Without the flag every
+Switch is delivered by push, whatever the field says. A Switch that asks
 for `Switchlet` then reports `SwitchletConnected` `False` with reason
 `SwitchletDeliveryDisabled`.
 

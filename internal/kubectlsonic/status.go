@@ -227,6 +227,10 @@ func (v *switchView) delivery() string {
 		return "-"
 	}
 	if v.sw.Spec.ConfigDelivery == "" {
+		if v.sw.Status.ConfigDelivery != "" {
+			return string(v.sw.Status.ConfigDelivery)
+		}
+		// Only a manager of an earlier release leaves both empty.
 		return string(api.ConfigDeliveryPush)
 	}
 	return string(v.sw.Spec.ConfigDelivery)

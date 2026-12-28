@@ -36,12 +36,18 @@ func AgentAddress(s *networkingv1alpha1.Switch) (string, error) {
 // --enable-switchlet-delivery: the manager never dials such a switch.
 var ErrSwitchlet = errors.New("the switch receives its configuration as a switchlet (spec.configDelivery: Switchlet); the manager opens no connection to it")
 
+// ErrDeliveryNotDeclared is returned instead of an agent client for a Switch
+// without spec.configDelivery while the manager runs with
+// --enable-switchlet-delivery: the Switch controller sets the field first, so
+// that no new switch is dialed that is about to become a switchlet.
+var ErrDeliveryNotDeclared = errors.New("spec.configDelivery is not set yet; the manager sets it and then connects")
+
 // switchletDelivery is the manager flag --enable-switchlet-delivery.
 var switchletDelivery atomic.Bool
 
 // EnableSwitchletDelivery sets whether the manager honours
-// spec.configDelivery: Switchlet. Off (the default), every Switch is
-// delivered by push as before, whatever the field says.
+// spec.configDelivery: Switchlet. Off, every Switch is delivered by push,
+// whatever the field says.
 func EnableSwitchletDelivery(on bool) { switchletDelivery.Store(on) }
 
 // SwitchletDeliveryEnabled reports whether the manager honours
@@ -59,6 +65,9 @@ func DeliveredBySwitchlet(s *networkingv1alpha1.Switch) bool {
 func NewAgentClientForSwitch(ctx context.Context, s *networkingv1alpha1.Switch) (agentCli.SwitchAgentClient, error) {
 	if DeliveredBySwitchlet(s) {
 		return nil, ErrSwitchlet
+	}
+	if s.Spec.ConfigDelivery == "" && SwitchletDeliveryEnabled() {
+		return nil, ErrDeliveryNotDeclared
 	}
 	address, err := AgentAddress(s)
 	if err != nil {

@@ -417,10 +417,11 @@ ConfigDelivery selects how a switch receives its configuration.
 
 _Appears in:_
 - [SwitchSpec](#switchspec)
+- [SwitchStatus](#switchstatus)
 
 | Field | Description |
 | --- | --- |
-| `Push` | ConfigDeliveryPush: the manager dials the switch's agent.<br /> |
+| `Push` | ConfigDeliveryPush: the manager dials the switch's agent. Deprecated:<br />it is removed in the next release.<br /> |
 | `Switchlet` | ConfigDeliverySwitchlet: the switch's agent watches its own<br />SwitchConfig in kube-apiserver; the manager never dials the switch.<br /> |
 
 
@@ -3953,7 +3954,7 @@ _Appears in:_
 | `serialNumber` _string_ | SerialNumber is the hardware serial number of the switch. Enrollment<br />binds the join token to it and to MacAddress, so both are required<br />once provisioningGeneration is set. |  | MaxLength: 128 <br /> |
 | `provisioningGeneration` _integer_ | ProvisioningGeneration identifies the switch's current enrolled<br />identity. Setting it to a positive value, or increasing it, opens a<br />provisioning window in which the switch can redeem a single-use join<br />token for a client certificate named switch:<name>:<tag>:<generation>,<br />where tag is derived from the Switch's UID (see SwitchIdentityTag), so<br />an identity never outlives the Switch object it was issued for. Zero,<br />the default, leaves the switch out of enrollment. It must not decrease.<br />Enrollment is active only when the manager runs with --enable-enrollment. |  | Minimum: 0 <br /> |
 | `enrollment` _[SwitchEnrollment](#switchenrollment)_ | Enrollment configures how the switch enrolls. |  |  |
-| `configDelivery` _[ConfigDelivery](#configdelivery)_ | ConfigDelivery selects how the switch receives its configuration.<br />Push (the default) lets the manager dial the switch's agent. Switchlet<br />means the switch's agent watches its own SwitchConfig in kube-apiserver<br />with its enrolled client certificate: the manager then opens no<br />connection to the switch, neither to deliver SwitchConfig generations<br />nor for any per-kind write or observation. The manager honours<br />Switchlet only when it runs with --enable-switchlet-delivery (off by<br />default); without it the switch is delivered by push. |  | Enum: [Push Switchlet] <br /> |
+| `configDelivery` _[ConfigDelivery](#configdelivery)_ | ConfigDelivery selects how the switch receives its configuration.<br />Switchlet means the switch's agent watches its own SwitchConfig in<br />kube-apiserver with its enrolled client certificate: the manager then<br />opens no connection to the switch, neither to deliver SwitchConfig<br />generations nor for any per-kind write or observation. Push lets the<br />manager dial the switch's agent; it is deprecated and removed in the<br />next release. If the field is not set, the manager sets it: to<br />Switchlet on a new Switch, and to Push on a Switch that a manager of an<br />earlier release already handled, because Push was the default then. The<br />manager honours Switchlet, and sets the field, only while it runs with<br />--enable-switchlet-delivery (on by default); without it the switch is<br />delivered by push. |  | Enum: [Push Switchlet] <br /> |
 | `paused` _boolean_ | Paused stops the manager from starting any new write to this switch:<br />no new SwitchConfig generation is written or sent, and no per-kind<br />write, recovery, VLAN authority change, breakout, host configuration<br />or artifact stage reaches the switch. Reads continue. A SwitchConfig<br />generation, host transaction or artifact candidate the switch already<br />applied is still confirmed, or rolled back by the switch at its<br />deadline. Deletions of the switch's objects are held: their<br />finalizers stay until the switch is resumed. The Switch reports the<br />pause in its Paused condition, and every held object in its<br />conditions with reason SwitchPaused. Set it to false to resume. |  |  |
 | `pauseReason` _string_ | PauseReason is a free-text note on why the switch is paused, for<br />example a change ticket. It is shown in the Paused condition and in<br />the message of every hold. It has no effect on its own. |  | MaxLength: 256 <br /> |
 | `ports` _[PortSpec](#portspec) array_ | Ports the physical ports available on the Switch. |  |  |
@@ -4030,6 +4031,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `state` _[SwitchState](#switchstate)_ | State represents the high-level state of the Switch. |  |  |
+| `configDelivery` _[ConfigDelivery](#configdelivery)_ | ConfigDelivery is how the manager delivers configuration to the<br />switch. The manager restores spec.configDelivery from it if the field<br />is removed. |  |  |
 | `ports` _[PortStatus](#portstatus) array_ | Ports represents the status of each port on the Switch. |  |  |
 | `macAddress` _string_ | MACAddress is the MAC address assigned to this switch. |  |  |
 | `firmwareVersion` _string_ | FirmwareVersion is the firmware version running on this switch. |  |  |

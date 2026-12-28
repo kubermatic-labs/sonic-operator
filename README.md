@@ -12,8 +12,8 @@ A Kubernetes-native operator for onboarding and managing bare-metal network swit
 
 ## Components
 - **Controller manager**: reconciles CRDs and updates status.
-- **Switch agent**: runs on the switch; gRPC API for device/interface operations.
-- **Provisioning server**: serves ZTP scripts and ONIE installers over HTTP.
+- **Switch agent**: runs on the switch as switchlet: it fetches the switch's configuration from kube-apiserver and applies it in a transaction.
+- **Provisioning server**: serves ZTP scripts, enrollment and ONIE installers.
 
 ## CRDs
 - `Switch`: physical switch and management connectivity.
@@ -25,24 +25,20 @@ Start at `docs/README.md`.
 
 ## Installation
 
-The operator is installed with Kustomize, in one of two profiles. There is no
-Helm chart and no release bundle yet.
-
-| Profile | What the manager does |
-| --- | --- |
-| `config/install/observe-only` (default) | Reads the switches and compiles each switch's `SwitchConfig`; writes nothing to a switch. |
-| `config/install/push-managed` | Also delivers each `SwitchConfig` to the switch's agent through the agent's transaction engine, for objects in `managementPolicy: Manage`. |
-
-Prerequisites: Kubernetes 1.30 or later, the manager's agent client
-certificate (`hack/agent-pki.sh`, or cert-manager) and an agent on each
-switch. Then:
+The operator is installed with Kustomize. There is no Helm chart and no release
+bundle yet. The profile `config/install/switchlet` installs the manager, the
+provisioning server and the CSR approver on Kubernetes 1.30 or later. It needs a
+ConfigMap with the addresses of your site and a certificate first:
 
 ```sh
-kubectl apply --server-side -k config/install/observe-only
+kubectl apply --server-side -k config/install/switchlet
 ```
 
-The full guide, with certificates, the flags of each profile, optional
-components, upgrade and uninstall, is
+The profiles `observe-only` and `push-managed`, in which the manager connects to
+an agent on each switch, are deprecated and removed in the next release.
+
+The full guide, with these values, the flags, optional components, upgrade and
+uninstall, is
 [docs/installation/kustomize.md](docs/installation/kustomize.md). To bring the
 first switch under the operator, see
 [docs/installation/first-switch.md](docs/installation/first-switch.md). To

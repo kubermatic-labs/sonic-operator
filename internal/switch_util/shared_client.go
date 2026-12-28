@@ -65,6 +65,9 @@ func SharedAgentClientForSwitch(ctx context.Context, s *networkingv1alpha1.Switc
 		ForgetSwitch(s.UID)
 		return nil, ErrSwitchlet
 	}
+	if s.Spec.ConfigDelivery == "" && SwitchletDeliveryEnabled() {
+		return nil, ErrDeliveryNotDeclared
+	}
 	// A deleting Switch must not repopulate the cache after ForgetSwitch.
 	if s.UID == "" || !s.DeletionTimestamp.IsZero() {
 		return NewAgentClientForSwitch(ctx, s)

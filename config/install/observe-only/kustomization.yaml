@@ -1,4 +1,7 @@
-# Install profile "observe-only", the default. The manager reads every switch
+# DEPRECATED with push delivery, which reads the switches over gRPC; it is
+# removed in the next release. Use the switchlet profile.
+#
+# Install profile "observe-only". The manager reads every switch
 # it can reach and writes nothing to any switch:
 #
 #   kubectl apply --server-side -k config/install/observe-only
@@ -22,7 +25,7 @@
 #     it. The manager needs it to read from the agents at all. The pod does
 #     not start until the Secret sonic-operator-agent-client-tls and the
 #     ConfigMap sonic-operator-agent-ca-bundle exist, see
-#     docs/installation/kustomize.md;
+#     docs/installation/push-delivery.md;
 #   - resource requests and limits (unmeasured, see manager_patch.yaml).
 #
 # Pin the image before you apply, for example:

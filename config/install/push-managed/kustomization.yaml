@@ -1,3 +1,6 @@
+# DEPRECATED: push delivery is removed in the next release. Use the switchlet
+# profile, and move existing switches as docs/usage/switchlet-migration.md says.
+#
 # Install profile "push-managed": the observe-only profile plus push delivery
 # of each Switch's SwitchConfig through the agent's transaction engine:
 #
@@ -6,7 +9,7 @@
 # The manager then writes to a switch only for objects in
 # managementPolicy: Manage, of the kinds below, and only what the agent's
 # local write ceiling allows. Every flag, and every flag it leaves off, is
-# explained in docs/installation/kustomize.md.
+# explained in docs/installation/push-delivery.md.
 #
 #   --observe-only=false              lifts the manager's global write guard
 #   --allow-network-config            write gate of the network kinds (ports,

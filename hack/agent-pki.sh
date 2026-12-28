@@ -19,7 +19,7 @@
 # private key is written with mode 0600 and never printed. Existing files are
 # never overwritten: to renew, move the old directory aside first (keep it
 # until the new certificate works). Lifetimes in days: CA_DAYS (default
-# 1825) and DAYS (default 365). See docs/installation/kustomize.md.
+# 1825) and DAYS (default 365). See docs/installation/push-delivery.md.
 
 set -euo pipefail
 umask 077

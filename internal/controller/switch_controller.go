@@ -30,6 +30,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -59,8 +60,13 @@ type SwitchReconciler struct {
 	// Now overrides the clock in tests.
 	Now func() time.Time
 
+	// Recorder emits the warnings about push delivery. Optional.
+	Recorder events.EventRecorder
+
 	// leases is what the manager saw of the switchlets' Leases.
 	leases switchletLeases
+	// pushWarned holds the UIDs of the Switches warned about push delivery.
+	pushWarned sync.Map
 }
 
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=switches,verbs=get;list;watch;create;update;patch;delete
@@ -96,6 +102,7 @@ func (r *SwitchReconciler) delete(ctx context.Context, log logr.Logger, s *netwo
 
 	switchUtil.ForgetSwitch(s.UID)
 	r.leases.forget(r.switchNamespace(), s.Name)
+	r.pushWarned.Delete(s.UID)
 
 	if _, err := clientutils.PatchEnsureNoFinalizer(ctx, r.Client, s, networkingv1alpha1.SwitchFinalizer); err != nil {
 		return ctrl.Result{}, err
@@ -108,7 +115,7 @@ func (r *SwitchReconciler) delete(ctx context.Context, log logr.Logger, s *netwo
 func (r *SwitchReconciler) reconcile(ctx context.Context, log logr.Logger, s *networkingv1alpha1.Switch) (result ctrl.Result, retErr error) {
 	log.Info("Reconciling Switch")
 
-	if modified, err := clientutils.PatchEnsureFinalizer(ctx, r.Client, s, networkingv1alpha1.SwitchFinalizer); err != nil || modified {
+	if modified, err := r.ensureDeclared(ctx, log, s); err != nil || modified {
 		return ctrl.Result{}, err
 	}
 
@@ -134,6 +141,7 @@ func (r *SwitchReconciler) reconcile(ctx context.Context, log logr.Logger, s *ne
 	}()
 
 	setPausedCondition(s)
+	r.setDeliveryStatus(log, s)
 
 	if switchUtil.DeliveredBySwitchlet(s) {
 		// The manager never dials a switchlet. Its heartbeat is its Lease,
@@ -327,6 +335,9 @@ func closeAgentClient(agentClient agentclient.SwitchAgentClient) error {
 func (r *SwitchReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.APIReader == nil {
 		r.APIReader = mgr.GetAPIReader()
+	}
+	if r.Recorder == nil {
+		r.Recorder = mgr.GetEventRecorder("sonic-switch")
 	}
 	b := ctrl.NewControllerManagedBy(mgr).
 		// Own status patches must not re-trigger reconciliation; the periodic

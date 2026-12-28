@@ -208,6 +208,13 @@ for service in $(kubectl get -n c9s-clos svc -o jsonpath='{.items[*].metadata.na
     if [[ "$service" == *sonic* ]]; then
       # An enrolled switch has its real MAC address in its Switch object.
       mac=$(kubectl get switch "$service" -o jsonpath='{.spec.macAddress}' 2>/dev/null || true)
+      # New Switches default to the switchlet; the agent container is push
+      # delivery. A Switch that a scenario moved to its switchlet stays so.
+      delivery=""
+      if [ "${CLOS_AGENT:-container}" != none ]; then
+        delivery=$(kubectl get switch "$service" -o jsonpath='{.spec.configDelivery}' 2>/dev/null || true)
+        delivery="configDelivery: ${delivery:-Push}"
+      fi
       cat <<EOF | kubectl apply -f -
       apiVersion: sonic.k8c.io/v1alpha1
       kind: Switch
@@ -224,6 +231,7 @@ for service in $(kubectl get -n c9s-clos svc -o jsonpath='{.items[*].metadata.na
           credentials:
             name: switchcredentials-sample
         macAddress: "${mac:-aa:bb:cc:dd:ee:ff}"
+        ${delivery}
 EOF
     fi
   fi

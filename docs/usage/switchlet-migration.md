@@ -5,14 +5,19 @@ A switch that the manager configured by push is moved to its
 place: the switchlet refuses a switch whose journals hold push records
 (`PushDeliveryState`).
 
+Move every switch before you install the next release, which can no longer
+deliver by push. `kubectl get switches -o
+custom-columns=NAME:.metadata.name,DELIVERY:.status.configDelivery` lists what is
+left.
+
 The reinstall erases the switch. It is out of service from step 3 until its
 switchlet applied the SwitchConfig in step 4. Move one switch at a time, see
 [Order in the fleet](#order-in-the-fleet).
 
 ## Before you start
 
-- The manager runs with `--enable-switchconfig-compiler`,
-  `--enable-switchlet-delivery` and `--enable-enrollment`, and the CSR approver
+- The manager runs with `--enable-switchconfig-compiler` and
+  `--enable-enrollment`, not with `--enable-switchlet-delivery=false`, and the CSR approver
   is deployed.
 - The provisioning server serves the SONiC installer and the ZTP script, and
   the four artifact flags are set, so that ZTP [installs the

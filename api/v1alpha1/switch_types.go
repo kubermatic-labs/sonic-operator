@@ -264,7 +264,8 @@ func SwitchIdentityUsername(switchName string, uid types.UID, provisioningGenera
 type ConfigDelivery string
 
 const (
-	// ConfigDeliveryPush: the manager dials the switch's agent.
+	// ConfigDeliveryPush: the manager dials the switch's agent. Deprecated:
+	// it is removed in the next release.
 	ConfigDeliveryPush ConfigDelivery = "Push"
 	// ConfigDeliverySwitchlet: the switch's agent watches its own
 	// SwitchConfig in kube-apiserver; the manager never dials the switch.
@@ -283,6 +284,11 @@ func (s *Switch) UsesSwitchlet() bool {
 // in ConfigDelivery Switchlet renews its Lease. It is False with a reason
 // when the Lease lapsed or the switch's client certificate expired.
 const SwitchConditionSwitchletConnected = "SwitchletConnected"
+
+// SwitchConditionDeliverySupported warns about the way the Switch gets its
+// configuration: it is True with reason PushDeprecated while the manager
+// delivers by push, and absent on a Switch with switchlet delivery.
+const SwitchConditionDeliverySupported = "DeliverySupported"
 
 // SwitchConditionPaused is True while spec.paused is set: the manager starts
 // no new write to the switch.
@@ -392,13 +398,17 @@ type SwitchSpec struct {
 	Enrollment *SwitchEnrollment `json:"enrollment,omitempty"`
 
 	// ConfigDelivery selects how the switch receives its configuration.
-	// Push (the default) lets the manager dial the switch's agent. Switchlet
-	// means the switch's agent watches its own SwitchConfig in kube-apiserver
-	// with its enrolled client certificate: the manager then opens no
-	// connection to the switch, neither to deliver SwitchConfig generations
-	// nor for any per-kind write or observation. The manager honours
-	// Switchlet only when it runs with --enable-switchlet-delivery (off by
-	// default); without it the switch is delivered by push.
+	// Switchlet means the switch's agent watches its own SwitchConfig in
+	// kube-apiserver with its enrolled client certificate: the manager then
+	// opens no connection to the switch, neither to deliver SwitchConfig
+	// generations nor for any per-kind write or observation. Push lets the
+	// manager dial the switch's agent; it is deprecated and removed in the
+	// next release. If the field is not set, the manager sets it: to
+	// Switchlet on a new Switch, and to Push on a Switch that a manager of an
+	// earlier release already handled, because Push was the default then. The
+	// manager honours Switchlet, and sets the field, only while it runs with
+	// --enable-switchlet-delivery (on by default); without it the switch is
+	// delivered by push.
 	// +optional
 	// +kubebuilder:validation:Enum=Push;Switchlet
 	ConfigDelivery ConfigDelivery `json:"configDelivery,omitempty"`
@@ -523,6 +533,12 @@ type SwitchStatus struct {
 	// State represents the high-level state of the Switch.
 	// +optional
 	State SwitchState `json:"state,omitempty"`
+
+	// ConfigDelivery is how the manager delivers configuration to the
+	// switch. The manager restores spec.configDelivery from it if the field
+	// is removed.
+	// +optional
+	ConfigDelivery ConfigDelivery `json:"configDelivery,omitempty"`
 
 	// Ports represents the status of each port on the Switch.
 	// +optional

@@ -1,0 +1,35 @@
+# Install profile "switchlet", the recommended one: every switch enrolls once
+# and its switchlet fetches the SwitchConfig from kube-apiserver. The manager
+# opens no connection to a switch:
+#
+#   kubectl apply --server-side -k config/install/switchlet
+#
+# It installs config/default (CRDs, RBAC, the manager, its metrics Service and
+# the intent-products admission policy, which needs Kubernetes 1.30 or later),
+# config/switchconfig (the sonic-switches namespace), config/enrollment (the
+# sonic-enrollment namespace), config/switch-access (the CSR approver in its
+# own Deployment, the access of the switches and the admission policies that
+# confine it) and the provisioning server.
+#
+# The addresses and artifacts of your site come from the ConfigMap
+# sonic-operator-switchlet-install, and the certificate of the provisioning
+# server from the Secret sonic-operator-provisioning-tls, both in
+# sonic-operator-system. The manager's pod does not start until both exist, see
+# docs/installation/kustomize.md. The cluster must meet the requirements in
+# docs/usage/provisioning.md (kubectl sonic preflight).
+#
+# Pin the image before you apply, for example:
+#   cd config/install/switchlet && kustomize edit set image \
+#     controller=ghcr.io/kubermatic-labs/sonic-operator-controller-manager:sha-<commit>
+resources:
+- ../../default
+- ../../switchconfig
+- ../../enrollment
+- ../../switch-access
+components:
+- manager
+- ../components/provisioning-server
+images:
+- name: controller
+  newName: ghcr.io/kubermatic-labs/sonic-operator-controller-manager
+  newTag: latest

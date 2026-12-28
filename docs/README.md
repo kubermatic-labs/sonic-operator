@@ -4,8 +4,9 @@ This directory contains the documentation for sonic-operator.
 
 ## Getting started
 - `quickstart.md`: where to start.
-- `installation/kustomize.md`: installation with the kustomize install profiles (`installation/helm.md`: there is no chart).
+- `installation/kustomize.md`: installation with the kustomize install profile (`installation/helm.md`: there is no chart).
 - `installation/first-switch.md`: bringing the first switch under the operator.
+- `installation/push-delivery.md`, `installation/push-first-switch.md`: push delivery (deprecated).
 - `architecture.md`: components and high-level flow.
 
 ## Concepts
@@ -15,7 +16,7 @@ This directory contains the documentation for sonic-operator.
 ## Usage
 - `usage/getting-started.md`: build and deploy from a checkout, for development.
 - `usage/provisioning.md`: ZTP scripts and ONIE installer delivery.
-- `usage/agent.md`: the switch agent and its gRPC API.
+- `usage/agent.md`: the switch agent.
 - `usage/switchlet.md`: switchlet mode, where the switch watches its SwitchConfig in kube-apiserver.
 - `usage/switchlet-migration.md`: moving a push-managed switch to the switchlet by reinstalling it.
 - `usage/switchcommand.md`: operator commands through SwitchCommand, and the kubectl sonic plugin.

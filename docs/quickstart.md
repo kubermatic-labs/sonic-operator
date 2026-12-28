@@ -4,11 +4,10 @@ This guide points you to the steps needed to install sonic-operator and manage y
 
 ## Installation
 
-- [Install with Kustomize](/installation/kustomize): the install profiles
-  `observe-only` (default) and `push-managed`, certificates, upgrade and
-  uninstall. There is no Helm chart.
-- [First switch](/installation/first-switch): register one switch, check what
-  the operator sees, and let it manage one object.
+- [Install with Kustomize](/installation/kustomize): the install profile
+  `switchlet`, the values of your site, upgrade and uninstall. There is no Helm chart.
+- [First switch](/installation/first-switch): let one switch install itself, check
+  what it reports, and let it apply one object.
 
 ## Usage
 

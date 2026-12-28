@@ -2,362 +2,162 @@
 
 The operator is installed from the kustomizations in this repository. There is
 no Helm chart and no release bundle yet. This page installs the cluster side:
-the manager, its CRDs, RBAC and namespaces. The agent on each switch is
-installed separately; see [First switch](/installation/first-switch).
+the manager, the CSR approver, their CRDs, RBAC and namespaces. The switches
+install their side themselves at their first boot; see
+[First switch](/installation/first-switch).
 
-## Profiles
+An installation that still pushes configuration to its switches is described in
+[Push delivery (deprecated)](/installation/push-delivery).
 
-Each profile is one kustomization that you apply with one command.
+## The profile
 
-| Profile | Command | What the manager does |
-| --- | --- | --- |
-| `observe-only` (default) | `kubectl apply --server-side -k config/install/observe-only` | Reads every switch it can reach and compiles each switch's `SwitchConfig`. Writes nothing to any switch. |
-| `push-managed` | `kubectl apply --server-side -k config/install/push-managed` | As `observe-only`, and delivers each switch's `SwitchConfig` to its agent through the agent's transaction engine, for objects in `managementPolicy: Manage` of the network kinds. |
+`config/install/switchlet` installs everything with one command. Each switch
+enrolls once, and its [switchlet](/usage/switchlet) then fetches its
+configuration from kube-apiserver. The manager opens no connection to a switch.
 
-Both profiles install:
+| Part | What it is |
+| --- | --- |
+| `config/default` | The CRDs, the manager's ServiceAccount and RBAC, the Deployment `sonic-operator-controller-manager` in `sonic-operator-system`, its metrics Service (HTTPS, port 8443, token authentication) and the `ValidatingAdmissionPolicy` of `config/intent-products` |
+| `config/switchconfig` | The namespace `sonic-switches`, and the Role with which the manager writes `SwitchConfig`s and per-switch Secrets there |
+| `config/enrollment` | The namespace `sonic-enrollment` for the hashed join tokens |
+| `config/switch-access` | The CSR approver, a Deployment of its own under its own ServiceAccount, and the RBAC and admission policies that confine a switch to its own objects |
+| `components/provisioning-server` | The provisioning server over HTTPS on port 8082 (ZTP scripts, enrollment, ONIE installers), the `ClusterIP` Service `sonic-operator-provisioning` and an empty ONIE configuration |
 
-- `config/default`: the CRDs, the manager's ServiceAccount and RBAC, the
-  manager Deployment `sonic-operator-controller-manager` in
-  `sonic-operator-system`, its metrics Service (HTTPS, port 8443, token
-  authentication) and the `ValidatingAdmissionPolicy` of
-  `config/intent-products`;
-- `config/switchconfig`: the namespace `sonic-switches` and the Role there
-  with which the manager writes `SwitchConfig`s and per-switch Secrets.
-
-They do not install `config/enrollment`, `config/switch-access` (the CSR
-approver), `config/switchcommand-reboot`, `config/switchcommand-release` or
-`config/audit`. Push delivery needs none of them: they belong to switch
-enrollment and the [switchlet](/usage/switchlet), and to
+It does not install `config/switchcommand-reboot`,
+`config/switchcommand-release` or `config/audit`; see
 [SwitchCommand](/usage/switchcommand).
 
-Both profiles change the manager of `config/default` the same way, apart from
-its flags:
-
-- the agent client certificate is mounted at
-  `/etc/sonic-operator/agent-client-tls` and `SONIC_AGENT_TLS_CERT_FILE`,
-  `SONIC_AGENT_TLS_KEY_FILE` and `SONIC_AGENT_TLS_CA_FILE` point at it (see
-  [Certificates](#certificates)). The manager needs it in either profile: it
-  reads from the agents over the same mutual TLS connection that it writes
-  over. `SONIC_AGENT_TLS_SERVER_NAME` is not set, so the manager checks each
-  agent's certificate against that switch's `spec.management.host`;
-- the `control-kubeconfig` volume and `--bootstrap-control-kubeconfig-file`
-  of `config/manager` are removed. They serve `injectControlKubeconfig` of
-  generated ZTP scripts, a lab feature;
-- resources: requests `cpu: 100m`, `memory: 256Mi`, limit `memory: 1Gi`, no
-  CPU limit. These are not measured. The manager caches more than thirty
-  kinds cluster-wide, so memory grows with the number of objects, and the
-  128Mi limit of the kubebuilder scaffold leaves little room for that. Check
-  `kubectl top pod -n sonic-operator-system` on your installation and adjust.
-
-### Flags of `observe-only`
+### Flags
 
 | Flag | Why |
 | --- | --- |
-| `--leader-elect` | One active manager. |
-| `--health-probe-bind-address=:8081` | Liveness and readiness probes. |
-| `--metrics-bind-address=:8443` | Metrics over HTTPS, as `config/default`. |
-| `--observe-only=true` | The default, set explicitly: no device writes, no provisioning server. |
-| `--enable-switchconfig-compiler` | Compiles each switch's objects into its `SwitchConfig` in `sonic-switches`. It writes nothing to a switch, so you can review what would be delivered before you enable delivery. |
-
-### Flags of `push-managed`
-
-| Flag | Why |
-| --- | --- |
-| `--leader-elect`, `--health-probe-bind-address=:8081`, `--metrics-bind-address=:8443` | As above. |
-| `--observe-only=false` | Lifts the manager's global write guard. Each object still needs `managementPolicy: Manage`, and the agent's local write ceiling still applies. |
-| `--allow-network-config` | The manager's write gate of the network kinds: ports, port channels, VLANs (in `Additive` and `Owned` policy), VRFs, L3 interfaces, static routes, BGP and BGP peers. Without it these kinds are not written, also not through the `SwitchConfig` (`Applied=False`, reason `WritesDisabled`). |
-| `--enable-switchconfig-compiler` | Compiles the `SwitchConfig`; required by `--deliver-switchconfig`. |
-| `--deliver-switchconfig` | Delivers each `SwitchConfig` generation to the switch's agent over the existing mTLS gRPC connection and reports `appliedGeneration`, `Configured`, `Running` and `Persisted`. The per-kind reconcilers of the delivered kinds then only observe. See [Resources](/concepts/resources#switchconfig). |
-| `--switchconfig-recovery-on-switch` | Leaves recovery of the delivered kinds to the agent's transaction engine and its watchdog, and makes every delivery require the transaction engine: an agent without `--switchconfig-transactions` refuses the generation with `TRANSACTION_REQUIRED` and writes nothing. See [Recovery without the controller](/usage/agent#recovery-without-the-controller). |
+| `--leader-elect`, `--health-probe-bind-address=:8081`, `--metrics-bind-address=:8443` | One active manager, probes, metrics over HTTPS. |
+| `--observe-only=false` | The provisioning server does not run with the default `true`. A switch is still changed only for objects in `managementPolicy: Manage`, and only within the write ceiling of its switchlet. |
+| `--enable-switchconfig-compiler` | Compiles the objects of each switch into its `SwitchConfig`. |
+| `--enable-enrollment` and the flags below | Opens provisioning windows, and issues join tokens in the ZTP script. |
+| `--http-server-*`, `--ztp-mode`, `--onie-*` | The provisioning server. |
 
 Left off on purpose:
 
 | Flag | Why it is off |
 | --- | --- |
-| `--switchconfig-ownership` | With it the agent deletes the configuration of objects a generation drops. Without it the agent never deletes: removing an object leaves its configuration on the switch. Turn it on only together with the agent's `--switchconfig-ownership-file`, after you have read [Ownership and deletes](/usage/agent#ownership-and-deletes). |
-| `--enable-switchlet-delivery`, `--enable-enrollment` | The switchlet model, not push. See [Switchlet](/usage/switchlet). |
-| `--allow-artifacts` | Agent and file lifecycle through `SwitchArtifact`. See [Site artifacts](/site-artifacts). |
 | `--allow-switchlet-upgrades` | Lets a `SwitchArtifact` replace the switchlet of a switch. Whoever may create one then decides which program runs as root there. See [Switchlet upgrade](/site-artifacts#switchlet-upgrade). |
-| `--allow-frr-migration` | Changes the FRR management mode of a switch. The BGP kinds require `frrcfgd` already provisioned (unified mode); see [Network resources](/usage/network-resources). |
-| `--allow-breakout` | Port breakout is not on the transaction engine yet (#158). |
-| `--allow-host-config` | Management and system configuration (NTP, SNMP, the management interface). |
-| `--allow-traffic-policy`, `--allow-redundancy`, `--allow-authoritative-vlans` | ACL/QoS/buffers, MLAG and EVPN/VXLAN, and authoritative VLANs are outside the first rollout. |
-| `--switchconfig-staged-rollout`, `--enable-intent-compiler` | Fabric-wide rollout and the tenant intent layer. |
-| `--http-server-address` | The provisioning server; see the [provisioning-server component](#optional-components). |
+| `--switchlet-write-ceiling` | The default is `base,network`. Add `traffic-policy`, `redundancy` or `host` in your overlay before you install switches that need ACLs, QoS and buffers, MLAG and EVPN/VXLAN, or management and system settings. It is written at the installation of a switch. |
+| `--switchconfig-staged-rollout`, `--enable-intent-compiler` | [Fabric-wide rollout](/usage/staged-rollout) and the [tenant intent layer](/usage/intent). |
 
-The agent applies only what both sides allow. For `push-managed` the agent
-needs `--write-ceiling=base,network`, `--switchconfig-transactions` with its
-journal directories and the rollback watchdog; see
-[First switch](/installation/first-switch), step 2.
+The manager requests `cpu: 100m` and `memory: 256Mi`, with a limit of
+`memory: 1Gi`. These are not measured. The manager caches more than thirty
+kinds cluster-wide, so memory grows with the number of objects. Check
+`kubectl top pod -n sonic-operator-system` and adjust.
 
 ## Prerequisites
 
-- Kubernetes 1.30 or later. `config/default` installs a
-  `ValidatingAdmissionPolicy` (`admissionregistration.k8s.io/v1`), which is
-  served from 1.30 on.
-- For switches that run as switchlet, the cluster must also meet the
+- Kubernetes 1.30 or later, and a cluster that meets the
   [cluster requirements](/usage/provisioning#cluster-requirements) of
-  enrollment. Push delivery does not need them.
+  enrollment. Some managed control planes do not sign the client certificates;
+  no switch can enroll there. Check it first with `kubectl sonic preflight`.
 - `kubectl` with its built-in kustomize (kustomize v5; checked with kubectl
-  1.34), and permission to create CRDs, ClusterRoles, namespaces and
-  admission policies.
+  1.34), and permission to create CRDs, ClusterRoles, namespaces and admission
+  policies.
 - The manager image. There is no release yet. Every push to `main` that
   changes more than documentation publishes
   `ghcr.io/kubermatic-labs/sonic-operator-controller-manager` with the tags
-  `latest`, `main` and `sha-<short commit>` (`.github/workflows/publish-docker.yml`).
-  The profiles use `latest`; pin a `sha-` tag before you install (below). If
-  your cluster cannot pull from there, build and push the image yourself:
-  `make docker-build docker-push IMG=<registry>/sonic-operator:<tag>`.
-- The manager pod must reach every switch's `spec.management.host` on
-  `spec.management.port` (the agent's gRPC port) over TCP. Nothing in these
-  kustomizations restricts egress.
-- `openssl` on the machine where you issue certificates. The CA and the
-  switches' certificates are issued with it also when cert-manager issues the
-  manager's.
-- Optional: cert-manager, for the
-  [agent-client-cert-manager component](#with-cert-manager); the Prometheus
-  Operator, for the [prometheus component](#optional-components).
+  `latest`, `main` and `sha-<short commit>`. The profile uses `latest`; pin a
+  `sha-` tag before you install. If your cluster cannot pull from there, build
+  and push the image yourself: `make docker-build docker-push
+  IMG=<registry>/sonic-operator:<tag>`.
+- The switchlet and the rollback watchdog as files on an HTTP or HTTPS server
+  that the switches reach while they run ZTP. They are the
+  [release assets](/development/releasing) `host-artifact-agent-linux-amd64` and
+  `host-artifact-watchdog-linux-amd64`; from a checkout, `make
+  host-artifact-binaries` builds `agent` and `watchdog` in
+  `bin/host-artifact-release`.
+- The switches reach kube-apiserver and the provisioning server. The manager
+  needs no route to the switches.
 
-## Pin the image
-
-With the `kustomize` binary (`make kustomize` installs it in `bin/`):
-
-```sh
-cd config/install/observe-only
-kustomize edit set image \
-  controller=ghcr.io/kubermatic-labs/sonic-operator-controller-manager:sha-<commit>
-cd -
-```
-
-`push-managed` builds on `observe-only` and uses the same image. If you keep
-your own overlay (see [Optional components](#optional-components)), set the
-image there instead and leave the repository unchanged.
-
-## Certificates
-
-The manager connects to each agent over gRPC with mutual TLS:
-
-| Certificate | Held by | Used for | Issued by |
-| --- | --- | --- | --- |
-| CA | You (offline), or the cluster for cert-manager | Signs the two below | `hack/agent-pki.sh ca` |
-| Manager client certificate | Secret `sonic-operator-agent-client-tls` in `sonic-operator-system` | The manager's identity towards every agent; extended key usage client auth | `hack/agent-pki.sh manager`, or cert-manager |
-| Agent server certificate, one per switch | The switch, `/etc/sonic-operator-agent/` | The agent's identity; extended key usage server auth; SAN = the switch's `spec.management.host` | `hack/agent-pki.sh switch` |
-| CA bundle | ConfigMap `sonic-operator-agent-ca-bundle` (key `ca.crt`), and `ca.crt` on each switch | The manager verifies the agents with it; the agents verify the manager with it (`--tls-client-ca-file`) | You |
-
-How the names are checked:
-
-- The manager dials `spec.management.host:spec.management.port`. With
-  `SONIC_AGENT_TLS_SERVER_NAME` unset (as in both profiles), it checks the
-  agent's certificate against `spec.management.host`: an IP address must be
-  an IP SAN, a name a DNS SAN. A certificate of one switch is therefore not
-  accepted for another. If you set `SONIC_AGENT_TLS_SERVER_NAME`, every agent
-  certificate must carry that one name instead, and every switch's
-  certificate is accepted for every other switch; the lab does this, do not
-  do it in production.
-- The agent accepts any client certificate that its `--tls-client-ca-file`
-  verifies for client authentication. It does not check the common name. A
-  switch's own server certificate is not accepted as a client certificate,
-  because it lacks the client auth usage. Use a CA for this purpose only.
-- The trust stores contain only this CA: neither side uses the system roots.
-
-### Without cert-manager
-
-`hack/agent-pki.sh` creates keys with `umask 077`, never prints them, refuses a
-directory inside a git work tree or one that others can read, and never
-overwrites a file. Keep the directory on an encrypted disk or an offline
-machine; the CA key signs certificates that every agent trusts.
-
-```sh
-PKI=~/sonic-pki            # outside any repository; created with mode 0700
-
-hack/agent-pki.sh ca      "$PKI"
-hack/agent-pki.sh manager "$PKI"
-# One per switch. The address is spec.management.host, exactly as written.
-hack/agent-pki.sh switch  "$PKI" bench-z9100 192.0.2.10
-```
-
-Lifetimes: `CA_DAYS` (default 1825) and `DAYS` (default 365), for example
-`DAYS=90 hack/agent-pki.sh switch ...`.
-
-Load the manager's certificate and the CA bundle into the cluster:
+## The values of your site
 
 ```sh
 kubectl create namespace sonic-operator-system --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n sonic-operator-system create secret tls sonic-operator-agent-client-tls \
-  --cert="$PKI/manager/tls.crt" --key="$PKI/manager/tls.key" \
-  --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n sonic-operator-system create configmap sonic-operator-agent-ca-bundle \
-  --from-file=ca.crt="$PKI/ca.crt" --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n sonic-operator-system create configmap sonic-operator-switchlet-install \
+  --from-literal=enrollment-apiserver-url=https://api.example.com:6443 \
+  --from-literal=enrollment-server-url=https://provisioning.example.com:8082 \
+  --from-literal=switchlet-artifact-url=https://files.example.com/host-artifact-agent-linux-amd64 \
+  --from-literal=switchlet-artifact-digest=sha256:<hex> \
+  --from-literal=watchdog-artifact-url=https://files.example.com/host-artifact-watchdog-linux-amd64 \
+  --from-literal=watchdog-artifact-digest=sha256:<hex>
+kubectl -n sonic-operator-system create secret tls sonic-operator-provisioning-tls \
+  --cert=provisioning.crt --key=provisioning.key
 ```
 
-The same commands replace the Secret and the ConfigMap later, at a rotation.
-The manager pod does not start until both exist. The key is mounted with mode
-0440 and group `65532`, the manager's group, and is not readable by others.
+| Key | Value |
+| --- | --- |
+| `enrollment-apiserver-url` | kube-apiserver as the switches reach it. Prefer a DNS name: the switches keep it for as long as they are installed. |
+| `enrollment-server-url` | The provisioning server as the switches reach it. |
+| `switchlet-artifact-url`, `switchlet-artifact-digest`, `watchdog-artifact-url`, `watchdog-artifact-digest` | The two programs that ZTP [installs](/usage/provisioning#installing-the-switchlet). The digests are in `SHA256SUMS` of the release. |
 
-### With cert-manager
+The certificate must be valid for the host in `enrollment-server-url`.
 
-The component `config/install/components/agent-client-cert-manager` adds an
-`Issuer` of type CA and a `Certificate` that cert-manager keeps in
-`sonic-operator-agent-client-tls`: ECDSA P-256, client auth, 90 days, renewed
-30 days before expiry with a new key. You still create the CA (it also signs
-the agents' certificates) and give it to cert-manager:
-
-```sh
-hack/agent-pki.sh ca "$PKI"
-kubectl create namespace sonic-operator-system --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n sonic-operator-system create secret tls sonic-operator-agent-ca \
-  --cert="$PKI/ca.crt" --key="$PKI/ca.key" --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n sonic-operator-system create configmap sonic-operator-agent-ca-bundle \
-  --from-file=ca.crt="$PKI/ca.crt" --dry-run=client -o yaml | kubectl apply -f -
-```
-
-Then include the component in your overlay (see
-[Optional components](#optional-components)). Whoever can read the Secret
-`sonic-operator-agent-ca` can create client certificates that every agent
-accepts: restrict who may read Secrets in `sonic-operator-system`. The manager
-reads its CA bundle from the ConfigMap, not from the `ca.crt` that
-cert-manager writes into the Secret, so that a CA rotation can trust two CAs.
-
-The agents' certificates are not issued by cert-manager in this setup: issue
-them with `hack/agent-pki.sh switch`, which needs the CA key on the machine
-where you run it.
-
-### On the switch
-
-Copy the three files of `$PKI/switches/<switch>/` to the switch, into a
-directory that only root can read, and pass them to the agent:
-
-| File | Mode | Agent flag |
-| --- | --- | --- |
-| `/etc/sonic-operator-agent/tls.crt` | `0600` | `--tls-cert-file` |
-| `/etc/sonic-operator-agent/tls.key` | `0600` | `--tls-key-file` |
-| `/etc/sonic-operator-agent/ca.crt` | `0600` | `--tls-client-ca-file` |
-
-The directory is `0700`, owned by root. These are the paths of the agent unit
-that `SwitchArtifact` installs ([Site artifacts](/site-artifacts)); the lab uses
-another directory. The agent reads the files only at start.
-
-```sh
-# from the machine that holds $PKI; the key is never printed
-tar -C "$PKI/switches/bench-z9100" -cf - tls.crt tls.key ca.crt |
-  ssh admin@192.0.2.10 'sudo install -d -m 0700 -o root -g root /etc/sonic-operator-agent &&
-    sudo tar -C /etc/sonic-operator-agent --no-same-owner -xf - &&
-    sudo chown root:root /etc/sonic-operator-agent/* &&
-    sudo chmod 0600 /etc/sonic-operator-agent/*'
-```
-
-### Rotation
-
-- **Manager client certificate, without cert-manager.** Move
-  `$PKI/manager` aside, run `hack/agent-pki.sh manager "$PKI"` and replace the
-  Secret:
-
-  ```sh
-  kubectl -n sonic-operator-system create secret tls sonic-operator-agent-client-tls \
-    --cert="$PKI/manager/tls.crt" --key="$PKI/manager/tls.key" \
-    --dry-run=client -o yaml | kubectl apply -f -
-  ```
-
-  The kubelet updates the mounted files, usually within a minute or two. The
-  manager notices the changed files and uses them for its next connection to
-  each switch; no restart is needed.
-- **Manager client certificate, with cert-manager.** Automatic. To renew now:
-  `cmctl renew -n sonic-operator-system sonic-operator-agent-client`.
-- **Agent server certificate.** Move `$PKI/switches/<switch>` aside, issue
-  again, copy the files to the switch as above and restart the agent. The
-  agent loads its certificate only at start. Restart it while no
-  `SwitchConfig` generation is in flight
-  (`kubectl get switchconfig -n sonic-switches <switch>` shows `Applied`
-  equal to `Generation`): a restart during the confirm window rolls the
-  generation back.
-- **A changed management address.** The agent's certificate must name the new
-  `spec.management.host`. Changing `spec.management` also changes the
-  binding of every network object of the switch, which is then refused with
-  `TargetChanged` ([Network resources](/usage/network-resources)). Plan
-  addresses before you manage objects.
-- **CA.** Create the new CA in a new directory. Put both CAs in the bundle
-  (`cat new/ca.crt old/ca.crt > bundle.crt`), replace the ConfigMap and the
-  `ca.crt` on every switch with the bundle, and restart the agents. Then
-  issue the manager's and the agents' certificates from the new CA, roll
-  them out, and finally remove the old CA from the bundle on both sides.
-  With cert-manager, replace the Secret `sonic-operator-agent-ca` with the
-  new CA after the bundle step, then renew the manager's certificate as above
-  (`cmctl renew`) rather than wait for its scheduled renewal.
-
-## Install
-
-1. Create the certificates and the Secret and ConfigMap above.
-2. Pin the image.
-3. Apply the profile:
-
-   ```sh
-   kubectl apply --server-side -k config/install/observe-only
-   ```
-
-### Verify
-
-```sh
-kubectl -n sonic-operator-system rollout status deploy/sonic-operator-controller-manager
-kubectl -n sonic-operator-system logs deploy/sonic-operator-controller-manager | grep -E 'observe-only|starting manager'
-kubectl get validatingadmissionpolicy sonic-operator-intent-products
-kubectl get ns sonic-switches
-```
-
-The log shows `observe-only mode disables the ZTP and ONIE provisioning
-server` and `starting manager`. If the pod stays in `ContainerCreating`,
-`kubectl -n sonic-operator-system describe pod` names the missing Secret or
-ConfigMap.
-
-Then register a switch: [First switch](/installation/first-switch).
-
-### Switch to `push-managed`
-
-```sh
-kubectl apply --server-side -k config/install/push-managed
-kubectl -n sonic-operator-system rollout status deploy/sonic-operator-controller-manager
-```
-
-Only the manager's arguments change. Nothing is written until an object is in
-`managementPolicy: Manage` and its switch's agent allows it. To go back, apply
-`config/install/observe-only` again: the manager stops writing, and the
-configuration it wrote stays on the switches.
-
-## Optional components
-
-Components are added in an overlay of your own, outside this repository or in
-a directory of your choice:
+Expose the Service to the switches' network in an overlay of your own, outside
+this repository or in a directory of your choice, and set the image there:
 
 ```yaml
 # site/kustomization.yaml
 resources:
-- ../sonic-operator/config/install/push-managed
-components:
-- ../sonic-operator/config/install/components/agent-client-cert-manager
-- ../sonic-operator/config/install/components/prometheus
+- ../sonic-operator/config/install/switchlet
 images:
 - name: ghcr.io/kubermatic-labs/sonic-operator-controller-manager
   newTag: sha-<commit>
+patches:
+- target:
+    kind: Service
+    name: sonic-operator-provisioning
+  patch: |-
+    - op: replace
+      path: /spec/type
+      value: LoadBalancer
 ```
+
+A remote base works too, pinned to a commit:
+`github.com/kubermatic-labs/sonic-operator//config/install/switchlet?ref=<commit>`.
+DHCP, DNS and the file server are not part of the operator.
+
+To serve SONiC installers, fill the ConfigMap `sonic-operator-provisioning-onie`
+and mount the files at `/var/lib/sonic-operator/onie`; see
+[Provisioning](/usage/provisioning).
+
+## Install
 
 ```sh
 kubectl apply --server-side -k site
 ```
 
-A remote base works too, pinned to a commit:
-`github.com/kubermatic-labs/sonic-operator//config/install/push-managed?ref=<commit>`.
+### Verify
+
+```sh
+kubectl -n sonic-operator-system rollout status deploy/sonic-operator-controller-manager
+kubectl -n sonic-operator-system rollout status deploy/sonic-operator-csr-approver
+kubectl -n sonic-operator-system logs deploy/sonic-operator-controller-manager | grep -E 'starting (HTTP server|manager)'
+kubectl get validatingadmissionpolicy
+kubectl sonic preflight --switches 500 --enrollment-apiserver-url https://api.example.com:6443
+```
+
+If the manager's pod does not start, `kubectl -n sonic-operator-system describe
+pod` names the missing Secret, ConfigMap or key.
+
+Then install a switch: [First switch](/installation/first-switch).
+
+## Optional components
+
+Add them under `components:` in your overlay, for example
+`../sonic-operator/config/install/components/prometheus`.
 
 | Component | Adds | Needs |
 | --- | --- | --- |
-| `agent-client-cert-manager` | `Issuer` and `Certificate` for the manager's client certificate | cert-manager; the Secret `sonic-operator-agent-ca` |
 | `prometheus` | `ServiceMonitor` for the metrics Service | The Prometheus Operator CRDs. Bind the ClusterRole `sonic-operator-metrics-reader` to Prometheus's ServiceAccount: the endpoint checks the scraper's token. The manager's metrics certificate is self-signed by controller-runtime, so the scrape does not verify it. |
-| `network-policy` | `NetworkPolicy` that admits only namespaces labelled `metrics: enabled` to port 8443 of the manager, and denies all other ingress to it | A CNI that enforces NetworkPolicy. Egress is not restricted. |
-| `provisioning-server` | The provisioning server over HTTPS on port 8082 (`--http-server-address=:8082`, `--http-server-tls-cert-file`, `--http-server-tls-key-file`, `--ztp-mode=generated`, `--onie-config-file`, `--onie-images-dir`), a `ClusterIP` Service `sonic-operator-provisioning` and an empty ONIE configuration | `push-managed`: in observe-only mode the manager does not start the server. The Secret `sonic-operator-provisioning-tls` (type `kubernetes.io/tls`) with a certificate for the name or address the switches use. Expose the Service to the switches' network in your overlay. To serve installers, fill the ConfigMap `sonic-operator-provisioning-onie` and mount the files at `/var/lib/sonic-operator/onie`. See [Provisioning](/usage/provisioning). |
+| `network-policy` | `NetworkPolicy` that admits only namespaces labelled `metrics: enabled` to port 8443 of the manager, and denies all other ingress to it | A CNI that enforces NetworkPolicy, and the rule below. Egress is not restricted. |
 
-The first hardware rollout needs none of them. The provisioning server
-reinstalls SONiC on a switch that boots into ONIE and whose `Switch` has
-`spec.nextBootMode: InstallOS`; leave it out unless you provision switches.
-With both `network-policy` and `provisioning-server`, add an ingress rule for
-the switches' addresses on port 8082, for example:
+With `network-policy`, admit the switches to the provisioning server:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -382,59 +182,76 @@ spec:
 
 ## Upgrade
 
-1. Read the release notes of the new version, if any, and the agent's
-   compatibility notes in the usage pages: some changes require agents to be
-   upgraded before the manager (for example
-   [VLANs in a SwitchConfig](/usage/vlans#delivery-with-the-switchconfig)).
-2. Set the new image tag (see [Pin the image](#pin-the-image)).
-3. Apply the same profile again:
+1. Read the release notes of the new version, if any.
+2. Set the new image tag in your overlay, and the URLs and digests of the new
+   switchlet and watchdog in the ConfigMap `sonic-operator-switchlet-install`.
+   They are for switches that run ZTP from now on. Restart the manager if only
+   the ConfigMap changed.
+3. Apply the overlay again. This updates the CRDs, RBAC, the manager and the CSR
+   approver together. With leader election only one manager acts at a time.
+4. Check that `kubectl sonic status` shows every switch connected, and the
+   manager's log for errors.
+5. Upgrade the switchlets that already run: see
+   [Switchlet upgrade](/site-artifacts#switchlet-upgrade).
+
+Switches keep their configuration while the manager is away, and a generation in
+flight does not need it.
+
+### From a release with push as the default
+
+This release makes the switchlet the default. **No existing switch changes how
+it is delivered**: earlier releases stored nothing for a `Switch` without
+`spec.configDelivery`, so the manager writes `Push` into it when it first sees
+it after the upgrade. A `Switch` that no manager handled before gets
+`Switchlet`. That includes a push-managed switch whose object you create anew,
+for example in another cluster.
+
+1. Before the upgrade, look for switches that already say `Switchlet`:
 
    ```sh
-   kubectl apply --server-side -k config/install/push-managed
-   kubectl -n sonic-operator-system rollout status deploy/sonic-operator-controller-manager
+   kubectl get switches -o custom-columns='NAME:.metadata.name,DELIVERY:.spec.configDelivery'
    ```
 
-   This updates the CRDs, RBAC and the manager together. The Deployment uses
-   the default rolling update; with leader election only one manager acts at
-   a time.
-4. Check that `kubectl get switches` still shows `Config` and `Applied`
-   advancing, and the manager log for errors.
+   `--enable-switchlet-delivery` is now on by default. If your manager ran
+   without it, it pushed to these switches whatever the field said, and stops
+   after the upgrade. Set the field to `Push` until you reinstall such a switch.
+2. Add `configDelivery: Push` to the manifests of the push-managed switches in
+   your repository, so that they say what the cluster says.
+3. Keep your install profile and its flags, and upgrade.
+4. Every push-managed `Switch` now reports the condition `DeliverySupported` with
+   reason `PushDeprecated`:
 
-A manager restart while a generation is in flight is safe: the new manager
-sends the generation again, which either confirms it or, if the agent rolled it
-back in the meantime, applies it anew.
-A generation interrupted twice is latched as failed (`status.failedGeneration`)
-and not tried again until the `SwitchConfig` changes; see
-[Transactions](/usage/agent#transactions).
+   ```sh
+   kubectl get switches -o custom-columns='NAME:.metadata.name,DELIVERY:.status.configDelivery'
+   ```
+
+5. Move them one at a time with
+   [Moving a switch to the switchlet](/usage/switchlet-migration), **before**
+   you install the next release: it can no longer deliver to them.
 
 ## Uninstall
 
-Uninstalling the cluster side does not change any switch: deleting an object
-leaves its configuration on the switch (without `--switchconfig-ownership`),
-and deleting a `Switch` only removes its finalizer.
+Uninstalling the cluster side changes no switch. Each keeps its last applied
+configuration.
 
 1. While the manager still runs, delete the operator's objects, so that it
-   removes its finalizers:
+   removes its finalizers. Delete the `Switch` objects first: it revokes the
+   access of the switchlets, which would otherwise remove the configuration of
+   the objects you delete next.
 
    ```sh
+   kubectl delete switches --all --wait=true
    for r in $(kubectl api-resources --api-group=sonic.k8c.io -o name); do
      kubectl delete "$r" --all --all-namespaces --wait=true
    done
    ```
 
-2. Delete the installation, with the profile you installed:
-
-   ```sh
-   kubectl delete -k config/install/push-managed --ignore-not-found
-   ```
-
-   This removes the CRDs, the namespaces `sonic-operator-system` and
-   `sonic-switches` (with the Secret, ConfigMap and certificates you created
-   there) and the cluster-wide RBAC and admission policy.
-
-3. Stop the agents on the switches if you no longer need them. Keep their
-   journal directories until you are sure: they record what the operator
-   wrote.
+2. Delete the installation: `kubectl delete -k site --ignore-not-found`. This
+   removes the CRDs, the namespaces `sonic-operator-system`, `sonic-switches` and
+   `sonic-enrollment`, and the cluster-wide RBAC and admission policies.
+3. On the switches, stop `sonic-operator-agent.service` if you no longer need
+   it. Keep the journal directories under `/host` until you are sure: they
+   record what the operator wrote.
 
 If step 2 runs first, objects with a finalizer keep their CRD in deletion
 until the finalizer is removed by hand.

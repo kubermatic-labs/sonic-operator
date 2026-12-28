@@ -10,7 +10,7 @@
 # sonic-operator-agent-ca-bundle, not from the ca.crt cert-manager writes into
 # the Secret, so a CA rotation can trust old and new CA for a while.
 # Agents load their server certificate only at start; their certificates
-# are issued with hack/agent-pki.sh. See docs/installation/kustomize.md.
+# are issued with hack/agent-pki.sh. See docs/installation/push-delivery.md.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 resources:
