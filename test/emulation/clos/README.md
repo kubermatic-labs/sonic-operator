@@ -32,11 +32,13 @@ deployment.
 
 ```
 clos/
-├── clos.clab.yml      - Network topology definition (YAML)
+├── clos.clab.yml        - Network topology definition (YAML)
+├── clos-small.clab.yml  - Smaller topology: one spine and one leaf
 ├── deploy.sh             - Deployment automation script
 ├── build_sonic_image.sh  - Builds the SONiC VM image and pushes it to a local registry
 ├── init_setup.sh         - Node initialization
 ├── destroy.sh            - Infrastructure cleanup script
+├── remove_finalizers.sh  - Deletes every SwitchInterface, finalizers included (current kubectl context)
 └── README.md          - This file
 ```
 
@@ -108,7 +110,7 @@ Deploy the full topology to Kubernetes:
 - Creates CRs for the switches
 - Displays external IPs for all services
 
-### 4. Access the Lab
+### 3. Access the Lab
 After successful deployment, retrieve external IPs:
 ```bash
 # View all services with external IPs
@@ -121,7 +123,7 @@ ssh admin@<external-ip>
 ssh admin@172.18.1.15
 ```
 
-### 5. Cleanup
+### 4. Cleanup
 Tear down the entire lab environment:
 ```bash
 ./destroy.sh

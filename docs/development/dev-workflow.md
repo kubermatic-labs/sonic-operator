@@ -41,6 +41,22 @@ Two intent compiler tests are bounded by default and can be run in full:
 - `INTENT_SCALE=<subnets>x<switches>` (for example `300x10`) runs the scale test, which is skipped otherwise:
   `INTENT_SCALE=300x10 go test ./internal/controller/ -run TestControllers -ginkgo.focus 'Intent scale'`
 
+The end-to-end tests run in kind:
+```sh
+make test-e2e
+```
+
+## Virtual lab
+The [virtual lab](https://github.com/kubermatic-labs/sonic-operator/blob/main/test/vlab/README.md) runs the manager and real
+switchlets against SONiC virtual machines. It needs KVM. CI runs it every night and on
+pull requests that are ready for review.
+```sh
+make vlab-up
+make vlab-test
+make vlab-down
+```
+Check changes to its scripts with `make vlab-lint`.
+
 ## API docs
 ```sh
 make docs
@@ -51,3 +67,4 @@ make docs
 make generate
 make manifests
 ```
+CI fails when generated files are stale. Commit them with the change that needs them.

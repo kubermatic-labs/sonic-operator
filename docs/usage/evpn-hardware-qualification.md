@@ -17,7 +17,7 @@ This page lists the hardware on which the [EVPN/VXLAN](evpn-vxlan.md) feature ha
 | FRR | 10.4.1 |
 | Result | Not qualified: VLAN/VNI map entry creation rejected by SAI |
 
-The test used production agent RPCs over mTLS, not full Kubernetes controller reconciliation.
+The test ran on an earlier version, whose agent still had an RPC interface and could change the FRR mode of a running switch. It used the agent's RPCs directly, not the manager. The switchlet has not been tested on this hardware.
 
 ### What worked
 
@@ -65,5 +65,5 @@ A platform can be considered qualified only after a test demonstrates all of the
 4. Packets are delivered between two separate access endpoints over VXLAN, and traffic is isolated between VNIs and for undeclared RTs.
 5. Route withdrawal, underlay loss and recovery, AF shutdown and peer restart all behave correctly.
 6. Dual-spine transit and single-spine failure work, with the test endpoints reachable through a management path that does not depend on the spines under test.
-7. The full flow runs through Kubernetes controller reconciliation, not only direct agent RPCs.
+7. The full flow runs from the Kubernetes resources through the manager and the switchlet.
 8. Cleanup removes all overlay SAI objects and restores the original configuration.

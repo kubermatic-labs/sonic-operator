@@ -1,18 +1,22 @@
 # Sonic Operator
 
-Kubernetes operator for SONiC switches: manage switch onboarding and lifecycle
-using Kubernetes native APIs.
+Kubernetes operator for SONiC switches: install, configure and upgrade switches
+with Kubernetes resources.
 
 - [Getting started](quickstart.md)
 - [API reference](api-reference/api.md)
 
 ## Features
 
-- **Declarative switch management.** Model switches and their interfaces via
-  CRDs and let controllers reconcile desired state.
-- **Provisioning workflows.** Serve ZTP scripts and ONIE installer artifacts to
-  bootstrap and upgrade devices.
-- **Kubernetes native API.** Kubernetes native API for managing switch
-  resources and their lifecycle.
+- **Declarative configuration.** Describe ports, VLANs, routing, overlays and
+  policies as resources. The manager compiles them into one `SwitchConfig` per
+  switch.
+- **The switch fetches its configuration.** An agent on each switch, the
+  [switchlet](usage/switchlet.md), watches kube-apiserver. Nothing in the cluster
+  connects to a switch.
+- **Transactions with rollback.** A change is saved only after the switch verified
+  and confirmed it.
+- **Provisioning.** ZTP scripts, enrollment and ONIE installers for new switches.
+- **Staged rollouts.** Release configuration and switchlet versions in batches.
 
 See [README.md](README.md) for an overview of all documentation pages.
