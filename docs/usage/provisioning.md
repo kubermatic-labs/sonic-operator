@@ -35,10 +35,10 @@ The entire ZTP script is rendered from the matching `Switch` object. It
 configures the hostname and the [base configuration](#base-configuration),
 installs the switchlet and its rollback watchdog [if
 configured](#installing-the-switchlet), writes any requested global
-credential, and starts declared Docker containers. It saves only the hostname
-and the base configuration (the FRR mode and the ports it broke out) to
-`/etc/sonic/config_db.json`, and leaves the file alone when the hostname is
-already saved. It never runs `config save`: when the script runs again on an
+credential, and starts declared Docker containers. On a switch that is
+configured already it saves only the hostname and the base configuration (the
+FRR mode and the ports it broke out) to `/etc/sonic/config_db.json`, and leaves
+the file alone when the hostname is already saved. It never runs `config save`: when the script runs again on an
 enrolled switch, a SwitchConfig generation may be applied but not confirmed,
 and saving the whole running configuration would make it survive its rollback
 after a reboot.
@@ -48,9 +48,10 @@ the agent's save lock (`.config-save.lock` in that directory, as the host sees
 it) around its read and rewrite of `config_db.json`. The agent saves the running
 configuration only while it holds the same lock, so a save by an agent that is
 still running cannot be overwritten with the content from before it. The
-script waits up to 120 seconds for the lock. A missing `config_db.json`, or one
-that is not a JSON object, stops the script with a message that says so; the
-file is not created or changed, and enrollment does not start.
+script waits up to 120 seconds for the lock. A `config_db.json` that is not a
+JSON object stops the script with a message that says so; the file is not
+changed, and enrollment does not start. So does a missing one, except at the
+[first boot](#first-boot).
 
 ```yaml
 apiVersion: sonic.k8c.io/v1alpha1
@@ -79,6 +80,76 @@ Each container is pulled and started with host networking and Docker's
 defaults to the `Switch` object name when omitted. Containers are
 best effort: a failure to prepare or start one is logged and does not prevent
 other containers from being attempted.
+
+### First boot
+
+A new switch has no `/etc/sonic/config_db.json`. SONiC then starts its own ZTP
+service with a configuration made for it: the ports of the hardware description
+(shut down unless ZTP uses them), SONiC's defaults, and DHCP on the management
+interface. ZTP gets the URL of the script from DHCP, and runs it.
+
+`config_db.json` decides what happens next. With the file, SONiC counts the
+switch as configured and does not run ZTP again, also not after a reboot.
+Without it ZTP starts over. The script therefore writes the file as its last
+step, once the switchlet is installed and running and the containers were
+handled:
+
+- A run that fails before that leaves no file, stops the switchlet if it had
+  started it, and exits non-zero, so that ZTP tries again. The failures of
+  single containers that the script only logs do not count.
+- The file is the running configuration without the `ZTP` table, read before
+  the switchlet starts. It is written under the save lock, and only if no file
+  appeared in the meantime.
+- The breakout modes (`BREAKOUT_CFG`) and port fields of the hardware
+  description that ZTP leaves out are added first. SONiC's factory
+  configuration is not used: depending on the platform it holds sample routing
+  or VLANs, or no ports.
+- `DEVICE_METADATA|localhost` keeps the type `not-provisioned` that ZTP sets.
+  The operator does not know the role of the switch.
+- Without `MGMT_INTERFACE`, SONiC keeps DHCP on the management interface after
+  a reboot.
+
+The script takes a switch for one at its first boot only if ZTP is active, the
+running configuration is the one ZTP made, and there is neither a
+`minigraph.xml` nor a transaction journal of the switchlet. On any other switch
+without `config_db.json` it stops and changes nothing: that file was lost, and
+only you know what was in it.
+
+The installed switchlet waits until ZTP has finished, because ZTP then changes
+CONFIG_DB and restarts the management interface. Until then it does not use its
+join token. Use a switchlet artifact of this release or later; an older one
+does not wait.
+
+**Which DHCP option.** Point DHCP option 67 (DHCPv6 option 59) to a ZTP JSON
+file that names the script. If the script fails, ZTP then fetches and runs it
+again after five minutes:
+
+```json
+{
+  "ztp": {
+    "provisioning-script": {
+      "plugin": {
+        "url": "http://provisioning.example:8080/ztp"
+      }
+    }
+  }
+}
+```
+
+With the script's URL directly in option 239, SONiC does not repeat a failed
+script until the next boot, or until you run `ztp run -y`. In the JSON file, do
+not set `config-fallback` (ZTP would write a factory configuration after a
+failure, and not run the script again) or `restart-ztp-no-config: false`.
+
+Each repetition uses a new join token of the same [provisioning
+window](#enrollment). When the window has closed, the script stops on a switch
+that has no client certificate yet; reopen the window, and the next repetition
+continues. Once the first boot is complete, an enrollment that fails is retried
+by the switchlet, but a new token needs the script to be run by hand.
+
+`ztp status -v` on the switch shows the state, `/var/log/ztp.log` and the
+syslog the output of the script. This sequence follows the sources of SONiC
+202511 and is tested with stubs; it has not run on hardware yet.
 
 ### Volumes
 
@@ -295,7 +366,8 @@ prints it without its query.
 of the installed switchlets. `traffic-policy`, `redundancy`, `host` and
 `reboot` can be added.
 
-The script, in this order:
+The script, in this order (at the [first boot](#first-boot) it also writes the
+saved configuration, after the last step):
 
 1. compares the serial number the switch reports (`decode-syseeprom -s`) with
    `spec.serialNumber`, and stops if they differ or none can be read;

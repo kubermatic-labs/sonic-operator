@@ -44,7 +44,6 @@ exec 9>"${so_state}/.ztp-install.lock"
 flock -w 300 9 || so_fail "another run of this script is still installing the switchlet"
 rm -rf -- "${so_state}"/ztp-install.*
 so_tmp="$(mktemp -d "${so_state}/ztp-install.XXXXXX")" || so_fail "cannot create a directory in ${so_state}"
-trap 'rm -rf -- "${so_tmp}"' EXIT
 {{ range .Files }}
 printf '%s' {{ shellQuote .Encoded }} | base64 -d >"${so_tmp}/{{ .Name }}"{{ end }}{{ with .Unit }}
 printf '%s' {{ shellQuote .Encoded }} | base64 -d >"${so_tmp}/{{ .Name }}"{{ end }}
@@ -216,6 +215,7 @@ systemctl daemon-reload || so_fail "systemctl daemon-reload failed"
 # The switchlet starts last, once the bootstrap (if this run brings one) is
 # in place. A running one is restarted only if its files changed; it picks up
 # a new bootstrap by itself.
+so_started=yes
 systemctl enable {{ .SwitchletUnit }} || so_fail "cannot enable {{ .SwitchletUnit }}"
 if [ -e "${so_restart}" ]; then
   so_settled
