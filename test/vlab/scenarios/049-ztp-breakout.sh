@@ -2,14 +2,17 @@
 
 # SPDX-License-Identifier: Apache-2.0
 
-# vlab-scenario-kill-after: 900
+# vlab-scenario-kill-after: 1800
 
 # Scenario: the generated ZTP script breaks out a port
 # (spec.baseConfiguration.breakouts).
 #
 # SONiC-VS ships no platform.json and no BREAKOUT_CFG, so the scenario
-# installs both for one port, as 047 does. A lab leaf, still delivered by
-# push, then runs its generated ZTP script:
+# installs both for one port, as 047 does. A lab leaf then runs its generated
+# ZTP script. With VLAB_DELIVERY=push the leaf is still delivered by push; with
+# VLAB_DELIVERY=switchlet the switchlet, its journals and its credentials are
+# taken away first, as a reinstallation does, because the script refuses to
+# break out ports on a switch whose switchlet ran:
 #
 # 1. while the port has an IP: the script refuses, names the INTERFACE row,
 #    and changes neither CONFIG_DB nor config_db.json;
@@ -20,9 +23,17 @@
 #    swss the next run finishes it;
 # 3. again: nothing is changed or saved.
 #
-# The order against the FRR mode and the switchlet is not covered: the lab's
-# switches carry the image's preset routing, which frrMode refuses. The
-# cleanup merges the port and restores its rows.
+# With VLAB_DELIVERY=switchlet the run that breaks out the port also installs
+# the switchlet: the leaf must enroll and apply its SwitchConfig, and the third
+# run happens with the switchlet running. The order against the FRR mode is not
+# covered: the lab's switches carry the image's preset routing, which frrMode
+# refuses.
+#
+# The cleanup merges the port and restores its rows. With
+# VLAB_DELIVERY=switchlet it takes the switchlet away before that and enrolls
+# the leaf again without the breakout. What cannot be cleaned up is named in
+# LEFT ON lines of scenarios/ztp-breakout-cleanup.log in the artifacts, and the
+# scenario exits VLAB_UNCLEAN_CODE.
 #
 # Needs VLAB_ENROLLMENT=1 for up.sh (the provisioning server).
 
@@ -40,7 +51,11 @@ sl::require
 sl::pick
 sw="${SL_SW}"
 ip="${SL_IP}"
-[[ "$(sl::switch_field "${sw}" '{.spec.configDelivery}')" != Switchlet ]] || vlab::skip "${sw} is delivered by its switchlet"
+if vlab::switchlet_lab; then
+  sl::ensure_switchlet
+elif [[ "$(sl::switch_field "${sw}" '{.spec.configDelivery}')" == Switchlet ]]; then
+  vlab::skip "${sw} is delivered by the switchlet of 050 to 070; run 070 to hand it back to push delivery"
+fi
 
 cdb() { vlab::ssh "${ip}" "sonic-db-cli CONFIG_DB $*" | tr -d '\r'; }
 db() { vlab::ssh "${ip}" "sonic-db-cli $*" | tr -d '\r'; }
@@ -215,18 +230,59 @@ fi
 snap=/root/vlab-049-config.json
 patterns=("PORT|${children[0]}" "PORT|${children[1]}" "PORT|${children[2]}" "PORT|${children[3]}" "BREAKOUT_CFG|*" "INTERFACE|${port}" "INTERFACE|${port}|*")
 installed=""
+taken=""
+unclean=""
+REPORT="${VLAB_ARTIFACTS_DIR}/scenarios/ztp-breakout-cleanup.log"
+mkdir -p "${REPORT%/*}"
+rm -f "${REPORT}"
+left() {
+  unclean=yes
+  vlab::log "LEFT ON ${sw}: $1"
+  printf 'LEFT ON %s: %s\n' "${sw}" "$1" >>"${REPORT}"
+}
+settled() { # the newest generation is applied
+  local g
+  g="$(sl::sc_field "${sw}" '{.metadata.generation}')"
+  [[ -n "${g}" && "$(sl::sc_field "${sw}" '{.status.appliedGeneration}')" == "${g}" ]]
+}
+# children_gone succeeds once the switchlet's report lists the parent and none of
+# the ports the breakout added.
+children_gone() {
+  kubectl get switchconfig -n "${SL_NAMESPACE}" "${sw}" -o json | jq -e --arg port "${port}" \
+    '[.status.interfaces[]?.name] | index($port) != null and all(.[]; IN($ARGS.positional[]) | not)' --args "${children[@]:1}" >/dev/null
+}
 # forget_children deletes the SwitchInterfaces of the ports the breakout added:
-# the manager keeps those of a port that is gone, and 052 waits for every one
-# it finds to come back.
+# the manager keeps those of a port that is gone, and creates them again while
+# the report of the switchlet before still lists the ports.
 forget_children() {
   local names
+  # Under push delivery the manager reads the ports from the switch itself.
+  [[ -z "${taken}" ]] || vlab::wait_for 180 5 "the switchlet of ${sw} to report its ports without the breakout" children_gone || return 1
   names="$(kubectl get switchinterfaces -o json | jq -r --arg sw "${sw}" \
     '.items[] | select(.spec.switchRef.name == $sw and (.spec.nativeName | IN($ARGS.positional[]))) | .metadata.name' --args "${children[@]:1}")" || return 1
   # shellcheck disable=SC2086 # names is a list
   [[ -z "${names}" ]] || kubectl delete switchinterface --wait=false ${names} >/dev/null
 }
 cleanup() {
+  local rc=$?
+  trap '' TERM INT HUP PIPE
   set +e
+  undo
+  if [[ -n "${taken}" && -z "${unclean}" ]]; then
+    # sl::first_boot exits on failure.
+    if ! (sl::first_boot) || ! vlab::wait_for 300 5 "${sw}: its SwitchConfig" settled; then
+      left "its configuration is back, but its switchlet does not deliver it. Manual step: read the agent's log, and enroll the leaf again with 050"
+    fi
+  fi
+  forget_children || left "SwitchInterfaces of ${children[*]:1}. Manual step: delete them"
+  [[ -z "${unclean}" ]] || rc="${VLAB_UNCLEAN_CODE}"
+  exit "${rc}"
+}
+undo() {
+  if [[ -n "${taken}" ]] && ! vlab::wait_for 300 15 "the switchlet of ${sw} to be removed" sl::uninstall; then
+    left "the breakout of ${port} to ${four}, with a switchlet that has a transaction in flight. Manual step: read the agent's log; then recreate the lab, or uninstall the switchlet, merge ${port} with 'config interface breakout ${port} \"${one}\"' and write back the rows of ${snap}"
+    return
+  fi
   kubectl patch switch "${sw}" --type=json -p '[{"op": "remove", "path": "/spec/baseConfiguration"}]' >/dev/null 2>&1
   [[ -n "${installed}" ]] || return
   if [[ "$(cdb HGET "'BREAKOUT_CFG|${port}'" brkout_mode)" == "${four}" ]]; then
@@ -237,15 +293,22 @@ cleanup() {
   sleep 5
   restore "${snap}" "${patterns[@]}"
   if ! vlab::wait_for 60 5 "the ports of ${port}" ports_up; then
-    restart_swss || vlab::log "${sw}: swss did not bring ${port} back"
+    restart_swss || left "${port}, which swss did not bring back after the merge. Manual step: compare the rows with ${snap}, then restart swss"
   fi
-  vlab::ssh "${ip}" "sudo rm -f '${dev:?}/platform.json' '${dev:?}/${hwsku:?}/hwsku.json' /root/vlab-049-config.json"
-  vlab::sync_saved_config "${ip}"
-  forget_children || vlab::log "${sw}: the SwitchInterfaces of ${children[*]:1} are left"
+  vlab::ssh "${ip}" "sudo rm -f '${dev:?}/platform.json' '${dev:?}/${hwsku:?}/hwsku.json'"
+  if ! vlab::sync_saved_config "${ip}"; then
+    left "a saved configuration that is not the running one. Manual step: sudo config save -y"
+  fi
+  [[ -n "${unclean}" ]] || vlab::ssh "${ip}" "sudo rm -f ${snap}"
 }
 trap cleanup EXIT
 
 vlab::sync_saved_config "${ip}"
+if vlab::switchlet_lab; then
+  vlab::log "${sw}: removing the switchlet, the rollback watchdog and their state, as a reinstallation does"
+  taken=yes
+  sl::uninstall || vlab::die "${sw}: the switchlet was not removed"
+fi
 snapshot "${snap}" "${patterns[@]}"
 installed=yes
 
@@ -268,11 +331,18 @@ cdb HSET "'PORT|${port}'" subport 0 >/dev/null
 vlab::sync_saved_config "${ip}"
 vlab::log "${sw}: ${port} (lanes ${lanes}) offers ${one} and ${four}"
 
-src="$(sl::ztp_source_address)"
-host="$(cdb HGET "'DEVICE_METADATA|localhost'" hostname)"
-[[ -n "${src}" && -n "${host}" ]] || vlab::die "${sw}: no ZTP source address or hostname"
-kubectl patch switch "${sw}" --type=merge -p "$(jq -n --arg host "${host}" --arg src "${src}" --arg port "${port}" --arg mode "${four}" \
-  '{spec: {hostname: $host, ztp: {sourceAddress: $src}, baseConfiguration: {breakouts: [{port: $port, mode: $mode}]}}}')" >/dev/null
+base="$(jq -n --arg port "${port}" --arg mode "${four}" '{baseConfiguration: {breakouts: [{port: $port, mode: $mode}]}}')"
+if vlab::switchlet_lab; then
+  kubectl patch switch "${sw}" --type=merge -p "{\"spec\": ${base}}" >/dev/null
+  gen="$(sl::open_window)"
+  vlab::log "${sw}: provisioning window open for generation ${gen}"
+else
+  src="$(sl::ztp_source_address)"
+  host="$(cdb HGET "'DEVICE_METADATA|localhost'" hostname)"
+  [[ -n "${src}" && -n "${host}" ]] || vlab::die "${sw}: no ZTP source address or hostname"
+  kubectl patch switch "${sw}" --type=merge -p "$(jq -n --arg host "${host}" --arg src "${src}" --argjson base "${base}" \
+    '{spec: ({hostname: $host, ztp: {sourceAddress: $src}} + $base)}')" >/dev/null
+fi
 # The manager serves the script from its cache.
 sleep 5
 before="$(rows "${children[@]}")"
@@ -309,6 +379,13 @@ saved_layout "${four}" "${children[@]}" || vlab::die "config_db.json does not ho
 ports_up || vlab::die "a port of ${port} is not up in APPL_DB, STATE_DB or the kernel"
 
 # 3.
+if vlab::switchlet_lab; then
+  sl::wait_enrolled
+  # What it applies is saved, so the comparison starts after it.
+  vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 5 "${sw}: its SwitchConfig" settled || vlab::die "${sw}: the switchlet does not apply its SwitchConfig after the breakout"
+  [[ "$(rows "${children[@]}" | sort)" == "${want_rows}" ]] || vlab::die "the ports of ${four} changed when the switchlet applied its SwitchConfig: $(rows "${children[@]}")"
+  saved_layout "${four}" "${children[@]}" || vlab::die "config_db.json does not hold the ports of ${four} after the switchlet saved it"
+fi
 id="$(saved_id)"
 run_ztp || vlab::die "the second run failed"
 [[ "${ztp_out}" != *"breaking out"* && "$(rows "${children[@]}" | sort)" == "${want_rows}" && "$(saved_id)" == "${id}" ]] ||

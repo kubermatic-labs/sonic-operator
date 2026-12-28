@@ -85,6 +85,7 @@ set -euo pipefail
 
 # shellcheck source=test/vlab/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
+vlab::push_only "the FRR migration (SwitchFRRMigration) is delivered by push only"
 
 NAME="vlab-frr-migration"
 BACKUP="/root/vlab-085-config_db.json"

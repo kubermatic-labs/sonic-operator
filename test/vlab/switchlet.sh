@@ -3,10 +3,17 @@
 # SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
 # SPDX-License-Identifier: Apache-2.0
 
-# Helpers of the switchlet scenarios (050-enrollment, 060-revocation,
-# 070-certificate-rotation). Source it after lib.sh.
+# Helpers of the scenarios that talk to the agent or the switchlet on a
+# switch. Source it after lib.sh.
 #
-# The scenarios move one lab leaf from push delivery to a switchlet that
+# With VLAB_DELIVERY=switchlet every switch runs the switchlet its generated
+# ZTP script installed as a systemd service (up.sh enrolls them). There is
+# no agent container. sl::run_agent changes the flags with a systemd drop-in,
+# which sl::start_switchlet removes again, and sl::first_boot emulates a
+# reinstallation: what the ZTP script installed is removed first
+# (sl::uninstall). The next paragraphs are about VLAB_DELIVERY=push.
+#
+# The scenarios 050 to 070 move one lab leaf from push delivery to a switchlet that
 # enrolled with a join token, the way a switch does on first boot, and back:
 #
 # - 050 enrolls it from scratch: no key, no bootstrap. It leaves the leaf
@@ -56,12 +63,26 @@ SL_GROUP="sonic-operator:switches"
 # switchlet flags these helpers add.
 SL_FIXED_FLAGS=" -port -bind-address -tls-cert-file -tls-key-file -tls-client-ca-file -switchlet-serial-number "
 
+# What the generated ZTP script installs, with VLAB_DELIVERY=switchlet.
+SL_UNIT="sonic-operator-agent.service"
+SL_BINARY="/usr/local/sbin/sonic-operator-agent"
+SL_UNIT_FILE="/etc/systemd/system/${SL_UNIT}"
+SL_DROPIN_DIR="${SL_UNIT_FILE}.d"
+# Everything a reinstallation takes away: the files the script writes, its
+# records, the drop-in, and the state of the switchlet, the watchdog and, with
+# VLAB_SWITCHLET_UPGRADE=1, the artifact supervisor.
+: "${SL_INSTALLED_FILES:=${SL_BINARY} ${SL_UNIT_FILE} ${SL_DROPIN_DIR} /usr/local/sbin/sonic-operator-host-recovery /etc/systemd/system/sonic-operator-host-recovery.service /etc/systemd/system/sonic-operator-host-recovery.timer /etc/sonic/sonic-operator-host-recovery.json ${SL_BOOTSTRAP} ${SL_CREDENTIALS_DIR} /var/lib/sonic-operator/ztp-installed /var/lib/sonic-operator/ztp-restart-switchlet /usr/local/sbin/sonic-operator-artifact-supervisor /etc/systemd/system/sonic-operator-artifact-supervisor.service /etc/sonic-operator-agent/artifact-baseline.json /var/lib/sonic-operator/ztp-restart-supervisor}"
+: "${SL_INSTALLED_STATE:=/host/sonic-operator-transaction-journal /host/sonic-operator-network-journal /host/sonic-operator-vlan-journal /host/sonic-operator-breakout-journal /host/sonic-operator-host-journal /host/sonic-operator-switchconfig-ownership /host/sonic-operator-artifacts}"
+
+# Prints the lab serial number in place of the program SONiC-VS lacks.
+: "${SL_SERIAL_STUB:=/usr/local/bin/decode-syseeprom}"
+
 # sl::require [install] skips the scenario unless the lab runs enrollment.
-# With VLAB_ZTP_INSTALL=1 the generated ZTP script installs the switchlet
-# itself, next to the agent container of the other scenarios: only the
-# scenarios that pass "install" run then.
+# With VLAB_DELIVERY=push and VLAB_ZTP_INSTALL=1 the generated ZTP script
+# installs the switchlet next to the agent container of the other scenarios:
+# only the scenarios that pass "install" run then.
 sl::require() {
-  [[ "${VLAB_ZTP_INSTALL}" != 1 || "${1:-}" == install ]] ||
+  vlab::switchlet_lab || [[ "${VLAB_ZTP_INSTALL}" != 1 || "${1:-}" == install ]] ||
     vlab::skip "VLAB_ZTP_INSTALL=1: the generated ZTP script installs the switchlet, which 095, 096, 097 and 099 cover"
   [[ "${VLAB_ENROLLMENT}" == 1 && -s "${VLAB_ENROLLMENT_ENV}" ]] ||
     vlab::skip "needs VLAB_ENROLLMENT=1 for up.sh (the CSR approver, and the manager under its ServiceAccount with --enable-enrollment and the provisioning server)"
@@ -90,9 +111,149 @@ sl::pick() {
   for s in "${_sl_all[@]}"; do
     [[ "${s}" == "${SL_SW}" ]] || SL_OTHERS+=("${s}")
   done
+  sl::use "${SL_SW}"
+}
+
+# sl::use SWITCH makes the helpers work on SWITCH.
+sl::use() {
+  SL_SW="$1"
   SL_IP="$(kubectl get switch "${SL_SW}" -o jsonpath='{.spec.management.host}')"
   [[ -n "${SL_IP}" ]] || vlab::die "${SL_SW}: no management host"
   SL_ARGS_FILE="${VLAB_WORK_DIR}/push-agent-args-${SL_SW}"
+}
+
+# sl::require_delivery [FLAG...] is for the scenarios that run with either
+# delivery: with VLAB_DELIVERY=push it skips unless the manager has
+# --deliver-switchconfig and FLAG..., with VLAB_DELIVERY=switchlet it needs
+# what sl::require needs. It then picks the leaf (sl::pick) and skips unless
+# its agent runs SwitchConfig transactions; with VLAB_DELIVERY=switchlet its
+# switchlet must be enrolled.
+# shellcheck disable=SC2120 # the scenarios pass FLAG
+sl::require_delivery() {
+  local flag
+  if vlab::switchlet_lab; then
+    sl::require
+    sl::pick
+    sl::ensure_switchlet
+  else
+    for flag in --observe-only=false --enable-switchconfig-compiler --deliver-switchconfig --allow-network-config "$@"; do
+      [[ " ${VLAB_MANAGER_ARGS} " == *" ${flag} "* ]] ||
+        vlab::skip "needs VLAB_MANAGER_ARGS with --observe-only=false --enable-switchconfig-compiler --deliver-switchconfig --allow-network-config $* (missing ${flag})"
+    done
+    sl::pick
+  fi
+  sl::has_flag switchconfig-transactions ||
+    vlab::skip "the agent on ${SL_SW} runs without -switchconfig-transactions (set AGENT_ARGS for redeploy_agent.sh)"
+}
+
+# sl::args_value FLAG ARGS... prints the value of -FLAG in ARGS, given as
+# "-FLAG VALUE", "-FLAG=VALUE" or either with two dashes; an empty line for a
+# flag without a value. It fails if ARGS do not have the flag.
+sl::args_value() {
+  local flag="$1" value="" found=""
+  shift
+  while (($# > 0)); do
+    case "$1" in
+    "-${flag}="* | "--${flag}="*) value="${1#*=}" found=1 ;;
+    "-${flag}" | "--${flag}")
+      found=1 value=""
+      [[ "${2:-}" == -* ]] || value="${2:-}"
+      ;;
+    esac
+    shift
+  done
+  [[ -n "${found}" ]] || return 1
+  printf '%s\n' "${value}"
+}
+
+# sl::flag_value FLAG prints the value of the flag of the agent on SL_IP;
+# sl::has_flag FLAG succeeds if it has the flag.
+sl::flag_value() {
+  local -a args
+  mapfile -t args < <(sl::agent_args)
+  sl::args_value "$1" "${args[@]}"
+}
+sl::has_flag() { sl::flag_value "$1" >/dev/null; }
+
+# sl::ceiling_args CEILING ARGS... prints ARGS, one per line, with the write
+# ceiling CEILING; "+KIND" adds KIND to the one in ARGS. It fails if ARGS
+# have no write ceiling to add to.
+sl::ceiling_args() {
+  local want="$1" have
+  shift
+  if [[ "${want}" == +* ]]; then
+    have="$(sl::args_value write-ceiling "$@")" || return 1
+    case ",${have}," in *",${want#+},"*) want="${have}" ;; *) want="${have},${want#+}" ;; esac
+  fi
+  printf -- '-write-ceiling=%s\n' "${want}"
+  while (($# > 0)); do
+    case "$1" in
+    -write-ceiling=* | --write-ceiling=*) ;;
+    -write-ceiling | --write-ceiling) shift ;;
+    *) printf '%s\n' "$1" ;;
+    esac
+    shift
+  done
+}
+
+# sl::agent_ok succeeds while the agent on SL_IP answers the lab host (push),
+# or its switchlet runs and is enrolled and connected.
+sl::agent_ok() {
+  if vlab::switchlet_lab; then
+    vlab::ssh "${SL_IP}" "systemctl is-active --quiet ${SL_UNIT}" && sl::enrolled
+  else
+    vlab::agent_tls_ok "${SL_IP}"
+  fi
+}
+
+# sl::cut_target prints the IPv4 address SL_SW must reach for a generation to
+# be confirmed: the lab host as the switch sees it, which takes the path of
+# the manager's agent connection (push), or kube-apiserver.
+sl::cut_target() {
+  local addr
+  if vlab::switchlet_lab; then
+    addr="${VLAB_APISERVER_URL#*://}"
+    addr="${addr%%[:/]*}"
+  else
+    # shellcheck disable=SC2016 # it expands on the switch
+    addr="$(vlab::ssh "${SL_IP}" 'echo "${SSH_CLIENT%% *}"' | tr -d '\r')"
+  fi
+  [[ "${addr}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  printf '%s\n' "${addr}"
+}
+
+# sl::cut_prefix ADDRESS prints another host address of the /30 of ADDRESS,
+# with its length. On a front-panel port it makes a route that is more
+# specific than eth0's.
+sl::cut_prefix() {
+  local last="${1##*.}" base host
+  base=$((last & ~3))
+  host=$((base + 1))
+  ((host != last)) || host=$((base + 2))
+  printf '%s.%s/30\n' "${1%.*}" "${host}"
+}
+
+# sl::path_ok succeeds while SL_SW reaches what sl::cut_target names. SSH from
+# the lab host to a switch does not depend on the path to kube-apiserver.
+sl::path_ok() {
+  if vlab::switchlet_lab; then
+    [[ "$(sl::api_status_from_switch "$(sl::sc_path "${SL_SW}")" 2>/dev/null)" == 200 ]]
+  else
+    vlab::agent_tls_ok "${SL_IP}"
+  fi
+}
+
+# sl::up_port prints the last front-panel port of SL_SW that is up: it has no
+# lab link.
+sl::up_port() {
+  local p
+  while read -r p; do
+    if [[ "$(vlab::ssh "${SL_IP}" "sonic-db-cli APPL_DB HGET 'PORT_TABLE:${p}' oper_status" </dev/null | tr -d '\r')" == "up" ]]; then
+      printf '%s\n' "${p}"
+      return
+    fi
+  done < <(sl::cdb "${SL_IP}" "KEYS 'PORT|Ethernet*'" | sed 's/^PORT|//' | sort -rV)
+  return 1
 }
 
 sl::switch_field() { kubectl get switch "${1:-${SL_SW}}" -o jsonpath="$2" 2>/dev/null || true; }
@@ -113,26 +274,75 @@ sl::identity() {
   printf 'switch:%s:%s:%s\n' "${SL_SW}" "$(printf '%s' "${uid}" | sha256sum | cut -c1-12)" "${gen}"
 }
 
-# sl::agent_args prints the agent container's flags on SL_IP, one per line,
-# without the fixed ones of redeploy_agent.sh and the switchlet flags.
+# sl::raw_args prints every flag of the agent on SL_IP, one per line: of the
+# container, or of the running service.
+sl::raw_args() {
+  if vlab::switchlet_lab; then
+    vlab::ssh "${SL_IP}" "sudo cat /proc/\$(systemctl show -p MainPID --value ${SL_UNIT})/cmdline" | tr '\0' '\n' | sed 1d
+  else
+    vlab::ssh "${SL_IP}" "docker inspect -f '{{range .Args}}{{println .}}{{end}}' ${VLAB_AGENT_CONTAINER}"
+  fi | tr -d '\r' | sed '/^$/d'
+}
+
+# sl::agent_args prints the agent's flags on SL_IP, one per line, without the
+# fixed ones of redeploy_agent.sh and the switchlet flags.
 sl::agent_args() {
   local -a args
-  mapfile -t args < <(vlab::ssh "${SL_IP}" "docker inspect -f '{{range .Args}}{{println .}}{{end}}' ${VLAB_AGENT_CONTAINER}" | tr -d '\r' | sed '/^$/d')
+  mapfile -t args < <(sl::raw_args)
   local i
   for ((i = 0; i < ${#args[@]}; i++)); do
     if [[ "${SL_FIXED_FLAGS}" == *" ${args[i]} "* ]]; then
       i=$((i + 1))
-    elif [[ "${args[i]}" != "-switchlet" ]]; then
-      printf '%s\n' "${args[i]}"
+      continue
     fi
+    case "${args[i]}" in
+    -switchlet | --switchlet | -switchlet-serial-number=* | --switchlet-serial-number=*) ;;
+    *) printf '%s\n' "${args[i]}" ;;
+    esac
   done
+}
+
+# sl::run_installed [ARGS...] restarts the installed switchlet on SL_IP with
+# ARGS instead of the flags of its unit, through a drop-in; without ARGS it
+# removes the drop-in, so that the unit runs as the ZTP script installed it.
+sl::run_installed() {
+  local a
+  for a in "$@"; do
+    # Neither systemd nor the shell may read anything into them.
+    [[ "${a}" =~ ^[A-Za-z0-9_./:=,@+-]+$ ]] || vlab::die "${SL_SW}: cannot pass the flag ${a} in a systemd unit"
+  done
+  vlab::ssh "${SL_IP}" "sudo bash -s -- $(printf '%q ' "${SL_UNIT}" "${SL_DROPIN_DIR}" "${SL_BINARY}" "$@")" <<'EOF'
+set -eu
+unit="$1" dir="$2" binary="$3"
+shift 3
+rm -rf "${dir}"
+if [ $# -gt 0 ]; then
+  install -d -m 0755 "${dir}"
+  printf '[Service]\nExecStart=\nExecStart=%s\n' "${binary} $*" >"${dir}/vlab.conf"
+fi
+systemctl daemon-reload
+systemctl reset-failed "${unit}" 2>/dev/null || true
+systemctl restart "${unit}"
+pid="$(systemctl show -p MainPID --value "${unit}")"
+sleep 5
+# Restart=always hides a program that ends: it must be the same process.
+if ! systemctl is-active --quiet "${unit}" || [ "${pid}" = 0 ] || [ "$(systemctl show -p MainPID --value "${unit}")" != "${pid}" ]; then
+  journalctl --no-pager -o cat -n 20 -u "${unit}"
+  exit 1
+fi
+EOF
 }
 
 # sl::run_agent ARGS... restarts the agent on SL_IP with the mounts and fixed
 # flags of redeploy_agent.sh, the enrollment bootstrap directory and the
-# switchlet's command record, and ARGS.
+# switchlet's command record, and ARGS. With VLAB_DELIVERY=switchlet it
+# restarts the installed switchlet with ARGS.
 sl::run_agent() {
   local image
+  if vlab::switchlet_lab; then
+    sl::run_installed "$@"
+    return
+  fi
   image="$(vlab::ssh "${SL_IP}" "docker inspect -f '{{.Config.Image}}' ${VLAB_AGENT_CONTAINER}" | tr -d '\r')"
   [[ -n "${image}" ]] || vlab::die "${SL_SW}: cannot read the agent's image"
   vlab::ssh "${SL_IP}" "bash -s -- $(printf '%q ' "${VLAB_AGENT_CONTAINER}" "${image}" "$@")" <<'EOF'
@@ -184,9 +394,33 @@ EOF
 # sl::serial prints the lab serial number of SL_SW.
 sl::serial() { printf 'VLAB-%s\n' "${SL_SW}"; }
 
+# sl::run_own ARGS... restarts the agent on SL_IP with ARGS and what this
+# lab's delivery needs, and waits until it is back.
+sl::run_own() {
+  if vlab::switchlet_lab; then
+    sl::run_agent "$@" -switchlet "-switchlet-serial-number=$(sl::serial)"
+  else
+    sl::run_agent "$@"
+  fi || return 1
+  vlab::wait_for 120 3 "the agent on ${SL_SW}" sl::agent_ok
+}
+
+# sl::restore_agent ARGS... restarts the agent on SL_IP as it was, with ARGS
+# (push) or as its ZTP script installed it, and waits until it is back.
+sl::restore_agent() {
+  if vlab::switchlet_lab; then sl::run_installed; else sl::run_agent "$@"; fi || return 1
+  vlab::wait_for 120 3 "the agent on ${SL_SW}" sl::agent_ok
+}
+
 # sl::start_switchlet restarts the agent on SL_IP as switchlet, with the
-# flags it had under push delivery (kept in SL_ARGS_FILE the first time).
+# flags it had under push delivery (kept in SL_ARGS_FILE the first time), or
+# as its ZTP script installed it.
 sl::start_switchlet() {
+  if vlab::switchlet_lab; then
+    vlab::log "${SL_SW}: restarting the switchlet as its ZTP script installed it"
+    sl::run_installed
+    return
+  fi
   if [[ ! -s "${SL_ARGS_FILE}" ]]; then
     sl::agent_args >"${SL_ARGS_FILE}"
     [[ -s "${SL_ARGS_FILE}" ]] || vlab::die "${SL_SW}: cannot read the agent's flags"
@@ -202,6 +436,10 @@ sl::start_switchlet() {
 # sl::agent_log [SINCE] prints the agent's log on SL_IP.
 # shellcheck disable=SC2120 # the scenarios pass SINCE
 sl::agent_log() {
+  if vlab::switchlet_lab; then
+    vlab::ssh "${SL_IP}" "sudo journalctl --no-pager -o cat -u ${SL_UNIT} ${1:+--since @$(date -u -d "$1" +%s)}" | tr -d '\r'
+    return
+  fi
   vlab::ssh "${SL_IP}" "docker logs ${1:+--since $1} ${VLAB_AGENT_CONTAINER} 2>&1" | tr -d '\r'
 }
 
@@ -318,18 +556,34 @@ sl::enrolled() {
   [[ "$(sl::cert_cn)" == "$(sl::identity "${gen}")" ]]
 }
 
+# sl::device_reported succeeds once the manager took the device facts of SL_SW
+# over from its switchlet.
+sl::device_reported() { [[ "$(sl::condition "${SL_SW}" DeviceReported status)" == "True" ]]; }
+
 # sl::is_switchlet succeeds if SL_SW is delivered by an enrolled switchlet.
 sl::is_switchlet() {
-  [[ "$(sl::switch_field "${SL_SW}" '{.spec.configDelivery}')" == "Switchlet" ]] &&
-    grep -qx -- -switchlet <<<"$(vlab::ssh "${SL_IP}" "docker inspect -f '{{range .Args}}{{println .}}{{end}}' ${VLAB_AGENT_CONTAINER}" | tr -d '\r')" &&
-    sl::enrolled
+  [[ "$(sl::switch_field "${SL_SW}" '{.spec.configDelivery}')" == "Switchlet" ]] || return 1
+  if vlab::switchlet_lab; then
+    sl::agent_ok
+    return
+  fi
+  grep -qx -- -switchlet <<<"$(sl::raw_args)" && sl::enrolled
 }
 
 # sl::open_window opens a provisioning window for the next generation of
 # SL_SW, with the spec enrollment binds the join token to, and prints the
 # new generation. The switch is delivered by its switchlet from then on.
 sl::open_window() {
-  local gen next mac host src patch
+  local gen next mac host src patch s
+  # Every switch reaches the provisioning server from the node's address, and
+  # a request that matches two switches is refused: only the switch that
+  # provisions keeps spec.ztp.
+  if vlab::switchlet_lab; then
+    while read -r s; do
+      [[ -n "${s}" && "${s}" != "${SL_SW}" && -n "$(sl::switch_field "${s}" '{.spec.ztp}')" ]] || continue
+      kubectl patch switch "${s}" --type=json -p '[{"op": "remove", "path": "/spec/ztp"}]' >/dev/null
+    done < <(kubectl get switches -l "${VLAB_SWITCH_LABEL}" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
+  fi
   gen="$(sl::switch_field "${SL_SW}" '{.spec.provisioningGeneration}')"
   next=$((${gen:-0} + 1))
   mac="$(vlab::ssh "${SL_IP}" "cat /sys/class/net/eth0/address" | tr -d '\r')"
@@ -408,12 +662,92 @@ cleared=1
 EOF
 }
 
+# sl::uninstall takes from SL_IP what a reinstallation does: the switchlet, the
+# rollback watchdog and the artifact supervisor its ZTP script installed, their
+# credentials, journals and ownership record. CONFIG_DB is not touched. With a
+# transaction or an upgrade in flight nothing is removed, what ran is started
+# again, and it fails. A stub prints
+# the lab serial number that SONiC-VS does not have.
+sl::uninstall() {
+  # shellcheck disable=SC2086 # SL_INSTALLED_FILES and SL_INSTALLED_STATE are lists
+  vlab::ssh "${SL_IP}" "sudo bash -s -- $(printf '%q ' "${SL_UNIT}" "$(sl::serial)" "${SL_SERIAL_STUB}" ${SL_INSTALLED_FILES}) -- $(printf '%q ' ${SL_INSTALLED_STATE})" <<'EOF'
+set -eu
+unit="$1" serial="$2" stub="$3"
+shift 3
+files=()
+while [ "$1" != -- ]; do
+  files+=("$1")
+  shift
+done
+shift
+timer=sonic-operator-host-recovery.timer
+service=sonic-operator-host-recovery.service
+stopped=()
+cleared=""
+finish() {
+  if [ -z "${cleared}" ]; then
+    for u in "${stopped[@]}"; do systemctl start "${u}" || true; done
+  fi
+}
+trap finish EXIT
+supervisor=sonic-operator-artifact-supervisor.service
+for u in "${unit}" "${timer}" "${supervisor}"; do
+  if systemctl is-active --quiet "${u}"; then
+    stopped+=("${u}")
+    systemctl stop "${u}"
+  fi
+done
+# A pass that already runs is never stopped, only waited for.
+i=0
+while :; do
+  case "$(systemctl show -p ActiveState --value "${service}")" in
+  active | activating | deactivating | reloading) ;;
+  *) break ;;
+  esac
+  i=$((i + 1))
+  if [ "${i}" -gt 60 ]; then
+    echo "${service} is still running after 60s; nothing was removed"
+    exit 1
+  fi
+  sleep 1
+done
+for dir in "$@"; do
+  if [ -e "${dir}/journal.json" ]; then
+    python3 - "${dir}/journal.json" <<'PY'
+import json, sys
+journal = json.load(open(sys.argv[1]))
+if journal.get("entry"):
+    sys.exit("a SwitchConfig transaction is in flight in %s; nothing was removed" % sys.argv[1])
+# The artifact supervisor's journal has a phase instead of an entry.
+if journal.get("phase", "Confirmed") not in ("Confirmed", "RolledBack", "Conflict"):
+    sys.exit("an upgrade is in flight in %s (%s); nothing was removed" % (sys.argv[1], journal["phase"]))
+PY
+  fi
+done
+cleared=1
+systemctl disable "${unit}" "${timer}" "${supervisor}" >/dev/null 2>&1 || true
+rm -rf -- "${files[@]}" "$@"
+systemctl daemon-reload
+printf '#!/bin/sh\necho %s\n' "${serial}" >"${stub}"
+chmod 0755 "${stub}"
+EOF
+}
+
 # sl::first_boot enrolls SL_SW from scratch: a new provisioning generation,
 # no key, no bootstrap and no journals on the switch, the agent restarted as
-# switchlet, then the generated ZTP script.
+# switchlet, then the generated ZTP script. With VLAB_DELIVERY=switchlet the
+# script also installs the switchlet and the watchdog.
 sl::first_boot() {
   local gen
   vlab::sync_saved_config "${SL_IP}"
+  if vlab::switchlet_lab; then
+    vlab::log "${SL_SW}: removing the switchlet, the rollback watchdog and their state, as a reinstallation does"
+    sl::uninstall || vlab::die "${SL_SW}: the switchlet was not removed"
+    gen="$(sl::open_window)"
+    sl::run_ztp "${gen}" || vlab::die "${SL_SW}: ZTP did not install the switchlet"
+    sl::wait_enrolled
+    return
+  fi
   gen="$(sl::open_window)"
   vlab::log "${SL_SW}: provisioning window open for generation ${gen}; wiping the switch's key, bootstrap and journals"
   sl::forget_push || vlab::die "${SL_SW}: the agent's journals were not cleared"

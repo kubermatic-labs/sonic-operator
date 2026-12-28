@@ -116,14 +116,14 @@ vlab::log "${SL_SW}: generation ${missed} did not reach the revoked switch; the 
   vlab::die "${other}: state changed from ${other_state} to $(sl::switch_field "${other}" '{.status.state}')"
 ogen="$(sl::sc_generation "${other}")"
 sl::vrf "${other}" "${P}-other" "${VRF_OTHER}"
-sl::wait_applied "${other}" "${ogen}" "${other}: generation with ${VRF_OTHER} by push"
+sl::wait_applied "${other}" "${ogen}" "${other}: generation with ${VRF_OTHER}"
 sl::vrf_exists "${other_ip}" "${VRF_OTHER}" || vlab::die "${other}: VRF|${VRF_OTHER} is not in CONFIG_DB"
 ogen="$(sl::sc_generation "${other}")"
 kubectl delete switchvrf "${P}-other" --wait=false >/dev/null
 sl::wait_applied "${other}" "${ogen}" "${other}: generation without ${VRF_OTHER}"
 vlab::wait_for 60 2 "VRF|${VRF_OTHER} to go from ${other}" sl::vrf_absent "${other_ip}" "${VRF_OTHER}" ||
   vlab::die "${other}: VRF|${VRF_OTHER} is still in CONFIG_DB"
-vlab::log "${other}: unaffected, applies new generations by push"
+vlab::log "${other}: unaffected, applies new generations"
 
 # Reprovisioning: ZTP in the window the bump opened gives the switch its
 # next identity, which the running switchlet enrolls as.

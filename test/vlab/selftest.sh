@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Tests of the VLAB harness itself, without a lab: run.sh against stub
-# scenarios, vlab::sync_saved_config, the cleanup of 042, and the switch-side
-# scripts of 085 (the restore and the IPv6 replay), against stubs of the
+# scenarios, vlab::sync_saved_config, the helpers of switchlet.sh, the cleanup
+# of 042, and the switch-side scripts of 085 (the restore and the IPv6 replay), against stubs of the
 # switch's commands and kubectl in a temporary directory. Needs bash, python3,
 # jq and timeout(1); runs in about two minutes.
 #
@@ -706,6 +706,146 @@ expect "forget_push: a transaction in flight is refused" forget_push_refused
 expect "forget_push: ... nothing is removed" test -s "${SIM}/network/network.json" -a -s "${SIM}/txn/ownership.json" -a -s "${SIM}/txn/journal.json"
 expect "forget_push: ... it says why" grep -q 'transaction is in flight' "${SIM}/out"
 expect "forget_push: ... and the agent and the timer run again" test "$(tail -n 2 "${SIM}/calls" | cut -d ' ' -f 1,2 | paste -sd,)" = "docker start,systemctl start"
+
+# ---- lib.sh: VLAB_DELIVERY ----------------------------------------------------
+
+# setting VAR [NAME=VALUE...]: prints VAR as lib.sh sets it.
+setting() {
+  local var="$1"
+  shift
+  env -u VLAB_ENROLLMENT -u VLAB_ZTP_INSTALL -u VLAB_MANAGER_ARGS -u VLAB_DELIVERY "$@" \
+    bash -c 'source "$1/lib.sh"; printf "%s\n" "${!2}"' setting "${VLAB_DIR}" "${var}" 2>&1
+}
+refused_setting() { ! setting VLAB_DELIVERY "$@" >"${T}/setting"; }
+expect "VLAB_DELIVERY: push by default" test "$(setting VLAB_DELIVERY)$(setting VLAB_ZTP_INSTALL)" = push
+expect "VLAB_DELIVERY: switchlet runs enrollment and installs by ZTP" \
+  test "$(setting VLAB_ENROLLMENT VLAB_DELIVERY=switchlet)$(setting VLAB_ZTP_INSTALL VLAB_DELIVERY=switchlet)" = 11
+expect "VLAB_DELIVERY: ... with the compiler and staged rollouts" \
+  grep -q -- '--enable-switchconfig-compiler --switchconfig-staged-rollout' <<<"$(setting VLAB_MANAGER_ARGS VLAB_DELIVERY=switchlet)"
+expect "VLAB_DELIVERY: another value is refused" refused_setting VLAB_DELIVERY=both
+expect "VLAB_DELIVERY: switchlet refuses a manager flag of push delivery" \
+  refused_setting VLAB_DELIVERY=switchlet VLAB_MANAGER_ARGS="--observe-only=false --deliver-switchconfig"
+expect "VLAB_DELIVERY: ... and names it" grep -q -- 'remove --deliver-switchconfig' "${T}/setting"
+expect "VLAB_DELIVERY: ... also with a value" refused_setting VLAB_DELIVERY=switchlet VLAB_MANAGER_ARGS="--allow-host-config=true"
+
+d="${T}/delivery"
+lab "${d}"
+scenario "${d}" 010-pushonly '' 'vlab::push_only "why"'
+mkdir -p "${d}/work"
+echo switchlet >"${d}/work/delivery"
+mixed() { ! runsh "${d}"; }
+expect "run.sh: refuses a lab that was brought up with the other delivery" mixed
+expect "run.sh: ... and says so" grep -q 'brought up with VLAB_DELIVERY=switchlet' "${d}/out"
+expect "run.sh: runs with the lab's delivery" runsh "${d}" VLAB_DELIVERY=switchlet
+expect "push_only: skips in a switchlet lab" grep -q '| pushonly | skip' "${d}/out"
+echo push >"${d}/work/delivery"
+expect "push_only: runs in a push lab" runsh "${d}"
+expect "push_only: ... and passes" row "${d}" pushonly pass
+
+# ---- switchlet.sh: the installed switchlet ------------------------------------
+
+# sl CODE [ARGS...]: runs CODE in a switchlet lab with the helpers; the switch
+# is this host, with the stubs of forgetbin.
+sl() {
+  local code="$1"
+  shift
+  env SIM="${SIM:-}" PATH="${T}/forgetbin:${PATH}" VLAB_DELIVERY=switchlet SL_INSTALLED_FILES="${SL_INSTALLED_FILES:-}" \
+    SL_INSTALLED_STATE="${SL_INSTALLED_STATE:-}" SL_SERIAL_STUB="${SIM:-}/serial" CODE="${code}" bash -c '
+    set -euo pipefail
+    source "$1/lib.sh"
+    source "$1/switchlet.sh"
+    shift
+    vlab::ssh() { shift; bash -c "$*"; }
+    SL_SW=sonic-leaf1 SL_IP=192.0.2.1 SL_DROPIN_DIR="${SIM}/dropin"
+    eval "${CODE}"' sl "${VLAB_DIR}" "$@" 2>&1
+}
+expect "args_value: -FLAG VALUE" test "$(sl 'sl::args_value dir "$@"' -a -dir /x -b)" = /x
+expect "args_value: --FLAG=VALUE" test "$(sl 'sl::args_value dir "$@"' --other-dir=/y --dir=/x)" = /x
+expect "args_value: a flag without a value" test "$(sl 'sl::args_value a "$@" && echo found' -a -dir /x)" = $'\nfound'
+no_flag() { ! sl 'sl::args_value dir "$@"' --other-dir=/y; }
+expect "args_value: a missing flag fails" no_flag
+expect "ceiling_args: adds a kind once" \
+  test "$(sl 'sl::ceiling_args +host "$@"; sl::ceiling_args +host -write-ceiling=base,host' --write-ceiling=base,network -a | paste -sd' ')" = "-write-ceiling=base,network,host -a -write-ceiling=base,host"
+expect "ceiling_args: replaces the ceiling" \
+  test "$(sl 'sl::ceiling_args observe-only "$@"' -a -write-ceiling base -b | paste -sd' ')" = "-write-ceiling=observe-only -a -b"
+no_ceiling() { ! sl 'sl::ceiling_args +host -a'; }
+expect "ceiling_args: nothing to add to fails" no_ceiling
+expect "cut_prefix: another host of the /30" \
+  test "$(sl 'for a in 192.0.2.1 192.0.2.2 192.0.2.6 192.0.2.4; do sl::cut_prefix "$a"; done' | paste -sd' ')" = "192.0.2.2/30 192.0.2.1/30 192.0.2.5/30 192.0.2.5/30"
+
+# systemctl for a unit that stays up as one process, unless CRASHES is there.
+cat >"${T}/forgetbin/systemctl" <<'EOF'
+#!/bin/bash
+echo "systemctl $*" >>"$SIM/calls"
+case "$*" in
+*MainPID*) if [ -e "$SIM/crashes" ]; then echo "$RANDOM$RANDOM"; else cat "$SIM/pid" 2>/dev/null || echo 4711; fi ;;
+show*) echo inactive ;;
+esac
+EOF
+printf '#!/bin/bash\necho "it ended"\n' >"${T}/forgetbin/journalctl"
+printf '#!/bin/bash\n' >"${T}/forgetbin/sleep"
+chmod +x "${T}/forgetbin/"*
+
+SIM="${T}/installed"
+mkdir -p "${SIM}"
+: >"${SIM}/calls"
+expect "run_agent: the installed switchlet restarts with other flags" sl 'sl::run_agent "$@"' -write-ceiling=base,host --dir=/x
+expect "run_agent: ... through a drop-in that replaces ExecStart" \
+  test "$(paste -sd'|' "${SIM}/dropin/vlab.conf")" = "[Service]|ExecStart=|ExecStart=/usr/local/sbin/sonic-operator-agent -write-ceiling=base,host --dir=/x"
+expect "run_agent: ... loaded before the restart" \
+  test "$(grep -E 'daemon-reload|restart' "${SIM}/calls" | cut -d ' ' -f 2 | paste -sd,)" = "daemon-reload,restart"
+# A process whose command line is that of an installed switchlet.
+(exec -a /usr/local/sbin/sonic-operator-agent python3 -c 'import time; time.sleep(60)' \
+  --switchlet --switchlet-serial-number=VLAB-x --write-ceiling=base,network --switchconfig-transactions) &
+echo "$!" >"${SIM}/pid"
+until grep -q python3 "/proc/$(cat "${SIM}/pid")/comm"; do :; done
+expect "agent_args: the flags of the running service, without those of the switchlet" \
+  test "$(sl 'sl::agent_args | tail -n 2' | paste -sd' ')" = "--write-ceiling=base,network --switchconfig-transactions"
+kill "$(cat "${SIM}/pid")"
+rm "${SIM}/pid"
+cp "${SIM}/dropin/vlab.conf" "${SIM}/before"
+unsafe() { ! sl 'sl::run_agent "$@"' '-a=$(id)' >"${SIM}/out"; }
+expect "run_agent: a flag systemd would expand is refused" unsafe
+expect "run_agent: ... and the drop-in is unchanged" cmp -s "${SIM}/before" "${SIM}/dropin/vlab.conf"
+expect "start_switchlet: runs the unit as it was installed" sl sl::start_switchlet
+expect "start_switchlet: ... without the drop-in" test ! -e "${SIM}/dropin"
+: >"${SIM}/crashes"
+crashing() { ! sl 'sl::run_agent -a' >"${SIM}/out"; }
+expect "run_agent: a switchlet that systemd keeps restarting fails" crashing
+expect "run_agent: ... with its log" grep -q 'it ended' "${SIM}/out"
+
+# installsim NAME JOURNAL: an installed switchlet with JOURNAL.
+installsim() {
+  forgetsim "$1" "$2"
+  SL_INSTALLED_FILES="${SIM}/binary ${SIM}/unit ${SIM}/missing-file"
+  SL_INSTALLED_STATE="${SIM}/network ${SIM}/txn ${SIM}/host ${SIM}/missing"
+  : >"${SIM}/binary"
+  : >"${SIM}/unit"
+  : >"${SIM}/foreign"
+}
+installsim un-idle "${idle}"
+expect "uninstall: an idle switchlet is removed" sl sl::uninstall
+expect "uninstall: ... with its files, journals and record" \
+  test ! -e "${SIM}/binary" -a ! -e "${SIM}/unit" -a ! -e "${SIM}/network" -a ! -e "${SIM}/txn" -a ! -e "${SIM}/host"
+expect "uninstall: ... and nothing else" test -e "${SIM}/foreign"
+expect "uninstall: ... the switch reports the lab serial number" test "$(sh "${SIM}/serial")" = VLAB-sonic-leaf1
+expect "uninstall: ... nothing is started again" test -z "$(grep ' start ' "${SIM}/calls")"
+installsim un-flying "${flying}"
+uninstall_refused() { ! sl sl::uninstall >"${SIM}/out"; }
+expect "uninstall: a transaction in flight is refused" uninstall_refused
+expect "uninstall: ... nothing is removed" test -e "${SIM}/binary" -a -e "${SIM}/unit" -a -s "${SIM}/txn/journal.json" -a -s "${SIM}/txn/ownership.json"
+expect "uninstall: ... it says why" grep -q 'transaction is in flight' "${SIM}/out"
+expect "uninstall: ... and the switchlet and the timer run again" \
+  test "$(grep ' start ' "${SIM}/calls" | cut -d ' ' -f 3 | paste -sd,)" = "sonic-operator-agent.service,sonic-operator-host-recovery.timer,sonic-operator-artifact-supervisor.service"
+for phase in Confirmed RolledBack Conflict; do
+  installsim "un-${phase}" "{\"phase\":\"${phase}\"}"
+  expect "uninstall: a supervisor at rest (${phase}) is removed" sl sl::uninstall
+  expect "uninstall: ... with its journal" test ! -e "${SIM}/txn"
+done
+installsim un-upgrade '{"phase":"AwaitingConfirmation"}'
+expect "uninstall: an upgrade in flight is refused" uninstall_refused
+expect "uninstall: ... nothing is removed" test -e "${SIM}/binary" -a -s "${SIM}/txn/journal.json"
+expect "uninstall: ... it says why" grep -q 'an upgrade is in flight' "${SIM}/out"
 
 echo
 if ((fails > 0)); then

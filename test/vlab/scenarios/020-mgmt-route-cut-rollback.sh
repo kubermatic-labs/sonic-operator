@@ -10,12 +10,15 @@
 # failure in status, and does not retry that generation until it changes.
 #
 # The generation adds an address to a front-panel port whose connected subnet
-# covers the address the switch sees the lab host as. That route is more
-# specific than eth0's, so replies to the manager leave through the front
-# panel and the manager cannot confirm the generation. The agent's
-# transaction engine rolls it back at the deadline.
+# covers the address the generation is confirmed through. That route is more
+# specific than eth0's, so the packets leave through the front panel and the
+# generation cannot be confirmed. The agent's transaction engine rolls it
+# back at the deadline. With VLAB_DELIVERY=switchlet the address is that of
+# kube-apiserver, which the switchlet confirms with its status write; with
+# push it is the lab host's, as the switch sees it.
 #
-# Needs the agent with -switchconfig-transactions, the rollback watchdog
+# Needs VLAB_DELIVERY=switchlet. With VLAB_DELIVERY=push it needs
+# the agent with -switchconfig-transactions, the rollback watchdog
 # (test/emulation/clos/install_watchdog.sh) and the manager with SwitchConfig
 # delivery and network writes:
 #
@@ -29,6 +32,8 @@ set -euo pipefail
 
 # shellcheck source=test/vlab/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
+# shellcheck source=test/vlab/switchlet.sh
+source "${VLAB_DIR}/switchlet.sh"
 
 # Commit-confirm deadline of the agent (-transaction-deadline). The deadline
 # counts from the agent's journal write, a moment after the manager records
@@ -39,26 +44,12 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 SC_NAMESPACE="sonic-switches"
 OBJECT="vlab-020-mgmt-cut"
 
-grep -q -- '--deliver-switchconfig' <<<"${VLAB_MANAGER_ARGS}" ||
-  vlab::skip "needs VLAB_MANAGER_ARGS with --enable-switchconfig-compiler --deliver-switchconfig --observe-only=false --allow-network-config"
+sl::require_delivery
+sw="${SL_SW}" ip="${SL_IP}"
 
-mapfile -t switches < <(kubectl get switches -l "${VLAB_SWITCH_LABEL}" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
-((${#switches[@]} > 0)) || vlab::die "no lab Switch objects found (label ${VLAB_SWITCH_LABEL})"
-sw="${switches[0]}"
-for s in "${switches[@]}"; do
-  if [[ "${s}" == *leaf* ]]; then
-    sw="${s}"
-    break
-  fi
-done
-ip="$(kubectl get switch "${sw}" -o jsonpath='{.spec.management.host}')"
-[[ -n "${ip}" ]] || vlab::die "${sw}: no management host"
-
-vlab::ssh "${ip}" "docker inspect -f '{{.Args}}' ${VLAB_AGENT_CONTAINER}" | grep -q -- '-switchconfig-transactions' ||
-  vlab::skip "the agent on ${sw} runs without -switchconfig-transactions (set AGENT_ARGS for redeploy_agent.sh)"
 # The agent applies only while the independent rollback watchdog runs, unless
 # it was started with -allow-transactions-without-watchdog.
-if ! vlab::ssh "${ip}" "docker inspect -f '{{.Args}}' ${VLAB_AGENT_CONTAINER}" | grep -q -- '-allow-transactions-without-watchdog'; then
+if ! sl::has_flag allow-transactions-without-watchdog; then
   [[ "$(vlab::ssh "${ip}" "systemctl is-active sonic-operator-host-recovery.timer" | tr -d '\r')" == "active" ]] ||
     vlab::skip "the rollback watchdog is not installed on ${sw} (test/emulation/clos/install_watchdog.sh)"
 fi
@@ -70,38 +61,29 @@ trap cleanup EXIT
 
 kubectl get namespace "${SC_NAMESPACE}" >/dev/null 2>&1 || kubectl create namespace "${SC_NAMESPACE}" >/dev/null
 
-# The address the switch sees the lab host as: the source of this SSH session,
-# which takes the same path as the manager's agent connection.
-peer="$(vlab::ssh "${ip}" 'echo "${SSH_CLIENT%% *}"' | tr -d '\r')"
-[[ "${peer}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || vlab::die "${sw}: cannot tell the lab host's address (${peer})"
-
+target="$(sl::cut_target)" || vlab::die "${sw}: cannot tell the address the generation is confirmed through"
 # A front-panel port that is up; the last one, because it has no lab link.
-port=""
-for p in $(vlab::ssh "${ip}" "sonic-db-cli CONFIG_DB KEYS 'PORT|Ethernet*'" | sed 's/^PORT|//' | tr -d '\r' | sort -rV); do
-  if [[ "$(vlab::ssh "${ip}" "sonic-db-cli APPL_DB HGET 'PORT_TABLE:${p}' oper_status" | tr -d '\r')" == "up" ]]; then
-    port="${p}"
-    break
-  fi
-done
-[[ -n "${port}" ]] || vlab::skip "${sw}: no front-panel port that is up"
-# A /30 that contains the lab host's address, with another host address of it.
-last="${peer##*.}"
-base=$((last & ~3))
-host=$((base + 1))
-((host != last)) || host=$((base + 2))
-cut_addr="${peer%.*}.${host}/30"
-vlab::log "${sw} (${ip}): cutting the management path to ${peer} with ${cut_addr} on ${port}"
+port="$(sl::up_port)" || vlab::skip "${sw}: no front-panel port that is up"
+cut_addr="$(sl::cut_prefix "${target}")"
+vlab::log "${sw} (${ip}): cutting the management path to ${target} with ${cut_addr} on ${port}"
 
 cut_key="INTERFACE|${port}|${cut_addr}"
 cut_present() {
   [[ -n "$(vlab::ssh "${ip}" "sonic-db-cli CONFIG_DB KEYS '${cut_key}'" 2>/dev/null | tr -d '\r')" ]]
 }
+cut_absent() {
+  [[ "$(vlab::ssh "${ip}" "sonic-db-cli CONFIG_DB EXISTS '${cut_key}'" 2>/dev/null | tr -d '\r')" == 0 ]]
+}
+# The path is only tried once the cut is gone if SSH can tell: a try through
+# the cut takes until its timeout.
 rolled_back_and_reachable() {
-  vlab::agent_tls_ok "${ip}" && ! cut_present
+  if vlab::switchlet_lab; then cut_absent && sl::path_ok; else sl::path_ok && ! cut_present; fi
 }
 if cut_present; then
   vlab::die "${sw}: ${cut_key} exists before the scenario"
 fi
+
+since="$(vlab::ssh "${ip}" "date -u +%Y-%m-%dT%H:%M:%SZ" | tr -d '\r')"
 
 # Start from a saved configuration that matches the running one.
 vlab::sync_saved_config "${ip}"
@@ -137,7 +119,16 @@ vlab::wait_for 180 5 "the SwitchConfig generation with ${OBJECT}" compiled || vl
 cut_generation="$(switchconfig_field '{.metadata.generation}')"
 vlab::log "generation ${cut_generation} cuts the management path"
 
-attempted() { [[ "$(switchconfig_field '{.status.attemptedGeneration}')" == "${cut_generation}" ]]; }
+# The manager records attemptedGeneration when it sends. A switchlet writes it
+# to confirm, which the cut prevents, so there the generation counts as sent
+# once the cut is in CONFIG_DB. SSH does not depend on the path it cuts.
+attempted() {
+  if vlab::switchlet_lab; then
+    cut_present
+  else
+    [[ "$(switchconfig_field '{.status.attemptedGeneration}')" == "${cut_generation}" ]]
+  fi
+}
 if ! vlab::wait_for 300 2 "generation ${cut_generation} to be sent" attempted; then
   kubectl get switchl3interface "${OBJECT}" -o yaml >&2 || true
   vlab::die "generation ${cut_generation} was not sent"
@@ -147,26 +138,27 @@ sent_at=${SECONDS}
 # Applied: the agent stops answering the lab host.
 cut_seen=0
 until ((SECONDS - sent_at > VLAB_TXN_DEADLINE)); do
-  if ! vlab::agent_tls_ok "${ip}"; then
+  if ! sl::path_ok; then
     cut_seen=1
-    vlab::log "the agent on ${sw} is unreachable $((SECONDS - sent_at))s after the send: the management path is cut"
+    vlab::log "${sw}: no path to ${target} $((SECONDS - sent_at))s after the send: the management path is cut"
     break
   fi
   sleep 2
 done
-((cut_seen)) || vlab::die "the agent stayed reachable; the generation did not cut the management path"
+((cut_seen)) || vlab::die "${target} stayed reachable; the generation did not cut the management path"
 
 # Rolled back within the deadline, counted from the send.
 limit=$((VLAB_TXN_DEADLINE + VLAB_TXN_SLACK))
 until rolled_back_and_reachable; do
   ((SECONDS - sent_at <= limit)) ||
-    vlab::die "${sw}: ${cut_key} still present or the agent unreachable $((SECONDS - sent_at))s after the send (limit ${limit}s)"
+    vlab::die "${sw}: ${cut_key} still present or ${target} unreachable $((SECONDS - sent_at))s after the send (limit ${limit}s)"
   sleep 2
 done
 rolled_back_after=$((SECONDS - sent_at))
 ((rolled_back_after <= limit)) || vlab::die "${sw}: rolled back ${rolled_back_after}s after the send (limit ${limit}s)"
 vlab::log "${sw}: rolled back and reachable again ${rolled_back_after}s after the send (deadline ${VLAB_TXN_DEADLINE}s, limit ${limit}s)"
-vlab::ssh "${ip}" "docker logs ${VLAB_AGENT_CONTAINER} 2>&1 | grep -q 'rolling back: deadline expired before confirmation'" ||
+# A switchlet tries to confirm until the deadline and says what failed.
+grep -qE 'rolling back: (deadline expired before confirmation|not confirmed before the deadline)' <<<"$(sl::agent_log "${since}")" ||
   vlab::die "${sw}: the agent did not log a deadline rollback"
 
 # The unconfirmed generation never reached the saved configuration, and the

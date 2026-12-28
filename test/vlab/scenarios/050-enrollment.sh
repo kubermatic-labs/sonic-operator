@@ -19,7 +19,9 @@
 # and neither the token nor a private key shows in the logs or events.
 #
 # The leaf stays delivered by its switchlet for 060 and 070; 070 hands it
-# back to push delivery. Lab plumbing and its limits: test/vlab/switchlet.sh.
+# back to push delivery. With VLAB_DELIVERY=switchlet the leaf already runs an
+# enrolled switchlet: the scenario takes it away as a reinstallation does, and
+# the ZTP script installs it again. Lab plumbing and its limits: test/vlab/switchlet.sh.
 # Needs VLAB_ENROLLMENT=1 and the agent with -switchconfig-transactions
 # (the workflow sets both); skipped otherwise.
 
@@ -43,7 +45,7 @@ cleanup() {
 trap cleanup EXIT
 work="$(mktemp -d)"
 
-vlab::log "${SL_SW} (${SL_IP}): enrolling from first boot; ${SL_OTHERS[*]} stay delivered by push"
+vlab::log "${SL_SW} (${SL_IP}): enrolling from first boot; ${SL_OTHERS[*]} stay as they are"
 ! sl::vrf_exists "${SL_IP}" "${VRF}" || vlab::die "${SL_SW}: VRF|${VRF} exists before the scenario"
 sl::first_boot
 identity="$(sl::identity)"

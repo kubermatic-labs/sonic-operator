@@ -50,8 +50,10 @@
 # 040-brownfield-adoption needs (--enable-switchconfig-compiler
 # --deliver-switchconfig --switchconfig-ownership --observe-only=false
 # --allow-network-config, and the agents with -switchconfig-transactions and
-# -switchconfig-ownership-file); skipped otherwise. Needs a leaf and a spine
-# that are in no Fabric.
+# -switchconfig-ownership-file); skipped otherwise. With
+# VLAB_DELIVERY=switchlet the manager needs only the compiler and
+# --switchconfig-staged-rollout, and each switchlet applies what the rollout
+# releases to it. Needs a leaf and a spine that are in no Fabric.
 #
 # Time budget. One switch gets WAIT_APPLY (240 s, or VLAB_CONVERGE_TIMEOUT if
 # lower) to apply a generation, so a change to both takes at most 480 s. The
@@ -76,6 +78,8 @@ set -euo pipefail
 
 # shellcheck source=test/vlab/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
+# shellcheck source=test/vlab/switchlet.sh
+source "${VLAB_DIR}/switchlet.sh"
 
 SC_NAMESPACE="sonic-switches"
 FABRIC="vlab-090"
@@ -92,7 +96,9 @@ CLEANUP_WAIT=180
 CLEANUP_REPORT="${VLAB_ARTIFACTS_DIR}/scenarios/staged-rollout-cleanup.log"
 SAVED_COPY="/root/vlab-090-saved-before.json"
 
-for flag in --switchconfig-staged-rollout --enable-switchconfig-compiler --deliver-switchconfig --switchconfig-ownership; do
+flags=(--switchconfig-staged-rollout --enable-switchconfig-compiler)
+vlab::switchlet_lab || flags+=(--deliver-switchconfig --switchconfig-ownership)
+for flag in "${flags[@]}"; do
   [[ " ${VLAB_MANAGER_ARGS} " == *" ${flag} "* ]] ||
     vlab::skip "needs VLAB_MANAGER_ARGS with --switchconfig-staged-rollout --enable-switchconfig-compiler --deliver-switchconfig --switchconfig-ownership --observe-only=false --allow-network-config (missing ${flag})"
 done
@@ -111,8 +117,8 @@ leaf_ip="$(kubectl get switch "${leaf}" -o jsonpath='{.spec.management.host}')"
 spine_ip="$(kubectl get switch "${spine}" -o jsonpath='{.spec.management.host}')"
 [[ -n "${leaf_ip}" && -n "${spine_ip}" ]] || vlab::die "no management host for ${leaf} or ${spine}"
 for pair in "${leaf}=${leaf_ip}" "${spine}=${spine_ip}"; do
-  agent_args="$(vlab::ssh "${pair#*=}" "docker inspect -f '{{.Args}}' ${VLAB_AGENT_CONTAINER}")"
-  grep -q -- '-switchconfig-transactions' <<<"${agent_args}" && grep -q -- '-switchconfig-ownership-file' <<<"${agent_args}" ||
+  sl::use "${pair%%=*}"
+  sl::has_flag switchconfig-transactions && sl::has_flag switchconfig-ownership-file ||
     vlab::skip "the agent on ${pair%%=*} runs without -switchconfig-transactions and -switchconfig-ownership-file (set AGENT_ARGS for redeploy_agent.sh)"
 done
 

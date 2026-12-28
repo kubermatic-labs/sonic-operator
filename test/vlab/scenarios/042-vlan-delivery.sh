@@ -41,6 +41,8 @@ set -euo pipefail
 
 # shellcheck source=test/vlab/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
+# shellcheck source=test/vlab/switchlet.sh
+source "${VLAB_DIR}/switchlet.sh"
 
 SC_NAMESPACE="sonic-switches"
 P="vlab-042"
@@ -48,23 +50,9 @@ V1=742
 V2=743
 V3=744
 
-grep -q -- '--switchconfig-ownership' <<<"${VLAB_MANAGER_ARGS}" ||
-  vlab::skip "needs VLAB_MANAGER_ARGS with --enable-switchconfig-compiler --deliver-switchconfig --switchconfig-ownership --observe-only=false --allow-network-config"
-
-mapfile -t switches < <(kubectl get switches -l "${VLAB_SWITCH_LABEL}" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
-((${#switches[@]} > 0)) || vlab::die "no lab Switch objects found (label ${VLAB_SWITCH_LABEL})"
-sw="${switches[0]}"
-for s in "${switches[@]}"; do
-  if [[ "${s}" == *leaf* ]]; then
-    sw="${s}"
-    break
-  fi
-done
-ip="$(kubectl get switch "${sw}" -o jsonpath='{.spec.management.host}')"
-[[ -n "${ip}" ]] || vlab::die "${sw}: no management host"
-agent_args="$(vlab::ssh "${ip}" "docker inspect -f '{{.Args}}' ${VLAB_AGENT_CONTAINER}")"
-grep -q -- '-switchconfig-transactions' <<<"${agent_args}" && grep -q -- '-switchconfig-ownership-file' <<<"${agent_args}" ||
-  vlab::skip "the agent on ${sw} runs without -switchconfig-transactions and -switchconfig-ownership-file (set AGENT_ARGS for redeploy_agent.sh)"
+sl::require_delivery --switchconfig-ownership
+sw="${SL_SW}" ip="${SL_IP}"
+mapfile -t agent_args < <(sl::agent_args)
 
 cdb() { vlab::ssh "${ip}" "sonic-db-cli CONFIG_DB $*" | tr -d '\r'; }
 configured() { [[ "$(cdb HGET "'VLAN_MEMBER|Vlan$1|$2'" tagging_mode)" == "$3" ]]; }
@@ -104,14 +92,14 @@ spec:
 EOF
 }
 member() { printf '{"interfaceName": "%s", "taggingMode": "%s"}' "$1" "$2"; }
+# The manager reads a SwitchVLAN back from a push agent. For a switchlet it
+# derives Ready from the SwitchConfig: applied, confirmed and saved.
 ready() { [[ "$(kubectl get switchvlan "${P}-$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" == "True" ]]; }
 
-# agent_path FLAG prints the path the agent's flag -FLAG has, or nothing.
-agent_path() { sed -n "s#.*-$1[ =]\(/[A-Za-z0-9._/-]*\).*#\1#p" <<<"${agent_args}"; }
-journal_dir="$(agent_path network-journal-dir)"
-ownership_file="$(agent_path switchconfig-ownership-file)"
+journal_dir="$(sl::args_value network-journal-dir "${agent_args[@]}")" || true
+ownership_file="$(sl::args_value switchconfig-ownership-file "${agent_args[@]}")" || true
 [[ -n "${journal_dir}" && -n "${ownership_file}" ]] ||
-  vlab::skip "the agent on ${sw} runs without -network-journal-dir (set AGENT_ARGS for redeploy_agent.sh)"
+  vlab::skip "the agent on ${sw} runs without -network-journal-dir or -switchconfig-ownership-file (set AGENT_ARGS for redeploy_agent.sh)"
 
 # ---- cleanup -------------------------------------------------------------
 

@@ -21,9 +21,11 @@
 # configuration (spec.baseConfiguration) is not covered: the lab's switches
 # carry the image's preset routing, which it refuses.
 #
-# The leaf is not handed back to push delivery. Run this scenario alone, on a
-# lab that is torn down afterwards. Needs VLAB_ENROLLMENT=1 and
-# VLAB_ZTP_INSTALL=1 for up.sh; skipped otherwise.
+# With VLAB_DELIVERY=switchlet the leaf runs an installed switchlet before and
+# after the scenario. With push it is not handed back to push delivery: run the
+# scenario alone then, on a lab that is torn down afterwards. Needs
+# VLAB_DELIVERY=switchlet, or VLAB_ENROLLMENT=1 and VLAB_ZTP_INSTALL=1 for
+# up.sh; skipped otherwise.
 
 set -euo pipefail
 
@@ -51,8 +53,12 @@ trap cleanup EXIT
 
 ! sl::vrf_exists "${SL_IP}" "${VRF}" || vlab::die "${SL_SW}: VRF|${VRF} exists before the scenario"
 vlab::sync_saved_config "${SL_IP}"
-vlab::log "${SL_SW}: removing the lab's agent container and rollback watchdog"
-vlab::ssh "${SL_IP}" "bash -s -- $(printf '%q ' "${VLAB_AGENT_CONTAINER}" "${SL_CREDENTIALS_DIR}" "$(sl::serial)")${FILES}" <<'EOF'
+if vlab::switchlet_lab; then
+  vlab::log "${SL_SW}: removing the switchlet and the rollback watchdog, as a reinstallation does"
+  sl::uninstall || vlab::die "${SL_SW}: the switchlet was not removed"
+else
+  vlab::log "${SL_SW}: removing the lab's agent container and rollback watchdog"
+  vlab::ssh "${SL_IP}" "bash -s -- $(printf '%q ' "${VLAB_AGENT_CONTAINER}" "${SL_CREDENTIALS_DIR}" "$(sl::serial)")${FILES}" <<'EOF'
 set -eu
 container="$1" credentials="$2" serial="$3"
 shift 3
@@ -63,6 +69,7 @@ sudo systemctl daemon-reload
 printf '#!/bin/sh\necho %s\n' "${serial}" | sudo tee /usr/local/bin/decode-syseeprom >/dev/null
 sudo chmod 0755 /usr/local/bin/decode-syseeprom
 EOF
+fi
 
 gen="$(sl::open_window)"
 

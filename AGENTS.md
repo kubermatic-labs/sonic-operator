@@ -99,6 +99,9 @@ generated files together with the change that needs them.
 ## Virtual lab
 
 The lab in `test/vlab` runs the manager and real agents against SONiC-VS VMs.
+`VLAB_DELIVERY=switchlet` brings it up without push delivery: every switch runs
+the switchlet its generated ZTP script installed. A new scenario must run in
+that lab.
 `.github/workflows/vlab.yml` runs it:
 
 - on pull requests to `main` that are **ready for review**. Drafts are
@@ -107,7 +110,8 @@ The lab in `test/vlab` runs the manager and real agents against SONiC-VS VMs.
 - every night on `main`;
 - on demand.
 
-A run takes about 75–95 minutes.
+The push lab and the switchlet lab run as parallel jobs. The longest takes about
+75–95 minutes.
 
 - Read the result from the log, not from the artifacts:
   `gh run view <id> --log | cut -f3- | cut -c30- | grep -E '^passed '`.
@@ -118,7 +122,7 @@ A run takes about 75–95 minutes.
   naming the manual step, and exits `78`. `run.sh` then stops.
 - A scenario that needs longer than the default 600 s to clean up declares
   `# vlab-scenario-kill-after: SECONDS` in its header.
-- `test/vlab/selftest.sh` tests `run.sh`, the save in `lib.sh` and the cleanup of
+- `test/vlab/selftest.sh` tests `run.sh`, the save in `lib.sh`, the helpers in `switchlet.sh` and the cleanup of
   scenarios `042` and `085` against stubs, without a lab, in about two minutes. Run it when
   you change any of them.
 - A failure in a scenario your change does not touch can be a flake or a

@@ -78,6 +78,7 @@ set -euo pipefail
 
 # shellcheck source=test/vlab/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
+vlab::push_only "a SwitchArtifact is delivered by push only"
 
 ISSUE_SWITCHLET="https://github.com/kubermatic-labs/sonic-operator/issues/167"
 ISSUE_WATCHDOG="https://github.com/kubermatic-labs/sonic-operator/issues/168"
