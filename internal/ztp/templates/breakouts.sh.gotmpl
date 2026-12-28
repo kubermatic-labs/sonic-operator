@@ -6,10 +6,13 @@
 # switch had. A parent port that already has its layout, running and saved, is
 # left alone, whatever else the switch is configured with.
 so_breakouts() {
-  python3 - "$1" {{ shellQuote .Breakouts }} <<'EOF'
+  SO_FIRST_BOOT="${so_first_boot}" python3 - "$1" {{ shellQuote .Breakouts }} <<'EOF'
 import hashlib, json, os, re, subprocess, sys, tempfile, time
 phase, wanted = sys.argv[1], json.loads(sys.argv[2])
 SAVED = "/etc/sonic/config_db.json"
+# Then nothing is saved yet: the ports a reboot returns to are the defaults of
+# the SKU, and the whole running configuration is saved at the end.
+FIRST_BOOT = os.environ.get("SO_FIRST_BOOT") == "yes"
 # Exist once a switchlet, or an agent that manages breakouts, has run.
 JOURNALS = ("/host/sonic-operator-transaction-journal/journal.json", "/host/sonic-operator-breakout-journal/breakout.json")
 AGENT = "sonic-operator-agent.service"
@@ -169,7 +172,7 @@ def check():
     """The parents that are not running and saved as wanted yet."""
     names, open_ = {}, []
     live = running()
-    saved, digest = saved_config()
+    saved, digest = (None, "") if FIRST_BOOT else saved_config()
     for w in wanted:
         parent, mode = w["port"], w["mode"]
         if parent not in platform:
@@ -179,7 +182,8 @@ def check():
         for name in children(parent, mode):
             if names.setdefault(name, parent) != parent:
                 stop("the breakouts of " + names[name] + " and " + parent + " both create " + name)
-        have, kept = layout("running configuration", live, parent, mode), layout("saved configuration", saved, parent, mode)
+        have = layout("running configuration", live, parent, mode)
+        kept = hwsku[parent]["default_brkout_mode"] if FIRST_BOOT else layout("saved configuration", saved, parent, mode)
         if have == kept == mode:
             continue
         ran = [j + " exists" for j in JOURNALS if os.path.lexists(j)]
@@ -190,7 +194,8 @@ def check():
                  "); the base configuration is applied only at first boot. Reinstall SONiC through ONIE, or set the breakout in the Switch back to what the switch has")
         if have != mode and have != kept:
             stop(parent + " is in mode " + have + " in the running and in mode " + kept + " in the saved configuration; reboot the switch or save the running configuration first")
-        refuse_configured("saved configuration", saved, parent, kept, mode)
+        if not FIRST_BOOT:
+            refuse_configured("saved configuration", saved, parent, kept, mode)
         if have != mode:
             refuse_configured("running configuration", live, parent, have, mode)
             refuse_unready(parent, have)
