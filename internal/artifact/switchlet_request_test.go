@@ -259,3 +259,39 @@ func TestStoreContentKeepsOnlyVerifiedBytes(t *testing.T) {
 		t.Fatalf("%q %v", data, err)
 	}
 }
+
+// An upgrade keeps the commands of the installed unit, and so does the
+// rollback of a release that does not prove itself.
+func TestSwitchletUpgradeKeepsCommands(t *testing.T) {
+	p := newProvisionedSwitch(t)
+	options := switchletOptions("ABC123")
+	options.Switchlet.Commands = true
+	unit, err := SwitchletUnit(*options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.write(switchletUnitFile, unit, 0644)
+	keeps := func(when string) {
+		t.Helper()
+		if got, err := os.ReadFile(filepath.Join(p.root, switchletUnitFile)); err != nil || !bytes.Equal(got, unit) {
+			t.Fatalf("%s: the unit changed (%v):\n%s", when, err, got)
+		}
+	}
+	v2, v3 := release(p.fakeSwitch, "v2"), release(p.fakeSwitch, "v3")
+	p.upgrade(v2)
+	keeps("after the upgrade")
+	p.gen = 2
+	p.store(v3)
+	if _, err := p.request(v3); err != nil {
+		t.Fatal(err)
+	}
+	p.tick(2)
+	if !bytes.Equal(p.installed(), v3) {
+		t.Fatal("the release was not installed")
+	}
+	p.timeout()
+	if !bytes.Equal(p.installed(), v2) {
+		t.Fatal("the release was not rolled back")
+	}
+	keeps("after the rollback")
+}

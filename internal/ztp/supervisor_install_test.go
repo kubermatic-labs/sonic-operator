@@ -142,6 +142,11 @@ func TestGeneratedScriptKeepsAnUpgradedSwitchlet(t *testing.T) {
 				t.Fatalf("another write ceiling was ignored: %v: %s", err, out)
 			}
 			h.install.WriteCeiling = "base,network"
+			h.install.Commands = true
+			if out, err := h.run(); err == nil || !strings.Contains(out, "requests off, and the manager now asks for on,") || strings.Contains(h.read(testUnitPath), "switchlet-commands") {
+				t.Fatalf("commands of a kept switchlet were ignored or changed: %v: %s", err, out)
+			}
+			h.install.Commands = false
 			// Changed by hand since: neither kept nor overwritten.
 			h.write(testSwitchletPath, "foreign", 0o755)
 			if out, err := h.run(); err == nil || !strings.Contains(out, "is not the installed one") || h.read(testSwitchletPath) != "foreign" {
@@ -156,5 +161,47 @@ func TestGeneratedScriptKeepsAnUpgradedSwitchlet(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Commands are off unless asked for, and a later run turns them on and off on
+// a switchlet that no upgrade replaced.
+func TestGeneratedScriptSetsTheCommands(t *testing.T) {
+	for name, create := range map[string]func(*testing.T) *ztpHost{"without the supervisor": newZTPHost, "with the supervisor": newSupervisedHost} {
+		t.Run(name, func(t *testing.T) {
+			h := create(t)
+			for _, on := range []bool{false, true, false} {
+				h.install.Commands = on
+				h.write("calls", "", 0o600)
+				if out, err := h.run(); err != nil {
+					t.Fatalf("commands %v: %v: %s", on, err, out)
+				}
+				if got := strings.Contains(h.read(testUnitPath), " --switchlet-commands\n"); got != on {
+					t.Errorf("commands %v: unit\n%s", on, h.read(testUnitPath))
+				}
+				if !strings.Contains(h.calls(), "systemctl restart sonic-operator-switchlet.service") {
+					t.Errorf("commands %v: the switchlet was not restarted:\n%s", on, h.calls())
+				}
+			}
+		})
+	}
+}
+
+// An upgraded switchlet with commands is kept as long as the manager asks for
+// them.
+func TestGeneratedScriptKeepsAnUpgradedSwitchletWithCommands(t *testing.T) {
+	h := newSupervisedHost(t)
+	h.install.Commands = true
+	if out, err := h.run(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	h.upgraded("Confirmed")
+	unit := h.read(testUnitPath)
+	if out, err := h.run(); err != nil || !strings.Contains(out, "keeping the switchlet") || h.read(testUnitPath) != unit {
+		t.Fatalf("not kept: %v: %s", err, out)
+	}
+	h.install.Commands = false
+	if out, err := h.run(); err == nil || !strings.Contains(out, "requests on, and the manager now asks for off,") || h.read(testUnitPath) != unit {
+		t.Fatalf("%v: %s", err, out)
 	}
 }

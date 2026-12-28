@@ -396,6 +396,15 @@ prints it without its query.
 of the installed switchlets. `traffic-policy`, `redundancy`, `host` and
 `reboot` can be added.
 
+`--switchlet-commands` (default `false`) installs the switchlets with
+`--switchlet-commands`, so that each runs the requests of its switch's
+[`SwitchCommand`](switchcommand.md). Read [who may run
+commands](switchcommand.md#who-may-run-commands) first. `Reboot` also needs
+`reboot` in the write ceiling. To turn it on or off on a switch that is installed
+already, change the flag and run the script again. That does not work once an
+[upgrade from the cluster](#installing-the-artifact-supervisor) replaced its
+switchlet.
+
 The script, in this order (at the [first boot](#first-boot) it also writes the
 saved configuration, after the last step):
 
@@ -463,6 +472,10 @@ switchlet. The switchlet then runs with the unit that the supervisor
 generates, because it replaces no other. Without the flags the script installs
 what it did before; it does not remove a supervisor of an earlier run.
 
+With `--switchlet-commands`, take the supervisor from the same release as the
+manager or a later one. An earlier supervisor does not know the option and
+refuses to upgrade such a switchlet; nothing on the switch changes then.
+
 When the script runs again:
 
 - It waits up to 5 minutes for an upgrade in flight, as for a SwitchConfig
@@ -473,6 +486,8 @@ When the script runs again:
 - It stops if the kept switchlet runs with another write ceiling than
   `--switchlet-write-ceiling`. The ceiling of such a switch changes only with a
   reinstallation of SONiC.
+- It stops, too, if `--switchlet-commands` is on for one of the two and off for
+  the other. Set the manager's flag back, or reinstall SONiC.
 - It stops if that switchlet is not the installed one (`the switchlet that an
   upgrade from the cluster confirmed on this switch is not the installed one`):
   reboot the switch, so that the supervisor restores it, or reinstall SONiC.
