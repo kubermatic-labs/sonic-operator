@@ -192,3 +192,35 @@ func TestTranslateOverlayLimits(t *testing.T) {
 		}
 	}
 }
+
+// A Leaf peer for as many L2VNIs as a generation can have carries one mapping
+// for each, and a Transit peer keeps all of its route targets.
+func TestTranslatePeerWith64RouteTargets(t *testing.T) {
+	sc := overlaySwitchConfig()
+	sc.Spec.VLANs = nil
+	var rts []api.RouteIdentifier
+	for i := range maxL2VNIs {
+		v := l2vni(uint32(1000 + i))
+		v.L2VNI.ExportRouteTargets = slices.Clone(v.L2VNI.ImportRouteTargets)
+		sc.Spec.VLANs = append(sc.Spec.VLANs, v)
+		rts = append(rts, v.L2VNI.ImportRouteTargets...)
+	}
+	sc.Spec.EVPNPeers[0].ImportRouteTargets, sc.Spec.EVPNPeers[0].ExportRouteTargets = rts, rts
+	sc.Spec.BGPPeers = append(sc.Spec.BGPPeers, api.SwitchConfigBGPPeer{Address: "192.0.2.3", LocalAddress: "192.0.2.1", RemoteASN: 65100, AdminState: api.AdminStateDown})
+	sc.Spec.EVPNPeers = append(sc.Spec.EVPNPeers, api.SwitchConfigEVPNPeer{Address: "192.0.2.3", LocalAddress: "192.0.2.1", Role: "Transit", AdminState: api.AdminStateDown,
+		ImportRouteTargets: rts, ExportRouteTargets: rts})
+	_, specs := translated(t, sc)
+	var leaf, transit evpnPeerRequest
+	if err := json.Unmarshal([]byte(specs["EVPNPeer/default/192.0.2.2"]), &leaf); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(specs["EVPNPeer/default/192.0.2.3"]), &transit); err != nil {
+		t.Fatal(err)
+	}
+	if len(leaf.Mappings) != 64 || len(leaf.MappingRefs) != 64 {
+		t.Errorf("Leaf peer: %d mappings, %d references", len(leaf.Mappings), len(leaf.MappingRefs))
+	}
+	if !slices.Equal(transit.ImportRouteTargets, rts) || !slices.Equal(transit.ExportRouteTargets, rts) {
+		t.Errorf("Transit peer: %v / %v", transit.ImportRouteTargets, transit.ExportRouteTargets)
+	}
+}

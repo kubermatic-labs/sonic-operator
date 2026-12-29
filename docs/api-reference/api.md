@@ -2316,8 +2316,8 @@ _Appears in:_
 | `localAddress` _[NetworkIP](#networkip)_ |  |  | MaxLength: 45 <br /> |
 | `role` _string_ | Role distinguishes local VTEP participation from spine transit. |  | Enum: [Leaf Transit] <br /> |
 | `adminState` _[AdminState](#adminstate)_ |  |  | Enum: [Up Down] <br /> |
-| `importRouteTargets` _[RouteIdentifier](#routeidentifier) array_ |  |  | MaxItems: 16 <br />MaxLength: 21 <br />Pattern: `^((0\|[1-9][0-9]\{0,9\})\|([0-9]\{1,3\}\.)\{3\}[0-9]\{1,3\}):(0\|[1-9][0-9]\{0,9\})$` <br /> |
-| `exportRouteTargets` _[RouteIdentifier](#routeidentifier) array_ |  |  | MaxItems: 16 <br />MaxLength: 21 <br />Pattern: `^((0\|[1-9][0-9]\{0,9\})\|([0-9]\{1,3\}\.)\{3\}[0-9]\{1,3\}):(0\|[1-9][0-9]\{0,9\})$` <br /> |
+| `importRouteTargets` _[RouteIdentifier](#routeidentifier) array_ |  |  | MaxItems: 64 <br />MaxLength: 21 <br />Pattern: `^((0\|[1-9][0-9]\{0,9\})\|([0-9]\{1,3\}\.)\{3\}[0-9]\{1,3\}):(0\|[1-9][0-9]\{0,9\})$` <br /> |
+| `exportRouteTargets` _[RouteIdentifier](#routeidentifier) array_ |  |  | MaxItems: 64 <br />MaxLength: 21 <br />Pattern: `^((0\|[1-9][0-9]\{0,9\})\|([0-9]\{1,3\}\.)\{3\}[0-9]\{1,3\}):(0\|[1-9][0-9]\{0,9\})$` <br /> |
 
 
 #### SwitchConfigInterfaceStatus

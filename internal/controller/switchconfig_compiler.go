@@ -41,6 +41,17 @@ const (
 	compiledReasonUnsupportedSchema = api.SwitchConfigReasonUnsupportedSchema
 )
 
+const (
+	// maxEVPNPeerRouteTargets is the most import, and the most export, route
+	// targets of a SwitchConfig EVPN peer. It is MaxItems of the schema and
+	// the most the switchlet accepts in one EVPN policy.
+	maxEVPNPeerRouteTargets = 64
+	// maxGenerationL2VNIs is the most L2VNIs the switchlet accepts in one
+	// generation (maxL2VNIs in internal/switchlet). It refuses the whole
+	// generation above it.
+	maxGenerationL2VNIs = 64
+)
+
 // compileOrder is the order in which kinds are compiled. Later kinds may
 // depend on the compiled output of earlier kinds.
 var compileOrder = []string{
@@ -160,13 +171,13 @@ func compileSwitchConfig(schemaVersion int32, sources []compileSource, resolve s
 	first.run(schemaVersion)
 	c := newCompiler(sources, resolve, false, first.claimants)
 	c.run(schemaVersion)
-	// A selected mapping that one EVPN peer has no room for is left out of
-	// the generation, but EVPN peers compiled before that peer may already
-	// permit its route targets. Compile again with the mappings left out from
-	// the start: they are not compiled at all, so no selector selects them
-	// and an explicit mappingRefs entry that names one is skipped (see
-	// addEVPNPeer). No peer then permits a route target of a VNI that is not
-	// configured. Leaving mappings out only frees route targets, so no new
+	// A selected mapping that one EVPN peer or the SwitchEVPN has no room for
+	// is left out of the generation, but EVPN peers compiled before that peer
+	// may already permit its route targets. Compile again with the mappings
+	// left out from the start: they are not compiled at all, so no selector
+	// selects them and an explicit mappingRefs entry that names one is skipped
+	// (see addEVPNPeer). No peer then permits a route target of a VNI that is
+	// not configured. Leaving mappings out only frees route targets, so no new
 	// mapping is left out and this ends after one more pass; the loop is a
 	// guard.
 	for len(c.dropped) > 0 {
@@ -987,6 +998,15 @@ func (c *compiler) addEVPN(s *api.SwitchEVPNSpec) error {
 	if err != nil {
 		return err
 	}
+	// The switchlet refuses a whole generation with too many L2VNIs, so the
+	// newest selected mappings are left out instead: a new tenant mapping must
+	// not hold back every other change of the switch.
+	if over := min(len(c.vniObjects)-maxGenerationL2VNIs, len(selected)); over > 0 {
+		for _, name := range selected[len(selected)-over:] {
+			c.dropMapping(name, fmt.Sprintf("selected by the SwitchEVPN, but the switch is at the limit of %d L2VNIs", maxGenerationL2VNIs))
+		}
+		selected = selected[:len(selected)-over]
+	}
 	for _, name := range selected {
 		mapped = append(mapped, c.vniObjects[name])
 	}
@@ -1030,8 +1050,8 @@ func (c *compiler) addEVPNPeer(s *api.SwitchEVPNPeerSpec) error {
 		}
 	}
 	imports, exports = sortedStrings(imports), sortedStrings(exports)
-	if len(imports) > 16 || len(exports) > 16 {
-		return excluded(compiledReasonNotRepresentable, "an EVPN peer has at most 16 import and 16 export route targets in schema version 1")
+	if len(imports) > maxEVPNPeerRouteTargets || len(exports) > maxEVPNPeerRouteTargets {
+		return excluded(compiledReasonNotRepresentable, "an EVPN peer has at most %[1]d import and %[1]d export route targets in schema version 1", maxEVPNPeerRouteTargets)
 	}
 	if s.Role != "Transit" {
 		selected, err := c.selectedMappings(s.MappingSelector, s.MappingRefs)
@@ -1045,8 +1065,8 @@ func (c *compiler) addEVPNPeer(s *api.SwitchEVPNPeerSpec) error {
 			m := c.vniObjects[name]
 			i, e := sortedStrings(append(slices.Clone(imports), m.ImportRouteTargets...)), sortedStrings(append(slices.Clone(exports), m.ExportRouteTargets...))
 			i, e = slices.Compact(i), slices.Compact(e)
-			if len(i) > 16 || len(e) > 16 {
-				c.dropMapping(name, fmt.Sprintf("selected by SwitchEVPNPeer %s, which is at the schema version 1 limit of 16 import and 16 export route targets", s.Address))
+			if len(i) > maxEVPNPeerRouteTargets || len(e) > maxEVPNPeerRouteTargets {
+				c.dropMapping(name, fmt.Sprintf("selected by SwitchEVPNPeer %[1]s, which is at the schema version 1 limit of %[2]d import and %[2]d export route targets", s.Address, maxEVPNPeerRouteTargets))
 				continue
 			}
 			imports, exports = i, e

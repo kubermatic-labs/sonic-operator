@@ -5,6 +5,7 @@ package controller
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -63,6 +64,19 @@ func evpnVLAN(id, vni uint32) api.SwitchConfigVLAN {
 		VNI: vni, RouteDistinguisher: "10.0.0.1:1",
 		ImportRouteTargets: []api.RouteIdentifier{"65000:1"}, ExportRouteTargets: []api.RouteIdentifier{"65000:1"},
 	}}
+}
+
+// evpnPeerSwitchConfig adds an EVPN peer with the given number of route targets.
+func evpnPeerSwitchConfig(sc *api.SwitchConfig, imports, exports int) {
+	rts := func(n int) (out []api.RouteIdentifier) {
+		for i := range n {
+			out = append(out, api.RouteIdentifier(fmt.Sprintf("65000:%d", 100000+i)))
+		}
+		return out
+	}
+	sc.Spec.VXLAN = &api.SwitchConfigVXLAN{TunnelName: "vtep", SourceAddress: "10.0.0.1", EVPNNVO: "nvo", EVPNAdminState: api.AdminStateUp}
+	sc.Spec.EVPNPeers = []api.SwitchConfigEVPNPeer{{Address: "10.1.1.0", LocalAddress: "10.1.1.1", Role: "Leaf", AdminState: api.AdminStateUp,
+		ImportRouteTargets: rts(imports), ExportRouteTargets: rts(exports)}}
 }
 
 var _ = Describe("SwitchConfig API", func() {
@@ -149,6 +163,7 @@ var _ = Describe("SwitchConfig API", func() {
 			sc.Spec.VLANs = []api.SwitchConfigVLAN{evpnVLAN(10, 10010)}
 			sc.Spec.VXLAN = &api.SwitchConfigVXLAN{TunnelName: "vtep", SourceAddress: "10.0.0.1", EVPNNVO: "nvo", EVPNAdminState: api.AdminStateUp}
 		}),
+		Entry("EVPN peer with 64 route targets", "valid-evpn-rts", func(sc *api.SwitchConfig) { evpnPeerSwitchConfig(sc, 64, 64) }),
 		Entry("observed whole table", "valid-observed", func(sc *api.SwitchConfig) {
 			sc.Spec.Ownership = &api.SwitchConfigOwnership{Observed: []api.SwitchConfigObservedTable{{Table: "ACL_RULE"}}}
 		}),
@@ -189,6 +204,10 @@ var _ = Describe("SwitchConfig API", func() {
 		Entry("EVPN peer without vxlan", "bad-evpn-peer", "evpnPeers require vxlan", func(sc *api.SwitchConfig) {
 			sc.Spec.EVPNPeers = []api.SwitchConfigEVPNPeer{{Address: "10.1.1.0", LocalAddress: "10.1.1.1", Role: "Leaf", AdminState: api.AdminStateUp}}
 		}),
+		Entry("EVPN peer with 65 import route targets", "bad-evpn-imports", "spec.evpnPeers[0].importRouteTargets: Too many: 65: must have at most 64 items",
+			func(sc *api.SwitchConfig) { evpnPeerSwitchConfig(sc, 65, 64) }),
+		Entry("EVPN peer with 65 export route targets", "bad-evpn-exports", "spec.evpnPeers[0].exportRouteTargets: Too many: 65: must have at most 64 items",
+			func(sc *api.SwitchConfig) { evpnPeerSwitchConfig(sc, 64, 65) }),
 		Entry("inline secret value", "bad-secret-key", "spec.bgpPeers[0].passwordSecretKey", func(sc *api.SwitchConfig) {
 			sc.Spec.BGPPeers = []api.SwitchConfigBGPPeer{{VRF: "default", Address: "10.1.1.0", RemoteASN: 65000, AdminState: api.AdminStateUp, PasswordSecretKey: "not a key"}}
 		}),

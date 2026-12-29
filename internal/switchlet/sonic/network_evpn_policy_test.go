@@ -3,6 +3,7 @@
 package sonic
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -81,5 +82,36 @@ func TestEVPNPeerPolicyNativeLists(t *testing.T) {
 	}
 	if _, err := evpnBuildPeerPolicy("", "192.0.2.2", []string{"65001:100"}, []string{"65001:100"}); err == nil {
 		t.Fatal("missing owner accepted")
+	}
+}
+
+// The policy of a peer holds 64 route targets in each direction, which is also
+// the limit of the SwitchConfig schema, and is read back from FRR in full.
+func TestEVPNPeerPolicyRouteTargetLimit(t *testing.T) {
+	var rts []string
+	for i := range 65 {
+		rts = append(rts, fmt.Sprintf("65001:%d", 100000+i))
+	}
+	policy, err := evpnBuildPeerPolicy("owner", "192.0.2.2", rts[:64], rts[:64])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(policy.Rows["EXTENDED_COMMUNITY_SET|"+policy.In]["community_member@"], "route-target:"); n != 64 {
+		t.Fatalf("%d members", n)
+	}
+	config := evpnTestFRR + " address-family l2vpn evpn\n  neighbor 192.0.2.2 route-map " + policy.In + " in\n  neighbor 192.0.2.2 route-map " + policy.Out + " out\n exit-address-family\n"
+	for _, name := range []string{policy.In, policy.Out} {
+		for i, rt := range rts[:64] {
+			config += fmt.Sprintf("bgp extcommunity-list standard %s seq %d permit rt %s\n", name, 5*(i+1), rt)
+		}
+		config += "route-map " + name + " permit 10\n match extcommunity " + name + "\nexit\n!\nroute-map " + name + " deny 65535\nexit\n!\n"
+	}
+	if err := evpnVerifyPeerPolicy([]byte(config), "65001", "192.0.2.2", policy); err != nil {
+		t.Fatal(err)
+	}
+	for _, over := range [][2]int{{65, 64}, {64, 65}} {
+		if _, err := evpnBuildPeerPolicy("owner", "192.0.2.2", rts[:over[0]], rts[:over[1]]); err == nil || !strings.Contains(err.Error(), "1..64") {
+			t.Errorf("%v route targets: %v", over, err)
+		}
 	}
 }
