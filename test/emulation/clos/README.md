@@ -78,7 +78,8 @@ and pushes it to a local registry container (`clos-lab-registry`) on the `kind`
 Docker network. `deploy.sh` runs the image of `SONIC_BRANCH` on every switch,
 whatever tag the topology file has. The download and build happen once per
 branch; the result is cached in `~/.cache/sonic-operator-lab` and reused by later
-deployments.
+deployments. CI builds the image once a night and only pulls it in the lab jobs,
+see [The SONiC image](../../vlab/README.md#the-sonic-image).
 
 ### Switchlet
 `deploy.sh` starts no switchlet on the switches. [`test/vlab/up.sh`](../../vlab/README.md)
