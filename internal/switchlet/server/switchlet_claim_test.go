@@ -122,6 +122,17 @@ func TestClaimVLANs(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused("lost record", switchcommand.ErrNotClaimable, swtypes.OwnershipUnknown, 2, owner, "Ethernet0")
+	// The transaction journal has generation 2. The ownership record must have
+	// it too, and neither is enough alone.
+	older := bytes.Replace(record, []byte(`"generation":2`), []byte(`"generation":1`), 1)
+	if bytes.Equal(older, record) {
+		t.Fatalf("no generation in the record: %s", record)
+	}
+	if err := os.WriteFile(path, older, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused("a record of another generation", switchcommand.ErrNotClaimable, "generation 2", 2, owner, "Ethernet0")
+	refused("a journal of another generation", switchcommand.ErrNotClaimable, "generation 1", 1, owner, "Ethernet0")
 	if err := os.WriteFile(path, record, 0o600); err != nil {
 		t.Fatal(err)
 	}
