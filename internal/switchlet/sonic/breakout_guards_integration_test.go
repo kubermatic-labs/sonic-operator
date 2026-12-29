@@ -50,6 +50,7 @@ func TestBreakoutApplyStopsAtForeignRows(t *testing.T) {
 			{"INTERFACE|Ethernet0|10.0.0.1/31", map[string]string{"NULL": "NULL"}},
 			{"PORT_QOS_MAP|Ethernet0", map[string]string{"tc_to_queue_map": "CUSTOM"}},
 			{"BUFFER_PG|Ethernet0|0", map[string]string{"profile": "custom"}},
+			{"PORT_QOS_MAP|Ethernet0", nil},
 			{"PORT|Ethernet0", map[string]string{"description": "changed"}},
 			{"PORT|Ethernet99", map[string]string{"lanes": "99", "description": "Ethernet0"}},
 		}},
@@ -65,10 +66,15 @@ func TestBreakoutApplyStopsAtForeignRows(t *testing.T) {
 		}},
 	} {
 		for _, row := range tc.rows {
-			t.Run(fmt.Sprint(row.key, " after step ", tc.after), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s %v after step %d", row.key, row.fields, tc.after), func(t *testing.T) {
 				r := startBreakout(t, db, breakoutTestDB(), splitEthernet0())
 				r.apply(t, tc.after)
 				old := db.HGetAll(t.Context(), row.key).Val()
+				if row.fields == nil {
+					if err := db.Del(t.Context(), row.key).Err(); err != nil {
+						t.Fatal(err)
+					}
+				}
 				for field, value := range row.fields {
 					r.set(t, row.key, field, value)
 				}
