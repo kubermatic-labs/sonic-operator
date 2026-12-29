@@ -58,7 +58,8 @@ fi
 DISK="${VRNETLAB_DIR}/sonic/sonic-vs-${SONIC_BRANCH}.qcow2"
 if [ ! -f "${DISK}" ]; then
   echo "Downloading the SONiC ${SONIC_BRANCH} virtual switch image (about 2 GB)..."
-  curl -fL --retry 3 -o "${CACHE_DIR}/sonic-vs.img.gz" "${IMAGE_URL}"
+  # --retry alone gives up when the server resets the connection.
+  curl -fL --retry 3 --retry-all-errors -o "${CACHE_DIR}/sonic-vs.img.gz" "${IMAGE_URL}"
   gunzip -c "${CACHE_DIR}/sonic-vs.img.gz" > "${DISK}.raw"
   rm -f "${CACHE_DIR}/sonic-vs.img.gz"
 
