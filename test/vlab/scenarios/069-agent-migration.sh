@@ -19,9 +19,9 @@
 # 2. The generated ZTP script of this checkout refuses the switch with the old
 #    agent and changes nothing.
 # 3. One migration is killed at every step and continued each time. In the
-#    middle, when the files are being removed, the switch is reset (sysrq b)
-#    instead: after the boot no agent runs, and the ZTP script refuses the
-#    switch again.
+#    middle, once a file has been removed, the switch is reset (sysrq b)
+#    instead: after the boot the phase is still Removing, no agent runs, and the
+#    ZTP script refuses the switch again.
 # 4. The ZTP script installs the switchlet, which enrolls with manual approval:
 #    the key of the approved request is the one on the switch. A restore is
 #    refused now.
@@ -428,14 +428,17 @@ old_agent_back "2. after the refused ZTP script"
 # 3.
 interrupt run stopping
 interrupt run archiving
+interrupt run removing
+# Not at "removing": the phase is visible there before it is synced, and a reset
+# may take it back to Stopping, with every file still in place. Once a file is
+# gone, the phase must survive.
 boot="$(boot_id)"
-interrupt run removing reset
+interrupt run removed reset
 wait_booted "${boot}"
 [[ "$(units)" == "inactive off inactive off" ]] || fail "3. after a reset in the middle: units $(units)"
 [[ "$(phase)" == Removing ]] || fail "3. after a reset in the middle: phase $(phase)"
 vlab::log "3. ${SL_SW}: reset in phase Removing, and no agent runs after the boot"
 ztp_refused "3. after a reset in the middle of the migration"
-interrupt run removed
 unchanged "3. stopped in the middle of the removal"
 out="$(migrate run)" || fail "3. the last run: ${out}"
 vlab::log "3. ${out}"
