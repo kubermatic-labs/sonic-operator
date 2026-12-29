@@ -152,7 +152,7 @@ const (
 )
 
 // BaseConfiguration is configuration that has to be in place before the
-// switch applies its first SwitchConfig, and that SwitchConfig does not carry.
+// switch applies its first SwitchConfig.
 type BaseConfiguration struct {
 	// FRRMode sets the FRR mode at first boot. Unified runs frrcfgd, which the
 	// default BGP backend needs. A switch that is not in this mode and already
@@ -166,6 +166,12 @@ type BaseConfiguration struct {
 	// refuses a mode its platform does not have, and a parent port that is
 	// already configured or not in this layout once its switchlet has run, and
 	// is left unchanged. A port that is not listed keeps its layout.
+	//
+	// A switchlet that reports the capability breakout, because its write
+	// ceiling has that group, also applies later changes: one parent port at a
+	// time, and only while nothing else is configured on it. New ports are
+	// admin down. For other switches, a later change has no effect until the
+	// switch is reinstalled.
 	// +optional
 	// +listType=map
 	// +listMapKey=port
@@ -173,7 +179,7 @@ type BaseConfiguration struct {
 	Breakouts []BaseBreakout `json:"breakouts,omitempty"`
 }
 
-// BaseBreakout is the layout of one parent port at first boot.
+// BaseBreakout is the layout of one parent port.
 type BaseBreakout struct {
 	// Port is the parent port, for example Ethernet0.
 	// +required

@@ -101,9 +101,14 @@ spec:
                       refuses a mode its platform does not have, and a parent port that is
                       already configured or not in this layout once its switchlet has run, and
                       is left unchanged. A port that is not listed keeps its layout.
+
+                      A switchlet that reports the capability breakout, because its write
+                      ceiling has that group, also applies later changes: one parent port at a
+                      time, and only while nothing else is configured on it. New ports are
+                      admin down. For other switches, a later change has no effect until the
+                      switch is reinstalled.
                     items:
-                      description: BaseBreakout is the layout of one parent port at
-                        first boot.
+                      description: BaseBreakout is the layout of one parent port.
                       properties:
                         mode:
                           description: |-
