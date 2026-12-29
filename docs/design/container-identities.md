@@ -4,7 +4,7 @@ Status: Draft for discussion · Tracks issue #59 · Part of #64
 
 ## Summary
 
-`injectControlKubeconfig` copies one cluster-wide kubeconfig into every opted-in container on every switch, over plain-HTTP ZTP. The target architecture removes it in step 3 and replaces it with "per-container identities". This document makes that replacement concrete.
+`injectControlKubeconfig` copies one cluster-wide kubeconfig into every opted-in container on every switch, through the ZTP script. The target architecture replaces it with "per-container identities" before the first production switch. This document makes that replacement concrete.
 
 The proposal: a container that needs the Kubernetes API declares `apiAccess` on the `Switch`. Once the switchlet is enrolled, it generates a key for each such container, requests a client certificate named `switch:<name>:<tag>:<generation>:<container>` with its own identity, and hands the container a kubeconfig through a per-container directory. The CSR approver approves only for declared containers. The per-switch RBAC controller, which runs in the approver's Deployment, binds only ClusterRoles, in namespaces, that an administrator allowlisted at install time. Containers never create CSRs and never see the switchlet's key.
 
@@ -12,14 +12,15 @@ Decisions in `docs/design/target-architecture-revised.md` are taken as given. In
 
 ## What exists today
 
-All facts in this section are taken from `feat/switchlet` at `3268888`.
+All facts in this section are taken from `main` at `5da0221` (December 28, 2026). Nothing of the proposal below is built.
 
-**The mechanism.** `Container.InjectControlKubeconfig` (`api/v1alpha1/switch_types.go`) is used only in generated ZTP mode (`internal/ztp/generated_mode.go`, `templates/generated-mode.sh.gotmpl`):
+**The mechanism.** `Container.InjectControlKubeconfig` (`api/v1alpha1/switch_types.go`) is used only in the generated ZTP script, the only ZTP mode there is (`internal/ztp/generated_mode.go`, `templates/generated-mode.sh.gotmpl`):
 
 - The manager reads one kubeconfig file, given by `--bootstrap-control-kubeconfig-file`. The default manifest (`config/manager/manager.yaml`) mounts it from the Secret `control-kubeconfig` in the operator namespace. The Secret is optional.
 - If any container on a switch opts in, the file is base64-encoded and inlined into that switch's ZTP script. The same bytes go to every switch and every opted-in container.
 - The script writes it to `/etc/sonic-operator/credentials/<container>/control-kubeconfig` with mode `0600`, owned by the container's `runAsUser[:runAsGroup]`. It bind-mounts that single file read-only at `/var/run/sonic-operator/control-kubeconfig` and sets `KUBECONFIG` to that path. `runAsUser` is required for opted-in containers.
-- The script is served over plain HTTP at `GET /ztp`, matched by source IP. Anyone who can fetch or capture it gets the kubeconfig.
+- The script is served at `GET /ztp`, matched by source IP, over HTTP or, with `--http-server-tls-cert-file`, over HTTPS; the install profile `config/install/switchlet` uses HTTPS. Anyone who can fetch or capture it gets the kubeconfig.
+- For a switch that enrolls, a script with the kubeconfig is served only while a join token can be issued. It is refused once the provisioning window is closed or its token redeemed (`internal/ztp/ztp.go`). A script captured before that still contains the kubeconfig.
 - There is no rotation. Rotating means changing the Secret and re-running ZTP on every switch.
 - The feature arrived with the generated ZTP mode in commit `96b3088` ("Extend API to Bootstrap Containers inside Switch (#177)"), inherited from upstream.
 
@@ -27,10 +28,10 @@ All facts in this section are taken from `feat/switchlet` at `3268888`.
 
 | Container | Where it appears | Settings | Uses injection |
 | --- | --- | --- | --- |
-| `wirelet` (`ghcr.io/ironcore-dev/wirelet`, `ghcr.io/hardikdr/wirelet`) | `docs/usage/provisioning.md`, `config/samples/networking_v1alpha1_switch.yaml`, `internal/ztp/ztp_test.go` | `privileged: true`, `hostPID: true`, `runAsUser/Group: 65532`, args `--name=<switch> --interface=Ethernet0` | Yes |
-| `sonic-switchlet` (`ghcr.io/giluerre/sonic-switchlet`, entrypoint `/switchlet`) | `docs/usage/provisioning.md` (volumes example), `internal/ztp/ztp_test.go` | `runAsUser: 0`, `/var/run/dbus` mounted | No |
+| `wirelet` (`ghcr.io/ironcore-dev/wirelet`, `ghcr.io/hardikdr/wirelet`) | `docs/usage/provisioning.md`, `internal/ztp/ztp_test.go` | `runAsUser/Group: 65532`; in the test also `privileged: true` and `hostPID: true`; args `--name=<switch> --interface=Ethernet0` | Yes |
+| `sonic-switchlet` (`registry.example.com/sonic-switchlet`, `ghcr.io/giluerre/sonic-switchlet`, entrypoint `/switchlet`) | `docs/usage/provisioning.md` (volumes example), `internal/ztp/ztp_test.go` | `runAsUser: 0`, `/var/run/dbus` mounted | No |
 
-`sonic-switchlet` runs the switchlet binary (`Dockerfile` target `sonic-switchlet`). ZTP installs the switchlet as a systemd service instead, so this container goes away and needs no container identity.
+`sonic-switchlet` runs the switchlet binary (`Dockerfile` target `sonic-switchlet`). The switchlet enrolls with an identity of its own, and the ZTP script installs it as a systemd service. It needs no container identity.
 
 The target architecture also mentions "Fabriclet". Nothing in this repository refers to it.
 
@@ -49,7 +50,7 @@ The target architecture also mentions "Fabriclet". Nothing in this repository re
 
 ### API
 
-`injectControlKubeconfig` is removed in step 3. Step 1 already moves the API group with no conversion, so there is nothing to migrate. A container that needs API access declares it:
+This design removes `injectControlKubeconfig`. A container that needs API access declares it:
 
 ```yaml
 apiVersion: sonic.k8c.io/v1alpha1
@@ -206,7 +207,7 @@ On the switch, per container, everything lives under a directory that the switch
 - **`onRotation: Restart`** (default) restarts the container after the swap. **`Reload`** does nothing. It is for containers known to re-read their certificate files. Assumption: plain client-go built from a kubeconfig file does not reliably pick up a rotated client certificate without a restart, so `Restart` is the safe default. This must be checked against the client-go version the wirelet uses.
 - **Removal:** when a container leaves `SwitchConfig.spec.containerIdentities`, the switchlet deletes its directory.
 
-**Who starts the container.** Today the ZTP script runs `docker run` once, before any switchlet exists. In step 3 this changes as follows. The generated script creates the empty identity directory and mounts it, but writes no credential. The container starts without a kubeconfig. Docker's `unless-stopped` policy restarts it until the switchlet has filled the directory, and with `onRotation: Restart` the switchlet restarts it once the first certificate is in place. Once the switchlet's artifact supervisor (target architecture, Lifecycle) manages helper containers, it starts them only after their identity exists. This hand-over is an assumption; see Open questions.
+**Who starts the container.** Today the ZTP script runs `docker run` itself, after it started the switchlet but without waiting for the enrollment. This design changes that as follows. The generated script creates the empty identity directory and mounts it, but writes no credential. The container starts without a kubeconfig. Docker's `unless-stopped` policy restarts it until the switchlet has filled the directory, and with `onRotation: Restart` the switchlet restarts it once the first certificate is in place. Once the switchlet's artifact supervisor (target architecture, Lifecycle) manages helper containers, it starts them only after their identity exists. This hand-over is an assumption; see Open questions.
 
 ### Status
 
@@ -235,7 +236,7 @@ The proposal supports the last two and leaves fixed-name grants for later, if a 
 | Non-root `runAsUser`, not privileged, no `hostPID`, no broad host mounts | Its own identity directory | Its own RoleBindings, plus what every authenticated client may do (discovery, OpenAPI including every CRD schema, version, health, self-subject reviews; measured on kind in the spike, Q5; addons may bind more to `system:authenticated`, which the cluster requirements rule out). It cannot create CSRs, cannot read the switchlet's key, and cannot read other containers' keys, which are not mounted into it. Its key is useful until it expires (at most 30 days) or until its bindings are deleted; watches it opened before the deletion keep delivering until they time out (see Revocation, under RBAC) |
 | `privileged`, `hostPID`, `runAsUser: 0` with host mounts, or any combination that amounts to root on the host | The whole switch | Everything above, **plus** the switchlet's key (unless it is held in a TPM) and every other container's key. It can also write CONFIG_DB and stop the watchdog directly. The damage is the whole switch's identity and configuration, still bounded to that one switch |
 
-The sample `wirelet` runs `privileged: true` and `hostPID: true`. For such a container, a separate identity gives clean audit and revocation, but no isolation from the switchlet. The proposal states this rather than hide it. Two mitigations are listed as open questions: refusing `apiAccess` on privileged containers, and requiring a TPM-held switchlet key on switches that run them.
+The `wirelet` in `internal/ztp/ztp_test.go` runs `privileged: true` and `hostPID: true`. For such a container, a separate identity gives clean audit and revocation, but no isolation from the switchlet. The proposal states this rather than hide it. Two mitigations are listed as open questions: refusing `apiAccess` on privileged containers, and requiring a TPM-held switchlet key on switches that run them.
 
 **Comparison with today.**
 
@@ -282,7 +283,7 @@ Container identities add more requests of the same shape, not a new capability.
 
 **Local API proxy in the switchlet.** Containers talk to a localhost endpoint, and the switchlet forwards with its own credential after filtering. Rejected. It makes the switchlet an authorisation component that re-implements RBAC. The audit log would attribute container actions to the switch. It also puts a new component on the API path.
 
-**Keep `injectControlKubeconfig` and only move it out of ZTP.** For example, the switchlet fetches the shared kubeconfig from a Secret. This removes exposure on the provisioning network, but the credential stays shared by every switch, cannot be revoked per container, and is not rotated. Rejected as the target. It could serve as a stopgap if step 3 has to ship before this design is built.
+**Keep `injectControlKubeconfig` and only move it out of ZTP.** For example, the switchlet fetches the shared kubeconfig from a Secret. This removes exposure on the provisioning network, but the credential stays shared by every switch, cannot be revoked per container, and is not rotated. Rejected as the target. It could serve as a stopgap if a production switch is needed before this design is built.
 
 ## Implementation outline
 
@@ -307,7 +308,7 @@ These need an answer from the maintainers. The proposal above does not depend on
 - [ ] Is a cluster-wide binding (ClusterRoleBinding) ever needed, or are namespaced bindings enough?
 - [ ] Container certificate lifetime: the same 30 days as the switch, or shorter?
 - [ ] Is `onRotation: Restart` acceptable as the default for the wirelet, or does it reload its certificate files?
-- [ ] Hand-over of container start from the ZTP script to the switchlet: is "start without credential and restart until present" acceptable in step 3, or must the switchlet start containers from step 3 on?
+- [ ] Hand-over of container start from the ZTP script to the switchlet: is "start without credential and restart until present" acceptable in the first version, or must the switchlet start the containers from the beginning?
 - [ ] Name length: `switch:<name>:<tag>:<generation>:<container>` can exceed 64 characters. Do we cap `Switch` and container name lengths, or rely on the signer and kube-apiserver accepting longer CNs (to be tested)? The same question applies to the switch identity itself.
 - [ ] ServiceAccount tokens (Alternatives) or certificates: confirm certificates, given that managed control planes without a client-certificate signer are already out of scope.
 

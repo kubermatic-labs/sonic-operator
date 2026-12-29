@@ -18,8 +18,9 @@
 # (kubermatic-labs/sonic-operator#159).
 #
 # MLAG needs two leaves and EVPN needs FRR in unified mode (frrcfgd) and
-# container access; the small topology has one leaf and the lab runs FRR in
-# separated mode, so neither is covered here.
+# container access. The small topology has one leaf, this scenario takes the
+# container access away, and the lab starts its switches in traditional mode
+# (only 059 puts its leaf into unified mode), so neither is covered here.
 #
 # Needs the manager with --enable-switchconfig-compiler; skipped otherwise.
 

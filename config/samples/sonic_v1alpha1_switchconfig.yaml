@@ -13,7 +13,6 @@ metadata:
 spec:
   schemaVersion: 1
   system:
-    hostname: sonic-leaf1
     frrMode: Unified
     ntp:
       adminState: enabled
@@ -90,7 +89,6 @@ spec:
       adminState: Up
       maxPrefixes: 1000
       importPrefixes: [10.0.0.12/32]
-      passwordSecretKey: bgp-spine1
     - vrf: default
       address: 10.1.2.0
       remoteASN: 65000
@@ -99,7 +97,6 @@ spec:
       adminState: Up
       maxPrefixes: 1000
       importPrefixes: [10.0.0.12/32]
-      passwordSecretKey: bgp-spine2
   vxlan:
     tunnelName: vtep
     sourceAddress: 10.0.0.11
@@ -126,9 +123,6 @@ spec:
       - table: MGMT_INTERFACE
       - table: MGMT_PORT
     shared:
-      - table: DEVICE_METADATA
-        key: localhost
-        fields: [hostname]
       - table: PORT
         key: Ethernet0
         fields: [admin_status, mtu]
