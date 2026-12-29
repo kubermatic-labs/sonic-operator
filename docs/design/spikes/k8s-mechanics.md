@@ -1,10 +1,10 @@
 # Spike: Kubernetes mechanics the switchlet relies on
 
-Issue: #52. Design under test: [target-architecture-revised.md](../target-architecture-revised.md), sections "The switchlet", "Config delivery" and "Enrollment and switch identity".
+Issues: #52 (Q1 to Q6) and #274 (Q7 and Q8). Design under test: [target-architecture-revised.md](../target-architecture-revised.md), sections "The switchlet", "Config delivery" and "Enrollment and switch identity".
 
-Every answer below comes from an experiment on a local kind cluster. The scripts are in `hack/spikes/k8s-mechanics/` and can be rerun with `hack/spikes/k8s-mechanics/run-all.sh`. Output below is trimmed; `…` marks cuts.
+Every answer below comes from an experiment on a local kind cluster. The scripts are in `hack/spikes/k8s-mechanics/` and can be rerun with `hack/spikes/k8s-mechanics/run-all.sh`; Q7 and Q8 have clusters of their own, see the README there. The output of Q1 to Q6 was recorded before the API group became `sonic.k8c.io`. Output below is trimmed; `…` marks cuts.
 
-**Test environment:** kind v0.30.0, single control-plane node, Kubernetes v1.34.0 (kubeadm defaults), kubectl v1.34.10, curl 8.18 (HTTP/2). Switch identities are client certificates with subject `CN=switch:<name>:1, O=sonic-operator:switches`, issued through the real `kubernetes.io/kube-apiserver-client` signer. The per-switch Role is the one from the design's RBAC table, plus `list`/`watch` on the Lease so that question could be answered too.
+**Test environment of Q1 to Q6:** kind v0.30.0, single control-plane node, Kubernetes v1.34.0 (kubeadm defaults), kubectl v1.34.10, curl 8.18 (HTTP/2). Switch identities are client certificates with subject `CN=switch:<name>:1, O=sonic-operator:switches`, issued through the real `kubernetes.io/kube-apiserver-client` signer. The per-switch Role is the one from the design's RBAC table, plus `list`/`watch` on the Lease so that question could be answered too.
 
 ## Summary
 
@@ -16,6 +16,8 @@ Every answer below comes from an experiment on a local kind cluster. The scripts
 | 4 | Watch after RoleBinding deletion | **Not cut.** New requests fail at once; open watches keep delivering, for 30 to 60 min by default and indefinitely if the client asks for a long `timeoutSeconds` | **Contradicts** "takes effect immediately" |
 | 5 | What `system:authenticated` alone can do | Discovery, OpenAPI, version and health endpoints, self-reviews. Nothing else on kind | Confirms for kind; other clusters may bind more |
 | 6 | APF flow schema for `sonic-operator:switches` | Matches certificate groups, rejects a flooding switch with 429, other switches and other clients unaffected, revoked switches still covered, watches hold no seats | Confirms |
+| 7 | Seats for 500 switches | `switches / 5 × request time in seconds`. The shipped 24 seats were enough up to 208 ms per request, also after an outage | Confirms the shipped value |
+| 8 | RBAC change across several kube-apiservers | At most 60 ms for a revocation with three replicas. **No limit** at a replica that is cut off from etcd | Confirms, while every replica is ready |
 
 ## Q1: `resourceNames` with `list` and `watch` via a `metadata.name` field selector
 
@@ -306,6 +308,105 @@ Without the flow schema, a single switch can borrow up to 172 seats of `global-d
 - Set `lendablePercent: 0` and `borrowingLimitPercent: 0`, otherwise the level borrows from others under load and the cap is not a cap.
 - Seats are per kube-apiserver replica and are a share of that replica's `--max-requests-inflight` + `--max-mutating-requests-inflight`. NCS 2 gave 5 seats on kind (600 total). On a K8s cluster with several replicas the absolute numbers differ. Size the level against 500 switches renewing Leases and re-listing after an outage, not against kind.
 
+## Q7: how large must the switch priority level be for 500 switches?
+
+**Answer:** at least `switches / 5 × average request time in seconds` seats on each kube-apiserver. A switch sends two requests every 10 seconds, and each holds one seat for as long as it takes. Reconnecting after an outage did not need more seats than that. The shipped `nominalConcurrencyShares: 10` gives 24 seats with the default inflight limits. That was enough for 500 switches in every case we ran with it, up to 208 ms per request.
+
+**Setup** (`07-apf-scale.sh`, December 28, 2026):
+
+- 500 real switchlets (the code of `internal/switchlet`) in one process, each with its own client certificate, connection, Lease and three watches (`SwitchConfig`, `SwitchCommand`, `SwitchArtifact`). Only the switch behind them is a stub. The `Role` and `ClusterRole` pairs per switch, the CRDs, the admission policies, the flow schema and the priority level are those of the product.
+- One kube-apiserver v1.34.0 with kubeadm defaults (600 inflight requests in total) on kind v0.30.0, etcd 3.6.4 on ext4.
+- One laptop (Intel i5-1235U, 10 cores of two kinds, 30 GiB, Linux 7.0) for everything: the node was limited to CPUs 0-5, the switchlets to 6-8. Host load average between 1.4 and 7.2.
+- Request time was a setting: `tc netem` delayed the packets from kube-apiserver to etcd by 0, 100 or 200 ms. Every Lease GET and PUT took one such delay.
+- "Lapsed" counts the switches that the manager would report as `LeaseExpired`: no change of the Lease for 40 s, seen by an observer on its own clock. The manager itself did not run.
+- Every row is one run. Nothing was repeated.
+
+**Steady state,** 75 s per row after 45 s of settling. "Needed" is 100 requests per second times the measured request time.
+
+| Request time | Shares | Seats | Seats needed | Requests/s served | Mean wait in the queue | 429s | Time between renewals, median / max | Lapsed |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 6.6 ms | 10 | 24 | 0.7 | 100 | 0.1 ms | 0 | 10.0 / 10.1 s | 0 |
+| 5.8 ms | 1 | 3 | 0.6 | 102 | 0.4 ms | 0 | 10.0 / 10.1 s | 0 |
+| 107 ms | 10 | 24 | 10.7 | 104 | 0.4 ms | 0 | 10.2 / 10.4 s | 0 |
+| 106 ms | 4 | 10 | 10.6 | 98 | 0.23 s | 0 | 10.6 / 11.8 s | 0 |
+| 106 ms | 2 | 5 | 10.6 | 48 | 6.6 s | 125 | 20.9 / 27.1 s | 0 |
+| 106 ms | 1 | 3 | 10.6 | 31 | 11.0 s | 126 | 31.9 / 72.7 s | 54 |
+| 208 ms | 10 | 24 | 20.8 | 100 | 8.5 ms | 0 | 10.4 / 10.7 s | 0 |
+| 206 ms | 5 | 12 | 20.6 | 61 | 3.4 s | 0 | 17.4 / 23.1 s | 0 |
+| 207 ms | 2 | 5 | 20.7 | 27 | 10.0 s | 362 | 28.8 / 72.4 s | 145 |
+| 207 ms | 1 | 3 | 20.7 | 17 | 12.9 s | 1220 | 32.6 / 72.2 s | 330 |
+
+In the rows with lapsed switches the time between renewals is understated: it has only pairs of renewals within the 75 s. Switches that did not renew at all in that time count as lapsed.
+
+What follows from the mechanism, and holds on other clusters:
+
+- One switch costs 0.2 requests per second. Every request was one seat wide, and an open watch holds no seat.
+- Undersizing degrades in steps. Requests queue once the seats needed reach the seats there are. The switchlet then renews more slowly by itself, because it waits 10 s after each renewal. 429s came at about twice too few seats, when requests waited more than 15 s in the queue (`time-out`; the queue was never full). Switches lapsed at 3.5 times too few seats, not yet at 2.1 times.
+- `seats = ceil(inflight limit × shares / (245 + shares))`, where 245 is the sum of the shares of the default levels. Another level added to the cluster makes the result smaller.
+
+What is only this machine: the 6 ms per request without an added delay, and 0.7 cores of kube-apiserver CPU for 500 idle switches.
+
+**Reconnecting,** 24 seats. Outages lasted 60 s or more, so every switch lapsed in the first three rows.
+
+| Event | Request time | Peak queue | Longest waits | 429s from the level | Lease renewed again, median / max | All watches open again |
+| --- | --- | --- | --- | --- | --- | --- |
+| kube-apiserver killed, back after 63 s | 8 ms | 29 | under 0.2 s | 0 | 7.4 / 10.0 s | after 107 s |
+| kube-apiserver killed, back after 84 s | 107 ms | 105 | 2 to 5 s | 0 | 6.5 / 10.3 s | after 83 s |
+| Packets from the switches dropped for 60 s | 10 ms | 8 | under 0.5 s | 816, see below | 51 / 65 s | they were never closed |
+| All 500 switchlets restarted in the same instant | 9 ms | 1511 | 2 to 5 s | 0 | 4.0 / 4.6 s | 5 s |
+| The same | 108 ms | 1938 | over 10 s (169 requests) | 0 | 12.9 / 15.7 s | 15 s |
+
+- kube-apiserver being away is not a thundering herd: each switchlet tries its Lease every 10 s at its own phase, so all of them are back within about 10 s. The informers back off up to 30 to 60 s, so **a new configuration can reach a switch more than a minute after its Lease is renewed again**, although it shows as connected.
+- Only the simultaneous restart filled the queue. It drained without a 429, and no Lease lapsed. The heartbeat has no jitter, so switches that started together keep sending their renewals in the same two seconds of every 10.
+- After silently dropped packets, seats were not the limit. The switchlets kept their old connections (none was dialled again), and TCP resends at growing intervals, so recovery took about as long as the outage. client-go's own transports check idle HTTP/2 connections with pings; the switchlet's transport does not set this. The 816 rejections are requests that the clients had already given up when they arrived; this reading is inferred from their short waits, not traced.
+- TLS handshakes and authentication run before APF. No priority level limits their CPU cost.
+
+**Not measured:**
+
+- A configuration change for all 500 switches at once. The first start comes closest (each switch also read its Secret, confirmed a generation over new connections and reported status, spread over 10 s): 24 seats were busy for about 10 s, with 70 requests queued at most and no 429.
+- Several kube-apiservers. Seats count per replica, and after a failure one replica can get every switch, so each needs the seats for all of them.
+- kube-apiserver short of CPU, memory or disk throughput. An added delay makes requests slow without making them expensive.
+- More than 500 switches. The formula is linear in the number of switches; the CPU cost may not be, because the RBAC authorizer walks the bindings for every request.
+- An outage with fewer than 24 seats: that run was stopped before it finished.
+
+## Q8: how long does an RBAC change take to reach every kube-apiserver?
+
+**Answer:** milliseconds while every kube-apiserver follows etcd, and there is no upper bound while one does not. In 100 rounds on a cluster with three kube-apiservers, all of them denied the switch at most 38 ms after the RoleBinding's deletion was answered, and at most 60 ms while about 550 other RoleBindings per second were written. A kube-apiserver cut off from etcd went on allowing the revoked switch for as long as it was cut off.
+
+**Setup** (`08-rbac-propagation.sh`, December 29, 2026): kind with three control-plane nodes, Kubernetes v1.34.0, each kube-apiserver with its own etcd member, on the machine of Q7. One switch identity asked for its Lease at every kube-apiserver all the time, at the address of the node and not through the load balancer. The RoleBinding was created and deleted through each kube-apiserver in turn. The host load average rose from 3 to 15 during the run.
+
+Time from the response to the write until a replica gave its first answer under the new rule, in ms. There are 100 values for the replica that took the write and 200 for the two others:
+
+| Change | Other writes | Replica | Median | 99 % | Max |
+| --- | --- | --- | --- | --- | --- |
+| Grant | none | writing | 2.6 | 14.1 | 14.1 |
+| Grant | none | others | 2.8 | 12.4 | 14.4 |
+| Revoke | none | writing | 1.3 | 36.1 | 36.1 |
+| Revoke | none | others | 1.4 | 16.9 | 37.9 |
+| Grant | 555/s | writing | 25.2 | 48.0 | 48.0 |
+| Grant | 555/s | others | 26.2 | 58.1 | 242.6 |
+| Revoke | 555/s | writing | 11.9 | 59.7 | 59.7 |
+| Revoke | 555/s | others | 15.1 | 59.8 | 60.4 |
+
+- These are upper limits: they include the time of the request that brought the answer. The last request that a replica still allowed was sent at most 18 ms after the response to the deletion with other writes, and before that response without them.
+- The replica that took the write is not ahead of the others. Each one learns of the change from its own watch on etcd.
+- No replica went back to the old answer after its first new one.
+
+**With one replica cut off.** The etcd member of the third node was frozen for 20 s (`SIGSTOP`) before the RoleBinding was deleted through the first node, in three rounds:
+
+| | Result |
+| --- | --- |
+| The two other kube-apiservers | denied within 4.2 ms |
+| Reads from the cache at the third (`resourceVersion=0`) | **allowed** in every one of 29 tries per round, until etcd ran again |
+| Normal reads and `/readyz` at the third | no answer within 0.5 s |
+| After etcd ran again | first denial after 71 to 150 ms |
+
+The authorizer decides from its own copy of the RBAC objects, so it keeps allowing a revoked switch while that copy is stale. What such a switch still gets is limited to what kube-apiserver serves from its cache, and that is old as well. A load balancer that checks `/readyz` sends no new connections there, but does not have to close open ones.
+
+**Against the design:** confirms that revocation reaches all replicas at once for practical purposes. The open watches of Q4 stay the far larger window. A revocation is complete only when every kube-apiserver is ready.
+
+**Not measured:** networks with latency between the control-plane nodes, clusters whose kube-apiservers share an external etcd, and authorization webhooks, which kube-apiserver can cache for minutes.
+
 ## What kind cannot tell us about other K8s clusters
 
 None of the following was tested on kind. The design turns them into requirements for any cluster ("Cluster requirements").
@@ -313,7 +414,7 @@ None of the following was tested on kind. The design turns them into requirement
 - **Signer configuration.** Whether a cluster's kube-controller-manager signs `kubernetes.io/kube-apiserver-client` CSRs, and its `--cluster-signing-duration`. This spike only shows that kubeadm does.
 - **Admission.** That `CertificateSubjectRestriction` (which blocked `system:masters`) is enabled. It is on by default.
 - **Extra RBAC** for `system:authenticated` from addons (Q5).
-- **Multiple kube-apiserver replicas.** RBAC changes reach each replica through its own informer. On one replica they applied at once; on several there is a short propagation delay we did not measure. APF seats are per replica.
+- **Multiple kube-apiserver replicas.** RBAC changes reach each replica through its own informer. Q8 measured this on three replicas on one machine; other networks can be slower. APF seats are per replica.
 - **The network path.** A cluster may expose its API through a proxy layer (for example a load balancer or a tunnel). Whether that layer can enforce a maximum connection lifetime, which Q4's mitigation uses, and how it treats long watches and HTTP/2 is unverified.
 - **Server concurrency.** The `--max-requests-inflight` values that set APF seat counts.
 
@@ -327,8 +428,8 @@ Checked on December 26, 2026 (issue #274) on a kubeadm cluster with Kubernetes v
 | `CertificateSubjectRestriction` | Listed in `--enable-admission-plugins`; no `system:masters` request was made |
 | Bindings of `system:authenticated` | Only the three defaults |
 | Maximum connection age | None: there is no proxy in front, and kube-apiserver has no setting for it |
-| RBAC changes across replicas | Not testable with one replica |
-| Priority level for 500 switches | Not installed there. With `nominalConcurrencyShares: 10` and the default inflight limits it gets 24 of 600 seats (measured on kind). No load test yet |
+| RBAC changes across replicas | Not testable with one replica; measured on kind, see Q8 |
+| Priority level for 500 switches | Not installed there. With `nominalConcurrencyShares: 10` and the default inflight limits it gets 24 of 600 seats (measured on kind). Load test: Q7 |
 
 A cluster admin created and approved the request, so the operator's own ServiceAccounts were not part of this test.
 
