@@ -6,10 +6,12 @@ log apply to them. There is no other command path to a switch: the
 switch's switchlet runs the request and writes the result to its status.
 
 This needs an enrolled switch whose [switchlet](switchlet.md) runs with
-`--switchlet-commands`. The flag is off by default, and the units that the ZTP
-script and a [switchlet upgrade](../site-artifacts.md#switchlet-upgrade) write
-do not set it: add it to `sonic-operator-switchlet.service` on the switch. Without it
-a request stays unanswered; `kubectl sonic status` and `preflight` work.
+`--switchlet-commands`, which is off by default. To let ZTP install switchlets
+with it, start the manager with its own flag `--switchlet-commands`; see
+[Installing the switchlet](provisioning.md#installing-the-switchlet). A
+[switchlet upgrade](../site-artifacts.md#switchlet-upgrade) keeps the setting.
+Without it a request stays unanswered; `kubectl sonic status` and `preflight`
+work.
 
 ## SwitchCommand
 
@@ -655,5 +657,5 @@ writes only `SwitchCommand`, with one exception: `preflight` reads other objects
 of the cluster and, with `--sign-test-certificate`, creates, approves and
 deletes one CertificateSigningRequest. The plugin never connects to a switch.
 `diff`, `show`, `run` and `reboot` need a switchlet with `--switchlet-commands`,
-which the ZTP installation does not set (see [the top of this
-page](#operator-commands-and-kubectl-sonic)).
+which the ZTP installation sets only when the manager runs with
+`--switchlet-commands`.

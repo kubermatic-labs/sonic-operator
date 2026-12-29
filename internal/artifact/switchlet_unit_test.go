@@ -71,3 +71,33 @@ func TestSwitchletUnitRejectsInvalidOptions(t *testing.T) {
 		})
 	}
 }
+
+// Commands are part of the generated unit, are read back out of it, and leave
+// a unit without them as it was.
+func TestSwitchletUnitCommands(t *testing.T) {
+	off, err := SwitchletUnit(*switchletOptions("ABC123"))
+	if err != nil || strings.Contains(string(off), "switchlet-commands") {
+		t.Fatalf("commands are on by default (%v):\n%s", err, off)
+	}
+	options := switchletOptions("ABC123")
+	options.Switchlet.Commands = true
+	on, err := SwitchletUnit(*options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Replace(string(on), " --switchlet-commands\n", "\n", 1) != string(off) {
+		t.Fatalf("the units differ in more than the flag:\n%s", on)
+	}
+	for unit, want := range map[string]bool{string(off): false, string(on): true} {
+		if o, err := releaseSwitchletOptions([]byte(unit)); err != nil || o.Switchlet.Commands != want {
+			t.Fatalf("commands %v read back as %+v: %v", want, o.Switchlet, err)
+		}
+	}
+	// Only the generated spelling is a unit the supervisor can restore.
+	for _, flag := range []string{" --switchlet-commands=false", " --switchlet-commands=true", " --switchlet-commands --switchlet-commands", " --switchlet-commands --switchlet-command-output-bytes=1"} {
+		edited := strings.Replace(string(on), " --switchlet-commands", flag, 1)
+		if _, err := releaseSwitchletOptions([]byte(edited)); err == nil {
+			t.Errorf("edited unit accepted: %s", flag)
+		}
+	}
+}

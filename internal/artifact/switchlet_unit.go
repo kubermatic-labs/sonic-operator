@@ -23,6 +23,10 @@ type SwitchletOptions struct {
 	// SerialNumber is the serial number the join token is bound to
 	// (Switch spec.serialNumber).
 	SerialNumber string `json:"serialNumber"`
+	// Commands runs the requests of the switch's SwitchCommand
+	// (--switchlet-commands). Omitted when off, so that the identity of a
+	// release without it stays what earlier supervisors recorded.
+	Commands bool `json:"commands,omitempty"`
 }
 
 // Fixed switch paths of the switchlet, the ones its first installation by ZTP
@@ -30,9 +34,11 @@ type SwitchletOptions struct {
 const (
 	SwitchletCredentialsDir = "/var/lib/sonic-operator/switchlet"
 	SwitchletHostUnitDir    = "/var/lib/sonic-operator-host-units"
-	switchletBinaryPath     = "usr/local/sbin/sonic-operator-switchlet"
-	switchletUnitPath       = "etc/systemd/system/sonic-operator-switchlet.service"
-	switchletExecStart      = "ExecStart=/usr/local/sbin/sonic-operator-switchlet "
+	// SwitchletCommandsFlag is in a unit only when commands are on.
+	SwitchletCommandsFlag = "--switchlet-commands"
+	switchletBinaryPath   = "usr/local/sbin/sonic-operator-switchlet"
+	switchletUnitPath     = "etc/systemd/system/sonic-operator-switchlet.service"
+	switchletExecStart    = "ExecStart=/usr/local/sbin/sonic-operator-switchlet "
 )
 
 // switchletSerial is a serial number that needs no quoting in a systemd unit.
@@ -71,7 +77,7 @@ func SwitchletUnit(o UnitOptions) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	args := strings.Join([]string{
+	args := []string{
 		"--switchlet",
 		"--switchlet-serial-number=" + o.Switchlet.SerialNumber,
 		"--switchlet-credentials-dir=" + SwitchletCredentialsDir,
@@ -88,7 +94,10 @@ func SwitchletUnit(o UnitOptions) ([]byte, error) {
 		// The switchlet proves an upgrade to the supervisor only with this
 		// flag; the unit that ZTP writes does not have it.
 		"--artifact-reservation-v1=true",
-	}, " ")
+	}
+	if o.Switchlet.Commands {
+		args = append(args, SwitchletCommandsFlag)
+	}
 	return []byte(`[Unit]
 Description=SONiC operator switchlet
 After=network.target database.service docker.service sonic-operator-host-recovery.timer sonic-operator-artifact-supervisor.service
@@ -103,7 +112,7 @@ Environment=GOMEMLIMIT=384MiB
 MemoryHigh=512M
 MemoryMax=768M
 ExecStartPre=/bin/mkdir -p -m 0700 ` + OwnershipDir + `
-` + switchletExecStart + args + `
+` + switchletExecStart + strings.Join(args, " ") + `
 Restart=always
 RestartSec=3
 
@@ -122,6 +131,7 @@ func releaseSwitchletOptions(unit []byte) (UnitOptions, error) {
 	var writeCeiling string
 	f.StringVar(&o.Switchlet.SerialNumber, "switchlet-serial-number", "", "")
 	f.StringVar(&writeCeiling, "write-ceiling", "", "")
+	f.BoolVar(&o.Switchlet.Commands, "switchlet-commands", false, "")
 	for _, name := range []string{"switchlet", "switchconfig-transactions", "artifact-reservation-v1"} {
 		f.Bool(name, false, "")
 	}

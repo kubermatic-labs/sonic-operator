@@ -56,6 +56,9 @@ type SwitchletInstall struct {
 	Supervisor enrollment.SwitchletArtifact
 	// WriteCeiling is the switchlet's --write-ceiling.
 	WriteCeiling string
+	// Commands starts the switchlet with --switchlet-commands: it then runs
+	// the requests of the switch's SwitchCommand.
+	Commands bool
 }
 
 // Validate checks everything that does not depend on the switch.
@@ -180,12 +183,12 @@ func switchletInstallData(sw *networkingv1alpha1.Switch, install *SwitchletInsta
 		return nil, "", err
 	}
 	encode := base64.StdEncoding.EncodeToString
-	unit := switchletServiceUnit(cfg, sw.Spec.SerialNumber, c.String())
+	unit := switchletServiceUnit(cfg, sw.Spec.SerialNumber, c.String(), install.Commands)
 	var supervisor *generatedSupervisor
 	if install.Supervisor.URL != "" {
 		// An upgrade replaces only a unit that the supervisor generates.
 		unit, err = artifact.SwitchletUnit(artifact.UnitOptions{HostGuard: true, Transactions: true, Ownership: true, ContainerAccess: true,
-			WriteCeiling: strings.Split(c.String(), ","), Switchlet: &artifact.SwitchletOptions{SerialNumber: sw.Spec.SerialNumber}})
+			WriteCeiling: strings.Split(c.String(), ","), Switchlet: &artifact.SwitchletOptions{SerialNumber: sw.Spec.SerialNumber, Commands: install.Commands}})
 		if err != nil {
 			return nil, "", err
 		}
@@ -276,7 +279,7 @@ func hostProfiles() ([]generatedProfile, error) {
 // switchletServiceUnit is the systemd unit of the switchlet. Its journals
 // are exactly those of the FleetHostV2 watchdog: the switchlet refuses to start
 // next to a watchdog that watches others.
-func switchletServiceUnit(cfg host.RecoveryConfig, serial, writeCeiling string) []byte {
+func switchletServiceUnit(cfg host.RecoveryConfig, serial, writeCeiling string, commands bool) []byte {
 	args := []string{
 		switchletBinary,
 		"--switchlet",
@@ -292,6 +295,9 @@ func switchletServiceUnit(cfg host.RecoveryConfig, serial, writeCeiling string) 
 		"--switchconfig-ownership-file=" + artifact.OwnershipFile,
 		"--sonic-container-socket=" + artifact.ContainerSocket,
 		"--host-unit-dir=" + switchletHostUnitDir,
+	}
+	if commands {
+		args = append(args, artifact.SwitchletCommandsFlag)
 	}
 	return []byte(`[Unit]
 Description=SONiC operator switchlet

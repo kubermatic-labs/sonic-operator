@@ -16,22 +16,23 @@ import (
 
 // enrollmentFlags configures switch enrollment (--enable-enrollment).
 type enrollmentFlags struct {
-	enabled          bool
-	namespace        string
-	window           time.Duration
-	certLifetime     time.Duration
-	apiServer        string
-	apiServerCAFile  string
-	serverURL        string
-	switchletURL     string
-	switchletDigest  string
-	switchletKeyFile string
-	watchdogURL      string
-	watchdogDigest   string
-	supervisorURL    string
-	supervisorDigest string
-	switchletCeiling string
-	readFile         func(string) ([]byte, error)
+	enabled           bool
+	namespace         string
+	window            time.Duration
+	certLifetime      time.Duration
+	apiServer         string
+	apiServerCAFile   string
+	serverURL         string
+	switchletURL      string
+	switchletDigest   string
+	switchletKeyFile  string
+	watchdogURL       string
+	watchdogDigest    string
+	supervisorURL     string
+	supervisorDigest  string
+	switchletCeiling  string
+	switchletCommands bool
+	readFile          func(string) ([]byte, error)
 
 	csrApprover         bool
 	enrollmentRequester string
@@ -65,6 +66,8 @@ func (f *enrollmentFlags) bind(fs *flag.FlagSet) {
 		"with a policy under which the switch takes any switchlet release that its SwitchArtifact declares (see --allow-switchlet-upgrades). Needs --switchlet-artifact-url. Off by default.")
 	fs.StringVar(&f.supervisorDigest, "supervisor-artifact-digest", "", "Digest (sha256:<hex>) of the artifact supervisor binary. The script installs nothing whose digest differs.")
 	fs.StringVar(&f.switchletCeiling, "switchlet-write-ceiling", ztp.DefaultSwitchletWriteCeiling, "Local write ceiling (--write-ceiling) of the switchlets the generated ZTP script installs: base,network and optionally traffic-policy, redundancy, host and reboot.")
+	fs.BoolVar(&f.switchletCommands, "switchlet-commands", false, "Install the switchlets with --switchlet-commands: each runs the requests of its switch's SwitchCommand (kubectl sonic show, diff, run, release and reboot). "+
+		"Reboot also needs the group reboot in --switchlet-write-ceiling. Needs --switchlet-artifact-url. Off by default.")
 	fs.Float64Var(&f.ratePerSource, "enrollment-rate-per-source", enrollment.DefaultRatePerSource,
 		"Requests per second that /ztp and the enrollment endpoints accept from one source address, with --enable-enrollment. "+
 			"Switches behind one source NAT share this limit; raise it (and the burst) for them.")
@@ -174,6 +177,9 @@ func (f *enrollmentFlags) switchletInstall() (*ztp.SwitchletInstall, error) {
 	if (f.supervisorURL == "") != (f.supervisorDigest == "") || (f.supervisorURL != "" && f.switchletURL == "") {
 		return nil, fmt.Errorf("--supervisor-artifact-url and --supervisor-artifact-digest must be set together, and with --switchlet-artifact-url: the supervisor upgrades the switchlet that the ZTP script installs")
 	}
+	if f.switchletCommands && f.switchletURL == "" {
+		return nil, fmt.Errorf("--switchlet-commands needs --switchlet-artifact-url: it is a setting of the switchlet that the ZTP script installs")
+	}
 	if f.switchletURL == "" && f.watchdogURL == "" && f.watchdogDigest == "" {
 		return nil, nil
 	}
@@ -185,6 +191,7 @@ func (f *enrollmentFlags) switchletInstall() (*ztp.SwitchletInstall, error) {
 		Watchdog:     enrollment.SwitchletArtifact{URL: f.watchdogURL, Digest: f.watchdogDigest},
 		Supervisor:   enrollment.SwitchletArtifact{URL: f.supervisorURL, Digest: f.supervisorDigest},
 		WriteCeiling: f.switchletCeiling,
+		Commands:     f.switchletCommands,
 	}
 	if err := install.Validate(); err != nil {
 		return nil, err

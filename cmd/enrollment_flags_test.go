@@ -80,7 +80,7 @@ func TestEnrollmentFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if i := installOpts.Install; i == nil || i.Watchdog.URL != "https://files.example/watchdog" || i.Switchlet.Digest != digest || i.WriteCeiling != "base,network" {
+	if i := installOpts.Install; i == nil || i.Watchdog.URL != "https://files.example/watchdog" || i.Switchlet.Digest != digest || i.WriteCeiling != "base,network" || i.Commands {
 		t.Errorf("switchlet installation %+v", i)
 	}
 	// Every flag of the installation is needed.
@@ -89,6 +89,12 @@ func TestEnrollmentFlags(t *testing.T) {
 		if _, err := parse(args...).ztpOptions(nil, ca, ""); err == nil {
 			t.Errorf("accepted %v", args)
 		}
+	}
+	if o, err := parse(append(install[:5:5], "--switchlet-commands")...).ztpOptions(nil, ca, ""); err != nil || !o.Install.Commands {
+		t.Errorf("commands: %+v %v", o, err)
+	}
+	if _, err := parse(install[0], "--switchlet-commands").ztpOptions(nil, ca, ""); err == nil || !strings.Contains(err.Error(), "--switchlet-artifact-url") {
+		t.Errorf("commands without a switchlet to install: %v", err)
 	}
 	if installOpts.Install.Supervisor.URL != "" {
 		t.Error("the supervisor is installed by default")

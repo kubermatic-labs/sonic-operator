@@ -295,6 +295,13 @@ kept\ *)
   if [ "${so_have}" != "${so_want}" ]; then
     so_fail "the switchlet that an upgrade from the cluster confirmed runs with ${so_have}, and the manager now asks for ${so_want}, which this script cannot change on such a switch; set --switchlet-write-ceiling back, or reinstall SONiC through ONIE"
   fi
+  # So does whether it runs the commands of its SwitchCommand.
+  so_commands() { if grep -qE -e ' --switchlet-commands( |$)' -- "$1"; then echo on; else echo off; fi; }
+  so_have="$(so_commands {{ shellQuote .Unit.Path }})"
+  so_want="$(so_commands "${so_tmp}/{{ .Unit.Name }}")"
+  if [ "${so_have}" != "${so_want}" ]; then
+    so_fail "the switchlet that an upgrade from the cluster confirmed runs with SwitchCommand requests ${so_have}, and the manager now asks for ${so_want}, which this script cannot change on such a switch; set the manager's --switchlet-commands back, or reinstall SONiC through ONIE"
+  fi
   echo "sonic-operator: keeping the switchlet that an upgrade from the cluster confirmed; to change it, declare a release in the SwitchArtifact of this switch"
   ;;
 *)
