@@ -47,9 +47,14 @@ type breakoutTiming struct {
 	// oids is how long a rollback waits for the OIDs of ports that were
 	// added just before it.
 	oids time.Duration
+	// pass is how long one attempt of a rollback lasts. margin is what it
+	// leaves of the time its caller has, so that no write is cut off. The
+	// watchdog's process has 40 s (cmd/host-recovery), of which it may wait
+	// 20 s for the journal lock.
+	pass, margin time.Duration
 }
 
-var defaultBreakoutTiming = breakoutTiming{poll: 200 * time.Millisecond, removal: 60 * time.Second, converge: 30 * time.Second, oids: 10 * time.Second}
+var defaultBreakoutTiming = breakoutTiming{poll: 200 * time.Millisecond, removal: 60 * time.Second, converge: 30 * time.Second, oids: 10 * time.Second, pass: 25 * time.Second, margin: 5 * time.Second}
 
 // breakoutWriteRetries is how often a step starts again because CONFIG_DB
 // changed between its checks and its write.
@@ -225,9 +230,9 @@ func (m *SonicBackend) waitBreakoutRemoval(ctx context.Context, names []string, 
 		return nil
 	}
 	if last != "" {
-		return fmt.Errorf("SONiC has not removed these ports within %s: %s", limit, last)
+		return fmt.Errorf("SONiC has not removed these ports within %s: %s", limit.Round(time.Millisecond), last)
 	}
-	return fmt.Errorf("SONiC's removal of %s could not be checked within %s: %w", strings.Join(names, ", "), limit, err)
+	return fmt.Errorf("SONiC's removal of %s could not be checked within %s: %w", strings.Join(names, ", "), limit.Round(time.Millisecond), err)
 }
 
 // waitBreakoutRuntime waits until SONiC runs exactly the ports of target.
@@ -235,7 +240,7 @@ func (m *SonicBackend) waitBreakoutRuntime(ctx context.Context, p *breakoutPlatf
 	if err := m.breakoutPoll(ctx, limit, func() (bool, error) {
 		return true, m.checkBreakoutRuntime(ctx, p, target)
 	}); err != nil {
-		return fmt.Errorf("SONiC does not run the ports of CONFIG_DB within %s: %w", limit, err)
+		return fmt.Errorf("SONiC does not run the ports of CONFIG_DB within %s: %w", limit.Round(time.Millisecond), err)
 	}
 	return nil
 }

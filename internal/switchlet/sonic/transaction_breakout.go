@@ -74,6 +74,22 @@ func (m *SonicBackend) BreakoutTransactionGroup(transactionDir string) (txn.Grou
 	return &breakoutGroup{m: m, network: networkGroup{m: m}, progress: breakoutProgressStore{dir: filepath.Clean(transactionDir)}}, nil
 }
 
+// TransactionGroups returns the drivers of the CONFIG_DB table groups, for the
+// switchlet and for the independent rollback watchdog, which must be able to
+// restore everything the switchlet writes. transactionDir is the journal
+// directory of the transaction engine.
+func (m *SonicBackend) TransactionGroups(transactionDir string) ([]txn.Group, error) {
+	network, err := m.NetworkTransactionGroup()
+	if err != nil {
+		return nil, err
+	}
+	breakout, err := m.BreakoutTransactionGroup(transactionDir)
+	if err != nil {
+		return nil, err
+	}
+	return []txn.Group{network, breakout}, nil
+}
+
 type breakoutRequestsKey struct{}
 
 // WithPortBreakouts passes the requested breakouts of a generation to the

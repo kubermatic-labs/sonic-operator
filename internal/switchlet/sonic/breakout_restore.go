@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 )
 
 // breakoutLayout is one of the states the parent's rows can be in. Every write
@@ -45,6 +46,10 @@ func breakoutStop(c *breakoutChange, layout breakoutLayout, found, step string) 
 // only the ports, default rows and BREAKOUT_CFG that the breakout wrote, and
 // stops with a report where somebody else changed them or refers to them.
 //
+// One attempt is short: the watchdog's process has little time, and is killed
+// when it takes longer. What SONiC has not done by then is waited for by the
+// next attempt, which the switchlet or the watchdog starts a few seconds later.
+//
 // The saved configuration is the network group's: it is restored after this
 // group and saves again if the breakout was saved.
 func (g *breakoutGroup) Restore(ctx context.Context, data []byte) error {
@@ -69,6 +74,10 @@ func (g *breakoutGroup) Restore(ctx context.Context, data []byte) error {
 		return err
 	}
 	r := &breakoutRestore{m: m, c: c, point: point, progress: progress, store: g.progress, boot: boot}
+	r.until = time.Now().Add(m.breakoutTimes().pass)
+	if end, ok := ctx.Deadline(); ok && end.Add(-m.breakoutTimes().margin).Before(r.until) {
+		r.until = end.Add(-m.breakoutTimes().margin)
+	}
 	// Each step leads to the next state. A state that comes back means that
 	// somebody else writes the same rows.
 	for range 2 * breakoutWriteRetries {
@@ -120,7 +129,13 @@ type breakoutRestore struct {
 	progress breakoutProgress
 	store    breakoutProgressStore
 	boot     string
+	// until is the end of this attempt. No wait goes on and no write starts
+	// after it.
+	until time.Time
 }
+
+// left is what is left of this attempt.
+func (r *breakoutRestore) left() time.Duration { return max(time.Until(r.until), 0) }
 
 // layout returns the state db is in, or an error that names the rows the
 // restore must not touch.
@@ -166,6 +181,9 @@ func (r *breakoutRestore) shutDown(db vlanChangeDB) bool {
 // write is breakoutWrite for a step that starts in the state from. Another
 // state is no error: the restore looks again.
 func (r *breakoutRestore) write(ctx context.Context, from breakoutLayout, last []string, plan func(db vlanChangeDB) error) error {
+	if r.left() == 0 {
+		return fmt.Errorf("the rollback of the breakout of %s has no time left in this attempt, and goes on in the next one", r.c.Request.Port)
+	}
 	return r.m.breakoutWrite(ctx, last, func(db vlanChangeDB, _ *vlanAuthorityJournal) error {
 		layout, err := r.layout(db)
 		if err != nil || layout != from {
@@ -266,14 +284,15 @@ func mergeRows(a, b map[string]string) map[string]string {
 
 // recordOIDs stores the OIDs of the new ports before the first write of the
 // rollback. A port that was added a moment ago has none yet, so it waits for
-// them a little. Without one, the removal is checked by the port's name.
+// them a little, and leaves time in this attempt for the write that needs
+// them. Without one, the removal is checked by the port's name.
 func (r *breakoutRestore) recordOIDs(ctx context.Context) error {
 	names := breakoutPortNames(r.c.After)
 	oids := map[string]string{}
 	if r.progress.BootID == r.boot {
 		maps.Copy(oids, r.progress.OIDs)
 	}
-	err := r.m.breakoutPoll(ctx, r.m.breakoutTimes().oids, func() (bool, error) {
+	err := r.m.breakoutPoll(ctx, min(r.m.breakoutTimes().oids, r.left()/2), func() (bool, error) {
 		now, err := r.m.breakoutPortOIDs(ctx, names)
 		if err != nil {
 			return false, err
@@ -313,7 +332,7 @@ func (r *breakoutRestore) addOldPorts(ctx context.Context, db vlanChangeDB) erro
 			gone = append(gone, name)
 		}
 	}
-	if err := r.m.waitBreakoutRemoval(ctx, gone, r.removedOIDs(), r.m.breakoutTimes().removal); err != nil {
+	if err := r.m.waitBreakoutRemoval(ctx, gone, r.removedOIDs(), r.left()); err != nil {
 		if now, _, rerr := r.m.readBreakoutDB(ctx); rerr == nil {
 			db = now
 		}
@@ -399,7 +418,7 @@ func (r *breakoutRestore) finish(ctx context.Context, db vlanChangeDB) error {
 	if err := breakoutConfigMatches(db, p, breakoutMode(c.Before, p)); err != nil {
 		return breakoutStop(c, breakoutOldPorts, err.Error()+", as somebody else changed it", "Set it back as it is in /etc/sonic/config_db.json")
 	}
-	if err := r.m.waitBreakoutRuntime(ctx, p, breakoutTarget(db, p), r.m.breakoutTimes().converge); err != nil {
+	if err := r.m.waitBreakoutRuntime(ctx, p, breakoutTarget(db, p), r.left()); err != nil {
 		return fmt.Errorf("the rollback of the breakout of %s put the previous ports %s back in CONFIG_DB, and waits: %w. Check that swss and orchagent run (docker ps; orchagent in the syslog); the rollback is retried", c.Request.Port, strings.Join(breakoutPortNames(c.Before), ", "), err)
 	}
 	if err := r.store.remove(); err != nil {

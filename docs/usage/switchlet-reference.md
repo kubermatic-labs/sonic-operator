@@ -449,7 +449,10 @@ table group drivers as the switchlet:
 - A generation that passed its deadline on this boot without confirmation is
   restored from its snapshot and latched as failed. The watchdog waits 3
   seconds past the deadline, so a running switchlet rolls back first.
-- An incomplete rollback is resumed.
+- An incomplete rollback is resumed. One run lasts at most 40 seconds, so a
+  rollback that waits longer for SONiC, for example until it has removed the
+  ports of a breakout, goes on over several runs. Each run logs what it waits
+  for.
 - An entry from an earlier boot is rolled back and counted as a crash, as the
   switchlet does on start.
 - A generation inside its deadline is left alone, also when the switchlet is not
@@ -460,6 +463,13 @@ After every successful pass the watchdog writes a heartbeat
 to apply a generation unless the heartbeat is from this boot, at most 20
 seconds old and covers every table group it writes; with the watchdog's
 timer stopped, apply is refused within 20 seconds.
+
+A watchdog of an earlier release does not know table groups that were added
+later, such as `breakout`. Generations without them are applied as before. A
+generation with one is refused, with nothing written:
+`the rollback watchdog cannot restore table group "breakout"; upgrade it`.
+Upgrading the watchdog needs a ZTP run; see the [known
+gaps](switchlet.md#known-gaps).
 
 The watchdog takes the journal lock. The switchlet holds it while it applies and
 verifies a generation, not while the generation waits for confirmation, so a
