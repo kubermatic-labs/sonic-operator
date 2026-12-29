@@ -24,7 +24,7 @@
 #    peer is enabled in CONFIG_DB and config_db.json, FRR has its filter and
 #    its prefix limit, and the session to the spine is established.
 #
-# EVPN peers are not covered: the lab has no hardware evidence for an L2VNI.
+# EVPN peers are in 061.
 #
 # At the end, also on failure, the objects and the base configuration are
 # deleted, the leaf's config_db.json from before the scenario is reloaded and
@@ -85,66 +85,7 @@ fail() {
   vlab::die "$*"
 }
 
-# reload_config MODE: with the switchlet stopped, loads the leaf's configuration:
-# "bare" is config_db.json in traditional mode without routing configuration,
-# "backup" the copy from before the scenario. A transaction that is in flight
-# is rolled back first, by the rollback watchdog.
-reload_config() {
-  # The unit is gone if a first boot failed after it was taken away.
-  vlab::ssh "${SL_IP}" "sudo systemctl stop ${SL_UNIT} 2>/dev/null || ! systemctl is-active --quiet ${SL_UNIT}" || return 1
-  vlab::sync_saved_config "${SL_IP}" || return 1
-  vlab::ssh "${SL_IP}" "sudo bash -s -- $1 ${BACKUP}" <<'EOF' || return 1
-trap '' HUP PIPE
-main() {
-  set -eu
-  local name config=/etc/sonic/config_db.json
-  name="$(hostname)"
-  if [ "$1" = backup ]; then
-    # Without a copy the configuration was not changed.
-    [ -e "$2" ] || return 0
-    cp "$2" "${config}"
-  else
-    cp "${config}" "$2.tmp"
-    mv "$2.tmp" "$2"
-    python3 - "${config}" <<'PY'
-import json, os, sys
-path = sys.argv[1]
-with open(path) as f:
-    db = json.load(f)
-# What the ZTP script counts as routing configuration (frr-mode-check).
-routing = ("BGP", "STATIC_ROUTE", "VRF", "VXLAN", "ROUTE", "PREFIX", "INTERFACE", "LOOPBACK_INTERFACE",
-           "VLAN_INTERFACE", "PORTCHANNEL_INTERFACE", "VLAN_SUB_INTERFACE")
-for table in [t for t in db if t.startswith(routing)]:
-    del db[table]
-db["BGP_DEVICE_GLOBAL"] = {"STATE": {"idf_isolation_state": "unisolated", "tsa_enabled": "false", "wcmp_enabled": "false"}}
-meta = db["DEVICE_METADATA"]["localhost"]
-for field in ("bgp_asn", "frr_mgmt_framework_config", "docker_routing_config_mode"):
-    meta.pop(field, None)
-with open(path + ".vlab", "w") as f:
-    json.dump(db, f, indent=4, sort_keys=True)
-os.replace(path + ".vlab", path)
-PY
-  fi
-  # SONiC refuses a reload ("Retry later") until swss is up for 120 seconds,
-  # which it may not be yet after the reload before.
-  local out rc end=$((SECONDS + 180))
-  while :; do
-    rc=0
-    out="$(timeout -k 30 300 config reload -y 2>&1)" || rc=$?
-    [ "${rc}" != 0 ] || break
-    if [[ "${out}" != *"Retry later"* ]] || [ "${SECONDS}" -ge "${end}" ]; then
-      echo "config reload failed (exit ${rc}): $(tail -n 3 <<<"${out}")" >&2
-      return 1
-    fi
-    sleep 5
-  done
-  # The reload sets the hostname of DEVICE_METADATA; keep the VM's own.
-  echo "${name}" >/etc/hostname
-  hostname "${name}"
-}
-main "$@"
-EOF
-}
+reload_config() { sl::reload_config "$1" "${BACKUP}"; }
 daemon_runs() { grep -qE "^$1 +RUNNING" <<<"$(vlab::ssh "${SL_IP}" "docker exec bgp supervisorctl status" 2>/dev/null </dev/null | tr -d '\r')"; }
 # frr_mode prints the two fields of the FRR mode, running and saved.
 frr_mode() {
