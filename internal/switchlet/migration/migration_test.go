@@ -525,6 +525,41 @@ func TestInterruptedRestore(t *testing.T) {
 	}
 }
 
+// Once the old agent was started again, it works with its journals. A restore that
+// is repeated then must not put back the archived ones.
+func TestRepeatedRestoreKeepsWhatTheAgentDid(t *testing.T) {
+	journal := transactionJournal + "/journal.json"
+	steps := 0
+	for n := 1; ; n++ {
+		h := newHost(t, true)
+		m := h.migration(&bytes.Buffer{})
+		if err := m.Migrate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if interruptAt(t, m, n, m.Restore) == "" {
+			break
+		}
+		h.reboot()
+		if !h.active[agentUnit] {
+			continue
+		}
+		steps++
+		h.write("/proc/42/cmdline", AgentBinary+"\x00", 0o600)
+		h.write(journal, fixture(t, "transaction-applying.json"), 0o600)
+		if h.phase() != "" {
+			if err := m.Restore(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := h.tree()[journal]; !strings.Contains(got, `"phase":"Applying"`) || !h.active[agentUnit] || !h.enabled[agentUnit] {
+			t.Errorf("step %d: agent active %t, journal %s", n, h.active[agentUnit], got)
+		}
+	}
+	if steps == 0 {
+		t.Error("the agent was never started")
+	}
+}
+
 func TestRestoreRefusesAnEnrolledSwitch(t *testing.T) {
 	for name, enroll := range map[string]func(*switchHost){
 		"certificate": func(h *switchHost) { h.write(clientFile, certificate, 0o600) },

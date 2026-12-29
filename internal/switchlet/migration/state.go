@@ -28,7 +28,8 @@ const (
 	phaseMigrated phase = "Migrated"
 	// phaseRestoring: the archive is being put back.
 	phaseRestoring phase = "Restoring"
-	// phaseRestored: the old agent runs again; the archive is being removed.
+	// phaseRestored: every file of the old agent is back. Its units are being
+	// started and the archive is being removed.
 	phaseRestored phase = "Restored"
 )
 

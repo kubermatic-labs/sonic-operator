@@ -351,15 +351,17 @@ func (m *Migration) Restore(ctx context.Context) error {
 			return err
 		}
 	}
+	// Before the first unit starts: from then on the journals are the agent's
+	// again, and a repeated restore must not put back the archived ones.
 	if st.Phase != phaseRestored {
-		m.logf("Starting the old agent.")
-		if err := m.startRecorded(ctx, st); err != nil {
-			return fmt.Errorf("the restore stopped: %w%s", err, restoreHint)
-		}
 		st.Phase = phaseRestored
 		if err := m.save(st); err != nil {
 			return err
 		}
+	}
+	m.logf("Starting the old agent.")
+	if err := m.startRecorded(ctx, st); err != nil {
+		return fmt.Errorf("the restore stopped: %w%s", err, restoreHint)
 	}
 	if err := m.clean(); err != nil {
 		return fmt.Errorf("the old agent runs again, but: %w%s", err, restoreHint)
