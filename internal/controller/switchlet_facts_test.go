@@ -15,12 +15,14 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
@@ -366,5 +368,35 @@ func TestFactsDoNotWakeTheCompiler(t *testing.T) {
 	}
 	if !switchletFactsChanged.Update(event.UpdateEvent{ObjectOld: before, ObjectNew: facts}) || switchletFactsChanged.Update(event.UpdateEvent{ObjectOld: facts, ObjectNew: applied}) {
 		t.Fatal("the facts watch passes the wrong events")
+	}
+}
+
+// A changed port of a report wakes the SwitchInterface of that port, and no
+// other, also when the SwitchConfig has the name of a provisioning generation.
+func TestReportedPortChangeWakesItsInterface(t *testing.T) {
+	for _, name := range []string{"leaf", "leaf-g1"} {
+		t.Run(name, func(t *testing.T) {
+			iface := func(name, sw, port string) *api.SwitchInterface {
+				return &api.SwitchInterface{ObjectMeta: metav1.ObjectMeta{Name: name},
+					Spec: api.SwitchInterfaceSpec{SwitchRef: &corev1.LocalObjectReference{Name: sw}, NativeName: port}}
+			}
+			f := newFactsFixture(t, iface("changed", "leaf", "Ethernet0"), iface("same", "leaf", "Ethernet4"), iface("other", "spine", "Ethernet0"))
+			before := &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: name, UID: "1",
+				Labels: map[string]string{api.SwitchLabel: "leaf"}}}
+			before.Status.Interfaces = reportedPorts("Ethernet0", "Ethernet4")
+			after := before.DeepCopy()
+			after.Status.Interfaces[0].Neighbor = &api.Neighbor{SystemName: "spine"}
+
+			q := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[reconcile.Request]())
+			defer q.ShutDown()
+			r := &SwitchInterfaceReconciler{Client: f.c}
+			r.enqueueReportedInterfaces().Update(t.Context(), event.UpdateEvent{ObjectOld: before, ObjectNew: after}, q)
+			if q.Len() != 1 {
+				t.Fatalf("%d SwitchInterfaces woken, want 1", q.Len())
+			}
+			if got, _ := q.Get(); got.Name != "changed" {
+				t.Fatalf("woke %s", got.Name)
+			}
+		})
 	}
 }
