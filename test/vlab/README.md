@@ -94,7 +94,7 @@ make vlab-down
 | `VLAB_RUN_DEADLINE` | empty | Seconds since the epoch. `run.sh` starts a scenario only if its timeout and kill grace (and its report after a kill) fit before then; otherwise the scenario is not started and counts as failed. A timeout is never shortened. The workflow sets it to its `timeout-minutes` minus 15 minutes |
 | `VLAB_TXN_DIRS` | `/host/sonic-operator-transaction-journal` | Directories (separated by spaces) whose journal a scenario checks and locks on a switch before it saves the running configuration. Set it if the switchlets keep their transaction journal elsewhere |
 | `VLAB_TXN_SETTLE_WAIT` | `180` | Seconds such a save waits for a SwitchConfig transaction in flight to be confirmed or rolled back. If it stays in flight, nothing is saved and the scenario fails with the reason |
-| `VLAB_CERT_LIFETIME` | `10m` | Lifetime of enrolled switch certificates |
+| `VLAB_CERT_LIFETIME` | `10m` | Lifetime of enrolled switch certificates. `070` needs an hour or less and skips itself otherwise. With a longer one, such as `6h`, `057`, `065` and `066` do not wait for a renewal |
 | `VLAB_PROVISIONING_PORT` | `18090` | Port of the provisioning server |
 | `VLAB_SWITCHLET_UPGRADE` | empty | `1` also builds and installs the artifact supervisor, serves two more releases of the switchlet and starts the manager with `--allow-switchlet-upgrades`, for `099` |
 | `VLAB_ARTIFACT_PORT` | `18091` | Port on which `up.sh` serves the binaries |
@@ -115,8 +115,9 @@ script reports that management and system settings are refused; `057` and `067` 
 profile and add `host` to the write ceiling for their own run.
 
 `099` needs one more setting, for `up.sh` and `run.sh`: the switches then get the
-artifact supervisor too, and the leaf stays on the upgraded build, so run it alone
-and tear the lab down afterwards. The workflow does that in its `upgrade` lab.
+artifact supervisor too, and the leaf stays on the upgraded build, so run it last
+and tear the lab down afterwards. The workflow does that in its `upgrade` lab,
+after the other scenarios from `070`.
 
 ```sh
 export VLAB_TOPOLOGY=clos-small.clab.yml VLAB_SWITCHLET_UPGRADE=1
@@ -259,11 +260,11 @@ longest of them. Each runs once per SONiC release branch (`202511` and
 
 | Job | Lab | Runs |
 | --- | --- | --- |
-| `switchlet-1` | The defaults of `lib.sh` | The scenarios `000` to `064` |
-| `switchlet-2` | The defaults of `lib.sh` | The scenarios `065` to `999`; `099` skips itself |
-| `upgrade` | `VLAB_SWITCHLET_UPGRADE=1` | `099` alone |
+| `switchlet-1` | `VLAB_CERT_LIFETIME=6h` | The scenarios `000` to `057` |
+| `switchlet-2` | `VLAB_CERT_LIFETIME=6h` | The scenarios `058` to `069` |
+| `upgrade` | `VLAB_SWITCHLET_UPGRADE=1`, 10-minute certificates | The scenarios `070` to `999` |
 
-A new scenario runs in the job its number falls into. Every `switchlet` scenario
-must also pass on a fresh lab, without the ones before it: `switchlet-2` starts
-with `065`. A dispatch that names scenarios runs them in one `switchlet` job per
-release branch.
+A new scenario runs in the job its number falls into. Every scenario must also
+pass on a fresh lab, without the ones before it: `switchlet-2` starts with `058`
+and `upgrade` with `070`. A dispatch that names scenarios runs them in one
+`switchlet` job per release branch, with the defaults of `lib.sh`.
