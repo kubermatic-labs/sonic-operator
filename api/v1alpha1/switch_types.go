@@ -471,6 +471,21 @@ type PendingEnrollmentGrant struct {
 	PreviousEnrolledProvisioningGeneration int64 `json:"previousEnrolledProvisioningGeneration,omitempty"`
 }
 
+// SwitchObjectsStatus is the name of the switch's own objects in
+// sonic-switches at one provisioning generation.
+type SwitchObjectsStatus struct {
+	// ProvisioningGeneration is the generation the name is for.
+	// +required
+	// +kubebuilder:validation:Minimum=1
+	ProvisioningGeneration int64 `json:"provisioningGeneration"`
+	// Name is <switch>-g<provisioningGeneration>, or the name of the switch if
+	// v0.2.0-beta.1 or earlier enrolled this generation.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Name string `json:"name"`
+}
+
 // PendingSwitchConfig describes a SwitchConfig revision that waits for its
 // rollout batch.
 type PendingSwitchConfig struct {
@@ -557,6 +572,12 @@ type SwitchStatus struct {
 	// It is written only while the CSR approver is enabled.
 	// +optional
 	EnrolledProvisioningGeneration int64 `json:"enrolledProvisioningGeneration,omitempty"`
+
+	// SwitchObjects records the name of the switch's SwitchConfig, Secret,
+	// Lease and SwitchCommand in sonic-switches. The manager writes it once per
+	// provisioning generation, before the generation can enroll.
+	// +optional
+	SwitchObjects *SwitchObjectsStatus `json:"switchObjects,omitempty"`
 
 	// PendingEnrollmentGrant is set while enrolledProvisioningGeneration was
 	// recorded for an enrollment certificate request that is not approved

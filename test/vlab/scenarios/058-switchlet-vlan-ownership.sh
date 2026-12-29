@@ -56,7 +56,7 @@ settled() { # the newest generation is applied
   [[ -n "${g}" && "$(sc '{.status.appliedGeneration}')" == "${g}" ]]
 }
 dump() {
-  kubectl get switchconfig -n "${SL_NAMESPACE}" "${SL_SW}" -o yaml >&2 || true
+  kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${SL_SW}")" -o yaml >&2 || true
   sl::switchlet_log "" | tail -n 60 >&2 || true
 }
 fail() {
@@ -72,7 +72,7 @@ reach() { # WHAT COMMAND...: the state is reached, and applied
 # reported VLAN prints the members in status.vlans, if it is of the applied
 # generation.
 reported() {
-  kubectl get switchconfig -n "${SL_NAMESPACE}" "${SL_SW}" -o json | jq -r --argjson id "$1" '
+  kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${SL_SW}")" -o json | jq -r --argjson id "$1" '
     if .status.vlans.generation == .metadata.generation and .status.appliedGeneration == .metadata.generation then
       [.status.vlans.items[]? | select(.id == $id) | .members[]? | "\(.interfaceName)=\(.taggingMode)"] | sort | join(" ")
     else "not reported" end'

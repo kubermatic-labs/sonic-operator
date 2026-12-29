@@ -180,6 +180,7 @@ func newFixture(t *testing.T) *fixture {
 	window := NewWindowRecord(sw, now, DefaultWindow)
 	window.Annotate(sw)
 	sw.Status.Enrollment = window.Status()
+	sw.Status.SwitchObjects = &api.SwitchObjectsStatus{ProvisioningGeneration: 3, Name: "leaf-1-g3"}
 	// kube-apiserver sets spec.username to the creator; the fake client
 	// does not, so the fixture plays the provisioning server's identity.
 	raw := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sw).WithStatusSubresource(&api.Switch{}).Build()
@@ -202,7 +203,7 @@ func (f *fixture) request(t *testing.T, token string) *EnrollRequest {
 	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	return &EnrollRequest{
-		Switch: "leaf-1", Token: token, SerialNumber: "SN1", MACAddress: "aa:bb:cc:dd:ee:01",
+		Switch: "leaf-1", Token: token, SerialNumber: "SN1", MACAddress: "aa:bb:cc:dd:ee:01", ObjectName: "leaf-1-g3",
 		CertificateSigningRequest: csrPEM(t, key, &x509.CertificateRequest{Subject: pkix.Name{CommonName: leaf1Identity, Organization: []string{api.SwitchIdentityGroup}}}),
 	}
 }

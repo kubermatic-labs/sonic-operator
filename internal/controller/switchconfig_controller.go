@@ -48,6 +48,9 @@ const (
 
 	compiledReasonNamespaceMissing = "NamespaceMissing"
 	compiledReasonSecretConflict   = "SecretConflict"
+	// compiledReasonObjectNameConflict: another Switch uses the name of this
+	// switch's SwitchConfig, so nothing is written.
+	compiledReasonObjectNameConflict = "ObjectNameConflict"
 
 	switchConfigResync = 10 * time.Minute
 	// switchConfigSecretResync bounds how long a rotated referenced Secret
@@ -251,12 +254,12 @@ func (r *SwitchConfigReconciler) secretNotWritten(ctx context.Context, sw *api.S
 	}
 	if errors.Is(err, errSwitchSecretForeign) {
 		return r.reject(ctx, sw, sources, result, current, compiledReasonSecretConflict,
-			fmt.Sprintf("Secret %s/%s exists and is not controlled by Switch %s; the compiler does not take it over", r.namespace(), sw.Name, sw.Name))
+			fmt.Sprintf("Secret %s/%s exists and is not controlled by Switch %s; the compiler does not take it over", r.namespace(), sw.ObjectName(), sw.Name))
 	}
 	return ctrl.Result{}, err
 }
 
-func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result, retErr error) {
 	sw := &api.Switch{}
 	if err := r.Get(ctx, client.ObjectKey{Name: req.Name}, sw); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -280,8 +283,30 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	if !exists || controlledByOtherSwitch(current, sw) {
+		holder, err := switchObjectHolder(ctx, r.reader(), r.namespace(), sw)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if holder != "" {
+			return r.objectNameTaken(ctx, sw, sources, holder)
+		}
+	}
+	// The objects of earlier provisioning generations, which are left when the
+	// name changed or a move was interrupted.
+	moved, left, err := r.moveSwitchObjects(ctx, sw)
+	defer func() { retErr = errors.Join(retErr, left) }()
+	if errors.Is(err, errSwitchSecretForeign) {
+		return r.secretNotWritten(ctx, sw, sources, compileSwitchConfig(1, sources, r.resolveSecret(ctx)), &api.SwitchConfig{}, err)
+	}
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if moved != nil {
+		current, exists = moved, true
+	}
 
-	version, supported := selectSchemaVersion(current.Status.SupportedSchemaVersions)
+	version, supported := selectSchemaVersion(reportedDriver(current).SupportedSchemaVersions)
 	if !supported {
 		version = 1
 	}
@@ -348,6 +373,21 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		r.reportSources(ctx, sw, sources, result, written))
 }
 
+func controlledByOtherSwitch(sc *api.SwitchConfig, sw *api.Switch) bool {
+	ref := controllingSwitch(sc)
+	return ref != nil && ref.Name != sw.Name
+}
+
+// objectNameTaken reports that nothing is written for sw because the Switch
+// holder uses the name of its objects. Those of earlier generations stay as
+// they are.
+func (r *SwitchConfigReconciler) objectNameTaken(ctx context.Context, sw *api.Switch, sources []compileSource, holder string) (ctrl.Result, error) {
+	res, err := r.reject(ctx, sw, sources, compileSwitchConfig(1, sources, r.resolveSecret(ctx)), &api.SwitchConfig{},
+		compiledReasonObjectNameConflict, switchObjectConflictMessage(sw, r.namespace(), holder))
+	res.RequeueAfter = time.Minute
+	return res, err
+}
+
 // reportSources writes the Compiled and Applied conditions of every source
 // object.
 func (r *SwitchConfigReconciler) reportSources(ctx context.Context, sw *api.Switch, sources []compileSource, result compileResult, written *api.SwitchConfig) error {
@@ -370,7 +410,7 @@ func (r *SwitchConfigReconciler) reportSources(ctx context.Context, sw *api.Swit
 func (r *SwitchConfigReconciler) unwritable(current, desired *api.SwitchConfig, supported bool, size int) (string, string) {
 	if !supported {
 		return compiledReasonUnsupportedSchema,
-			fmt.Sprintf("the switch supports schema versions %v; the compiler emits at most %d", current.Status.SupportedSchemaVersions, api.SwitchConfigSchemaVersion)
+			fmt.Sprintf("the switch supports schema versions %v; the compiler emits at most %d", reportedDriver(current).SupportedSchemaVersions, api.SwitchConfigSchemaVersion)
 	}
 	if err := checkSwitchConfigLimits(&desired.Spec); err != nil {
 		return compiledReasonNotRepresentable, err.Error() + "; the previous SwitchConfig is kept"
@@ -492,7 +532,8 @@ func (r *SwitchConfigReconciler) desiredSwitchConfig(sw *api.Switch, spec api.Sw
 	return &api.SwitchConfig{
 		TypeMeta: metav1.TypeMeta{APIVersion: api.GroupVersion.String(), Kind: "SwitchConfig"},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: sw.Name, Namespace: r.namespace(),
+			Name: sw.ObjectName(), Namespace: r.namespace(),
+			Labels:          map[string]string{api.SwitchLabel: sw.Name},
 			OwnerReferences: []metav1.OwnerReference{switchOwnerReference(sw)},
 		},
 		Spec: spec,
@@ -527,6 +568,10 @@ func (r *SwitchConfigReconciler) writeSwitchConfig(ctx context.Context, current 
 	updated := current.DeepCopy()
 	updated.Spec = desired.Spec
 	updated.OwnerReferences = desired.OwnerReferences
+	if updated.Labels == nil {
+		updated.Labels = map[string]string{}
+	}
+	maps.Copy(updated.Labels, desired.Labels)
 	setMLAGAnnotation(updated, desired.Annotations[switchConfigMLAGAnnotation])
 	if err := r.Update(ctx, updated); err != nil {
 		return nil, fmt.Errorf("update SwitchConfig: %w", err)
@@ -557,15 +602,16 @@ func switchSecretOwned(secret *corev1.Secret, sw *api.Switch) bool {
 // compiler did not create.
 func (r *SwitchConfigReconciler) writeSecret(ctx context.Context, sw *api.Switch, values map[string][]byte, revision int64, merge bool) error {
 	current := &corev1.Secret{}
-	key := client.ObjectKey{Namespace: r.namespace(), Name: sw.Name}
+	key := client.ObjectKey{Namespace: r.namespace(), Name: sw.ObjectName()}
 	if err := r.reader().Get(ctx, key, current); err != nil {
 		if !apierrors.IsNotFound(err) {
 			return fmt.Errorf("get switch Secret: %w", err)
 		}
 		secret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: sw.Name, Namespace: r.namespace(), OwnerReferences: []metav1.OwnerReference{switchOwnerReference(sw)}, Annotations: secretRevisionAnnotations(nil, revision)},
-			Type:       corev1.SecretTypeOpaque,
-			Data:       maps.Clone(values),
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace, Labels: map[string]string{api.SwitchLabel: sw.Name},
+				OwnerReferences: []metav1.OwnerReference{switchOwnerReference(sw)}, Annotations: secretRevisionAnnotations(nil, revision)},
+			Type: corev1.SecretTypeOpaque,
+			Data: maps.Clone(values),
 		}
 		if err := r.Create(ctx, secret); err != nil {
 			return fmt.Errorf("create switch Secret: %w", err)
@@ -662,7 +708,7 @@ func (r *SwitchConfigReconciler) setSourceConditions(ctx context.Context, sw *ap
 	}
 	if v, ok := obj.(*api.SwitchVLAN); ok {
 		sc := &api.SwitchConfig{}
-		if err := r.Get(ctx, client.ObjectKey{Namespace: r.namespace(), Name: sw.Name}, sc); err != nil {
+		if err := r.Get(ctx, client.ObjectKey{Namespace: r.namespace(), Name: sw.ObjectName()}, sc); err != nil {
 			if !apierrors.IsNotFound(err) {
 				return fmt.Errorf("read SwitchConfig: %w", err)
 			}
@@ -748,7 +794,7 @@ func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			if obj.GetNamespace() != r.namespace() {
 				return nil
 			}
-			return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: obj.GetName()}}}
+			return []reconcile.Request{switchObjectRequest(obj)}
 		}), builder.WithPredicates(switchConfigNotOnlyFacts))
 	b = r.watchMLAGPeers(b)
 	if r.StagedRollout {

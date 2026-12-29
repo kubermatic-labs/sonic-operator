@@ -48,14 +48,14 @@ mapfile -t switchlet_args < <(sl::switchlet_args)
 
 cdb() { vlab::ssh "${ip}" "sonic-db-cli CONFIG_DB $*" | tr -d '\r'; }
 sdb() { vlab::ssh "${ip}" "sonic-db-cli STATE_DB $*" | tr -d '\r'; }
-sc_field() { kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o jsonpath="$1" 2>/dev/null || true; }
+sc_field() { kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" -o jsonpath="$1" 2>/dev/null || true; }
 applied_after() {
   local g
   g="$(sc_field '{.metadata.generation}')"
   [[ -n "${g}" && "${g}" != "$1" && "$(sc_field '{.status.appliedGeneration}')" == "${g}" ]]
 }
 dump() {
-  kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o yaml >&2 || true
+  kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" -o yaml >&2 || true
   kubectl get switchportchannel "${P}-lag" -o yaml >&2 || true
   kubectl get switchl3interface "${P}-lo" -o yaml >&2 || true
   kubectl get switchstaticroute "${P}-route" -o yaml >&2 || true

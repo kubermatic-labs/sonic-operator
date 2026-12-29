@@ -212,6 +212,37 @@ func TestStatus(t *testing.T) {
 	}
 }
 
+// The objects of a switch have the name status.switchObjects records. Those of
+// an earlier provisioning generation, which may still exist, are not used.
+func TestObjectsOfAProvisioningGeneration(t *testing.T) {
+	ctx := t.Context()
+	sw := leaf()
+	sw.Spec.ProvisioningGeneration = 2
+	sw.Status.SwitchObjects = &api.SwitchObjectsStatus{ProvisioningGeneration: 2, Name: "leaf-g2"}
+	owner := []metav1.OwnerReference{*metav1.NewControllerRef(sw, api.GroupVersion.WithKind("Switch"))}
+	config := func(name string, applied int64) *api.SwitchConfig {
+		return &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, Generation: applied, OwnerReferences: owner}, Status: api.SwitchConfigStatus{AppliedGeneration: applied}}
+	}
+	c := fakeClient(t, sw, config("leaf", 77), config("leaf-g2", 5), config("leaf-g9", 88))
+	cmd, err := Issue(ctx, c, ns, "leaf", api.SwitchCommandRequest{ID: "r1", Command: api.SwitchCommandShowVersion})
+	if err != nil || cmd.Name != "leaf-g2" || cmd.Labels[LabelSwitch] != "leaf" {
+		t.Fatalf("SwitchCommand %+v: %v", cmd, err)
+	}
+	var fleet, one bytes.Buffer
+	if err := FleetStatus(ctx, c, ns, &fleet); err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(strings.TrimSpace(fleet.String()), "\n"); len(lines) != 2 || strings.Contains(lines[1], "77") || strings.Contains(lines[1], "88") || !strings.Contains(lines[1], "5") {
+		t.Fatalf("fleet:\n%s", fleet.String())
+	}
+	if err := SwitchStatus(ctx, c, ns, "leaf", &one); err != nil || !strings.Contains(one.String(), "5 / 0 / 0") {
+		t.Fatalf("status: %v\n%s", err, one.String())
+	}
+	if res, err := Cancel(ctx, c, ns, "leaf"); err != nil || res.ID != "r1" {
+		t.Fatalf("cancel: %+v %v", res, err)
+	}
+}
+
 // A paused Switch is shown as paused in the fleet and in its own status.
 func TestStatusShowsPause(t *testing.T) {
 	sw := leaf()

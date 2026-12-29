@@ -258,7 +258,8 @@ func SwitchCommandTerminal(p SwitchCommandPhase) bool {
 // +kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(self.spec.request) || !has(oldSelf.spec) || !has(oldSelf.spec.request) || self.spec.request.id == oldSelf.spec.request.id || (has(self.status) && has(self.status.requestID) && has(self.status.phase) && self.status.requestID == oldSelf.spec.request.id && self.status.phase in ['Succeeded', 'Failed', 'Refused'])",message="the previous request has not finished; wait for it, or remove spec.request first"
 
 // SwitchCommand holds the one pending operator command of a switch. There is
-// one per switch, named after the switch, in the sonic-switches namespace,
+// one per switch in the sonic-switches namespace, with the name of the switch's
+// SwitchConfig (status.switchObjects of the Switch) and
 // with a controller owner reference to the Switch: the switch runs requests
 // only from a SwitchCommand controlled by its own Switch object, so that a
 // request left behind by a deleted Switch never reaches a new switch of the

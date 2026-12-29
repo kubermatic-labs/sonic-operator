@@ -53,7 +53,7 @@ func TestProve(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
-	go func() { defer close(done); s.Run(ctx) }()
+	go func() { defer close(done); _ = s.Run(ctx) }()
 	defer func() { cancel(); <-done }()
 	_, leaf := creds.Current()
 	waitFor(t, "watch and heartbeat", func() bool {

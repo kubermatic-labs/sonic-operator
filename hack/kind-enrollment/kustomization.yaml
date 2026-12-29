@@ -1,7 +1,7 @@
-# Deploys the manager with --enable-enrollment and the CSR approver from the
-# shipped manifests on a kind cluster, for hack/kind-enrollment/run.sh. Only
-# the image, imagePullPolicy, the enrollment and provisioning server flags and
-# an empty ONIE config are added.
+# Deploys the manager with --enable-enrollment and the SwitchConfig compiler, and
+# the CSR approver from the shipped manifests on a kind cluster, for
+# hack/kind-enrollment/run.sh. Only the image, imagePullPolicy, the enrollment,
+# compiler and provisioning server flags and an empty ONIE config are added.
 resources:
 - ../../config/default
 - ../../config/enrollment
@@ -27,6 +27,9 @@ patches:
     - op: add
       path: /spec/template/spec/containers/0/args/-
       value: --enable-enrollment
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --enable-switchconfig-compiler
     - op: add
       path: /spec/template/spec/containers/0/args/-
       value: --enrollment-apiserver-url=https://kubernetes.default.svc

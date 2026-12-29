@@ -42,7 +42,7 @@ mapfile -t switches < <(vlab::switch_services)
 ((${#switches[@]} > 0)) || vlab::die "no lab switches found"
 
 sc_field() {
-  kubectl get switchconfig -n sonic-switches "$1" -o jsonpath="$2" 2>/dev/null
+  kubectl get switchconfig -n sonic-switches "$(vlab::object_name "$1")" -o jsonpath="$2" 2>/dev/null
 }
 
 # converged SWITCH succeeds once the switch applied its current SwitchConfig.
@@ -115,7 +115,7 @@ done
 # it: only its SwitchCommand is written, and nobody answers.
 sw="${switches[0]}"
 had_command=0
-kubectl get switchcommand -n sonic-switches "${sw}" >/dev/null 2>&1 && had_command=1
+kubectl get switchcommand -n sonic-switches "$(vlab::object_name "${sw}")" >/dev/null 2>&1 && had_command=1
 if diff_out="$(sonic diff "${sw}" --timeout 5s --wait 15s 2>&1)"; then
   vlab::log "diff of ${sw}, which serves no commands, succeeded unexpectedly:"$'\n'"${diff_out}"
   fail=1
@@ -126,19 +126,19 @@ elif ! grep -q "was removed before the switch reported starting it" <<<"${diff_o
   vlab::log "diff of ${sw}, which serves no commands, did not remove its request:"$'\n'"${diff_out}"
   fail=1
 fi
-left="$(kubectl get switchcommand -n sonic-switches "${sw}" -o jsonpath='{.spec.request.id}')"
+left="$(kubectl get switchcommand -n sonic-switches "$(vlab::object_name "${sw}")" -o jsonpath='{.spec.request.id}')"
 if [[ -n "${left}" ]]; then
   vlab::log "the SwitchCommand of ${sw} still holds request ${left} after diff gave up"
   fail=1
 fi
-owner="$(kubectl get switchcommand -n sonic-switches "${sw}" -o jsonpath='{.metadata.ownerReferences[0].uid}')"
+owner="$(kubectl get switchcommand -n sonic-switches "$(vlab::object_name "${sw}")" -o jsonpath='{.metadata.ownerReferences[0].uid}')"
 if [[ "${owner}" != "$(kubectl get switch "${sw}" -o jsonpath='{.metadata.uid}')" ]]; then
   vlab::log "the SwitchCommand of ${sw} is not owned by its Switch: ${owner}"
   fail=1
 fi
 sonic cancel "${sw}" >/dev/null
 if ((had_command == 0)); then
-  kubectl delete switchcommand -n sonic-switches "${sw}" --wait=false >/dev/null
+  kubectl delete switchcommand -n sonic-switches "$(vlab::object_name "${sw}")" --wait=false >/dev/null
 fi
 
 ((fail == 0)) || vlab::die "kubectl sonic does not match the lab"

@@ -140,7 +140,7 @@ func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretVa
 		return nil, &UnsupportedError{Parts: parts}
 	}
 	d := &swtypes.SwitchConfigDelivery{SwitchConfigUID: string(sc.UID), Generation: sc.Generation, RequireTransaction: true}
-	common := api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: sc.Name}, ManagementPolicy: api.NetworkManagementPolicyManage}
+	common := api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: api.SwitchOfObject(sc)}, ManagementPolicy: api.NetworkManagementPolicyManage}
 	add := func(kind, target string, s any) error {
 		return appendEntry(d, kind, target, OwnerID(kind, target), s)
 	}
@@ -320,7 +320,7 @@ type hostRequest struct {
 func hostRequests(sc *api.SwitchConfig, secrets *SecretValues) ([]hostRequest, error) {
 	var out []hostRequest
 	add := func(target string, q host.Request) error {
-		q.Owner, q.Target = OwnerID(q.Kind, target), sc.Name
+		q.Owner, q.Target = OwnerID(q.Kind, target), api.SwitchOfObject(sc)
 		if err := host.ValidateRequest(q); err != nil {
 			if q.Kind == "System" {
 				return errors.New("invalid system configuration: check spec.system and the values of the Secret keys it names")

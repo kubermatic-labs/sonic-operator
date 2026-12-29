@@ -24,7 +24,7 @@ func (s *Switchlet) Reachable(ctx context.Context) error {
 		return err
 	}
 	defer k.close()
-	err = k.switchConfigs.Get().Namespace(s.cfg.Namespace).Resource("switchconfigs").Name(s.cfg.Name).Do(ctx).Into(&api.SwitchConfig{})
+	err = k.switchConfigs.Get().Namespace(s.cfg.Namespace).Resource("switchconfigs").Name(s.cfg.ObjectName).Do(ctx).Into(&api.SwitchConfig{})
 	if err == nil || answered(err) {
 		return nil
 	}

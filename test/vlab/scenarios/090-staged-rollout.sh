@@ -139,8 +139,8 @@ vrf_absent() {
   vrf_on "$1" "$2" || rc=$?
   ((rc == 1))
 }
-sc_json() { kubectl get switchconfig -n "${SC_NAMESPACE}" "$1" -o json 2>/dev/null; }
-sc_field() { kubectl get switchconfig -n "${SC_NAMESPACE}" "$1" -o jsonpath="$2" 2>/dev/null || true; }
+sc_json() { kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "$1")" -o json 2>/dev/null; }
+sc_field() { kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "$1")" -o jsonpath="$2" 2>/dev/null || true; }
 sc_gen() { sc_field "$1" '{.metadata.generation}'; }
 sc_spec() { sc_json "$1" | jq -S '.spec'; }
 sw_field() { kubectl get switch "$1" -o jsonpath="$2" 2>/dev/null || true; }
@@ -206,7 +206,7 @@ dump() {
   local s
   for s in "${leaf}" "${spine}"; do
     kubectl get switch "${s}" -o jsonpath='{.metadata.name}{" labels="}{.metadata.labels}{"\n  status: revision="}{.status.switchConfigRevision}{" pending="}{.status.pendingSwitchConfig}{"\n"}' >&2 || true
-    kubectl get switchconfig -n "${SC_NAMESPACE}" "${s}" -o jsonpath='{.metadata.name}{": generation="}{.metadata.generation}{" status="}{.status}{"\n"}' >&2 || true
+    kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${s}")" -o jsonpath='{.metadata.name}{": generation="}{.metadata.generation}{" status="}{.status}{"\n"}' >&2 || true
   done
   grep -iE 'rollout|fabric' "${VLAB_MANAGER_LOG}" 2>/dev/null | tail -n 40 >&2 || true
 }

@@ -401,7 +401,7 @@ func StartServer() {
 		resolve := hosts.Engine
 		server.hostEngine.Store(&resolve)
 	}
-	log.Fatalf("switchlet stopped: %v", startSwitchlet(context.Background(), server, writes, confirmer, switchletOptionsFromFlags()))
+	stopped(startSwitchlet(context.Background(), server, writes, confirmer, switchletOptionsFromFlags()))
 }
 
 // hostUnitsFailure is the fatal message for host units the switchlet refuses at

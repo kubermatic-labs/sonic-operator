@@ -107,7 +107,7 @@ ${killer}") >${KILL_LOG} 2>&1 </dev/null & disown; sleep 1; true"
 # The command line contains the marker, so cleanup can find it.
 
 switchconfig_field() {
-  kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o jsonpath="$1" 2>/dev/null || true
+  kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" -o jsonpath="$1" 2>/dev/null || true
 }
 generation_before="$(switchconfig_field '{.metadata.generation}')"
 vlab::log "${sw}: SwitchConfig generation ${generation_before:-none}, applied $(switchconfig_field '{.status.appliedGeneration}'), attempted $(switchconfig_field '{.status.attemptedGeneration}')"
@@ -199,7 +199,7 @@ switchlet_restart
 vlab::wait_for 120 3 "the switchlet on ${sw}" sl::switchlet_ok || vlab::die "${sw}: the switchlet did not come back"
 failed() { [[ "$(switchconfig_field '{.status.failedGeneration}')" == "${cut_generation}" ]]; }
 if ! vlab::wait_for 300 5 "failedGeneration ${cut_generation}" failed; then
-  kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o yaml >&2 || true
+  kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" -o yaml >&2 || true
   vlab::die "SwitchConfig does not report failedGeneration ${cut_generation}"
 fi
 [[ "$(switchconfig_field '{.status.appliedGeneration}')" != "${cut_generation}" ]] ||

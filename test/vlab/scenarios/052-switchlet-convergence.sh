@@ -27,7 +27,7 @@ sl::ensure_switchlet
 reported() { [[ "$(sl::condition "${SL_SW}" DeviceReported reason)" == "Reported" ]]; }
 vlab::wait_for 180 5 "${SL_SW}: the switchlet to report the device" reported || {
   kubectl get switch "${SL_SW}" -o yaml >&2 || true
-  kubectl get switchconfig -n "${SL_NAMESPACE}" "${SL_SW}" -o yaml >&2 || true
+  kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${SL_SW}")" -o yaml >&2 || true
   vlab::die "${SL_SW}: no device facts from the switchlet"
 }
 

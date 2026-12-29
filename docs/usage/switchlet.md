@@ -124,7 +124,7 @@ that it may write:
   interface of a broken-out port).
 
 ```sh
-kubectl get switchconfig -n sonic-switches leaf-01 -o jsonpath='{.status.device}'
+kubectl get switchconfig -n sonic-switches leaf-01-g1 -o jsonpath='{.status.device}'
 kubectl get switchinterfaces -o wide
 ```
 
@@ -286,7 +286,9 @@ The write ceiling and the per-kind gates limit what the switchlet writes; see
    behind one source NAT share the limit; raise it for them.
 2. **Watch.** An informer watches
    `switchconfigs.sonic.k8c.io` in `sonic-switches` with the field selector
-   `metadata.name=<switch>`. This is all the per-switch Role allows. A
+   `metadata.name=<name>`, the
+   [name of the switch's objects](provisioning.md#names-of-the-switchs-objects)
+   that its enrollment bootstrap gave it (`leaf-01-g1`, for example). This is all the per-switch Role allows. A
    deleted SwitchConfig is not an instruction to remove configuration.
 3. **Apply.** Each new generation is translated into requests and is applied through the
    transaction engine: snapshot, journal, arm, apply, verify, confirm, persist, report.
@@ -316,7 +318,7 @@ The write ceiling and the per-kind gates limit what the switchlet writes; see
    `Persisted` conditions, `supportedSchemaVersions` and `driver` (name,
    version, capabilities). It reports the [device facts](#device-facts)
    separately, at most once a minute.
-6. **Heartbeat.** The switchlet renews the Lease `sonic-switches/<switch>`
+6. **Heartbeat.** The switchlet renews the Lease `sonic-switches/<name>`
    every 10 seconds (GET, then update; 40-second duration). It records the
    certificate expiry in the annotation
    `sonic.k8c.io/client-certificate-not-after`.
@@ -727,7 +729,7 @@ SwitchConfig object is applied already. A SwitchConfig that was deleted and
 created again is always checked.
 
 Referenced Secret keys are read from the switch's own Secret
-`sonic-switches/<switch>`. A Secret or key that does not exist is reported
+`sonic-switches/<name>`. A Secret or key that does not exist is reported
 as `SecretMissing`. Any other error reading the Secret (kube-apiserver
 unavailable, a timeout, `403`) is retried with backoff and does not change
 the status.
@@ -739,7 +741,7 @@ that a changed value reaches the switch, the compiler counts the changes in
 `spec.secretRevision`:
 
 - The compiler polls the Secrets that the device objects refer to every 30
-  seconds and copies the values into `sonic-switches/<switch>`. When a
+  seconds and copies the values into `sonic-switches/<name>`. When a
   referenced value differs from the copy, or is missing there, it raises
   `spec.secretRevision` by one. That is a new generation, which the switchlet
   applies with the values its Secret holds then.
@@ -753,7 +755,7 @@ that a changed value reaches the switch, the compiler counts the changes in
   switch's Secret holds the count of the values in it; do not change it.
 - If the value changes again while it is held, the count stays the same and
   the newest value is written on release.
-- The switchlet does not watch its Secret. Editing `sonic-switches/<switch>`
+- The switchlet does not watch its Secret. Editing `sonic-switches/<name>`
   by hand applies nothing by itself: the compiler puts the referenced value
   back, with a new generation. Deleting that Secret also produces one.
 - A value that changed before the manager was upgraded to a version with
@@ -869,7 +871,7 @@ Bumping `spec.provisioningGeneration` gives the switch a new identity and
 revokes the old one, also while the old certificate is still valid: every
 request of the switchlet is then refused with `403 Forbidden`. After ZTP
 ran again and wrote the new identity's bootstrap, the switchlet re-enrolls
-as the new identity with its existing key, without a switchlet restart. It
+as the new identity with its existing key. It
 reads the bootstrap (with the same `0600` checks as at start) every minute
 and at once when kube-apiserver refuses a request with `401` or `403`, and
 re-enrolls only if the bootstrap names a newer identity of the same
@@ -906,9 +908,14 @@ refused, the switchlet keeps its certificate, renews it when it is due, and
 tries again after a minute: it never gives up a working certificate before
 the new one is installed. An issued certificate is checked before it is
 written, so an expired one never replaces a valid `client.pem`.
-Re-enrolling changes only the certificate: the transaction engine keeps its
-applied generation, so nothing is applied again or reverted. From then on
-the switchlet renews its Lease and requests renewals as the new identity.
+Re-enrolling itself applies and reverts nothing. The new generation's
+`SwitchConfig`, Secret, Lease and `SwitchCommand` have
+[another name](provisioning.md#names-of-the-switchs-objects), so the switchlet
+waits for a transaction in flight, ends (`the switch enrolled as an identity
+whose SwitchConfig, Secret, Lease and SwitchCommand have another name` in the
+log), and systemd starts it again with the new name. It then applies the new
+`SwitchConfig` once, as a transaction that changes nothing if the configuration is
+the same, and renews its Lease and requests renewals as the new identity.
 This needs `--switchlet-renew-certificate` (default `true`), like
 re-enrollment after expiry.
 

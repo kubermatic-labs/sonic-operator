@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
@@ -309,12 +310,13 @@ var _ = Describe("Switch API access", Ordered, func() {
 			sw.Spec.Enrollment = &api.SwitchEnrollment{Approval: approval}
 		}
 		Expect(k8sClient.Create(ctx, sw)).To(Succeed())
+		owner := []metav1.OwnerReference{*metav1.NewControllerRef(sw, api.GroupVersion.WithKind("Switch"))}
 		Expect(k8sClient.Create(ctx, &api.SwitchConfig{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: api.SwitchConfigNamespace},
+			ObjectMeta: metav1.ObjectMeta{Name: name + "-g1", Namespace: api.SwitchConfigNamespace, OwnerReferences: owner},
 			Spec:       api.SwitchConfigSpec{SchemaVersion: 1},
 		})).To(Succeed())
 		Expect(k8sClient.Create(ctx, &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: api.SwitchConfigNamespace},
+			ObjectMeta: metav1.ObjectMeta{Name: name + "-g1", Namespace: api.SwitchConfigNamespace, OwnerReferences: owner},
 			Data:       map[string][]byte{"bgp-password": []byte("secret-of-" + name)},
 		})).To(Succeed())
 		return &fakeSwitch{handler: handler, name: name, remote: addr, serial: "SN-" + name, mac: sw.Spec.MacAddress}
@@ -390,26 +392,30 @@ var _ = Describe("Switch API access", Ordered, func() {
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: SwitchRoleName(aIdentity)}, role)).To(Succeed())
 		Expect(role.Rules).NotTo(BeEmpty())
 		for _, r := range role.Rules {
-			Expect(r.ResourceNames).To(Equal([]string{a.name}), "rule %v", r)
+			want := a.name + "-g1"
+			if strings.HasPrefix(r.Resources[0], "switchartifacts") {
+				want = a.name
+			}
+			Expect(r.ResourceNames).To(Equal([]string{want}), "rule %v", r)
 			Expect(r.Verbs).NotTo(ContainElements("create", "delete", "deletecollection", "*"))
 		}
 		// The manager created the Lease: the switch cannot.
 		lease := &coordinationv1.Lease{}
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: a.name}, lease)).To(Succeed())
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: a.name + "-g1"}, lease)).To(Succeed())
 
 		ca, _ := switchClient(a.name, getSwitch(a.name).UID, 1)
 		ns := client.InNamespace(api.SwitchConfigNamespace)
-		own := client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: a.name}
-		other := client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: b.name}
+		own := client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: a.name + "-g1"}
+		other := client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: b.name + "-g1"}
 
 		// Its own objects: read SwitchConfig, list and watch it by name,
 		// report status, read its Secret, renew its Lease.
 		sc := &api.SwitchConfig{}
 		Expect(ca.Get(ctx, own, sc)).To(Succeed())
 		list := &api.SwitchConfigList{}
-		Expect(ca.List(ctx, list, ns, client.MatchingFields{"metadata.name": a.name})).To(Succeed())
+		Expect(ca.List(ctx, list, ns, client.MatchingFields{"metadata.name": a.name + "-g1"})).To(Succeed())
 		Expect(list.Items).To(HaveLen(1))
-		w, err := ca.Watch(ctx, &api.SwitchConfigList{}, ns, client.MatchingFields{"metadata.name": a.name})
+		w, err := ca.Watch(ctx, &api.SwitchConfigList{}, ns, client.MatchingFields{"metadata.name": a.name + "-g1"})
 		Expect(err).NotTo(HaveOccurred())
 		Eventually(w.ResultChan()).Should(Receive())
 		w.Stop()
@@ -418,7 +424,7 @@ var _ = Describe("Switch API access", Ordered, func() {
 		Expect(ca.Status().Patch(ctx, patched, client.MergeFrom(sc))).To(Succeed())
 		secret := &corev1.Secret{}
 		Expect(ca.Get(ctx, own, secret)).To(Succeed())
-		Expect(ca.List(ctx, &corev1.SecretList{}, ns, client.MatchingFields{"metadata.name": a.name})).To(Succeed())
+		Expect(ca.List(ctx, &corev1.SecretList{}, ns, client.MatchingFields{"metadata.name": a.name + "-g1"})).To(Succeed())
 		Expect(ca.Get(ctx, own, lease)).To(Succeed())
 		lease.Spec.HolderIdentity = ptr.To("switch:access-a:1")
 		lease.Spec.RenewTime, lease.Spec.LeaseDurationSeconds = ptr.To(metav1.NewMicroTime(time.Now())), ptr.To(int32(40))
@@ -428,12 +434,12 @@ var _ = Describe("Switch API access", Ordered, func() {
 		// The first read starts the manager's record, the read after the
 		// next renewal shows the switchlet connected.
 		leases := &switchletLeases{}
-		connected, _ := leases.condition(ctx, managerClient, api.SwitchConfigNamespace, a.name, time.Now())
+		connected, _ := leases.condition(ctx, managerClient, api.SwitchConfigNamespace, a.name+"-g1", time.Now())
 		Expect(connected.Reason).To(Equal(switchletReasonObserving), connected.Message)
 		Expect(ca.Get(ctx, own, lease)).To(Succeed())
 		lease.Spec.RenewTime = ptr.To(metav1.NewMicroTime(time.Now()))
 		Expect(ca.Update(ctx, lease)).To(Succeed())
-		connected, _ = leases.condition(ctx, managerClient, api.SwitchConfigNamespace, a.name, time.Now())
+		connected, _ = leases.condition(ctx, managerClient, api.SwitchConfigNamespace, a.name+"-g1", time.Now())
 		Expect(connected.Reason).To(Equal(switchletReasonRenewing), connected.Message)
 		Expect(managerClient.Update(ctx, lease)).To(Satisfy(forbidden))
 
@@ -442,12 +448,13 @@ var _ = Describe("Switch API access", Ordered, func() {
 		// SwitchCommand are not the switch's, and another switch's
 		// SwitchCommand is out of reach.
 		for _, n := range []string{a.name, b.name} {
-			Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &api.SwitchCommand{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: n}}))).To(Succeed())
+			Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &api.SwitchCommand{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: n + "-g1",
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(getSwitch(n), api.GroupVersion.WithKind("Switch"))}}}))).To(Succeed())
 		}
 		cmd := &api.SwitchCommand{}
 		Expect(ca.Get(ctx, own, cmd)).To(Succeed())
-		Expect(ca.List(ctx, &api.SwitchCommandList{}, ns, client.MatchingFields{"metadata.name": a.name})).To(Succeed())
-		w, err = ca.Watch(ctx, &api.SwitchCommandList{}, ns, client.MatchingFields{"metadata.name": a.name})
+		Expect(ca.List(ctx, &api.SwitchCommandList{}, ns, client.MatchingFields{"metadata.name": a.name + "-g1"})).To(Succeed())
+		w, err = ca.Watch(ctx, &api.SwitchCommandList{}, ns, client.MatchingFields{"metadata.name": a.name + "-g1"})
 		Expect(err).NotTo(HaveOccurred())
 		Eventually(w.ResultChan()).Should(Receive())
 		w.Stop()
@@ -473,7 +480,7 @@ var _ = Describe("Switch API access", Ordered, func() {
 		Expect(ca.Get(ctx, other, &corev1.Secret{})).To(Satisfy(forbidden))
 		Expect(ca.Get(ctx, other, &coordinationv1.Lease{})).To(Satisfy(forbidden))
 		Expect(ca.List(ctx, &api.SwitchConfigList{}, ns)).To(Satisfy(forbidden))
-		Expect(ca.List(ctx, &api.SwitchConfigList{}, ns, client.MatchingFields{"metadata.name": b.name})).To(Satisfy(forbidden))
+		Expect(ca.List(ctx, &api.SwitchConfigList{}, ns, client.MatchingFields{"metadata.name": b.name + "-g1"})).To(Satisfy(forbidden))
 		Expect(ca.List(ctx, &corev1.SecretList{}, ns)).To(Satisfy(forbidden))
 		_, err = ca.Watch(ctx, &api.SwitchConfigList{}, ns)
 		Expect(err).To(Satisfy(forbidden))
@@ -618,12 +625,12 @@ var _ = Describe("Switch API access", Ordered, func() {
 		// It cannot bind its own Role, which reads every Secret, to the switch
 		// group, to another subject, or under a per-switch name; nor a
 		// per-switch Role to anyone but that switch.
-		xRole := &rbacv1.Role{ObjectMeta: objMeta(xName, "access-x"), Rules: switchRules("access-x")}
+		xRole := &rbacv1.Role{ObjectMeta: objMeta(xName, "access-x"), Rules: switchRules("access-x", "access-x")}
 		Expect(k8sClient.Create(ctx, xRole)).To(Succeed())
 		x2Name := SwitchRoleName("switch:access-x:000000000000:2")
-		x2Role := &rbacv1.Role{ObjectMeta: objMeta(x2Name, "access-x"), Rules: switchRules("access-x")}
+		x2Role := &rbacv1.Role{ObjectMeta: objMeta(x2Name, "access-x"), Rules: switchRules("access-x", "access-x")}
 		Expect(k8sClient.Create(ctx, x2Role)).To(Succeed())
-		legacyRole := &rbacv1.Role{ObjectMeta: objMeta("access-x", "access-x"), Rules: switchRules("access-x")}
+		legacyRole := &rbacv1.Role{ObjectMeta: objMeta("access-x", "access-x"), Rules: switchRules("access-x", "access-x")}
 		Expect(k8sClient.Create(ctx, legacyRole)).To(Succeed())
 		for _, rb := range []*rbacv1.RoleBinding{
 			binding(xName, roleRef(approverRole), rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: api.SwitchIdentityGroup}),
@@ -648,15 +655,20 @@ var _ = Describe("Switch API access", Ordered, func() {
 		Expect(k8sClient.Delete(ctx, legacyRole)).To(Succeed())
 		// It cannot write a Role with other rules than the per-switch ones,
 		// even ones it holds.
-		broader := switchRules("access-x")
+		broader := switchRules("access-x", "access-x")
 		broader[2].ResourceNames = nil
-		otherSwitch := switchRules("access-x")
+		otherSwitch := switchRules("access-x", "access-x")
 		otherSwitch[0].ResourceNames = []string{"access-a"}
+		mixed := switchRules("access-x", "access-x-g1")
+		mixed[2].ResourceNames = []string{"access-x"}
 		for _, rules := range [][]rbacv1.PolicyRule{
-			broader, otherSwitch, switchRules("access-x")[:5],
+			broader, otherSwitch, switchRules("access-x", "access-x")[:5],
 			{{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: []string{"get", "list", "watch"}}},
 			// The rules of the Role's own name instead of the switch's.
-			switchRules(xName),
+			switchRules(xName, xName),
+			// The objects of another generation than the Role's, and names of
+			// two generations.
+			switchRules("access-x", "access-x-g2"), switchRules("access-x-g1", "access-x-g1"), mixed,
 		} {
 			Expect(approverClient.Create(ctx, &rbacv1.Role{ObjectMeta: objMeta(xName, "access-x"), Rules: rules})).To(Satisfy(refusedByPolicy), "%+v", rules)
 		}
@@ -667,12 +679,25 @@ var _ = Describe("Switch API access", Ordered, func() {
 			if sw == "" {
 				sw = "access-x"
 			}
-			Expect(approverClient.Create(ctx, &rbacv1.Role{ObjectMeta: objMeta(n, sw), Rules: switchRules(sw)})).To(Satisfy(refusedByPolicy), n)
+			Expect(approverClient.Create(ctx, &rbacv1.Role{ObjectMeta: objMeta(n, sw), Rules: switchRules(sw, sw)})).To(Satisfy(refusedByPolicy), n)
 		}
-		// Exactly the per-switch Role passes.
-		good := &rbacv1.Role{ObjectMeta: objMeta(xName, "access-x"), Rules: switchRules("access-x")}
-		Expect(approverClient.Create(ctx, good)).To(Succeed())
-		Expect(approverClient.Delete(ctx, good)).To(Succeed())
+		// Exactly the per-switch Role passes, for the objects of its
+		// generation or those of a generation an earlier release enrolled.
+		for _, objectName := range []string{"access-x-g1", "access-x"} {
+			good := &rbacv1.Role{ObjectMeta: objMeta(xName, "access-x"), Rules: switchRules("access-x", objectName)}
+			Expect(approverClient.Create(ctx, good)).To(Succeed())
+			Expect(approverClient.Delete(ctx, good)).To(Succeed())
+		}
+		// The same for the Lease. Its label says of which switch it is.
+		for name, admitted := range map[string]bool{"access-x": true, "access-x-g1": true, "access-x-g0": false, "access-x-g01": false, "access-x-gx": false, "access-y-g1": false} {
+			created := approverClient.Create(ctx, &coordinationv1.Lease{ObjectMeta: objMeta(name, "access-x")})
+			if !admitted {
+				Expect(created).To(Satisfy(refusedByPolicy), name)
+				continue
+			}
+			Expect(created).To(Succeed(), name)
+			Expect(k8sClient.Delete(ctx, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}})).To(Succeed())
+		}
 		// It cannot delete or rewrite its own Role and RoleBinding, or any
 		// other object that is not a per-switch one.
 		own := &rbacv1.Role{}
@@ -732,7 +757,7 @@ var _ = Describe("Switch API access", Ordered, func() {
 				&rbacv1.ClusterRoleBinding{ObjectMeta: meta(renewal, ""),
 					RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: renewal},
 					Subjects: []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: user}}},
-				&rbacv1.Role{ObjectMeta: meta(roleName, ns), Rules: switchRules(name)},
+				&rbacv1.Role{ObjectMeta: meta(roleName, ns), Rules: switchRules(name, name)},
 				&rbacv1.RoleBinding{ObjectMeta: meta(roleName, ns),
 					RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: roleName},
 					Subjects: []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: user}}},
@@ -960,8 +985,22 @@ var _ = Describe("Switch API access", Ordered, func() {
 	It("cuts the old identity off at once when the provisioning generation is bumped, and never lets it back", func() {
 		uidA := getSwitch("access-a").UID
 		ca, _ := switchClient("access-a", uidA, 1)
-		own := client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: "access-a"}
-		Expect(ca.Get(ctx, own, &api.SwitchConfig{})).To(Succeed())
+		own := client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: "access-a-g1"}
+		next := client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: "access-a-g2"}
+		before := &api.SwitchConfig{}
+		Expect(ca.Get(ctx, own, before)).To(Succeed())
+		// kube-apiserver does not end a watch when the identity loses its
+		// access.
+		var watches []watch.Interface
+		for _, list := range []client.ObjectList{&api.SwitchConfigList{}, &corev1.SecretList{}, &api.SwitchCommandList{}} {
+			w, err := ca.Watch(ctx, list, client.InNamespace(own.Namespace), client.MatchingFields{"metadata.name": own.Name})
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(w.Stop)
+			watches = append(watches, w)
+			if _, commands := list.(*api.SwitchCommandList); !commands {
+				Eventually(w.ResultChan()).Should(Receive(HaveField("Type", watch.Added)))
+			}
+		}
 		oldEnrollment := getSwitch("access-a").Status.Enrollment.CertificateSigningRequest
 
 		sw := getSwitch("access-a")
@@ -976,6 +1015,36 @@ var _ = Describe("Switch API access", Ordered, func() {
 		lease := &coordinationv1.Lease{}
 		Expect(k8sClient.Get(ctx, own, lease)).To(Succeed())
 		Expect(ca.Update(ctx, lease)).To(Satisfy(forbidden))
+
+		// The compiler deletes the old objects. The open watches see that and
+		// nothing of the next generation, whatever is written to it.
+		compiler := &SwitchConfigReconciler{Client: managerClient, APIReader: managerClient}
+		compile := func() {
+			GinkgoHelper()
+			_, err := compiler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: "access-a"}})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		compile()
+		vrf := &api.SwitchVRF{ObjectMeta: metav1.ObjectMeta{Name: "access-a-after-revocation"}, Spec: api.SwitchVRFSpec{
+			NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: "access-a"}, ManagementPolicy: api.NetworkManagementPolicyManage}, Name: "VrfAfter"}}
+		Expect(k8sClient.Create(ctx, vrf)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, vrf))).To(Succeed()) })
+		compile()
+		moved := &api.SwitchConfig{}
+		Expect(k8sClient.Get(ctx, next, moved)).To(Succeed())
+		Expect(moved.Spec.VRFs).To(ConsistOf(HaveField("Name", "VrfAfter")))
+		for _, w := range watches {
+			var event watch.Event
+			for event.Type != watch.Deleted {
+				Eventually(w.ResultChan()).Should(Receive(&event))
+				Expect(event.Object.(client.Object).GetName()).To(Equal(own.Name))
+			}
+			Consistently(w.ResultChan(), "500ms").ShouldNot(Receive())
+		}
+		for _, obj := range []client.Object{&api.SwitchConfig{}, &corev1.Secret{}, &coordinationv1.Lease{}, &api.SwitchCommand{}} {
+			Expect(k8sClient.Get(ctx, own, obj)).To(Satisfy(apierrors.IsNotFound), "%T", obj)
+			Expect(ca.Get(ctx, next, obj)).To(Satisfy(forbidden), "%T", obj)
+		}
 
 		// A revoked identity keeps create on CSRs, but its renewal is
 		// denied and deleted.
@@ -997,10 +1066,12 @@ var _ = Describe("Switch API access", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rb.Subjects).To(ConsistOf(HaveField("Name", api.SwitchIdentityUsername("access-a", uidA, 2))))
 		c2, _ := switchClient("access-a", uidA, 2)
-		Expect(c2.Get(ctx, own, &api.SwitchConfig{})).To(Succeed())
-		Expect(ca.Get(ctx, own, &api.SwitchConfig{})).To(Satisfy(forbidden))
+		Expect(c2.Get(ctx, next, &api.SwitchConfig{})).To(Succeed())
+		Expect(c2.Get(ctx, next, &coordinationv1.Lease{})).To(Succeed())
+		Expect(c2.Get(ctx, own, &api.SwitchConfig{})).To(Satisfy(forbidden))
+		Expect(ca.Get(ctx, next, &api.SwitchConfig{})).To(Satisfy(forbidden))
 		reconcileAccess("access-a")
-		Expect(ca.Get(ctx, own, &api.SwitchConfig{})).To(Satisfy(forbidden))
+		Expect(ca.Get(ctx, next, &api.SwitchConfig{})).To(Satisfy(forbidden))
 	})
 
 	It("waits for an operator with manual approval, and grants access once the operator approved", func() {
@@ -1747,7 +1818,7 @@ var _ = Describe("Switch API access", Ordered, func() {
 
 	It("removes access when the Switch is deleted", func() {
 		cb, _ := switchClient("access-b", getSwitch("access-b").UID, 1)
-		own := client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: "access-b"}
+		own := client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: "access-b-g1"}
 		Expect(cb.Get(ctx, own, &api.SwitchConfig{})).To(Succeed())
 		Expect(k8sClient.Delete(ctx, getSwitch("access-b"))).To(Succeed())
 		// envtest runs no garbage collector; the controller deletes the
@@ -1768,7 +1839,7 @@ var _ = Describe("Switch API access", Ordered, func() {
 		oldUID := getSwitch(name).UID
 		oldIdentity := api.SwitchIdentityUsername(name, oldUID, 1)
 		old, _ := switchClient(name, oldUID, 1)
-		own := client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}
+		own := client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name + "-g1"}
 		Expect(old.Get(ctx, own, &api.SwitchConfig{})).To(Succeed())
 
 		// Revocation by deleting the Switch. envtest runs no garbage
@@ -1921,7 +1992,7 @@ var _ = Describe("Switch API access", Ordered, func() {
 		Expect(accessLeft(r.name)).To(BeEmpty())
 		Expect(getCSR(name).Status.Conditions).To(BeEmpty())
 		c1, _ := switchClient(r.name, getSwitch(r.name).UID, 1)
-		Expect(c1.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: r.name}, &api.SwitchConfig{})).To(Satisfy(forbidden))
+		Expect(c1.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: r.name + "-g1"}, &api.SwitchConfig{})).To(Satisfy(forbidden))
 
 		// Checked again, the request is for an earlier generation and is denied.
 		reconcileCSR(name)
@@ -1945,7 +2016,7 @@ var _ = Describe("Switch API access", Ordered, func() {
 				OwnerReferences: []metav1.OwnerReference{earlier},
 			}
 		}
-		Expect(k8sClient.Create(ctx, &rbacv1.Role{ObjectMeta: meta(), Rules: switchRules(name)})).To(Succeed())
+		Expect(k8sClient.Create(ctx, &rbacv1.Role{ObjectMeta: meta(), Rules: switchRules(name, name)})).To(Succeed())
 		Expect(k8sClient.Create(ctx, &rbacv1.RoleBinding{
 			ObjectMeta: meta(),
 			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: name},
@@ -1963,19 +2034,19 @@ var _ = Describe("Switch API access", Ordered, func() {
 
 		// A Lease of the earlier Switch, which garbage collection would
 		// delete, is replaced by one the current Switch controls.
-		lease := &coordinationv1.Lease{}
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, lease)).To(Succeed())
-		lease.OwnerReferences = []metav1.OwnerReference{earlier}
-		Expect(k8sClient.Update(ctx, lease)).To(Succeed())
+		leaseMeta := meta()
+		leaseMeta.Name = name + "-g2"
+		lease := &coordinationv1.Lease{ObjectMeta: leaseMeta}
+		Expect(k8sClient.Create(ctx, lease)).To(Succeed())
 		now = now.Add(time.Minute)
 		csr := enroll(&fakeSwitch{handler: handler, name: name, remote: "192.0.2.35", serial: "SN-" + name, mac: "AA:BB:CC:00:01:35"})
 		reconcileCSR(csr)
 		Expect(conditionTypes(getCSR(csr))).To(ConsistOf(certificatesv1.CertificateApproved))
 		sw := getSwitch(name)
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, lease)).To(Succeed())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(lease), lease)).To(Succeed())
 		Expect(metav1.GetControllerOf(lease)).To(HaveField("UID", sw.UID))
 		c2, _ := switchClient(name, getSwitch(name).UID, 2)
-		Expect(c2.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, lease)).To(Succeed())
+		Expect(c2.Get(ctx, client.ObjectKeyFromObject(lease), lease)).To(Succeed())
 		Expect(c2.Update(ctx, lease)).To(Succeed())
 	})
 
@@ -2080,7 +2151,7 @@ var _ = Describe("Switch API access", Ordered, func() {
 			Expect(obj.GetFinalizers()).To(BeEmpty(), "%T", obj)
 			Expect(obj.GetLabels()).To(Equal(switchAccessLabels(name)), "%T", obj)
 		}
-		Expect(role.Rules).To(Equal(switchRules(name)))
+		Expect(role.Rules).To(Equal(switchRules(name, name)))
 		Expect(rb.Subjects).To(HaveLen(1))
 		Expect(cr.Rules).To(Equal(renewalRules(name)))
 		Expect(crb.Subjects).To(HaveLen(1))
@@ -2352,7 +2423,7 @@ var _ = Describe("Switch API access", Ordered, func() {
 					RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: roleName}, Subjects: subjects},
 				&rbacv1.ClusterRoleBinding{ObjectMeta: leftoverMeta(renewal, ""),
 					RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: renewal}, Subjects: subjects},
-				&rbacv1.Role{ObjectMeta: leftoverMeta(roleName, api.SwitchConfigNamespace), Rules: switchRules(name)},
+				&rbacv1.Role{ObjectMeta: leftoverMeta(roleName, api.SwitchConfigNamespace), Rules: switchRules(name, name)},
 				&rbacv1.ClusterRole{ObjectMeta: leftoverMeta(renewal, ""), Rules: renewalRules(name)},
 			}
 			changedRules(objs[2])

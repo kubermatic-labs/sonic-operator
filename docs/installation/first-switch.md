@@ -102,7 +102,7 @@ spec:
 
 ```sh
 kubectl apply -f vrf.yaml
-kubectl get switchconfig -n sonic-switches bench-01 -w
+kubectl get switchconfig -n sonic-switches bench-01-g1 -w     # <switch>-g<provisioningGeneration>
 ```
 
 `GENERATION` increases, then `CONFIGURED`, `RUNNING` and `PERSISTED` become
@@ -115,7 +115,7 @@ kube-apiserver and only then saved it to `config_db.json`
 kubectl get switchvrf bench-01-vrfbench -o wide     # Ready True
 ```
 
-If the generation fails, `kubectl get switchconfig -n sonic-switches bench-01 -o
+If the generation fails, `kubectl get switchconfig -n sonic-switches bench-01-g1 -o
 wide` shows `FAILED` and the reason, and the condition `Ready` of the object
 names what broke. The switch rolled the generation back and does not try it
 again until the `SwitchConfig` changes.

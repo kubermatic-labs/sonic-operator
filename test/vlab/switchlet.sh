@@ -200,7 +200,7 @@ sl::up_port() {
 }
 
 sl::switch_field() { kubectl get switch "${1:-${SL_SW}}" -o jsonpath="$2" 2>/dev/null || true; }
-sl::sc_field() { kubectl get switchconfig -n "${SL_NAMESPACE}" "$1" -o jsonpath="$2" 2>/dev/null || true; }
+sl::sc_field() { kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "$1")" -o jsonpath="$2" 2>/dev/null || true; }
 sl::condition() { # SWITCH TYPE FIELD
   sl::switch_field "$1" "{.status.conditions[?(@.type==\"$2\")].$3}"
 }
@@ -386,8 +386,27 @@ sudo curl -sS -m 15 -o /dev/null -w '%{http_code}' --cacert "$ca" --cert "$3" "$
 EOF
 }
 
-sl::sc_path() { printf '/apis/sonic.k8c.io/v1alpha1/namespaces/%s/switchconfigs/%s\n' "${SL_NAMESPACE}" "$1"; }
-sl::lease_path() { printf '/apis/coordination.k8s.io/v1/namespaces/%s/leases/%s\n' "${SL_NAMESPACE}" "$1"; }
+# sl::sc_path SWITCH and sl::lease_path SWITCH print the API paths of the
+# SwitchConfig and the Lease the switch has at its current generation.
+sl::sc_path() { printf '/apis/sonic.k8c.io/v1alpha1/namespaces/%s/switchconfigs/%s\n' "${SL_NAMESPACE}" "$(vlab::object_name "$1")"; }
+sl::lease_path() { printf '/apis/coordination.k8s.io/v1/namespaces/%s/leases/%s\n' "${SL_NAMESPACE}" "$(vlab::object_name "$1")"; }
+
+# sl::watch_from_switch PATH NAME prints the events of a watch on the objects
+# named NAME below PATH, opened from the switch with its client certificate as
+# it is now, one JSON object per line. It ends after ten minutes, when
+# kube-apiserver ends the watch, or with the ssh session.
+sl::watch_from_switch() {
+  vlab::ssh "${SL_IP}" "bash -s -- '${VLAB_APISERVER_URL}$1?watch=true&timeoutSeconds=600&fieldSelector=metadata.name%3D$2' ${SL_BOOTSTRAP} ${SL_CREDENTIALS_DIR}/client.pem" <<'EOF'
+set -eu
+umask 077
+d="$(mktemp -d)"
+trap 'rm -rf "$d"' EXIT
+# Copies: ZTP replaces both files while the watch goes on.
+sudo python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["apiServerCABundle"])' "$2" >"$d/ca"
+sudo cat "$3" >"$d/client.pem"
+curl -sS -N -m 600 --cacert "$d/ca" --cert "$d/client.pem" "$1" || true
+EOF
+}
 
 # sl::connected SWITCH succeeds while the manager reports its switchlet
 # connected.
@@ -585,7 +604,7 @@ sl::applied_after() {
 # applied.
 sl::wait_applied() {
   if ! vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 5 "$3" sl::applied_after "$1" "$2"; then
-    kubectl get switchconfig -n "${SL_NAMESPACE}" "$1" -o yaml >&2 || true
+    kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "$1")" -o yaml >&2 || true
     vlab::die "$3: not applied"
   fi
   vlab::log "$3: generation $(sl::sc_field "$1" '{.metadata.generation}') applied, Configured $(sl::sc_field "$1" '{.status.conditions[?(@.type=="Configured")].reason}')"

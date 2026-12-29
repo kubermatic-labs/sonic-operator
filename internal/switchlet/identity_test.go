@@ -446,3 +446,59 @@ func TestHeartbeatRefusalReenrollsWithoutWaitingForTheInterval(t *testing.T) {
 	t.Cleanup(func() { cancel(); <-done })
 	waitFor(t, "re-enrollment after the heartbeat's refused read", func() bool { return f.s.Username() == otherObject })
 }
+
+// Run ends after a re-enrollment as an identity whose objects have another
+// name, so that the process starts again for them: not while a generation is
+// being applied or rolled back, and not for the same name.
+func TestRunEndsWhenTheObjectsAreRenamed(t *testing.T) {
+	for _, tc := range []struct {
+		name, objects string
+		ends          bool
+	}{
+		{"the next generation's objects", "leaf1-g2", true},
+		{"the same objects", "leaf1", false},
+		{"no record", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newIdentityFixture(t, 20*time.Millisecond)
+			if tc.objects != "" {
+				if err := f.creds.SetObjectName(newIdentity, tc.objects); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ended := make(chan error, 1)
+			f.s.applying.Lock()
+			go func() { ended <- f.s.Run(ctx) }()
+			f.bootstrap.Store([2]string{"leaf1", newIdentity})
+			waitFor(t, "re-enrollment as the new identity", func() bool { return f.s.Username() == newIdentity })
+			select {
+			case err := <-ended:
+				t.Fatalf("Run ended while a generation was being applied: %v", err)
+			case <-time.After(300 * time.Millisecond):
+			}
+			f.s.applying.Unlock()
+			if tc.ends {
+				select {
+				case err := <-ended:
+					if !errors.Is(err, ErrObjectsRenamed) {
+						t.Fatalf("Run: %v", err)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatal("Run did not end")
+				}
+				return
+			}
+			select {
+			case err := <-ended:
+				t.Fatalf("Run ended: %v", err)
+			case <-time.After(300 * time.Millisecond):
+			}
+			cancel()
+			if err := <-ended; err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+		})
+	}
+}

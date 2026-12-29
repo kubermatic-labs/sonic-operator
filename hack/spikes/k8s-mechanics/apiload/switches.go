@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -79,7 +80,9 @@ func switches(ctx context.Context, args []string) error {
 				return
 			case <-time.After(time.Until(start.Add(*spread * time.Duration(i) / time.Duration(*count)))):
 			}
-			s.Run(ctx)
+			if err := s.Run(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("%s stopped early: %v", switchName(i), err)
+			}
 		})
 	}
 	tick := time.NewTicker(*report)

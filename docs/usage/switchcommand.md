@@ -41,14 +41,15 @@ rolls the upgrade back.
 
 ## SwitchCommand
 
-There is one `SwitchCommand` per switch, named after the switch, in
-`sonic-switches`. It holds at most one pending request:
+There is one `SwitchCommand` per switch in `sonic-switches`, with the
+[name of the switch's objects](provisioning.md#names-of-the-switchs-objects)
+(`status.switchObjects.name` of the Switch). It holds at most one pending request:
 
 ```yaml
 apiVersion: sonic.k8c.io/v1alpha1
 kind: SwitchCommand
 metadata:
-  name: leaf1
+  name: leaf1-g1
   namespace: sonic-switches
   labels:
     sonic.k8c.io/switch: leaf1

@@ -137,7 +137,7 @@ func TestSwitchletChecksMLAG(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
-	go func() { defer close(done); s.Run(ctx) }()
+	go func() { defer close(done); _ = s.Run(ctx) }()
 	defer func() { cancel(); <-done }()
 
 	get := func() *api.SwitchConfig { return getSwitchConfig(t, e.admin) }
@@ -243,7 +243,7 @@ func TestSwitchletDoesNotCheckASectionWithoutCheckID(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
-	go func() { defer close(done); s.Run(ctx) }()
+	go func() { defer close(done); _ = s.Run(ctx) }()
 	defer func() { cancel(); <-done }()
 	waitFor(t, "the generation is applied", func() bool { sc := getSwitchConfig(t, e.admin); return sc.Status.AppliedGeneration == sc.Generation })
 	time.Sleep(time.Second)

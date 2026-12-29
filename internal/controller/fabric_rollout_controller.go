@@ -1307,9 +1307,9 @@ func (r *FabricRolloutReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if err := r.List(ctx, configs, client.InNamespace(r.namespace())); err != nil {
 		return ctrl.Result{}, err
 	}
-	for i := range configs.Items {
-		if sc := &configs.Items[i]; in.members[sc.Name] != nil {
-			in.configs[sc.Name] = sc
+	for name, sw := range in.members {
+		if sc := switchConfigOf(configs.Items, sw); sc != nil {
+			in.configs[name] = sc
 		}
 	}
 	// The same objects, read through the same cache, that the compiler
@@ -1322,7 +1322,7 @@ func (r *FabricRolloutReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	for name, sw := range in.members {
 		var supported []int32
 		if sc := in.configs[name]; sc != nil {
-			supported = sc.Status.SupportedSchemaVersions
+			supported = reportedDriver(sc).SupportedSchemaVersions
 		}
 		version, _ := selectSchemaVersion(supported)
 		in.inputs[name] = compileInputs(version, append(sources[name], baseConfigurationSource(sw)...))
@@ -1420,7 +1420,7 @@ func (r *FabricRolloutReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			if obj.GetNamespace() != r.namespace() {
 				return nil
 			}
-			return bySwitchName(ctx, obj.GetName())
+			return bySwitchName(ctx, api.SwitchOfObject(obj))
 		}), builder.WithPredicates(switchConfigNotOnlyFacts)).
 		Watches(&api.SwitchMLAG{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
 			m := obj.(*api.SwitchMLAG)

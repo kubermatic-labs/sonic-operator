@@ -143,7 +143,7 @@ func (e *commandEnv) startFacts(a Applier, f FactsReader, interval, backoff time
 	}
 	ctx, cancel := context.WithCancel(e.t.Context())
 	done := make(chan struct{})
-	go func() { defer close(done); s.Run(ctx) }()
+	go func() { defer close(done); _ = s.Run(ctx) }()
 	e.t.Cleanup(func() { cancel(); <-done })
 	return s
 }

@@ -83,7 +83,7 @@ A report counts as old by the manager's clock. Synchronize the clocks of the swi
 
 **After a rollback.** If a switch rolls the release back, its MLAG goes back to being checked only, so that it does not fail the switch's other changes. It is not released again on its own, and neither is a second switch that waits for it. Fix the cause, then delete the `SwitchMLAG` of that switch and create it again.
 
-**Reprovisioning one switch.** After a new `spec.provisioningGeneration` the switch gets its MLAG in the same steps as a new one. The other switch keeps its MLAG meanwhile.
+**Reprovisioning one switch.** After a new `spec.provisioningGeneration` the switch gets its MLAG in the same steps as a new one. The other switch keeps its MLAG meanwhile. In a staged rollout, the changes of its MLAG peer and of the spines wait until it enrolled again and applied its new `SwitchConfig`.
 
 In a `Fabric` with a [staged rollout](staged-rollout.md), the check and the release are two changes, and each waits for its batch.
 

@@ -41,7 +41,7 @@ func (r *SwitchConfigReconciler) secretRevisions(ctx context.Context, sw *api.Sw
 		return secretRevisions{}, nil
 	}
 	secret := &corev1.Secret{}
-	if err := r.reader().Get(ctx, client.ObjectKey{Namespace: r.namespace(), Name: sw.Name}, secret); err != nil && !apierrors.IsNotFound(err) {
+	if err := r.reader().Get(ctx, client.ObjectKey{Namespace: r.namespace(), Name: sw.ObjectName()}, secret); err != nil && !apierrors.IsNotFound(err) {
 		return secretRevisions{}, fmt.Errorf("get switch Secret: %w", err)
 	}
 	revision := max(recordedSecretRevision(secret), current.Spec.SecretRevision)

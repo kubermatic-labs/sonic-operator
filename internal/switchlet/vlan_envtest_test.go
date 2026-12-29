@@ -60,7 +60,7 @@ func TestSwitchletAppliesAGenerationWithVLANs(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
-	go func() { defer close(done); s.Run(ctx) }()
+	go func() { defer close(done); _ = s.Run(ctx) }()
 	defer func() { cancel(); <-done }()
 
 	var got *api.SwitchConfig

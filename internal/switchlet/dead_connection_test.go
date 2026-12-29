@@ -162,7 +162,7 @@ func TestSilentlyDroppedConnectionIsReplaced(t *testing.T) {
 	speedUpHealthCheck(s.clients, 20)
 	ctx, cancel := context.WithCancel(t.Context())
 	stopped := make(chan struct{})
-	go func() { defer close(stopped); s.Run(ctx) }()
+	go func() { defer close(stopped); _ = s.Run(ctx) }()
 	defer func() {
 		cancel()
 		<-stopped

@@ -500,7 +500,11 @@ func resultCommand(o *Options) *cobra.Command {
 				return err
 			}
 			sc := &api.SwitchCommand{}
-			if err := c.Get(cmd.Context(), client.ObjectKey{Namespace: o.Namespace, Name: args[0]}, sc); err != nil {
+			key, err := objectKey(cmd.Context(), c, o.Namespace, args[0])
+			if err != nil {
+				return err
+			}
+			if err := c.Get(cmd.Context(), key, sc); err != nil {
 				return err
 			}
 			if sc.Status.RequestID == "" {

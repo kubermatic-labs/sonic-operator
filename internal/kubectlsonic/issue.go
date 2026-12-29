@@ -29,7 +29,7 @@ import (
 
 // LabelSwitch on a SwitchCommand names its switch, like on the switch's other
 // objects in sonic-switches.
-const LabelSwitch = "sonic.k8c.io/switch"
+const LabelSwitch = api.SwitchLabel
 
 // NewRequestID returns a new request id: the time and a random suffix.
 func NewRequestID(now time.Time) string {
@@ -80,15 +80,26 @@ func Issue(ctx context.Context, c client.Client, namespace, switchName string, r
 	return cmd, err
 }
 
+// objectKey returns the key of the SwitchConfig and the SwitchCommand of a
+// switch. A Switch that no longer exists has the name of the switch.
+func objectKey(ctx context.Context, c client.Reader, namespace, switchName string) (client.ObjectKey, error) {
+	sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: switchName}}
+	if err := c.Get(ctx, client.ObjectKey{Name: switchName}, sw); client.IgnoreNotFound(err) != nil {
+		return client.ObjectKey{}, fmt.Errorf("read Switch %s: %w", switchName, err)
+	}
+	sw.Name = switchName
+	return client.ObjectKey{Namespace: namespace, Name: sw.ObjectName()}, nil
+}
+
 func issue(ctx context.Context, c client.Client, namespace string, sw *api.Switch, req api.SwitchCommandRequest) (*api.SwitchCommand, error) {
-	switchName := sw.Name
+	switchName, objectName := sw.Name, sw.ObjectName()
 	owner := metav1.OwnerReference{APIVersion: api.GroupVersion.String(), Kind: "Switch", Name: sw.Name, UID: sw.UID, Controller: ptr(true)}
 	cmd := &api.SwitchCommand{}
-	err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: switchName}, cmd)
+	err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: objectName}, cmd)
 	if apierrors.IsNotFound(err) {
 		cmd = &api.SwitchCommand{
 			ObjectMeta: metav1.ObjectMeta{
-				Namespace: namespace, Name: switchName,
+				Namespace: namespace, Name: objectName,
 				Labels:          map[string]string{LabelSwitch: switchName},
 				OwnerReferences: []metav1.OwnerReference{owner},
 			},
@@ -98,17 +109,17 @@ func issue(ctx context.Context, c client.Client, namespace string, sw *api.Switc
 			if apierrors.IsAlreadyExists(err) {
 				// Created by someone else in between: check it like an
 				// existing one.
-				return nil, apierrors.NewConflict(api.GroupVersion.WithResource("switchcommands").GroupResource(), switchName, err)
+				return nil, apierrors.NewConflict(api.GroupVersion.WithResource("switchcommands").GroupResource(), objectName, err)
 			}
-			return nil, fmt.Errorf("create SwitchCommand %s/%s: %w", namespace, switchName, err)
+			return nil, fmt.Errorf("create SwitchCommand %s/%s: %w", namespace, objectName, err)
 		}
 		return cmd, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read SwitchCommand %s/%s: %w", namespace, switchName, err)
+		return nil, fmt.Errorf("read SwitchCommand %s/%s: %w", namespace, objectName, err)
 	}
 	if ref := metav1.GetControllerOf(cmd); ref == nil || ref.UID != sw.UID {
-		return nil, fmt.Errorf("SwitchCommand %s/%s is not controlled by the current Switch %s (UID %s); the switch does not serve it. Delete it, and it is created again on the next command", namespace, switchName, switchName, sw.UID)
+		return nil, fmt.Errorf("SwitchCommand %s/%s is not controlled by the current Switch %s (UID %s); the switch does not serve it. Delete it, and it is created again on the next command", namespace, objectName, switchName, sw.UID)
 	}
 	if p := cmd.Spec.Request; p != nil && !finished(cmd, p.ID) {
 		return nil, fmt.Errorf("%w: request %s (%s) on %s is %s; %s", ErrPending, p.ID, p.Command, switchName, phaseOf(cmd, p.ID), pendingHint(cmd, switchName, time.Now()))
@@ -120,7 +131,7 @@ func issue(ctx context.Context, c client.Client, namespace string, sw *api.Switc
 		if apierrors.IsConflict(err) {
 			return nil, err
 		}
-		return nil, fmt.Errorf("write SwitchCommand %s/%s: %w", namespace, switchName, err)
+		return nil, fmt.Errorf("write SwitchCommand %s/%s: %w", namespace, objectName, err)
 	}
 	return cmd, nil
 }
@@ -262,7 +273,11 @@ func cancel(ctx context.Context, c client.Client, namespace, switchName string, 
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		res = Cancellation{}
 		cmd := &api.SwitchCommand{}
-		if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: switchName}, cmd); err != nil {
+		key, err := objectKey(ctx, c, namespace, switchName)
+		if err != nil {
+			return err
+		}
+		if err := c.Get(ctx, key, cmd); err != nil {
 			return err
 		}
 		if cmd.Spec.Request == nil {
@@ -352,7 +367,11 @@ func Withdraw(ctx context.Context, c client.Client, namespace, switchName, id st
 	var w Withdrawal
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		cmd := &api.SwitchCommand{}
-		if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: switchName}, cmd); err != nil {
+		key, err := objectKey(ctx, c, namespace, switchName)
+		if err != nil {
+			return err
+		}
+		if err := c.Get(ctx, key, cmd); err != nil {
 			if apierrors.IsNotFound(err) {
 				w = Gone
 				return nil
@@ -395,15 +414,21 @@ const waitReadGrace = 5 * time.Second
 // Wait polls the SwitchCommand until its status reports request id as
 // finished, and returns that status.
 func Wait(ctx context.Context, c client.Client, namespace, switchName, id string, timeout, interval time.Duration) (*api.SwitchCommandStatus, error) {
+	// The object the request was written to: a request is not carried over to
+	// another provisioning generation.
+	key, err := objectKey(ctx, c, namespace, switchName)
+	if err != nil {
+		return nil, err
+	}
 	var last *api.SwitchCommand
 	// The reads do not get the deadline of the wait: client-go's rate limiter
 	// refuses a read that starts right at its deadline with an error of its
 	// own, which would hide that the wait timed out.
 	readCtx, cancel := context.WithTimeout(ctx, timeout+waitReadGrace)
 	defer cancel()
-	err := wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(context.Context) (bool, error) {
+	err = wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(context.Context) (bool, error) {
 		cmd := &api.SwitchCommand{}
-		if err := c.Get(readCtx, client.ObjectKey{Namespace: namespace, Name: switchName}, cmd); err != nil {
+		if err := c.Get(readCtx, key, cmd); err != nil {
 			return false, err
 		}
 		last = cmd

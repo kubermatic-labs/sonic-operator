@@ -15,6 +15,7 @@
 package switchlet
 
 import (
+	"cmp"
 	"context"
 	"crypto/x509"
 	"encoding/json"
@@ -107,8 +108,11 @@ type Config struct {
 	Endpoint Endpoint
 	// Credentials hold the client certificate.
 	Credentials *Credentials
-	// Name is the switch's name: its SwitchConfig, Secret and Lease have it.
+	// Name is the switch's name. Its SwitchArtifact has it.
 	Name string
+	// ObjectName is the name of its SwitchConfig, Secret, Lease and
+	// SwitchCommand (enrollment.Bootstrap.ObjectName). Default Name.
+	ObjectName string
 	// Namespace holds them. Default sonic-switches.
 	Namespace string
 	// Username is the switch identity, switch:<name>:<tag>:<generation>,
@@ -221,6 +225,8 @@ type Switchlet struct {
 	// commit-confirm window, and while a Reboot runs and the switch shuts
 	// down after it (Config.RebootApplyHold): the two never overlap.
 	applying sync.Mutex
+	// stop ends Run; Run sets it.
+	stop context.CancelCauseFunc
 	// facts reports the device facts; it never holds up a generation.
 	facts factsReporter
 	// identityWake asks rotation to read the bootstrap's identity now.
@@ -263,6 +269,7 @@ func New(cfg Config) (*Switchlet, error) {
 	if cfg.Credentials == nil || cfg.Applier == nil || cfg.Name == "" || cfg.Username == "" || cfg.Endpoint.Server == "" {
 		return nil, errors.New("switchlet: credentials, applier, switch name, identity and API server are required")
 	}
+	cfg.ObjectName = cmp.Or(cfg.ObjectName, cfg.Name)
 	if cfg.Namespace == "" {
 		cfg.Namespace = api.SwitchConfigNamespace
 	}
@@ -311,7 +318,7 @@ func New(cfg Config) (*Switchlet, error) {
 		return nil, err
 	}
 	s := &Switchlet{cfg: cfg, clients: clients, wake: make(chan struct{}, 1), identityWake: make(chan struct{}, 1), facts: factsReporter{wake: make(chan struct{}, 1)}}
-	lw := cache.NewListWatchFromClient(clients.switchConfigs, "switchconfigs", cfg.Namespace, fields.OneTermEqualSelector("metadata.name", cfg.Name))
+	lw := cache.NewListWatchFromClient(clients.switchConfigs, "switchconfigs", cfg.Namespace, fields.OneTermEqualSelector("metadata.name", cfg.ObjectName))
 	s.informer = cache.NewSharedIndexInformer(lw, &api.SwitchConfig{}, 10*time.Minute, cache.Indexers{})
 	// A watch or list refused with 401 while the store holds a valid
 	// certificate ran over a connection that still presents an old one.
@@ -340,7 +347,7 @@ func New(cfg Config) (*Switchlet, error) {
 		// A deleted SwitchConfig is not an instruction to remove
 		// configuration: the switch keeps its last applied generation.
 		DeleteFunc: func(any) {
-			cfg.Logf("SwitchConfig %s/%s was deleted; keeping the last applied configuration", cfg.Namespace, cfg.Name)
+			cfg.Logf("SwitchConfig %s/%s was deleted; keeping the last applied configuration", cfg.Namespace, cfg.ObjectName)
 		},
 	}); err != nil {
 		return nil, err
@@ -365,8 +372,24 @@ func (s *Switchlet) poke() {
 	}
 }
 
-// Run runs until ctx ends.
-func (s *Switchlet) Run(ctx context.Context) {
+// ErrObjectsRenamed is what Run returns after the switchlet enrolled as an
+// identity whose objects have another name than Config.ObjectName: everything
+// that watches and writes them has to start again for the new name.
+var ErrObjectsRenamed = errors.New("the switch enrolled as an identity whose SwitchConfig, Secret, Lease and SwitchCommand have another name")
+
+// Run runs until ctx ends, or returns ErrObjectsRenamed.
+func (s *Switchlet) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	s.stop = cancel
+	s.run(ctx)
+	if err := context.Cause(ctx); errors.Is(err, ErrObjectsRenamed) {
+		return err
+	}
+	return nil
+}
+
+func (s *Switchlet) run(ctx context.Context) {
 	defer s.clients.close()
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -432,7 +455,7 @@ const retryBackoff = time.Duration(-1)
 
 // current returns the watched SwitchConfig, or nil.
 func (s *Switchlet) current() *api.SwitchConfig {
-	obj, ok, err := s.informer.GetStore().GetByKey(s.cfg.Namespace + "/" + s.cfg.Name)
+	obj, ok, err := s.informer.GetStore().GetByKey(s.cfg.Namespace + "/" + s.cfg.ObjectName)
 	if err != nil || !ok {
 		return nil
 	}
@@ -861,7 +884,7 @@ func (s *Switchlet) Confirm(ctx context.Context, g txn.Generation) error {
 		return err
 	}
 	defer k.close()
-	return patchStatus(ctx, k, s.cfg.RequestTimeout, s.cfg.Namespace, s.cfg.Name, types.UID(g.UID), map[string]any{"attemptedGeneration": g.Number})
+	return patchStatus(ctx, k, s.cfg.RequestTimeout, s.cfg.Namespace, s.cfg.ObjectName, types.UID(g.UID), map[string]any{"attemptedGeneration": g.Number})
 }
 
 // errSecretMissing marks a Secret or referenced key that does not exist.
@@ -873,12 +896,12 @@ var errSecretMissing = errors.New("secret missing")
 func (s *Switchlet) secretValues(ctx context.Context, keys []string) (*SecretValues, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.RequestTimeout)
 	defer cancel()
-	secret, err := s.clients.core.CoreV1().Secrets(s.cfg.Namespace).Get(ctx, s.cfg.Name, metav1.GetOptions{})
+	secret, err := s.clients.core.CoreV1().Secrets(s.cfg.Namespace).Get(ctx, s.cfg.ObjectName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return nil, fmt.Errorf("%w: the Secret %s/%s does not exist", errSecretMissing, s.cfg.Namespace, s.cfg.Name)
+		return nil, fmt.Errorf("%w: the Secret %s/%s does not exist", errSecretMissing, s.cfg.Namespace, s.cfg.ObjectName)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read Secret %s/%s: %w", s.cfg.Namespace, s.cfg.Name, err)
+		return nil, fmt.Errorf("read Secret %s/%s: %w", s.cfg.Namespace, s.cfg.ObjectName, err)
 	}
 	out := &SecretValues{Values: map[string][]byte{}, Version: secret.ResourceVersion}
 	var missing []string
@@ -891,7 +914,7 @@ func (s *Switchlet) secretValues(ctx context.Context, keys []string) (*SecretVal
 		out.Values[k] = v
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("%w: the Secret %s/%s has no key %v", errSecretMissing, s.cfg.Namespace, s.cfg.Name, missing)
+		return nil, fmt.Errorf("%w: the Secret %s/%s has no key %v", errSecretMissing, s.cfg.Namespace, s.cfg.ObjectName, missing)
 	}
 	return out, nil
 }
@@ -926,7 +949,7 @@ func (s *Switchlet) leaseRenewed(err error) {
 		s.identityAccepted()
 		return
 	}
-	s.cfg.Logf("renewing Lease %s/%s: %v", s.cfg.Namespace, s.cfg.Name, err)
+	s.cfg.Logf("renewing Lease %s/%s: %v", s.cfg.Namespace, s.cfg.ObjectName, err)
 	var read *leaseReadError
 	switch {
 	case errors.As(err, &read) && (apierrors.IsUnauthorized(err) || apierrors.IsForbidden(err)):
@@ -954,7 +977,7 @@ func (s *Switchlet) renewLease(ctx context.Context, core kubernetes.Interface) e
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.RequestTimeout)
 	defer cancel()
 	leases := core.CoordinationV1().Leases(s.cfg.Namespace)
-	lease, err := leases.Get(ctx, s.cfg.Name, metav1.GetOptions{})
+	lease, err := leases.Get(ctx, s.cfg.ObjectName, metav1.GetOptions{})
 	if err != nil {
 		return &leaseReadError{err: err}
 	}
@@ -1058,6 +1081,8 @@ func (s *Switchlet) rotate(ctx context.Context) {
 				continue
 			}
 			s.reconnect("re-enrolled")
+			// If it ends Run, the next wait returns.
+			s.objectsRenamed(ctx)
 			continue
 		}
 		if d := RenewAt(leaf).Sub(now); d > 0 {
@@ -1137,7 +1162,31 @@ func (s *Switchlet) reenrollAsNewIdentity(ctx context.Context, current string, r
 	}
 	s.identityRetryAt = time.Time{}
 	s.reconnect("re-enrolled as " + s.Username())
-	return true, true
+	return true, !s.objectsRenamed(ctx)
+}
+
+// objectsRenamed ends Run if the certificate that was just installed is for an
+// identity whose objects have another name. It waits for a generation that is
+// being applied: that one is rolled back, because it can no longer be
+// confirmed, and the switchlet must not end in the middle of it. applying
+// stays locked, so that no other one starts.
+func (s *Switchlet) objectsRenamed(ctx context.Context) bool {
+	name, err := s.cfg.Credentials.ObjectName(s.Username())
+	if err != nil {
+		s.cfg.Logf("reading the name of the objects of %s: %v", s.Username(), err)
+		return false
+	}
+	if name == "" || name == s.cfg.ObjectName {
+		return false
+	}
+	s.cfg.Logf("the objects of %s are named %s, not %s; starting again for them", s.Username(), name, s.cfg.ObjectName)
+	for !s.applying.TryLock() {
+		if !sleep(ctx, 100*time.Millisecond) {
+			return true
+		}
+	}
+	s.stop(ErrObjectsRenamed)
+	return true
 }
 
 // bootstrapIdentityChanged reads the enrollment bootstrap and reports the

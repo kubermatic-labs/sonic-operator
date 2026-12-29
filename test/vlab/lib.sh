@@ -156,6 +156,15 @@ vlab::switch_services() {
     tr ' ' '\n' | grep '^sonic-' | grep -v -- '-vx$' | sort
 }
 
+# vlab::object_name SWITCH prints the name of the switch's SwitchConfig, Secret,
+# Lease and SwitchCommand, which changes with its provisioning generation. A
+# switch without a record has its own name on them.
+vlab::object_name() {
+  local name
+  name="$(kubectl get switch "$1" -o jsonpath='{.status.switchObjects.name}' 2>/dev/null)" || true
+  printf '%s\n' "${name:-$1}"
+}
+
 # vlab::switch_ip NAME prints the load-balancer address of a SONiC service.
 vlab::switch_ip() {
   kubectl get -n "${VLAB_NAMESPACE}" svc "$1" -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null

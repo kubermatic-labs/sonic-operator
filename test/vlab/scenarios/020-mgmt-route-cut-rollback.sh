@@ -81,7 +81,7 @@ saved_before="$(vlab::keep_saved_config "${ip}")"
 [[ -n "${saved_before}" ]] || vlab::die "${sw}: cannot read the saved configuration"
 
 switchconfig_field() {
-  kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o jsonpath="$1" 2>/dev/null || true
+  kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" -o jsonpath="$1" 2>/dev/null || true
 }
 generation_before="$(switchconfig_field '{.metadata.generation}')"
 
@@ -154,7 +154,7 @@ fi
 
 failed() { [[ "$(switchconfig_field '{.status.failedGeneration}')" == "${cut_generation}" ]]; }
 if ! vlab::wait_for 300 5 "failedGeneration ${cut_generation}" failed; then
-  kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o yaml >&2 || true
+  kubectl get switchconfig -n "${SC_NAMESPACE}" "$(vlab::object_name "${sw}")" -o yaml >&2 || true
   vlab::die "SwitchConfig does not report failedGeneration ${cut_generation}"
 fi
 [[ "$(switchconfig_field '{.status.appliedGeneration}')" != "${cut_generation}" ]] ||

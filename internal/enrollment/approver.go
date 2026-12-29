@@ -387,6 +387,9 @@ func CheckEnrollment(csr *certificatesv1.CertificateSigningRequest, sw *api.Swit
 	if !record.redeemed() || record.CSRName != csr.Name || record.CSRHash != csrHash(der) {
 		return 0, fmt.Errorf("request %s is not the one the join token of switch %q was redeemed for", csr.Name, sw.Name)
 	}
+	if err := checkObjectName(sw, record); err != nil {
+		return 0, err
+	}
 	if Approval(sw) == api.EnrollmentApprovalManual {
 		return EnrollmentWaitForOperator, nil
 	}

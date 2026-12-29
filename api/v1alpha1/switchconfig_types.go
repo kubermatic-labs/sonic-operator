@@ -10,8 +10,8 @@ import (
 
 const (
 	// SwitchConfigNamespace is the namespace that holds one SwitchConfig, one
-	// Secret, one Lease and one SwitchCommand per switch, each named after the
-	// switch.
+	// Secret, one Lease and one SwitchCommand per switch, all with the name
+	// Switch.ObjectName returns.
 	SwitchConfigNamespace = "sonic-switches"
 
 	// SwitchConfigSchemaVersion is the newest spec schema version described by
@@ -1023,7 +1023,8 @@ type SwitchConfigStatus struct {
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // SwitchConfig is the compiled configuration of one switch. There is one per
-// switch, named after the switch, in the sonic-switches namespace. It is
+// switch in the sonic-switches namespace, named as status.switchObjects of the
+// Switch records: <switch>-g<provisioningGeneration>. It is
 // written by the compiler only; metadata.generation is its version.
 type SwitchConfig struct {
 	metav1.TypeMeta `json:",inline"`

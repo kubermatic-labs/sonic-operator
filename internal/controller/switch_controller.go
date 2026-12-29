@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -66,7 +67,7 @@ func (r *SwitchReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	s := &networkingv1alpha1.Switch{}
 	if err := r.Get(ctx, req.NamespacedName, s); err != nil {
 		if apierrors.IsNotFound(err) {
-			r.leases.forget(r.switchNamespace(), req.Name)
+			r.leases.forgetSwitch(r.switchNamespace(), req.Name)
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -84,7 +85,7 @@ func (r *SwitchReconciler) reconileExists(ctx context.Context, log logr.Logger, 
 func (r *SwitchReconciler) delete(ctx context.Context, log logr.Logger, s *networkingv1alpha1.Switch) (ctrl.Result, error) {
 	log.Info("Deleting Switch")
 
-	r.leases.forget(r.switchNamespace(), s.Name)
+	r.leases.forgetSwitch(r.switchNamespace(), s.Name)
 
 	if _, err := clientutils.PatchEnsureNoFinalizer(ctx, r.Client, s, networkingv1alpha1.SwitchFinalizer); err != nil {
 		return ctrl.Result{}, err
@@ -219,7 +220,7 @@ func (r *SwitchReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			if obj.GetNamespace() != r.switchNamespace() {
 				return nil
 			}
-			return []ctrl.Request{{NamespacedName: client.ObjectKey{Name: obj.GetName()}}}
+			return []ctrl.Request{switchObjectRequest(obj)}
 		}), builder.WithPredicates(switchletFactsChanged)).
 		Complete(r)
 }
@@ -280,7 +281,7 @@ func (r *SwitchReconciler) setSwitchletConnected(ctx context.Context, s *network
 	if reader == nil {
 		reader = r.Client
 	}
-	c, requeue := r.leases.condition(ctx, reader, r.switchNamespace(), s.Name, now)
+	c, requeue := r.leases.condition(ctx, reader, r.switchNamespace(), s.ObjectName(), now)
 	c.ObservedGeneration = s.Generation
 	meta.SetStatusCondition(&s.Status.Conditions, c)
 	return c, requeue
@@ -381,12 +382,25 @@ type switchletLeaseRecord struct {
 
 func leaseKey(namespace, name string) string { return namespace + "/" + name }
 
-// forget drops the record of a Lease, for a deleted Switch.
+// forget drops the record of a Lease that does not exist or was never renewed.
 func (l *switchletLeases) forget(namespace, name string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.seen, leaseKey(namespace, name))
 	delete(l.failures, leaseKey(namespace, name))
+}
+
+// forgetSwitch drops the records of the Leases a deleted Switch had, whose name
+// depends on its provisioning generation.
+func (l *switchletLeases) forgetSwitch(namespace, switchName string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	of := func(key string) bool {
+		name, ok := strings.CutPrefix(key, namespace+"/")
+		return ok && networkingv1alpha1.IsSwitchObjectName(switchName, name)
+	}
+	maps.DeleteFunc(l.seen, func(key string, _ switchletLeaseRecord) bool { return of(key) })
+	maps.DeleteFunc(l.failures, func(key string, _ leaseReadFailures) bool { return of(key) })
 }
 
 func (l *switchletLeases) jitterFactor() float64 {

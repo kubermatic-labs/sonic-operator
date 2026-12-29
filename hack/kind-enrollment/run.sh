@@ -4,8 +4,8 @@
 # Enrollment happy path and approver checks against the manager and the CSR
 # approver deployed from the shipped manifests on a throwaway kind cluster:
 # ZTP bootstrap, enrollment, certificate, renewal under the fixed name,
-# squat and RBAC-escape checks for the approver, revocation. It creates the
-# cluster, builds and loads the manager image, and deletes both on exit
+# squat and RBAC-escape checks for the approver, revocation, also of an
+# identity with an open watch. It creates the cluster, builds and loads the manager image, and deletes both on exit
 # (set KEEP=1 to keep them). ZTP runs through kubectl port-forward, not from
 # a switch. Needs docker, kind, kubectl, jq, openssl and curl.
 #
@@ -77,14 +77,20 @@ echo "$b64" | base64 -d >bootstrap.json
 jq '{switch,provisioningGeneration,username,group,enrollURL,certificateURL,renewalCertificateSigningRequest,apiServer}' bootstrap.json
 TOKEN=$(jq -r .joinToken bootstrap.json); USERNAME=$(jq -r .username bootstrap.json); GROUP=$(jq -r .group bootstrap.json)
 RENEW=$(jq -r .renewalCertificateSigningRequest bootstrap.json)
+OBJ=$(jq -r '.objectName // .switch' bootstrap.json)
+[ "$OBJ" = "$SW-g1" ] && ok "bootstrap names the switch's objects $OBJ" || ko "object name '$OBJ'"
 [ -n "$TOKEN" ] && [ "$TOKEN" != null ] && ok "bootstrap has a join token" || ko "no join token"
 [ "$RENEW" = "sonic-switch-renewal-$SW" ] && ok "bootstrap names the renewal request $RENEW" || ko "renewal name '$RENEW'"
 
 # Enroll.
 rm -f sw.key; openssl ecparam -name prime256v1 -genkey -noout -out sw.key 2>/dev/null
 openssl req -new -key sw.key -out sw.csr -subj "/O=$GROUP/CN=$USERNAME" 2>/dev/null
-jq -n --arg s "$SW" --arg t "$TOKEN" --arg sn KIND-SERIAL-1 --arg m aa:bb:cc:00:01:01 --rawfile c sw.csr \
-  '{switch:$s, token:$t, serialNumber:$sn, macAddress:$m, certificateSigningRequest:$c}' >enroll.json
+jq -n --arg s "$SW" --arg t "$TOKEN" --arg sn KIND-SERIAL-1 --arg m aa:bb:cc:00:01:01 --arg o "$OBJ" --rawfile c sw.csr \
+  '{switch:$s, token:$t, serialNumber:$sn, macAddress:$m, certificateSigningRequest:$c, objectName:$o}' >enroll.json
+# A switchlet of an earlier release does not send the name. It is refused, and
+# the token stays valid.
+code=$(jq 'del(.objectName)' enroll.json | curl -s -X POST -H 'Content-Type: application/json' --data-binary @- "$PROV/enroll" -o enroll.out -w '%{http_code}')
+[ "$code" = 409 ] && grep -q ObjectNameUnknown enroll.out && ok "switchlet of an earlier release refused" || ko "enrollment without objectName: $code $(cat enroll.out)"
 code=$(curl -s -X POST -H 'Content-Type: application/json' --data-binary @enroll.json "$PROV/enroll" -o enroll.out -w '%{http_code}')
 cat enroll.out; echo
 [ "$code" = 201 ] && ok "POST /enroll 201" || ko "POST /enroll $code"
@@ -114,8 +120,8 @@ mk() { local f=$1; rm -f $f
 mk kc-sw sw.crt sw.key
 who=$(KUBECONFIG=kc-sw kubectl auth whoami -o jsonpath='{.status.userInfo.username}' 2>&1)
 [ "$who" = "$USERNAME" ] && ok "certificate authenticates as $who" || ko "whoami: $who"
-for i in $(seq 15); do KUBECONFIG=kc-sw kubectl -n sonic-switches get lease $SW -o name >/dev/null 2>&1 && break; sleep 2; done
-KUBECONFIG=kc-sw kubectl -n sonic-switches get lease $SW -o name >/dev/null 2>&1 && ok "switch reads its own Lease" || ko "switch cannot read its Lease"
+for i in $(seq 15); do KUBECONFIG=kc-sw kubectl -n sonic-switches get lease $OBJ -o name >/dev/null 2>&1 && break; sleep 2; done
+KUBECONFIG=kc-sw kubectl -n sonic-switches get lease $OBJ -o name >/dev/null 2>&1 && ok "switch reads its own Lease" || ko "switch cannot read its Lease"
 KUBECONFIG=kc-sw kubectl get switches -o name 2>&1 | grep -qi forbidden && ok "switch cannot list Switches" || ko "switch can list Switches"
 kubectl get clusterrole "$RENEW" -o jsonpath='{.rules}' && echo
 kubectl get clusterrolebinding "$RENEW" -o jsonpath='{.subjects}' && echo
@@ -156,7 +162,7 @@ out=$(jq -n --arg n "$RENEW" --arg r "$(base64 -w0 <sw2.csr)" \
 kubectl delete csr "$OTHER" "$RENEW" --ignore-not-found >/dev/null 2>&1
 # A switch may change only what the switchlet writes on its Lease.
 # (The switch holds get and update on it, not patch.)
-out=$(KUBECONFIG=kc-sw kubectl -n sonic-switches get lease $SW -o json | jq '.metadata.finalizers=["example.com/hold"]' \
+out=$(KUBECONFIG=kc-sw kubectl -n sonic-switches get lease $OBJ -o json | jq '.metadata.finalizers=["example.com/hold"]' \
   | KUBECONFIG=kc-sw kubectl replace -f - 2>&1) \
   && ko "switch added a finalizer to its Lease" || { echo "$out" | grep -q "sonic-operator-switch-lease" && ok "switch cannot add a finalizer to its Lease" || ko "unexpected: $out"; }
 
@@ -203,12 +209,35 @@ rl=; for i in $(seq 20); do
 done
 [ -n "$rl" ] && ok "GET /ztp rate limited ($rl)" || ko "GET /ztp not rate limited or no Retry-After"
 
+# Revocation by a new provisioning generation: the watch the old identity has
+# open sees its objects deleted and nothing of the next generation.
+kubectl -n sonic-switches get switchconfig "$OBJ" >/dev/null 2>&1 && ok "SwitchConfig $OBJ compiled" || ko "no SwitchConfig $OBJ"
+curl -sSN --cacert ca.crt --cert sw.crt --key sw.key "$SERVER/apis/sonic.k8c.io/v1alpha1/namespaces/sonic-switches/switchconfigs?watch=true&fieldSelector=metadata.name%3D$OBJ" >watch.out 2>watch.err &
+WATCH=$!
+for i in $(seq 15); do grep -q ADDED watch.out && break; sleep 1; done
+kubectl patch switch $SW --type=merge -p '{"spec":{"provisioningGeneration":2}}' >/dev/null
+for i in $(seq 30); do kubectl -n sonic-switches get switchconfig "$SW-g2" >/dev/null 2>&1 && grep -q DELETED watch.out && break; sleep 1; done
+kubectl -n sonic-switches get switchconfig "$SW-g2" >/dev/null 2>&1 && ok "SwitchConfig $SW-g2 replaces $OBJ" || ko "no SwitchConfig $SW-g2"
+printf 'apiVersion: sonic.k8c.io/v1alpha1\nkind: SwitchVRF\nmetadata: {name: after-revocation}\nspec: {switchRef: {name: %s}, managementPolicy: Manage, name: VrfAfter}\n' "$SW" | kubectl apply -f - >/dev/null
+for i in $(seq 30); do kubectl -n sonic-switches get switchconfig "$SW-g2" -o yaml | grep -q VrfAfter && break; sleep 1; done
+kubectl -n sonic-switches get switchconfig "$SW-g2" -o yaml | grep -q VrfAfter && ok "a later change is compiled into $SW-g2" || ko "VrfAfter not compiled"
+sleep 5
+kill -0 "$WATCH" 2>/dev/null && ok "the old identity's watch is still open" || ko "the watch ended: $(cat watch.err)"
+seen=$(jq -r '.type + " " + .object.metadata.name' watch.out | paste -sd,)
+[ "$(jq -r '.type' watch.out | tail -1)" = DELETED ] && ! jq -r .object.metadata.name watch.out | grep -qvx "$OBJ" && ! grep -q VrfAfter watch.out \
+  && ok "the watch saw the deletion and nothing of the next generation ($seen)" || ko "the watch saw: $seen"
+kill "$WATCH" 2>/dev/null
+for r in switchconfig secret switchcommand lease; do
+  kubectl -n sonic-switches get $r "$OBJ" >/dev/null 2>&1 && ko "$r $OBJ is left" || ok "no $r $OBJ"
+done
+KUBECONFIG=kc-sw2 kubectl -n sonic-switches get switchconfig "$SW-g2" 2>&1 | grep -qi forbidden && ok "the old identity is refused $SW-g2" || ko "the old identity reads $SW-g2"
+
 # Revocation: delete the Switch; the bindings go.
 kubectl delete switch $SW --wait=true >/dev/null
 for i in $(seq 20); do kubectl get clusterrolebinding "$RENEW" >/dev/null 2>&1 || break; sleep 1; done
 kubectl get clusterrolebinding "$RENEW" >/dev/null 2>&1 && ko "renewal binding left after deleting the Switch" || ok "renewal binding removed with the Switch"
 [ -n "$(kubectl -n sonic-switches get rolebinding -l sonic.k8c.io/switch=$SW -o name 2>/dev/null)" ] && ko "RoleBinding left after deleting the Switch" || ok "RoleBinding removed with the Switch"
-KUBECONFIG=kc-sw2 kubectl -n sonic-switches get lease $SW 2>&1 | grep -qi forbidden && ok "certificate of the deleted Switch is refused" || ko "deleted Switch's certificate still works"
+KUBECONFIG=kc-sw2 kubectl -n sonic-switches get lease $OBJ 2>&1 | grep -qi forbidden && ok "certificate of the deleted Switch is refused" || ko "deleted Switch's certificate still works"
 
 echo "passed=$pass failed=$fail"
 [ "$fail" = 0 ]

@@ -170,7 +170,7 @@ func mlagSources(sources []compileSource) []*api.SwitchMLAG {
 // decision depends on what the compiler wrote last, and an older copy could
 // take a release back.
 func (r *SwitchConfigReconciler) currentSwitchConfig(ctx context.Context, sw *api.Switch, sources []compileSource) (*api.SwitchConfig, bool, error) {
-	key := client.ObjectKey{Namespace: r.namespace(), Name: sw.Name}
+	key := client.ObjectKey{Namespace: r.namespace(), Name: sw.ObjectName()}
 	var reader client.Reader = r.Client
 	if len(mlagSources(sources)) > 0 {
 		reader = r.reader()
@@ -264,12 +264,7 @@ func (s mlagSide) problems(checkID string, now time.Time) (out []string, notElig
 	return out, notEligible
 }
 
-func mlagCapabilities(sc *api.SwitchConfig) []string {
-	if sc.Status.Driver == nil {
-		return nil
-	}
-	return sc.Status.Driver.Capabilities
-}
+func mlagCapabilities(sc *api.SwitchConfig) []string { return reportedDriver(sc).Capabilities }
 
 // mlagPairing is a compared pair.
 type mlagPairing struct {
@@ -349,7 +344,7 @@ func (r *SwitchConfigReconciler) mlagPair(ctx context.Context, sw *api.Switch, o
 	ours.PeerSwitch, theirs.PeerSwitch = name, sw.Name
 	ours.CheckID = mlagCheckID(sw.Name, ours, name, theirs)
 	peerConfig := &api.SwitchConfig{}
-	if err := r.reader().Get(ctx, client.ObjectKey{Namespace: r.namespace(), Name: name}, peerConfig); client.IgnoreNotFound(err) != nil {
+	if err := r.reader().Get(ctx, client.ObjectKey{Namespace: r.namespace(), Name: peerSwitch.ObjectName()}, peerConfig); client.IgnoreNotFound(err) != nil {
 		return nil, "", fmt.Errorf("get SwitchConfig of the MLAG peer %s: %w", name, err)
 	}
 	return &mlagPairing{own: ours, peer: mlagSide{sw: peerSwitch, sc: peerConfig}}, "", nil
@@ -568,11 +563,15 @@ func (r *SwitchConfigReconciler) mlagPairSwitches(ctx context.Context, obj clien
 	if err := r.List(ctx, list); err != nil {
 		return nil
 	}
+	changed := obj.GetName()
+	if _, ok := obj.(*api.SwitchConfig); ok {
+		changed = api.SwitchOfObject(obj)
+	}
 	seen := map[string]bool{"": true}
 	var out []reconcile.Request
 	for i := range list.Items {
 		m := &list.Items[i].Spec
-		if m.SwitchRef.Name != obj.GetName() && m.PeerSwitchRef.Name != obj.GetName() {
+		if m.SwitchRef.Name != changed && m.PeerSwitchRef.Name != changed {
 			continue
 		}
 		for _, name := range []string{m.SwitchRef.Name, m.PeerSwitchRef.Name} {

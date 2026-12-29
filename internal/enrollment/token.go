@@ -40,6 +40,7 @@ const (
 	keySupersededTokenHashes  = "supersededTokenHashes"
 	keySupersededPresentedAt  = "supersededPresentedAt"
 	keyBindingMismatches      = "bindingMismatches"
+	keyObjectName             = "objectName"
 
 	tokenBytes = 32
 
@@ -116,6 +117,10 @@ type tokenRecord struct {
 	// window with a serial number or MAC address that does not match. It
 	// survives a reissue within the window.
 	BindingMismatches int
+	// ObjectName is the name of the switch's own objects that the bootstrap
+	// of this token carries. It is empty in a token of a release that
+	// named them after the switch, whose bootstrap says nothing.
+	ObjectName string
 }
 
 func (t *tokenRecord) redeemed() bool { return !t.RedeemedAt.IsZero() }
@@ -145,6 +150,7 @@ func decodeTokenSecret(s *corev1.Secret) (*tokenRecord, error) {
 	r := &tokenRecord{
 		TokenHash: d(keyTokenHash), SerialNumber: d(keySerialNumber), MACAddress: d(keyMACAddress),
 		ProvisioningGeneration: gen, Window: d(keyWindow), CSRHash: d(keyCSRHash), CSRName: d(keyCSRName),
+		ObjectName: d(keyObjectName),
 	}
 	if v := d(keySupersededTokenHashes); v != "" {
 		r.SupersededTokenHashes = strings.Split(v, "\n")
@@ -194,6 +200,9 @@ func encodeTokenSecret(s *corev1.Secret, r *tokenRecord) {
 	}
 	if !r.SupersededPresentedAt.IsZero() {
 		s.Data[keySupersededPresentedAt] = ts(r.SupersededPresentedAt)
+	}
+	if r.ObjectName != "" {
+		s.Data[keyObjectName] = []byte(r.ObjectName)
 	}
 	if r.BindingMismatches > 0 {
 		s.Data[keyBindingMismatches] = []byte(strconv.Itoa(r.BindingMismatches))

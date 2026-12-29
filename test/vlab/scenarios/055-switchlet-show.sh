@@ -95,7 +95,7 @@ vlan_cleanup() {
     return 1
   fi
   if ! vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 5 "${SL_SW}: an applied generation without Vlan${V}" vlan_gone_applied; then
-    kubectl get switchconfig -n "${SL_NAMESPACE}" "${SL_SW}" -o yaml >&2 || true
+    kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${SL_SW}")" -o yaml >&2 || true
     vlab::log "ERROR: ${SL_SW}: no generation without Vlan${V} was seen applied, so nothing was removed by hand; $(manual_step)"
     return 1
   fi
