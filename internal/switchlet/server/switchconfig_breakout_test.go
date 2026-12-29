@@ -33,6 +33,8 @@ type layoutBackend struct {
 	modes map[string]string
 	// broken are ports that are not those of the mode BREAKOUT_CFG has.
 	broken map[string]bool
+	// unread are ports whose layout cannot be read.
+	unread map[string]bool
 	// applyErr and verifyErr are the results of the breakout's own steps.
 	applyErr, verifyErr error
 	breakouts, verified int
@@ -51,6 +53,9 @@ func (b *layoutBackend) ChangedPortBreakouts(_ context.Context, requests []swtyp
 }
 
 func (b *layoutBackend) ObservePortBreakout(_ context.Context, r swtypes.PortBreakoutRequest) (*swtypes.NetworkResult, error) {
+	if b.unread[r.Port] {
+		return nil, errors.New("redis is loading")
+	}
 	ok := b.modes[r.Port] == r.Mode && !b.broken[r.Port]
 	out := &swtypes.NetworkResult{Exists: true, ConfigurationVerified: ok, RuntimeVerified: ok, PersistenceVerified: ok}
 	if !ok {
@@ -95,7 +100,7 @@ func (g layoutGroup) Restore(_ context.Context, data []byte) error {
 func layoutServer(t *testing.T, claims ...string) (*proxyServer, *layoutBackend, *txClock) {
 	t.Helper()
 	s, own, clock, path := ownServer(t)
-	b := &layoutBackend{ownBackend: own, modes: map[string]string{"Ethernet0": whole, "Ethernet4": whole}, broken: map[string]bool{}}
+	b := &layoutBackend{ownBackend: own, modes: map[string]string{"Ethernet0": whole, "Ethernet4": whole}, broken: map[string]bool{}, unread: map[string]bool{}}
 	dir := filepath.Join(t.TempDir(), "txn")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -209,6 +214,7 @@ func TestSwitchConfigBreakoutRefusals(t *testing.T) {
 		"drops an object":     {nil, []string{"Ethernet0=" + split}, []string{"VRF/a"}, []string{"it drops VRF/b"}},
 		"changes an object":   {func(_ *proxyServer, b *layoutBackend) { delete(b.applied, "b") }, []string{"Ethernet0=" + split}, []string{"VRF/a", "VRF/b"}, []string{"the switch does not have VRF/b as requested"}},
 		"another port broken": {func(_ *proxyServer, b *layoutBackend) { b.broken["Ethernet4"] = true }, []string{"Ethernet0=" + split, "Ethernet4=" + whole}, []string{"VRF/a", "VRF/b"}, []string{"Breakout/Ethernet4", "PORT|Ethernet4 is not of the mode"}},
+		"another port unread": {func(_ *proxyServer, b *layoutBackend) { b.unread["Ethernet4"] = true }, []string{"Ethernet0=" + split, "Ethernet4=" + whole}, []string{"VRF/a", "VRF/b"}, []string{"Breakout/Ethernet4 cannot be read (redis is loading)"}},
 		"only a broken port":  {func(_ *proxyServer, b *layoutBackend) { b.broken["Ethernet4"] = true }, []string{"Ethernet4=" + whole}, []string{"VRF/a", "VRF/b", "VRF/c"}, []string{"PORT|Ethernet4 is not of the mode"}},
 		"ownership is lost":   {func(s *proxyServer, _ *layoutBackend) { _ = os.Remove(s.ownership.path) }, []string{"Ethernet0=" + split}, []string{"VRF/a", "VRF/b"}, []string{"lost its record of owned configuration"}},
 	} {
@@ -277,6 +283,11 @@ func TestSwitchConfigBreakoutFails(t *testing.T) {
 			_, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request)
 			if (b.breakouts > tried) == tc.latched {
 				t.Fatalf("latched %v, but tried %d and then %d times", tc.latched, tried, b.breakouts)
+			}
+			// The reason of the rollback is not hidden by a later refusal.
+			delete(b.applied, "a")
+			if out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request); tc.latched && out.GetStatus().GetCode() != swerrors.ROLLED_BACK {
+				t.Fatal(out.GetStatus())
 			}
 		})
 	}
