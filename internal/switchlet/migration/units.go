@@ -46,6 +46,9 @@ func (m *Migration) properties(ctx context.Context, unit string) (map[string]str
 	return props, nil
 }
 
+// unitEnabled is the UnitFileState of a unit that starts at boot.
+const unitEnabled = "enabled"
+
 func running(activeState string) bool { return activeState != "inactive" && activeState != "failed" }
 
 // unitStates records how the units of the old agent have to be started again.
@@ -60,11 +63,11 @@ func (m *Migration) unitStates(ctx context.Context) ([]unitState, error) {
 			return nil, err
 		}
 		switch props["UnitFileState"] {
-		case "enabled", "disabled":
+		case unitEnabled, "disabled":
 		default:
 			return nil, fmt.Errorf("%s is %q, neither enabled nor disabled", unit, props["UnitFileState"])
 		}
-		out = append(out, unitState{Name: unit, Enabled: props["UnitFileState"] == "enabled", Active: running(props["ActiveState"])})
+		out = append(out, unitState{Name: unit, Enabled: props["UnitFileState"] == unitEnabled, Active: running(props["ActiveState"])})
 	}
 	return out, nil
 }

@@ -196,7 +196,7 @@ phase() {
 # units prints the state of the old and of the new agent, and whether they start
 # at boot.
 units() {
-  on_leaf "for u in ${BETA_UNIT} ${SL_UNIT}; do systemctl is-active \$u || true; systemctl is-enabled \$u 2>/dev/null || echo off; done" | paste -sd' '
+  on_leaf "for u in ${BETA_UNIT} ${SL_UNIT}; do systemctl is-active \$u || true; if systemctl is-enabled --quiet \$u 2>/dev/null; then echo enabled; else echo off; fi; done" | paste -sd' '
 }
 
 # interrupt COMMAND POINT [reset] runs "migrate COMMAND" on the leaf and stops
@@ -431,7 +431,7 @@ interrupt run archiving
 boot="$(boot_id)"
 interrupt run removing reset
 wait_booted "${boot}"
-[[ "$(units)" == "inactive "*" inactive off" && "$(units)" != *enabled* ]] || fail "3. after a reset in the middle: units $(units)"
+[[ "$(units)" == "inactive off inactive off" ]] || fail "3. after a reset in the middle: units $(units)"
 [[ "$(phase)" == Removing ]] || fail "3. after a reset in the middle: phase $(phase)"
 vlab::log "3. ${SL_SW}: reset in phase Removing, and no agent runs after the boot"
 ztp_refused "3. after a reset in the middle of the migration"
