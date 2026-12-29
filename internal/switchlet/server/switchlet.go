@@ -292,7 +292,7 @@ func startSwitchlet(ctx context.Context, server *proxyServer, writes ceiling.Cei
 	}
 	o.Logf("switchlet: watching SwitchConfig %s as %s at %s", objects, username, b.APIServer)
 	if err := s.Run(ctx); err != nil {
-		// The process ends, and systemd starts it again for the new name.
+		// The process starts again for the new name; see stopped.
 		return err
 	}
 	return ctx.Err()
