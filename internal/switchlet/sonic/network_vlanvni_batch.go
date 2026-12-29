@@ -412,7 +412,6 @@ func (m *SonicBackend) writeNetworkVLANVNIs(ctx context.Context, j *vlanAuthorit
 		if reflect.DeepEqual(from, to) {
 			return writes, nil
 		}
-		m.configDirty = true
 		applied, err := vlanVNIChange(ctx, m, raw, from, to)
 		if err != nil {
 			return nil, vlanVNIWriteFailed("the CONFIG_DB change failed or its outcome is unknown; the transaction's rollback puts back every VLANVNI entry: %v", err)

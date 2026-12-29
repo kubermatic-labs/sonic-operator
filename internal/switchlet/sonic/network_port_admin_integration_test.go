@@ -17,9 +17,9 @@ import (
 
 // Real Redis and the production port planner exercise the shared write lock,
 // full-CONFIG_DB fingerprint, saved-input callback and durable recovery together
-// with the independent admin persistence reader. Only native file/save IO
+// with an admin change made outside the operator. Only native file/save IO
 // is injected; every saved snapshot is derived from this fixture's live PORT.
-func TestNetworkPortAdminPersistenceAndPendingRecovery(t *testing.T) {
+func TestNetworkPortForeignAdminAndPendingRecovery(t *testing.T) {
 	m, db, _, _ := networkEngineFixture(t)
 	m.planNetwork = nil
 	for name, index := range map[string]int{"APPL_DB": 0, "ASIC_DB": 1, "COUNTERS_DB": 2} {
@@ -71,44 +71,37 @@ func TestNetworkPortAdminPersistenceAndPendingRecovery(t *testing.T) {
 	if got, st := m.EnsureNetworkResource(ctx, r); st != nil || !got.PersistenceVerified || !got.RuntimeVerified || saves != 1 {
 		t.Fatalf("port adoption: %+v %+v saves=%d", got, st, saves)
 	}
-	admin := &swtypes.Interface{Name: "Ethernet0", NativeName: "Ethernet0", AdminStatus: swtypes.StatusUp}
-	if got, st := m.SetInterfaceAdminStatus(ctx, admin); st != nil || !got.AdminPersistenceVerified || saves != 2 {
-		t.Fatalf("admin save after typed adoption: %+v %+v saves=%d", got, st, saves)
+	// "config interface startup" and "config save" on the switch.
+	if err := db.HSet(ctx, "PORT|Ethernet0", "admin_status", "up").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if st := m.saveConfig(ctx); st != nil || saves != 2 {
+		t.Fatalf("admin save after typed adoption: %+v saves=%d", st, saves)
 	}
 	want := maps.Clone(seed)
 	want["admin_status"] = "up"
-	if live := db.HGetAll(ctx, "PORT|Ethernet0").Val(); !reflect.DeepEqual(live, want) {
-		t.Fatalf("admin write changed typed fields/layout: %v", live)
-	}
 	if got, st := m.GetNetworkResource(ctx, r); st != nil || !got.ConfigurationVerified || !got.RuntimeVerified || got.PersistenceVerified {
 		t.Fatalf("admin write must invalidate the old full-snapshot proof: %+v %+v", got, st)
 	}
 	if got, st := m.EnsureNetworkResource(ctx, r); st != nil || !got.PersistenceVerified || saves != 3 {
 		t.Fatalf("admin-only change incorrectly invalidated port layout adoption: %+v %+v", got, st)
 	}
-	// Admin persistence alone cannot qualify a saved speed mismatch.
+	// A saved speed mismatch is not hidden by the matching admin state.
 	savedFields["speed"] = "10000"
-	if got, st := m.SetInterfaceAdminStatus(ctx, admin); st != nil || !got.AdminPersistenceVerified || saves != 3 {
-		t.Fatalf("matching admin unnecessarily rewrote saved configuration: %+v %+v", got, st)
-	}
 	if got, st := m.GetNetworkResource(ctx, r); st != nil || !got.ConfigurationVerified || !got.RuntimeVerified || got.PersistenceVerified {
-		t.Fatalf("admin proof hid saved typed-field drift: %+v %+v", got, st)
+		t.Fatalf("matching admin state hid saved typed-field drift: %+v %+v", got, st)
 	}
 	wrongSavedSpeed = true
 	if got, st := m.EnsureNetworkResource(ctx, r); st == nil || !got.ConfigurationVerified || !got.RuntimeVerified || got.PersistenceVerified || saves != 4 {
 		t.Fatalf("acknowledged wrong save must remain pending: %+v %+v", got, st)
 	}
-	// Both an equal admin adoption and a changed admin request are blocked by
-	// the persisted network operation, including after process replacement.
+	// The pending network operation survives a process replacement.
 	m = &SonicBackend{networkJournalDir: m.networkJournalDir, clientPool: m.clientPool, saveConfig: m.saveConfig, readSavedPortConfig: readSaved}
-	for _, state := range []swtypes.DeviceStatus{swtypes.StatusUp, swtypes.StatusDown} {
-		admin.AdminStatus = state
-		if _, st := m.SetInterfaceAdminStatus(ctx, admin); st == nil || saves != 4 {
-			t.Fatal("admin setter bypassed pending typed persistence")
-		}
+	if !hasPendingNetwork(t, m) || saves != 4 {
+		t.Fatal("restart lost the pending typed persistence")
 	}
 	if live := db.HGetAll(ctx, "PORT|Ethernet0").Val(); !reflect.DeepEqual(live, want) {
-		t.Fatal("blocked admin request changed live configuration")
+		t.Fatal("unconfirmed save changed live configuration, or lost the foreign admin state")
 	}
 	wrongSavedSpeed = false
 	if got, st := m.RecoverNetworkResource(ctx, r); st != nil || !got.PersistenceVerified || !got.RuntimeVerified || saves != 5 {
@@ -121,11 +114,7 @@ func TestNetworkPortAdminPersistenceAndPendingRecovery(t *testing.T) {
 	if _, st := m.EnsureNetworkResource(ctx, r); st == nil || saves != 5 {
 		t.Fatal("invalid saved evidence bypassed no-op callback or triggered save")
 	}
-	malformedSaved = false
-	if got, st := m.SetInterfaceAdminStatus(ctx, admin); st != nil || !got.AdminPersistenceVerified || saves != 6 {
-		t.Fatalf("completed recovery did not release admin writer: %+v %+v", got, st)
-	}
-	if live := db.HGetAll(ctx, "PORT|Ethernet0").Val(); !reflect.DeepEqual(live, seed) {
-		t.Fatalf("final admin update changed typed/unowned fields: %v", live)
+	if live := db.HGetAll(ctx, "PORT|Ethernet0").Val(); !reflect.DeepEqual(live, want) {
+		t.Fatalf("recovery changed foreign fields: %v", live)
 	}
 }

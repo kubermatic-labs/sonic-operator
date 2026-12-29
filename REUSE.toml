@@ -25,7 +25,6 @@ SPDX-PackageDownloadLocation = "https://github.com/ironcore-dev/sonic-operator"
 	    ".devcontainer/**",
 	    "docs/**",
 	    "README.md",
-	    "internal/switchlet/hack/**",
 		 "test/emulation/**",
 	]
 precedence = "aggregate"

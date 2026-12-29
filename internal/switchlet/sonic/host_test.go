@@ -2,7 +2,6 @@
 package sonic
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,25 +15,6 @@ func TestHostAdapterRejectsUnallowlistedDatabaseChanges(t *testing.T) {
 		if _, _, err := hostChanges(before, after); err == nil {
 			t.Fatal("unallowlisted write accepted")
 		}
-	}
-}
-
-func TestHostPendingBlocksOrdinaryConfigSaves(t *testing.T) {
-	dir := t.TempDir()
-	_ = os.Chmod(dir, 0700)
-	if err := os.WriteFile(filepath.Join(dir, "host.json"), []byte(`{"pending":{"id":"pending"}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	m := &SonicBackend{}
-	if err := m.ConfigureHostJournal(dir); err != nil {
-		t.Fatal(err)
-	}
-	unlock, st := m.lockOrdinaryConfig(context.Background())
-	if unlock != nil {
-		unlock()
-	}
-	if st == nil || st.Code == 0 {
-		t.Fatal("ordinary writer can strand management rollback behind new network work")
 	}
 }
 

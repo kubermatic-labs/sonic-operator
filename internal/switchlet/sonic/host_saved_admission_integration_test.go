@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
-	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 func TestHostSavedAdmissionWriterProcess(t *testing.T) {
@@ -64,33 +63,22 @@ func TestHostSavedProofRevalidatedAfterOrdinarySave(t *testing.T) {
 			claimPath := filepath.Join(cfg.JournalDir, "host.json")
 			claim, _ := os.ReadFile(claimPath)
 			identity, _ := os.Stat(claimPath)
-			// A distinct writer instance shares the real journals and saved backing,
-			// not configDirty or an in-process mutex with the host engine's switchlet.
+			// Another process on the switch, such as "config save", rewrites the
+			// saved file without the host engine's locks.
 			saves := 0
-			setter := &SonicBackend{clientPool: f.backend.clientPool, networkJournalDir: f.backend.networkJournalDir,
-				hostJournalDir: cfg.JournalDir, artifactStateDir: f.backend.artifactStateDir,
-				readSavedPortConfig: func() ([]byte, error) { return os.ReadFile(savedPath) },
-				saveConfig: func(context.Context) *swtypes.Status {
-					saves++
-					data := []byte{}
-					if name == "successful-save" {
-						var err error
-						data, err = f.fullDB()
-						if err != nil {
-							return &swtypes.Status{Code: 500}
-						}
+			save := func() error {
+				saves++
+				data := []byte{}
+				if name == "successful-save" {
+					var err error
+					if data, err = f.fullDB(); err != nil {
+						return err
 					}
-					if name == "failed-partial" {
-						data = []byte(`{"MGMT_INTERFACE":`)
-					}
-					if err := os.WriteFile(savedPath, data, 0600); err != nil {
-						return &swtypes.Status{Code: 500, Message: err.Error()}
-					}
-					if name != "successful-save" {
-						return &swtypes.Status{Code: 500, Message: "injected failed whole-DB save"}
-					}
-					return nil
-				},
+				}
+				if name == "failed-partial" {
+					data = []byte(`{"MGMT_INTERFACE":`)
+				}
+				return os.WriteFile(savedPath, data, 0600)
 			}
 			barrier := &pausedHostProof{Backend: f.native, entered: make(chan struct{}), release: make(chan struct{})}
 			he, err = host.NewEngine(cfg.JournalDir, barrier)
@@ -108,7 +96,6 @@ func TestHostSavedProofRevalidatedAfterOrdinarySave(t *testing.T) {
 				t.Error("final admission reran native process/watchdog proof")
 				return nil, host.ErrNative
 			}
-			var setterErr *swtypes.Status
 			if name == "replaced-host-state" || name == "inplace-host-state" {
 				var db host.Database
 				if err := json.Unmarshal(saved, &db); err != nil {
@@ -122,28 +109,24 @@ func TestHostSavedProofRevalidatedAfterOrdinarySave(t *testing.T) {
 				if output, err := worker.CombinedOutput(); err != nil {
 					t.Errorf("saved writer worker: %v: %s", err, output)
 				}
-			} else {
-				desired := swtypes.StatusUp
-				if name == "no-save" {
-					desired = swtypes.StatusDown
+			} else if name != "no-save" {
+				if err := rdb.HSet(t.Context(), "PORT|Ethernet0", "admin_status", "up").Err(); err != nil {
+					t.Error(err)
 				}
-				_, setterErr = setter.SetInterfaceAdminStatus(t.Context(), &swtypes.Interface{Name: "Ethernet0", AdminStatus: desired})
+				if err := save(); err != nil {
+					t.Error(err)
+				}
 			}
-			// Setter and any live Redis rollback finish before Ensure may admit.
+			// The save finishes before Ensure may admit.
 			close(barrier.release)
 			got := <-done
 			positive := name == "no-save" || name == "successful-save"
 			if positive {
-				if setterErr != nil || got.err != nil || !got.result.Ready() {
-					t.Fatalf("valid interleave rejected: setter=%v host=%+v %v", setterErr, got.result, got.err)
+				if got.err != nil || !got.result.Ready() {
+					t.Fatalf("valid interleave rejected: host=%+v %v", got.result, got.err)
 				}
 			} else if got.err == nil || got.result.PersistenceVerified || got.result.Ready() {
 				t.Errorf("stale saved proof survived %s: %+v %v", name, got.result, got.err)
-			}
-			if name == "failed-truncate" || name == "failed-partial" {
-				if setterErr == nil || rdb.HGet(t.Context(), "PORT|Ethernet0", "admin_status").Val() != "down" {
-					t.Error("setter failure or Redis rollback lost")
-				}
 			}
 			wantSaves := 0
 			if name == "successful-save" || name == "failed-truncate" || name == "failed-partial" {

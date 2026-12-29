@@ -12,12 +12,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"syscall"
-	"time"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/artifactstate"
-	swerrors "github.com/kubermatic-labs/sonic-operator/internal/switchlet/errors"
-	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
-	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
 	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
@@ -313,73 +309,4 @@ func writeNetworkJournal(j *vlanAuthorityJournal, state *networkJournalState) er
 		return err
 	}
 	return j.sync()
-}
-
-// lockOrdinaryConfig checks only the filesystem journal, not full CONFIG_DB.
-// Hold the locks through mutation, save and any existing setter rollback.
-// It blocks on all pending work.
-func (m *SonicBackend) lockOrdinaryConfig(ctx context.Context) (func(), *swtypes.Status) {
-	for !m.configMutex.TryLock() {
-		if err := txn.Backoff(ctx, 5*time.Millisecond); err != nil {
-			return nil, swerrors.NewErrorStatus(swerrors.SERVER_ERROR, err.Error())
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		m.configMutex.Unlock()
-		return nil, swerrors.NewErrorStatus(swerrors.SERVER_ERROR, err.Error())
-	}
-	unlock, err := m.guardNetworkWrites(ctx)
-	if err != nil {
-		m.configMutex.Unlock()
-		return nil, swerrors.NewErrorStatus(swerrors.ALREADY_EXISTS, err.Error())
-	}
-	return func() { unlock(); m.configMutex.Unlock() }, nil
-}
-
-// Caller holds configMutex. Hold through save.
-func (m *SonicBackend) guardNetworkWrites(ctx context.Context) (func(), error) {
-	_, unlock, err := m.guardNetworkWriteState(ctx)
-	return unlock, err
-}
-
-// Return the validated state under the same lock so specialized writers can
-// check confirmed ownership too. The caller must hold the lock through save.
-func (m *SonicBackend) guardNetworkWriteState(ctx context.Context) (*networkJournalState, func(), error) {
-	if err := m.checkTransactionGuard(ctx); err != nil {
-		return nil, nil, err
-	}
-	if err := m.artifactAdmission(ctx); err != nil {
-		return nil, nil, err
-	}
-	if m.networkJournalDir == "" {
-		if err := host.CheckPending(m.hostJournalDir); err != nil {
-			return nil, nil, err
-		}
-		return nil, func() {}, nil
-	}
-	j, err := m.lockNetworkJournal(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	state, err := loadNetworkJournal(j)
-	if err == nil {
-		err = m.artifactAdmission(ctx)
-	}
-	if err == nil {
-		for _, r := range state.Records {
-			if r.Pending != nil {
-				err = fmt.Errorf("pending network persistence; reconcile its owner before other writes")
-				break
-			}
-		}
-	}
-	if err != nil {
-		j.close()
-		return nil, nil, err
-	}
-	if err := host.CheckPending(m.hostJournalDir); err != nil {
-		j.close()
-		return nil, nil, err
-	}
-	return state, j.close, nil
 }

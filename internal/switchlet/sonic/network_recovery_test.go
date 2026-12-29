@@ -77,8 +77,7 @@ func TestNetworkRecoveryAbsentAndForeign(t *testing.T) {
 	if _, st := m.RecoverNetworkResource(t.Context(), &other); st != nil {
 		t.Fatal(st)
 	}
-	if unlock, err := m.guardNetworkWrites(t.Context()); err == nil {
-		unlock()
+	if !hasPendingNetwork(t, m) {
 		t.Fatal("wrong identity cleared pending")
 	}
 }
@@ -180,10 +179,8 @@ func TestNetworkPreflightFailureNoWrites(t *testing.T) {
 	if _, st := m.EnsureNetworkResource(t.Context(), req); st == nil || *saves != 0 || db.DBSize(t.Context()).Val() != 0 {
 		t.Fatal("preflight did not block writes")
 	}
-	if unlock, err := m.guardNetworkWrites(t.Context()); err != nil {
-		t.Fatal(err)
-	} else {
-		unlock()
+	if hasPendingNetwork(t, m) {
+		t.Fatal("a refused change left pending network work")
 	}
 }
 
@@ -193,8 +190,7 @@ func TestNetworkCASUncertainRetainsPending(t *testing.T) {
 	if _, st := m.EnsureNetworkResource(t.Context(), req); st == nil {
 		t.Fatal("lost CAS reply accepted")
 	}
-	if unlock, err := m.guardNetworkWrites(t.Context()); err == nil {
-		unlock()
+	if !hasPendingNetwork(t, m) {
 		t.Fatal("uncertain CAS cleared pending")
 	}
 	other := redis.NewClient(db.Options())
@@ -226,10 +222,8 @@ func TestNetworkCASRejectedRetainsConfirmedOwner(t *testing.T) {
 	if _, st := m.EnsureNetworkResource(t.Context(), req); st == nil {
 		t.Fatal("CAS should reject")
 	}
-	if unlock, err := m.guardNetworkWrites(t.Context()); err != nil {
-		t.Fatal(err)
-	} else {
-		unlock()
+	if hasPendingNetwork(t, m) {
+		t.Fatal("a refused change left pending network work")
 	}
 	m.planNetwork = planner
 	foreign := *req

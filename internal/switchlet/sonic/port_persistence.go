@@ -3,7 +3,6 @@
 package sonic
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -27,36 +26,4 @@ func (m *SonicBackend) savedConfigFile() ([]byte, error) {
 		return nil, fmt.Errorf("saved configuration exceeds size limit")
 	}
 	return data, err
-}
-
-// savedPortConfig reads independent boot-persistence evidence, never Redis or
-// the save command's response. Only port tables are decoded; unrelated tables
-// may contain credentials or values with a different schema.
-func (m *SonicBackend) savedPortConfig() (vlanChangeDB, error) {
-	data, err := m.savedConfigFile()
-	if err != nil {
-		return nil, fmt.Errorf("cannot read saved port configuration")
-	}
-	var tables map[string]json.RawMessage
-	if json.Unmarshal(data, &tables) != nil || tables == nil {
-		return nil, fmt.Errorf("invalid saved configuration JSON")
-	}
-	out := vlanChangeDB{}
-	for _, table := range []string{"PORT", "BREAKOUT_CFG"} {
-		if raw, ok := tables[table]; ok {
-			var rows map[string]map[string]string
-			if json.Unmarshal(raw, &rows) != nil || rows == nil {
-				return nil, fmt.Errorf("invalid saved %s table", table)
-			}
-			for key, fields := range rows {
-				out[table+"|"+key] = fields
-			}
-		}
-	}
-	return out, nil
-}
-
-func (m *SonicBackend) adminPersisted(port, desired string) bool {
-	saved, err := m.savedPortConfig()
-	return err == nil && saved["PORT|"+port]["admin_status"] == desired
 }

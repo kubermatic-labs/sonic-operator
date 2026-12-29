@@ -478,7 +478,6 @@ func (m *SonicBackend) deleteNetworkClaim(ctx context.Context, kind, ownerID str
 	if err := storeNetworkJournal(j, state); err != nil {
 		return fmt.Errorf("network journal update before delete: %w", err)
 	}
-	m.configDirty = true
 	for _, key := range keys {
 		current, raw, err := m.vlanChangeSnapshot(ctx)
 		if err != nil {

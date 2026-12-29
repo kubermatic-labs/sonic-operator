@@ -215,7 +215,6 @@ func (g *networkGroup) Persist(ctx context.Context) error {
 	}
 	defer unlock()
 	m := g.m
-	m.configDirty = true
 	if st := m.saveConfigLocked(ctx); st != nil && st.Code != 0 {
 		return fmt.Errorf("config save: %s", st.Message)
 	}
@@ -226,7 +225,6 @@ func (g *networkGroup) Persist(ctx context.Context) error {
 		}
 	}
 	m.txnPersistChecks = nil
-	m.configDirty = false
 	return nil
 }
 
@@ -399,11 +397,9 @@ func (g *networkGroup) Restore(ctx context.Context, data []byte) error {
 			return nil
 		}
 	}
-	m.configDirty = true
 	if st := m.saveConfigLocked(ctx); st != nil && st.Code != 0 {
 		return fmt.Errorf("config save after network restore: %s", st.Message)
 	}
-	m.configDirty = false
 	if snap.Saved != nil {
 		current, err := m.savedConfigFile()
 		if err != nil {
@@ -446,7 +442,6 @@ func (m *SonicBackend) restoreNetworkFields(ctx context.Context, db vlanChangeDB
 		if step == 2 {
 			return fmt.Errorf("CONFIG_DB changed during network restore; retrying")
 		}
-		m.configDirty = true
 		first, _ := untaggedMoves(from, to)
 		applied, done, err := m.casVLANChangeOrdered(ctx, raw, from, to, covered)
 		var wait *vlanMoveWaitError

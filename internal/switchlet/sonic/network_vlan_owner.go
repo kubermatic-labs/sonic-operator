@@ -128,7 +128,6 @@ func (m *SonicBackend) prepareNetworkVLANs(ctx context.Context, requests []*swty
 	if len(removed) == 0 {
 		return superseded, nil
 	}
-	m.configDirty = true
 	applied, err := m.casVLANChange(ctx, raw, removed, vlanChangeDB{})
 	if err != nil {
 		return nil, fmt.Errorf("remove VLAN members: write outcome uncertain: %w", err)

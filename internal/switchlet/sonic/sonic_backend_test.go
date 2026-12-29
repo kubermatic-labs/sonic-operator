@@ -11,11 +11,8 @@ import (
 	"path"
 	"reflect"
 	"sort"
-	"strings"
 	"testing"
-	"time"
 
-	swerrors "github.com/kubermatic-labs/sonic-operator/internal/switchlet/errors"
 	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 	"github.com/redis/go-redis/v9"
 	"github.com/vishvananda/netlink"
@@ -121,7 +118,6 @@ func newTestBackend(t *testing.T) (*SonicBackend, map[string]*redisFixture, *int
 	}
 	saves := 0
 	m.saveConfig = func(context.Context) *swtypes.Status { saves++; return nil }
-	m.readSavedPortConfig = func() ([]byte, error) { return portConfigJSON(t, dbs["CONFIG_DB"].hashes), nil }
 	m.linkByName = func(name string) (netlink.Link, error) {
 		return &netlink.Dummy{LinkAttrs: netlink.LinkAttrs{
 			Name: name, HardwareAddr: net.HardwareAddr{2, 0, 0, 0, 0, 1},
@@ -172,118 +168,6 @@ func TestInterfaceStatusSources(t *testing.T) {
 			}
 			if len(dbs["CONFIG_DB"].writes) != 0 || *saves != 0 {
 				t.Fatal("reads must not mutate config")
-			}
-		})
-	}
-}
-
-func TestSetInterfaceValidationAndNoOp(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name   string
-		alias  bool
-		fields map[string]string
-		input  swtypes.Interface
-		code   uint32
-	}{
-		{name: "admin missing port", input: swtypes.Interface{Name: "Ethernet0", AdminStatus: swtypes.StatusUp}, code: swerrors.NOT_FOUND},
-		{name: "alias missing port", alias: true, input: swtypes.Interface{Name: "Ethernet0", AliasName: "new"}, code: swerrors.NOT_FOUND},
-		{name: "unknown admin", fields: map[string]string{"admin_status": "up"}, input: swtypes.Interface{Name: "Ethernet0", AdminStatus: swtypes.StatusUnknown}, code: swerrors.BAD_REQUEST},
-		{name: "invalid admin", fields: map[string]string{"admin_status": "up"}, input: swtypes.Interface{Name: "Ethernet0", AdminStatus: "UP"}, code: swerrors.BAD_REQUEST},
-		{name: "empty admin", fields: map[string]string{"admin_status": "up"}, input: swtypes.Interface{Name: "Ethernet0"}, code: swerrors.BAD_REQUEST},
-		{name: "admin no-op preserves alias", fields: map[string]string{"admin_status": "up", "alias": "existing"}, input: swtypes.Interface{Name: "eth0-0", AdminStatus: swtypes.StatusUp, AliasName: "ignored"}},
-		{name: "alias no-op", alias: true, fields: map[string]string{"admin_status": "down", "alias": "existing"}, input: swtypes.Interface{Name: "eth0-0", AliasName: "existing"}},
-		{name: "absent alias no-op", alias: true, fields: map[string]string{"admin_status": "up"}, input: swtypes.Interface{Name: "Ethernet0"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			m, dbs, saves := newTestBackend(t)
-			config := dbs["CONFIG_DB"]
-			if tc.fields != nil {
-				config.hashes["PORT|Ethernet0"] = maps.Clone(tc.fields)
-			}
-			var got *swtypes.Interface
-			var status *swtypes.Status
-			if tc.alias {
-				got, status = m.SetInterfaceAliasName(t.Context(), &tc.input)
-			} else {
-				got, status = m.SetInterfaceAdminStatus(t.Context(), &tc.input)
-			}
-			if tc.code != 0 {
-				if status == nil || status.Code != tc.code {
-					t.Errorf("status=%v, want code=%d", status, tc.code)
-				}
-			} else if status != nil || got == nil {
-				t.Errorf("no-op: got=%+v status=%v", got, status)
-			} else if got.AliasName != tc.fields["alias"] || got.AdminStatus != swtypes.DeviceStatus(tc.fields["admin_status"]) {
-				t.Errorf("no-op response does not reflect stored config: %+v", got)
-			}
-			if len(config.writes) != 0 || *saves != 0 {
-				t.Errorf("unexpected mutation: writes=%v saves=%d", config.writes, *saves)
-			}
-			if !reflect.DeepEqual(config.hashes["PORT|Ethernet0"], tc.fields) {
-				t.Errorf("config changed: %+v", config.hashes)
-			}
-		})
-	}
-}
-
-func TestSetInterfaceChanges(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, field, oldValue, desired string
-		alias, saveFails, fieldMissing bool
-	}{
-		{name: "admin down", field: "admin_status", oldValue: "up", desired: "down"},
-		{name: "alias change", field: "alias", oldValue: "existing", desired: "new", alias: true},
-		{name: "explicit empty alias", field: "alias", oldValue: "existing", alias: true},
-		{name: "rollback admin", field: "admin_status", oldValue: "up", desired: "down", saveFails: true},
-		{name: "rollback alias", field: "alias", oldValue: "existing", desired: "new", alias: true, saveFails: true},
-		{name: "rollback absent admin", field: "admin_status", desired: "up", saveFails: true, fieldMissing: true},
-		{name: "rollback absent alias", field: "alias", desired: "new", alias: true, saveFails: true, fieldMissing: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			m, dbs, saves := newTestBackend(t)
-			config := dbs["CONFIG_DB"]
-			fields := map[string]string{"admin_status": "up", "alias": "existing", "index": "1"}
-			fields[tc.field] = tc.oldValue
-			if tc.fieldMissing {
-				delete(fields, tc.field)
-			}
-			before := maps.Clone(fields)
-			config.hashes["PORT|Ethernet0"] = fields
-			dbs["APPL_DB"].hashes["PORT_TABLE:Ethernet0"] = map[string]string{"oper_status": "up"}
-			if tc.saveFails {
-				m.saveConfig = func(context.Context) *swtypes.Status {
-					(*saves)++
-					return swerrors.NewErrorStatus(swerrors.BAD_REQUEST, "save failed")
-				}
-			}
-			input := &swtypes.Interface{Name: "Ethernet0", AdminStatus: swtypes.DeviceStatus(tc.desired), AliasName: "ignored"}
-			var got *swtypes.Interface
-			var status *swtypes.Status
-			if tc.alias {
-				input.AliasName = tc.desired
-				got, status = m.SetInterfaceAliasName(t.Context(), input)
-			} else {
-				got, status = m.SetInterfaceAdminStatus(t.Context(), input)
-			}
-			if *saves != 1 {
-				t.Errorf("saves=%d, want 1", *saves)
-			}
-			if tc.saveFails {
-				if status == nil || !reflect.DeepEqual(fields, before) {
-					t.Errorf("rollback: status=%v fields=%v want=%v", status, fields, before)
-				}
-				return
-			}
-			before[tc.field] = tc.desired
-			if status != nil || got == nil || !reflect.DeepEqual(fields, before) || len(config.writes) != 1 {
-				t.Fatalf("change: got=%+v status=%v fields=%v writes=%v", got, status, fields, config.writes)
-			}
-			if got.AliasName != before["alias"] || got.AdminStatus != swtypes.DeviceStatus(before["admin_status"]) {
-				t.Errorf("response does not reflect config: %+v", got)
 			}
 		})
 	}
@@ -393,52 +277,6 @@ func TestListPortsLegacyAndConservativeFallback(t *testing.T) {
 	}
 }
 
-func TestSetInterfaceReadFailureDoesNotWrite(t *testing.T) {
-	t.Parallel()
-	for _, alias := range []bool{false, true} {
-		t.Run(fmt.Sprintf("alias=%v", alias), func(t *testing.T) {
-			m, dbs, saves := newTestBackend(t)
-			dbs["CONFIG_DB"].fail["hgetall"] = fmt.Errorf("read failed")
-			input := &swtypes.Interface{Name: "Ethernet0", AdminStatus: swtypes.StatusUp, AliasName: "new"}
-			var status *swtypes.Status
-			if alias {
-				_, status = m.SetInterfaceAliasName(t.Context(), input)
-			} else {
-				_, status = m.SetInterfaceAdminStatus(t.Context(), input)
-			}
-			if status == nil || !strings.Contains(status.Message, "read failed") || *saves != 0 || len(dbs["CONFIG_DB"].writes) != 0 {
-				t.Fatalf("status=%v saves=%d writes=%v", status, *saves, dbs["CONFIG_DB"].writes)
-			}
-		})
-	}
-}
-
-func TestSetInterfaceWriteFailureDoesNotSave(t *testing.T) {
-	t.Parallel()
-	for _, alias := range []bool{false, true} {
-		t.Run(fmt.Sprintf("alias=%v", alias), func(t *testing.T) {
-			t.Parallel()
-			m, dbs, saves := newTestBackend(t)
-			fields := map[string]string{"admin_status": "down", "alias": "existing"}
-			dbs["CONFIG_DB"].hashes["PORT|Ethernet0"] = fields
-			dbs["CONFIG_DB"].fail["hset"] = fmt.Errorf("write failed")
-			input := &swtypes.Interface{Name: "Ethernet0", AdminStatus: swtypes.StatusUp, AliasName: "new"}
-			var status *swtypes.Status
-			if alias {
-				_, status = m.SetInterfaceAliasName(t.Context(), input)
-			} else {
-				_, status = m.SetInterfaceAdminStatus(t.Context(), input)
-			}
-			if status == nil || status.Code != swerrors.REDIS_HSET_FAIL || *saves != 0 {
-				t.Fatalf("status=%v saves=%d", status, *saves)
-			}
-			if fields["admin_status"] != "down" || fields["alias"] != "existing" {
-				t.Fatalf("config changed: %v", fields)
-			}
-		})
-	}
-}
-
 func TestInterfaceWithoutAlias(t *testing.T) {
 	t.Parallel()
 	m, dbs, _ := newTestBackend(t)
@@ -450,28 +288,6 @@ func TestInterfaceWithoutAlias(t *testing.T) {
 	list, status := m.ListInterfaces(t.Context())
 	if status != nil || list == nil || len(list.Items) != 1 || list.Items[0].AliasName != "" {
 		t.Fatalf("ListInterfaces: list=%+v status=%v", list, status)
-	}
-}
-
-func TestSetInterfaceRejectsMalformedNames(t *testing.T) {
-	t.Parallel()
-	for _, name := range []string{"", "Ethernet-1", "Ethernet0.1", "Ethernet0junk", "eth0-0junk", "eth0-4", "eth-1-0"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			m, dbs, saves := newTestBackend(t)
-			dbs["CONFIG_DB"].hashes["PORT|Ethernet0"] = map[string]string{"admin_status": "down"}
-			input := &swtypes.Interface{Name: name, AdminStatus: swtypes.StatusUp, AliasName: "new"}
-			_, adminStatus := m.SetInterfaceAdminStatus(t.Context(), input)
-			_, aliasStatus := m.SetInterfaceAliasName(t.Context(), input)
-			for _, status := range []*swtypes.Status{adminStatus, aliasStatus} {
-				if status == nil || status.Code != swerrors.BAD_REQUEST {
-					t.Errorf("name=%q status=%v", name, status)
-				}
-			}
-			if *saves != 0 || len(dbs["CONFIG_DB"].writes) != 0 {
-				t.Fatal("invalid name caused a mutation")
-			}
-		})
 	}
 }
 
@@ -514,122 +330,5 @@ func TestGetInterfaceNeighborRemoteDescription(t *testing.T) {
 				t.Fatal("LLDP read mutated config")
 			}
 		})
-	}
-}
-
-func TestSetInterfaceCanceledSaveRollback(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, field, old, desired        string
-		missing, rollbackFails, retryOld bool
-	}{
-		{name: "admin retry desired", field: "admin_status", old: "down", desired: "up"},
-		{name: "alias retry desired", field: "alias", old: "old", desired: "new"},
-		{name: "absent admin", field: "admin_status", desired: "up", missing: true},
-		{name: "absent alias", field: "alias", desired: "new", missing: true},
-		{name: "admin retry restored", field: "admin_status", old: "down", desired: "up", retryOld: true},
-		{name: "alias retry restored", field: "alias", old: "old", desired: "new", retryOld: true},
-		{name: "failed admin rollback", field: "admin_status", old: "down", desired: "up", rollbackFails: true},
-		{name: "failed alias rollback", field: "alias", old: "old", desired: "new", rollbackFails: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			m, dbs, saves := newTestBackend(t)
-			config := dbs["CONFIG_DB"]
-			fields := map[string]string{"index": "1"}
-			if !tc.missing {
-				fields[tc.field] = tc.old
-			}
-			before := maps.Clone(fields)
-			config.hashes["PORT|Ethernet0"] = fields
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			var rollbackCtx context.Context
-			config.before = func(ctx context.Context, cmd redis.Cmder) {
-				if *saves == 1 && (cmd.Name() == "hset" || cmd.Name() == "hdel") {
-					rollbackCtx = ctx
-					deadline, bounded := ctx.Deadline()
-					if ctx.Err() != nil || !bounded || time.Until(deadline) > RedisDefaultTimeout {
-						t.Errorf("rollback must have live bounded context: err=%v deadline=%v", ctx.Err(), deadline)
-					}
-				}
-			}
-			m.saveConfig = func(context.Context) *swtypes.Status {
-				(*saves)++
-				cancel()
-				if tc.rollbackFails {
-					config.fail["hset"] = fmt.Errorf("rollback unavailable")
-				}
-				return swerrors.NewErrorStatus(swerrors.BAD_REQUEST, "save outcome uncertain: context canceled")
-			}
-			set := func(ctx context.Context, value string) *swtypes.Status {
-				input := &swtypes.Interface{Name: "Ethernet0", AdminStatus: swtypes.DeviceStatus(value), AliasName: value}
-				var status *swtypes.Status
-				if tc.field == "alias" {
-					_, status = m.SetInterfaceAliasName(ctx, input)
-				} else {
-					_, status = m.SetInterfaceAdminStatus(ctx, input)
-				}
-				return status
-			}
-			status := set(ctx, tc.desired)
-			if status == nil || !strings.Contains(status.Message, "save outcome uncertain") {
-				t.Errorf("expected original save failure, got %v", status)
-			}
-			if !tc.rollbackFails && !reflect.DeepEqual(fields, before) {
-				t.Errorf("rollback fields=%v, want=%v", fields, before)
-			}
-			if rollbackCtx == nil || rollbackCtx.Err() == nil {
-				t.Error("rollback context must be released after use")
-			}
-			config.before = nil
-			delete(config.fail, "hset")
-			m.saveConfig = func(context.Context) *swtypes.Status { (*saves)++; return nil }
-			retry := tc.desired
-			if tc.retryOld {
-				retry = tc.old
-			}
-			if status := set(t.Context(), retry); status != nil {
-				t.Fatalf("retry failed: %v", status)
-			}
-			if *saves != 2 || fields[tc.field] != retry {
-				t.Fatalf("retry skipped persistence: saves=%d fields=%v", *saves, fields)
-			}
-			writes := len(config.writes)
-			if status := set(t.Context(), retry); status != nil || *saves != 2 || len(config.writes) != writes {
-				t.Fatalf("confirmed no-op should not write/save: status=%v saves=%d", status, *saves)
-			}
-		})
-	}
-}
-
-func TestSetInterfaceUncertainPersistenceRetry(t *testing.T) {
-	t.Parallel()
-	m, dbs, saves := newTestBackend(t)
-	config := dbs["CONFIG_DB"]
-	config.hashes["PORT|Ethernet0"] = map[string]string{"admin_status": "down", "alias": "existing"}
-	m.saveConfig = func(context.Context) *swtypes.Status {
-		(*saves)++
-		return swerrors.NewErrorStatus(swerrors.BAD_REQUEST, "save uncertain")
-	}
-	_, status := m.SetInterfaceAdminStatus(t.Context(), &swtypes.Interface{Name: "Ethernet0", AdminStatus: swtypes.StatusUp})
-	if status == nil {
-		t.Fatal("expected failed save")
-	}
-	writes := len(config.writes)
-	// A matching request for another field must not conceal the failed whole-DB save.
-	input := &swtypes.Interface{Name: "Ethernet0", AliasName: "existing"}
-	_, status = m.SetInterfaceAliasName(t.Context(), input)
-	if status == nil || *saves != 2 || len(config.writes) != writes {
-		t.Fatalf("failed persistence retry: status=%v saves=%d writes=%v", status, *saves, config.writes)
-	}
-	m.saveConfig = func(context.Context) *swtypes.Status { (*saves)++; return nil }
-	_, status = m.SetInterfaceAliasName(t.Context(), input)
-	if status != nil || *saves != 3 || len(config.writes) != writes {
-		t.Fatalf("successful persistence retry: status=%v saves=%d writes=%v", status, *saves, config.writes)
-	}
-	_, status = m.SetInterfaceAliasName(t.Context(), input)
-	if status != nil || *saves != 3 || len(config.writes) != writes {
-		t.Fatalf("confirmed no-op: status=%v saves=%d writes=%v", status, *saves, config.writes)
 	}
 }

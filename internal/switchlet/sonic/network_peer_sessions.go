@@ -100,7 +100,6 @@ func (m *SonicBackend) stopRestoredPeers(ctx context.Context, raw string, from, 
 		up[key] = map[string]string{bgpAdminStatus: bgpAdminUp}
 		down[key] = map[string]string{bgpAdminStatus: bgpAdminDown}
 	}
-	m.configDirty = true
 	applied, err := m.casVLANChange(ctx, raw, up, down)
 	if err != nil {
 		return false, fmt.Errorf("network restore write outcome uncertain: %w", err)
