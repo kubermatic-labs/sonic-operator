@@ -290,10 +290,13 @@ rows() { # V4 V6, comma separated: running and saved
   [[ "$(cdb "HGET 'DHCP_RELAY|Vlan${VLAN}' 'dhcpv6_servers@'")" == "$2" ]] || fail "${SL_SW}: CONFIG_DB does not have the relay servers '$2'"
   [[ "$(saved "[.VLAN[\"Vlan${VLAN}\"].dhcp_servers, .DHCP_RELAY[\"Vlan${VLAN}\"].dhcpv6_servers]")" == "[${want4},${want6}]" ]] || fail "${SL_SW}: config_db.json does not have the relay servers '$1' and '$2'"
 }
-relays_to() { # SERVERS...: the only dhcrelay serves the VLAN and ends with exactly these
+# relays_to SERVERS...: the only dhcrelay serves the VLAN, and exactly these
+# follow its last option, an upstream port. SONiC adds "-pg GATEWAY" only for a
+# VLAN with a secondary address.
+relays_to() {
   local args
   args="$(relay_args dhcrelay)" || return 1
-  [[ "$(wc -l <<<"${args}")" == 1 && " ${args} " == *" -id Vlan${VLAN} "* && "${args}" == *" -pg ${ADDR4} $*" ]]
+  [[ "$(wc -l <<<"${args}")" == 1 && " ${args} " == *" -id Vlan${VLAN} "* && "${args}" =~ \ -iu\ [A-Za-z0-9]+\ ([0-9. ]+)$ && "${BASH_REMATCH[1]}" == "$*" ]]
 }
 rows "${server}" ""
 relays_to "${server}" || fail "${SL_SW}: dhcrelay does not relay Vlan${VLAN} to ${server}: $(relay_args dhcrelay)"
