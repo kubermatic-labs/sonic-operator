@@ -530,7 +530,9 @@ func (m *SonicBackend) GetNetworkResource(ctx context.Context, r *swtypes.Networ
 }
 
 func (m *SonicBackend) EnsureNetworkResource(ctx context.Context, r *swtypes.NetworkRequest) (*swtypes.NetworkResult, *swtypes.Status) {
-	return m.networkResource(ctx, r, "ensure")
+	out, st := m.networkResource(ctx, r, "ensure")
+	m.noteNotReady(ctx, []*swtypes.NetworkRequest{r}, []*swtypes.Status{st})
+	return out, st
 }
 
 func (m *SonicBackend) RecoverNetworkResource(ctx context.Context, r *swtypes.NetworkRequest) (*swtypes.NetworkResult, *swtypes.Status) {
@@ -694,6 +696,17 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 		return &swtypes.NetworkResult{Message: "no pending network operation; configuration orphaned unchanged"}, nil
 	}
 	p, err := planner(bufferPlanningDB(db, record), r)
+	// waits is set for an entry that can be planned only with the rows of
+	// entries that were not ready. It goes through the checks below, so that
+	// a failure of its own is reported, and ends before anything is written.
+	var waits error
+	if err != nil && write {
+		if after, missing := m.withNotReady(ctx, db, state); len(missing) > 0 {
+			if planned, e := planner(bufferPlanningDB(after, record), r); e == nil {
+				p, waits, err = planned, dependsNotReady(missing, err), nil
+			}
+		}
+	}
 	if err != nil {
 		return nil, swerrors.NewErrorStatus(swerrors.BAD_REQUEST, err.Error())
 	}
@@ -810,7 +823,7 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 		verified, _, err := p.Runtime(ctx, m)
 		reapply = err != nil || !verified
 	}
-	if !reapply && record != nil && (!bufferProofKind(r.Kind, p.Desired) || record.BufferProof != nil) && reflect.DeepEqual(record.Fields, p.Desired) && networkSubset(db, p.Desired) && record.Fingerprint == vlanAuthorityHash(db) {
+	if waits == nil && !reapply && record != nil && (!bufferProofKind(r.Kind, p.Desired) || record.BufferProof != nil) && reflect.DeepEqual(record.Fields, p.Desired) && networkSubset(db, p.Desired) && record.Fingerprint == vlanAuthorityHash(db) {
 		if p.Persisted == nil {
 			return m.observeNetwork(written(ctx), db, p, record)
 		}
@@ -851,6 +864,9 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 	}
 	if record == nil && p.AdoptNeedsContainer && !containerAccessOn(ctx) {
 		return fail("network preflight failed: adopting the existing " + p.Identity + " needs teamd's min_links: " + ErrContainerAccessOff.Error())
+	}
+	if waits != nil {
+		return nil, swerrors.NewErrorStatus(swerrors.NOT_READY, waits.Error())
 	}
 	if !resave {
 		if err := m.networkPreflight(ctx, p); err != nil {

@@ -96,6 +96,10 @@ type SonicBackend struct {
 	// txnPreflightWait is what is left of networkPreflightWait in the
 	// transaction in flight. Guarded by configMutex.
 	txnPreflightWait time.Duration
+	// txnNotReady are the entries of the transaction in flight that were
+	// answered NOT_READY (noteNotReady). Only the transaction uses it, one
+	// entry at a time.
+	txnNotReady []*swtypes.NetworkRequest
 }
 
 func getRedisDBIDByName(name string) int {

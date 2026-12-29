@@ -43,7 +43,9 @@ const (
 	// NOT_READY: the switch was not ready for the entry yet, and nothing of
 	// the entry was written: a lock that another writer held past the
 	// apply time, an artifact operation that started meanwhile, or a
-	// runtime precondition such as a data-plane route that is down. Within
+	// runtime precondition such as a data-plane route that is down. An entry
+	// that fails only because an entry of the same generation it depends on
+	// was not ready is not ready either. Within
 	// a transaction the generation is rolled back without being latched,
 	// up to a bound, so that a later delivery applies it again.
 	NOT_READY = 306

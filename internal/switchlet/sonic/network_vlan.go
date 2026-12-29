@@ -240,6 +240,9 @@ func (m *SonicBackend) NetworkVLANs(ctx context.Context, requests []*swtypes.Net
 				statuses[i] = swerrors.NewErrorStatus(code, err.Error())
 			}
 		}
+		if write {
+			m.noteNotReady(ctx, requests, statuses)
+		}
 		return make([]*swtypes.NetworkResult, len(requests)), statuses
 	}
 	if write && !txn.IsWithin(ctx) {
