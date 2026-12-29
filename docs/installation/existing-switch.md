@@ -285,8 +285,12 @@ kubectl sonic import leaf-01 > leaf-01-config.yaml
    kubectl apply -f leaf-01-config.yaml
    ```
 
-   Every object has `managementPolicy: Observe`, so nothing happens on the switch
-   yet. For the `SwitchInterface` objects, `kubectl apply` warns that they were not
+   Every object has `managementPolicy: Observe`, so the operator changes no setting
+   of the switch yet. The switch does get a new `SwitchConfig` generation that names
+   the objects as observed, and once that is confirmed the switchlet saves the whole
+   running configuration. What somebody changed and did not save is saved with it,
+   so compare the running with the saved configuration [as
+   above](#2-check-the-switch) first. For the `SwitchInterface` objects, `kubectl apply` warns that they were not
    created by it; that is expected.
 
 ### Set the objects to Manage

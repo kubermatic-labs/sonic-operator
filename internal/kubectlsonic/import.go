@@ -416,7 +416,9 @@ output can go to a file:
 Every object has managementPolicy: Observe. The switch has checked that each
 one, set to Manage, changes nothing. Read the list on standard error: it names
 the configuration that is in no manifest, by table, key and field. The operator
-leaves that configuration as it is. Secrets are never shown: the output refers to
+leaves that configuration as it is. Applying the output changes no setting, but
+the switchlet then saves the whole running configuration, with whatever somebody
+changed on the switch and did not save. Secrets are never shown: the output refers to
 the Secrets that you have to create.
 
 What an object in the cluster describes already is not printed, but named on

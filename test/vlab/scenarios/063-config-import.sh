@@ -13,8 +13,9 @@
 # 2. kubectl sonic import prints manifests for it. Neither the switch nor the
 #    cluster changes. The syslog server, for which there is no kind, is listed
 #    on standard error with its table, key and field.
-# 3. The output is applied as it is: every object observes, and the switch gets
-#    nothing.
+# 3. The output is applied as it is: every object observes. The SwitchConfig
+#    names them under spec.ownership and is otherwise the one from before; once
+#    it is applied, the running and the saved configuration are unchanged.
 # 4. Every object is set to Manage. All of them become Ready, no generation
 #    fails, and neither the running nor the saved configuration changes.
 # 5. A second import prints nothing and names the objects.
@@ -219,7 +220,11 @@ sleep 10 # SONiC finishes what the tools started
 keep_running_config
 saved="$(vlab::keep_saved_config "${SL_IP}")"
 [[ -n "${saved}" ]] || vlab::die "${SL_SW}: cannot read the saved configuration"
-generation="$(sl::sc_generation "${SL_SW}")"
+declared() { # what the SwitchConfig declares, without the list of what it observes
+  kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${SL_SW}")" -o json | jq -S '.spec | del(.ownership)'
+}
+declared >"${work}/declared-before"
+[[ -s "${work}/declared-before" ]] || vlab::die "${SL_SW}: cannot read its SwitchConfig"
 count() { # objects of the switch, by kind
   kubectl api-resources --api-group=sonic.k8c.io --namespaced=false -o name | sort | while read -r r; do
     printf '%s %s\n' "${r}" "$(kubectl get "${r}" -o json </dev/null | jq --arg sw "${SL_SW}" '[.items[] | select(.spec.switchRef.name? == $sw) | [.metadata.name, .metadata.generation]] | sort' | sha256sum)"
@@ -263,8 +268,19 @@ kubectl apply -f "${work}/import.yaml" >/dev/null 2>"${work}/apply.err" || {
   cat "${work}/apply.err" >&2
   fail "kubectl apply refused the output"
 }
-sleep 20
-nothing_configured && [[ "$(sl::sc_generation "${SL_SW}")" == "${generation}" ]] || fail "${SL_SW}: objects in Observe changed its SwitchConfig"
+not_observed() {
+  kubectl get -f "${work}/import.yaml" -o json | jq -r '.items[] | .metadata.generation as $g
+    | select([.status.conditions[]? | select(.type == "Compiled" and .status == "True" and .reason == "Observed" and .observedGeneration == $g)] | length == 0)
+    | "\(.kind) \(.metadata.name)"'
+}
+all_observed() { local n && n="$(not_observed)" && [[ -z "${n}" ]] && settled; }
+vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 5 "${total} imported objects to be observed by an applied generation" all_observed ||
+  fail "not observed: $(not_observed | paste -sd, -)"
+declared >"${work}/declared-observed"
+diff "${work}/declared-before" "${work}/declared-observed" >&2 || fail "${SL_SW}: objects in Observe changed what its SwitchConfig declares"
+nothing_configured || fail "${SL_SW}: objects in Observe configure something"
+check_running_config || fail "${SL_SW}: applying the output changed the running configuration"
+vlab::check_saved_config "${SL_IP}" "${saved}" || fail "${SL_SW}: applying the output changed the saved configuration"
 
 # 4. Everything is managed.
 failed_before="$(sc '{.status.failedGeneration}')"

@@ -546,7 +546,9 @@ the annotation, and without speed, MTU or FEC. It is printed under its name, and
 applying it adds those fields.
 
 The names are `<switch>-<kind>-<what it is about>`, such as `leaf-01-vlan-10`, and
-the same in every run. kube-apiserver checks every object in a dry run; whoever may
+the same in every run. Applying the output changes no setting of the switch, but it
+makes a new `SwitchConfig` generation, and the switchlet saves the whole running
+configuration with it, unsaved changes by hand included. kube-apiserver checks every object in a dry run; whoever may
 not create the objects gets the output with a note that it was not checked.
 
 The switchlet must report the capability `config-import`
