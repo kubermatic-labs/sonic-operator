@@ -286,13 +286,16 @@ except (OSError, ValueError) as e:
 if running == saved:
     sys.exit(0)
 say("%s: the running configuration differs from config_db.json; saving it" % ip)
-# Which keys differ, without their values, which can be secrets.
+# Which keys differ, without their values, which can be secrets. The key of an
+# SNMP community is the community itself.
+def name(k):
+    return "|".join((k[0], "(not shown)") if k[0] == "SNMP_COMMUNITY" else k)
 def keys(d):
     return {(t, k): v for t, rows in d.items() for k, v in (rows.items() if isinstance(rows, dict) else [("", rows)])}
 a, b = keys(saved), keys(running)
 diff = [k for k in sorted(set(a) | set(b), key=str) if a.get(k) != b.get(k)]
 for k in diff[:30]:
-    say("%s %s" % ("  only running:" if k not in a else "  only saved:" if k not in b else "  differs:", "|".join(k)))
+    say("%s %s" % ("  only running:" if k not in a else "  only saved:" if k not in b else "  differs:", name(k)))
 say("  %d keys differ" % len(diff))
 r = subprocess.run(["config", "save", "-y"], stdout=subprocess.DEVNULL)
 if r.returncode != 0:
@@ -341,7 +344,8 @@ vlab::keep_saved_config() {
 
 # vlab::check_saved_config IP SUM fails if config_db.json is not the file that
 # vlab::keep_saved_config kept. It logs when the file was written and which
-# fields differ, without their values, because they can be secrets.
+# fields differ, without their values, because they can be secrets, and without
+# the keys of SNMP_COMMUNITY, which are the communities.
 vlab::check_saved_config() {
   local ip="$1" before="$2" now
   now="$(vlab::saved_config_sum "${ip}" | tr -d '\r')" || true
@@ -365,7 +369,8 @@ print("now", datetime.datetime.now())
 a, b = flat(old), flat(new)
 diff = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
 for k in diff[:40]:
-    print("added" if k not in a else "removed" if k not in b else "changed", "|".join(map(str, k)))
+    shown = (k[0], "(not shown)", k[2]) if k[0] == "SNMP_COMMUNITY" else k
+    print("added" if k not in a else "removed" if k not in b else "changed", "|".join(map(str, shown)))
 print(len(diff), "fields differ" if diff else "fields differ: same content, other formatting or order")
 EOF
   return 1

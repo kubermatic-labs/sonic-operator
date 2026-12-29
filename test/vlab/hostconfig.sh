@@ -2,9 +2,9 @@
 
 # SPDX-License-Identifier: Apache-2.0
 
-# Helpers of the scenario that changes host settings
-# (057-switchlet-port-system). Source it after lib.sh. They work on the switch at
-# the address in ip, which the scenario sets.
+# Helpers of the scenarios that change host settings
+# (057-switchlet-port-system, 067-switchlet-snmp-secret). Source it after lib.sh.
+# They work on the switch at the address in ip, which the scenario sets.
 
 # shellcheck disable=SC2154 # ip is set by the scenario
 
@@ -25,18 +25,21 @@ def flat(d):
 a, b = flat(old), flat(new)
 diff = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
 for k in diff[:40]:
-    print("added" if k not in a else "removed" if k not in b else "changed", "|".join(map(str, k)), file=sys.stderr)
+    # The key of an SNMP community is the community itself.
+    shown = (k[0], "(not shown)", k[2]) if k[0] == "SNMP_COMMUNITY" else k
+    print("added" if k not in a else "removed" if k not in b else "changed", "|".join(map(str, shown)), file=sys.stderr)
 sys.exit(1 if diff else 0)
 EOF
 }
 
-# install_profile installs a host profile qualified for the lab image, as the
-# fleet's qualification would: the digests of the image, the templates and
-# the NTP and interfaces consumers on the switch. It prints "installed", or
-# "present" when the switch has a profile already (which it keeps).
+# install_profile [snmp] installs a host profile qualified for the lab image, as
+# the fleet's qualification would: the digests of the image, the templates and
+# the NTP and interfaces consumers on the switch, and with "snmp" those of the
+# SNMP container too, which must exist. It prints "installed", or "present" when
+# the switch has a profile already (which it keeps).
 install_profile() {
-  vlab::ssh "${ip}" "sudo python3 -" <<'EOF' | tr -d '\r'
-import hashlib, json, os
+  vlab::ssh "${ip}" "sudo python3 - ${1:-}" <<'EOF' | tr -d '\r'
+import hashlib, io, json, os, subprocess, sys, tarfile
 path = "/etc/sonic/sonic-operator-host-profile.json"
 if os.path.exists(path):
     print("present")
@@ -54,6 +57,20 @@ profile = {
         "interfaces-generator": h("/usr/bin/interfaces-config.sh"),
     },
 }
+if sys.argv[1:] == ["snmp"]:
+    def c(p):
+        out = subprocess.run(["docker", "cp", "-L", "snmp:" + p, "-"], stdout=subprocess.PIPE, check=True).stdout
+        tar = tarfile.open(fileobj=io.BytesIO(out))
+        return hashlib.sha256(tar.extractfile(tar.next()).read()).hexdigest()
+    profile["snmpSHA256"] = c("/usr/share/sonic/templates/snmpd.conf.j2")
+    profile["consumerSHA256"].update({
+        "snmp-init": c("/usr/bin/docker-snmp-init.sh"),
+        "snmp-startup": c("/usr/bin/start.sh"),
+        "snmp-importer": c("/usr/bin/snmp_yml_to_configdb.py"),
+        "snmp-supervisor-template": c("/usr/share/sonic/templates/supervisord.conf.j2"),
+        "snmp-daemon": c("/usr/sbin/snmpd"),
+        "snmp-library": c("/usr/lib/x86_64-linux-gnu/libnetsnmp.so.40"),
+    })
 with open(path + ".tmp", "w") as f:
     json.dump(profile, f)
 os.chmod(path + ".tmp", 0o644)
