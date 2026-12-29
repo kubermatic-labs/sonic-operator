@@ -210,7 +210,7 @@ var _ = Describe("A deleted Subnet whose ports the switchlet removes", func() {
 				Expect(err).NotTo(HaveOccurred())
 			}
 			sc := &api.SwitchConfig{}
-			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, sc)).To(Succeed())
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: api.SwitchObjectName(name, 1)}, sc)).To(Succeed())
 			return sc
 		}
 		reconcile := func() {
