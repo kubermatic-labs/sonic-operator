@@ -55,7 +55,7 @@ func TestBreakoutDependenciesRoutedSwitch(t *testing.T) {
 	if err == nil {
 		t.Fatal("the routed port's own interface did not block")
 	}
-	for _, want := range []string{"INTERFACE|Ethernet0 (foreign)", "INTERFACE|Ethernet0|10.0.0.0/31 (foreign)", "nothing was changed"} {
+	for _, want := range []string{"INTERFACE|Ethernet0 (foreign)", "INTERFACE|Ethernet0|10.0.0.0/31 (foreign)"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q lacks %q", err, want)
 		}

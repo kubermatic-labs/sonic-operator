@@ -40,10 +40,19 @@ type fakeOrchagent struct {
 	removal int
 	// asicLast: at half of that time only the ASIC still has the port.
 	asicLast bool
+	// discovered: ASIC_DB does not have the lanes of the ports, as for the
+	// ports syncd finds at its start.
+	discovered bool
+	// reclaims: buffermgrd deletes its rows of a port that is down, and writes
+	// them again when it is up, as on Mellanox and Barefoot.
+	reclaims bool
 	stopped  bool
-	ports    map[string]*fakePort
-	oid      int
-	boot     int
+	// onTick, if set, runs after every operation of the switchlet, before
+	// SONiC does something.
+	onTick func()
+	ports  map[string]*fakePort
+	oid    int
+	boot   int
 }
 
 type fakePort struct {
@@ -76,13 +85,20 @@ func (o *fakeOrchagent) must(cmd redis.Cmder) {
 // empty, and the ports get other OIDs.
 func (o *fakeOrchagent) reboot() {
 	o.mu.Lock()
+	o.boot++
+	o.mu.Unlock()
+	o.restart()
+}
+
+// restart is a cold start of swss.
+func (o *fakeOrchagent) restart() {
+	o.mu.Lock()
 	for name, db := range o.dbs {
 		if name != "CONFIG_DB" {
 			o.must(db.FlushDB(context.Background()))
 		}
 	}
 	o.ports, o.stopped = map[string]*fakePort{}, false
-	o.boot++
 	o.mu.Unlock()
 	o.tick()
 }
@@ -129,9 +145,13 @@ func (o *fakeOrchagent) tick() {
 		if port.left == 0 {
 			o.must(o.dbs["ASIC_DB"].Del(ctx, "ASIC_STATE:SAI_OBJECT_TYPE_PORT:"+port.oid))
 			delete(o.ports, name)
+			// xcvrd works its queue off only now, and never deletes this.
+			o.must(o.dbs["APPL_DB"].HSet(ctx, "PORT_TABLE:"+name, "pre1", "0x2"))
+			o.must(o.dbs["STATE_DB"].HSet(ctx, "PORT_TABLE|"+name, "NPU_SI_SETTINGS_SYNC_STATUS", "NPU_SI_SETTINGS_DEFAULT"))
 		}
 	}
-	for name, fields := range config {
+	for _, name := range slices.Sorted(maps.Keys(config)) {
+		fields := config[name]
 		port := o.ports[name]
 		if port == nil {
 			for other, p := range o.ports {
@@ -145,7 +165,11 @@ func (o *fakeOrchagent) tick() {
 			o.oid++
 			port = &fakePort{oid: fmt.Sprintf("oid:0x%x", o.oid), lanes: fields["lanes"]}
 			o.ports[name] = port
-			o.must(o.dbs["ASIC_DB"].HSet(ctx, "ASIC_STATE:SAI_OBJECT_TYPE_PORT:"+port.oid, "NULL", "NULL"))
+			object := []string{"NULL", "NULL"}
+			if !o.discovered {
+				object = []string{"SAI_PORT_ATTR_HW_LANE_LIST", fmt.Sprintf("%d:%s", len(strings.Split(port.lanes, ",")), port.lanes)}
+			}
+			o.must(o.dbs["ASIC_DB"].HSet(ctx, "ASIC_STATE:SAI_OBJECT_TYPE_PORT:"+port.oid, object))
 			o.must(o.dbs["COUNTERS_DB"].HSet(ctx, "COUNTERS_PORT_NAME_MAP", name, port.oid))
 			o.must(o.dbs["STATE_DB"].HSet(ctx, "PORT_TABLE|"+name, "state", "ok"))
 		}
@@ -158,6 +182,24 @@ func (o *fakeOrchagent) tick() {
 			appl["admin_status"] = "down"
 		}
 		o.must(o.dbs["APPL_DB"].HSet(ctx, "PORT_TABLE:"+name, appl))
+		if o.reclaims {
+			o.buffers(name, fields)
+		}
+	}
+}
+
+// buffers is buffermgrd on Mellanox: a port that is down has no lossless
+// priority group.
+func (o *fakeOrchagent) buffers(name string, fields map[string]string) {
+	ctx, config, key := context.Background(), o.dbs["CONFIG_DB"], "BUFFER_PG|"+name+"|3-4"
+	profile := "pg_lossless_" + fields["speed"] + "_" + config.HGet(ctx, "CABLE_LENGTH|AZURE", name).Val() + "_profile"
+	if config.Exists(ctx, "PORT_QOS_MAP|"+name).Val() == 0 {
+		return
+	}
+	if fields["admin_status"] == "up" {
+		o.must(config.HSet(ctx, key, "profile", profile))
+	} else if config.HGet(ctx, key, "profile").Val() == profile {
+		o.must(config.Del(ctx, key))
 	}
 }
 
@@ -190,6 +232,9 @@ func (o *fakeOrchagent) ProcessPipelineHook(next redis.ProcessPipelineHook) redi
 func (o *fakeOrchagent) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 	return func(ctx context.Context, cmd redis.Cmder) error {
 		err := next(ctx, cmd)
+		if o.onTick != nil {
+			o.onTick()
+		}
 		o.tick()
 		return err
 	}
@@ -204,14 +249,18 @@ type breakoutSwitch struct {
 	txn  string
 	// timing are the waits of its backends.
 	timing breakoutTiming
+	// platform are its platform files.
+	platform func() *breakoutPlatform
+	// artifacts is its artifact state directory.
+	artifacts string
 }
 
 func newBreakoutSwitch(t *testing.T, db *redis.Client, config vlanChangeDB) *breakoutSwitch {
 	t.Helper()
 	config = cloneVLANChangeDB(config)
 	delete(config, configDBInitialized)
-	s := &breakoutSwitch{txn: t.TempDir(), timing: breakoutTiming{poll: time.Millisecond, removal: 500 * time.Millisecond, converge: 500 * time.Millisecond, oids: 100 * time.Millisecond}}
-	if err := os.Chmod(s.txn, 0o700); err != nil {
+	s := &breakoutSwitch{txn: t.TempDir(), artifacts: t.TempDir(), platform: breakoutTestPlatform, timing: breakoutTiming{poll: time.Millisecond, removal: 500 * time.Millisecond, converge: 500 * time.Millisecond, oids: 100 * time.Millisecond}}
+	if err := errors.Join(os.Chmod(s.txn, 0o700), os.Chmod(s.artifacts, 0o700)); err != nil {
 		t.Fatal(err)
 	}
 	s.suiteBackend, s.sw = newSuiteSwitch(t, db, config)
@@ -244,8 +293,9 @@ func (s *breakoutSwitch) switchlet(t *testing.T) *breakoutSwitchlet {
 		m.clientPool[name] = client
 	}
 	m.resolveBreakout = func(context.Context, string, map[string]string) (*breakoutPlatform, error) {
-		return breakoutTestPlatform(), nil
+		return s.platform(), nil
 	}
+	m.artifactStateDir = s.artifacts
 	m.linkByName, m.breakoutClock, m.breakoutTiming = s.orch.links, s.orch, &s.timing
 	l := &breakoutSwitchlet{m: m}
 	var err error
@@ -270,6 +320,17 @@ func (g suiteBreakoutGroup) Snapshot(ctx context.Context) ([]byte, error) {
 	return g.Group.Snapshot(WithPortBreakouts(ctx, g.requests))
 }
 
+// reclaimedSplitDB is splitDB on Mellanox with one child up: buffermgrd has
+// deleted its rows of the others.
+func reclaimedSplitDB() vlanChangeDB {
+	db := splitDB()
+	db["PORT|Ethernet0"]["admin_status"] = "up"
+	for _, name := range []string{"Ethernet1", "Ethernet2", "Ethernet3"} {
+		delete(db, "BUFFER_PG|"+name+"|3-4")
+	}
+	return db
+}
+
 func mergeEthernet0() []swtypes.PortBreakoutRequest {
 	return []swtypes.PortBreakoutRequest{{Port: "Ethernet0", Mode: breakoutWhole, ChildAdminState: "up"}}
 }
@@ -283,13 +344,17 @@ func TestBreakoutTransactionGroupSuite(t *testing.T) {
 		name     string
 		config   vlanChangeDB
 		requests []swtypes.PortBreakoutRequest
+		reclaims bool
 	}{
-		{"split", breakoutTestDB(), splitEthernet0()},
-		{"merge", splitDB(), mergeEthernet0()},
+		{"split", breakoutTestDB(), splitEthernet0(), false},
+		{"merge", splitDB(), mergeEthernet0(), false},
+		{"split where buffermgrd reclaims buffers", breakoutTestDB(), splitEthernet0(), true},
+		{"merge where buffermgrd reclaims buffers", reclaimedSplitDB(), mergeEthernet0(), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			txntest.TestGroup(t, func(t *testing.T) *txntest.Switch {
 				s := newBreakoutSwitch(t, db, tc.config)
+				s.orch.reclaims = tc.reclaims
 				var l *breakoutSwitchlet
 				s.sw.Open = func(t *testing.T) txn.Group {
 					l = s.switchlet(t)
@@ -332,7 +397,11 @@ type breakoutRun struct {
 
 func startBreakout(t *testing.T, db *redis.Client, config vlanChangeDB, requests []swtypes.PortBreakoutRequest) *breakoutRun {
 	t.Helper()
-	s := newBreakoutSwitch(t, db, config)
+	return newBreakoutSwitch(t, db, config).start(t, requests)
+}
+
+func (s *breakoutSwitch) start(t *testing.T, requests []swtypes.PortBreakoutRequest) *breakoutRun {
+	t.Helper()
 	r := &breakoutRun{breakoutSwitch: s, before: s.sw.Running(t), saved: s.sw.Saved(t)}
 	l := s.switchlet(t)
 	var err error
@@ -520,6 +589,7 @@ func TestBreakoutChangedBeforeTheFirstWrite(t *testing.T) {
 		{key: "PORT|Ethernet0", field: "admin_status", value: "down"},
 		{key: "PORT_QOS_MAP|Ethernet0", field: "tc_to_queue_map", value: "CUSTOM"},
 		{key: "VLAN_MEMBER|Vlan100|Ethernet0", field: "tagging_mode", value: "tagged"},
+		{key: "PORT|Ethernet0", field: "speed", value: "40000"},
 		// The breakout would still be possible, but not with the planned rows.
 		{key: "PORT|Ethernet0", field: "description", value: "changed and saved", saved: true},
 	} {

@@ -367,7 +367,7 @@ func (m *SonicBackend) checkBreakoutRuntime(ctx context.Context, p *breakoutPlat
 			seen[name] = true
 			continue
 		}
-		if names[name] {
+		if names[name] && breakoutHasPort("APPL_DB", fields) {
 			return fmt.Errorf("APPL_DB still has %s", key)
 		}
 		for lane := range strings.SplitSeq(fields["lanes"], ",") {
@@ -383,12 +383,12 @@ func (m *SonicBackend) checkBreakoutRuntime(ctx context.Context, p *breakoutPlat
 			return fmt.Errorf("APPL_DB has no PORT_TABLE:%s", name)
 		}
 		// portsyncd records every port it has created in STATE_DB.
-		n, err := state.Exists(ctx, "PORT_TABLE|"+name).Result()
+		fields, err := state.HGetAll(ctx, "PORT_TABLE|"+name).Result()
 		if err != nil {
 			return err
 		}
-		if wanted && n == 0 {
-			return fmt.Errorf("STATE_DB has no PORT_TABLE|%s", name)
+		if wanted && !breakoutHasPort("STATE_DB", fields) {
+			return fmt.Errorf("STATE_DB has no PORT_TABLE|%s with state=ok", name)
 		}
 		link, err := m.getLinkByName(name)
 		if wanted {
@@ -553,7 +553,7 @@ func (m *SonicBackend) planPortBreakout(ctx context.Context, db vlanChangeDB, re
 	}
 	defaults, err := breakoutDependencies(db, p, breakoutMode(db, p), change.Request.Mode, owners)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w; nothing was changed", err)
 	}
 	change.Defaults = *defaults
 	if change.After, err = breakoutTargets(db, p, change.Request); err != nil {
