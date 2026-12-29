@@ -55,8 +55,6 @@ REPO_ROOT="$(cd -- "${VLAB_DIR}/../.." && pwd)"
 VLAB_KIND_CLUSTER="clos-lab-kind"
 VLAB_KUBE_CONTEXT="kind-${VLAB_KIND_CLUSTER}"
 VLAB_NAMESPACE="c9s-clos"
-# The cluster of the old release in 069-agent-migration, next to the lab's.
-VLAB_BETA_CLUSTER="vlab-beta1"
 # up.sh puts this label on the Switch objects of the lab's switches.
 VLAB_SWITCH_LABEL="vlab.sonic.k8c.io/lab=clos"
 
@@ -78,6 +76,8 @@ VLAB_SWITCH_LABEL="vlab.sonic.k8c.io/lab=clos"
   VLAB_APPROVER_HEALTH_ADDR="127.0.0.1:18083"
   VLAB_ENROLLMENT_ENV="${VLAB_WORK_DIR}/enrollment.env"
   VLAB_ARTIFACT_PID="${VLAB_WORK_DIR}/ztp-artifacts.pid"
+  # The kind cluster of the old release in 069-agent-migration, next to the lab's.
+  VLAB_BETA_CLUSTER="vlab-beta1"
 }
 
 # Exit code a scenario uses to report that it was skipped.
