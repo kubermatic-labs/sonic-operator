@@ -102,7 +102,8 @@ kubectl -n sonic-operator-system create secret tls sonic-operator-provisioning-t
 | `enrollment-server-url` | The provisioning server as the switches reach it. |
 | `switchlet-artifact-url`, `switchlet-artifact-digest`, `watchdog-artifact-url`, `watchdog-artifact-digest` | The two programs that ZTP [installs](/usage/provisioning#installing-the-switchlet). The digests are in `SHA256SUMS` of the release. |
 
-The certificate must be valid for the host in `enrollment-server-url`.
+The certificate must be valid for the host in `enrollment-server-url`. If it comes
+from a private CA, add the [component](#optional-components) `enrollment-ca`.
 
 Expose the Service to the switches' network in an overlay of your own, outside
 this repository or in a directory of your choice, and set the image there:
@@ -162,6 +163,7 @@ Add them under `components:` in your overlay, for example
 | Component | Adds | Needs |
 | --- | --- | --- |
 | `prometheus` | `ServiceMonitor` for the metrics Service | The Prometheus Operator CRDs. Bind the ClusterRole `sonic-operator-metrics-reader` to Prometheus's ServiceAccount: the endpoint checks the scraper's token. The manager's metrics certificate is self-signed by controller-runtime, so the scrape does not verify it. |
+| `enrollment-ca` | `--enrollment-server-ca-file`, so that the switches trust the provisioning server's [private CA](/usage/provisioning#private-ca-for-the-provisioning-server) | The ConfigMap `sonic-operator-enrollment-ca` with the PEM bundle in the key `ca.crt`: `kubectl -n sonic-operator-system create configmap sonic-operator-enrollment-ca --from-file=ca.crt`. Restart the manager after you change it. |
 | `network-policy` | `NetworkPolicy` that admits only namespaces labelled `metrics: enabled` to port 8443 of the manager, and denies all other ingress to it | A CNI that enforces NetworkPolicy, and the rule below. Egress is not restricted. |
 
 With `network-policy`, admit the switches to the provisioning server:

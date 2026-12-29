@@ -158,7 +158,8 @@ objects](switchlet.md#status-of-the-network-and-host-objects).
 
 `SwitchInterface.spec.managementPolicy` controls the optional `speed`, `mtu`
 and `fec` fields. It defaults to `Observe`. The annotation `sonic.k8c.io/manage-admin-state: "true"` makes the operator set
-`spec.adminState`, whatever the `managementPolicy`. Results are reported in
+`spec.adminState`, whatever the `managementPolicy`: also with `Observe`, and as soon
+as the switch is enrolled. Results are reported in
 `status.portConfiguration`, independent of inventory and carrier state.
 
 ```yaml

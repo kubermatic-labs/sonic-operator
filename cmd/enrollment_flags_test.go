@@ -11,11 +11,13 @@ import (
 	"encoding/pem"
 	"flag"
 	"math/big"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
+	"github.com/kubermatic-labs/sonic-operator/internal/ztp"
 )
 
 func testCA(t *testing.T) []byte {
@@ -119,6 +121,66 @@ func TestEnrollmentFlags(t *testing.T) {
 	} {
 		if _, err := parse(args...).ztpOptions(nil, ca, ""); err == nil {
 			t.Errorf("accepted %v", args)
+		}
+	}
+}
+
+func TestEnrollmentServerCAFlag(t *testing.T) {
+	apiCA, serverCA := testCA(t), testCA(t)
+	files := map[string][]byte{
+		"/server.pem": serverCA,
+		"/two.pem":    append(append([]byte("# old and new\n"), serverCA...), apiCA...),
+		"/empty.pem":  nil,
+		"/key.pem":    append(append([]byte{}, serverCA...), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("x")})...),
+		"/broken.pem": append(append([]byte{}, serverCA...), "-----BEGIN CERTIFICATE-----\nMIIB\n"...),
+		"/junk.pem":   pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("x")}),
+	}
+	options := func(args ...string) (*ztp.EnrollmentOptions, error) {
+		t.Helper()
+		f := &enrollmentFlags{readFile: func(name string) ([]byte, error) {
+			data, ok := files[name]
+			if !ok {
+				return nil, os.ErrNotExist
+			}
+			return data, nil
+		}}
+		fs := flag.NewFlagSet("test", flag.ContinueOnError)
+		f.bind(fs)
+		if err := fs.Parse(append(args, "--enrollment-apiserver-url=https://api.example:6443")); err != nil {
+			t.Fatal(err)
+		}
+		return f.ztpOptions(nil, apiCA, "")
+	}
+	const https = "--enrollment-server-url=https://provisioning.example:8082"
+	if o, err := options(https); err != nil || o.ServerCABundle != nil {
+		t.Errorf("without the flag: %+v %v", o, err)
+	}
+	for _, file := range []string{"/server.pem", "/two.pem"} {
+		o, err := options(https, "--enrollment-server-ca-file="+file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(o.ServerCABundle) != string(files[file]) || string(o.APIServerCABundle) != string(apiCA) {
+			t.Errorf("%s: the CA bundles are mixed up: %+v", file, o)
+		}
+	}
+	for name, tc := range map[string]struct {
+		url, file, want string
+	}{
+		"no server URL":   {"", "/server.pem", "requires --enrollment-server-url"},
+		"http server URL": {"--enrollment-server-url=http://provisioning.example", "/server.pem", "requires --enrollment-server-url"},
+		"missing file":    {https, "/none.pem", "reading --enrollment-server-ca-file"},
+		"empty file":      {https, "/empty.pem", "no PEM certificate"},
+		"private key":     {https, "/key.pem", "certificates only"},
+		"truncated block": {https, "/broken.pem", "only 1 can be read"},
+		"no certificate":  {https, "/junk.pem", "certificate 1 of the CA bundle"},
+	} {
+		args := []string{"--enrollment-server-ca-file=" + tc.file}
+		if tc.url != "" {
+			args = append(args, tc.url)
+		}
+		if _, err := options(args...); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error %v, want %q", name, err, tc.want)
 		}
 	}
 }

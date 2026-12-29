@@ -4,9 +4,19 @@ package ztp
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"io"
+	"log"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -46,6 +57,8 @@ type ztpHost struct {
 	served              map[string]string
 	switchlet, watchdog string
 	install             SwitchletInstall
+	serverURL           string
+	serverCA            []byte
 	sw                  *networkingv1alpha1.Switch
 	// edit changes the script before it runs, if set.
 	edit   func(string) string
@@ -191,7 +204,7 @@ func (h *ztpHost) script() (int, string) {
 	}
 	mux := http.NewServeMux()
 	RegisterGenerated(mux, fake.NewClientBuilder().WithScheme(scheme).WithObjects(h.sw.DeepCopy()).Build(), GeneratedOptions{
-		Enrollment: &EnrollmentOptions{Issuer: h.issuer, APIServer: "https://api.example:6443", Install: &h.install}})
+		Enrollment: &EnrollmentOptions{Issuer: h.issuer, APIServer: "https://api.example:6443", Install: &h.install, ServerURL: h.serverURL, ServerCABundle: h.serverCA}})
 	req := httptest.NewRequest(http.MethodGet, "http://provisioning.example/ztp", nil)
 	req.RemoteAddr = matchingSwitchRemoteAddr
 	rec := httptest.NewRecorder()
@@ -299,6 +312,66 @@ func TestGeneratedScriptInstallsSwitchletAndWatchdog(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(h.path("var/lib/sonic-operator/ztp-install.*")); len(left) != 0 {
 		t.Errorf("staging directories left: %v", left)
+	}
+}
+
+// Artifacts on a server with a certificate of a private CA are downloaded with
+// the CA bundle of the provisioning server, in addition to the system's.
+func TestGeneratedScriptDownloadsWithTheServerCA(t *testing.T) {
+	toPEM := func(c *x509.Certificate) string {
+		return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "other"}, IsCA: true, BasicConstraintsValid: true,
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	for name, tc := range map[string]struct {
+		bundle, system func(server string) string
+		ok             bool
+	}{
+		"CA of the server":      {bundle: func(s string) string { return s }, ok: true},
+		"CA only in the system": {bundle: func(string) string { return other }, system: func(s string) string { return s }, ok: true},
+		"unrelated CA":          {bundle: func(string) string { return other }},
+		"no CA":                 {bundle: func(string) string { return "" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newZTPHost(t)
+			srv := httptest.NewUnstartedServer(h.server.Config.Handler)
+			srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+			srv.StartTLS()
+			t.Cleanup(srv.Close)
+			h.server = srv
+			h.setArtifacts("v1")
+			server := toPEM(srv.Certificate())
+			h.serverURL, h.serverCA = "https://provisioning.example", []byte(tc.bundle(server))
+			if tc.system != nil {
+				h.write("etc/ssl/certs/ca-certificates.crt", tc.system(server), 0o644)
+			}
+			out, err := h.run()
+			if !tc.ok {
+				if err == nil || !strings.Contains(out, "its certificate is not trusted") || !h.missing(testSwitchletPath) || !h.missing(testBootstrap) {
+					t.Fatalf("error %v, want a refused download:\n%s", err, out)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("script failed: %v: %s", err, out)
+			}
+			var b enrollment.Bootstrap
+			if err := json.Unmarshal([]byte(h.read(testBootstrap)), &b); err != nil {
+				t.Fatal(err)
+			}
+			if b.EnrollCABundle != string(h.serverCA) || b.APIServerCABundle != "" || b.EnrollURL != h.serverURL+enrollment.EnrollPath {
+				t.Errorf("bootstrap %+v", b)
+			}
+		})
 	}
 }
 
