@@ -55,6 +55,8 @@ REPO_ROOT="$(cd -- "${VLAB_DIR}/../.." && pwd)"
 VLAB_KIND_CLUSTER="clos-lab-kind"
 VLAB_KUBE_CONTEXT="kind-${VLAB_KIND_CLUSTER}"
 VLAB_NAMESPACE="c9s-clos"
+# The cluster of the old release in 069-agent-migration, next to the lab's.
+VLAB_BETA_CLUSTER="vlab-beta1"
 # up.sh puts this label on the Switch objects of the lab's switches.
 VLAB_SWITCH_LABEL="vlab.sonic.k8c.io/lab=clos"
 

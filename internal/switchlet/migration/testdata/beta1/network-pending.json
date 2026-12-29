@@ -1,0 +1,1 @@
+{"checksum":"7bb2e9fb331c9b946c425ca603f25319446c3ba57cfcf9dffff0d350ba1e1f24","version":1,"records":{"VRF/Vrf-a":{"kind":"VRF","owner_id":"o","fields":null,"owned":null,"fingerprint":"","pending":{"request":{"kind":"","ownerID":"","spec":null},"before":null,"after":null,"owned":null,"pre_hash":"x","post_hash":"y"}}}}

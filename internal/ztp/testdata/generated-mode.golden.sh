@@ -38,6 +38,28 @@ systemctl daemon-reload
 systemctl enable --now onieboot.mount
 systemctl enable --now sonic-operator-onie-install.service
 
+# A switch with the agent of v0.2.0-beta.1 must be migrated first. Next to it,
+# two agents would write the same configuration, and neither would know what the
+# other owns. Checked before anything is changed, and again under the lock that
+# the migration holds as well.
+so_old_agent() {
+  local file state=/host/sonic-operator-agent-migration/state.json
+  local next="run 'sonic-operator-switchlet migrate check' on the switch and follow 'Upgrading a switch with the old agent' in docs/usage/provisioning.md"
+  if [ -e "${state}" ] || [ -L "${state}" ]; then
+    if ! python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["phase"] != "Migrated")' "${state}" 2>/dev/null; then
+      echo "sonic-operator: the migration from sonic-operator-agent is not complete (${state}); ${next}. The switchlet is not installed and enrollment does not start" >&2
+      return 1
+    fi
+  fi
+  for file in /etc/systemd/system/sonic-operator-agent.service /usr/local/sbin/sonic-operator-agent; do
+    if [ -e "${file}" ] || [ -L "${file}" ]; then
+      echo "sonic-operator: ${file} exists: the switch still has sonic-operator-agent, the agent of v0.2.0-beta.1; ${next}. The switchlet is not installed and enrollment does not start" >&2
+      return 1
+    fi
+  done
+}
+so_old_agent || exit 1
+
 # SONiC's own ZTP runs this script while the switch has no saved configuration:
 # the running one is a configuration ZTP made for itself. The script then writes
 # the saved configuration as its very last step, because that file is what tells

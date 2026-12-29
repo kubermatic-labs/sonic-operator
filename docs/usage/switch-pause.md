@@ -105,7 +105,7 @@ that changes the switch, so the pause holds from the moment it is in the
   `Paused` condition and `kubectl sonic status` say when it does not. Upgrade
   the switchlet, and until then issue no command to a paused switch that you do
   not mean to run. A switch that v0.2.0-beta.1 or earlier installed has to be
-  [reinstalled](provisioning.md#upgrading-a-switch-with-the-old-agent) for this.
+  [migrated or reinstalled](provisioning.md#upgrading-a-switch-with-the-old-agent) for this.
 - **An older manager** does not write the annotations, and does not remove them.
   Resume every switch before you downgrade the manager, or remove the annotation
   by hand afterwards:

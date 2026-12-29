@@ -671,35 +671,156 @@ identity must not see them.
 
 #### Upgrading a switch with the old agent
 
-Every switch that v0.2.0-beta.1 or earlier installed has to be [installed again
-through ONIE](#reinstall-a-switch). The agent of these releases is now called
-switchlet, and its service, files and recovery configuration have new names and
-fields. Nothing converts an old installation.
+The agent of v0.2.0-beta.1 is now called switchlet, and its service, files and
+recovery configuration have new names and fields. A switch that the ZTP script of
+that release installed is moved with `sonic-operator-switchlet migrate`, over SSH and
+without reinstalling SONiC. It never writes CONFIG_DB or
+`/etc/sonic/config_db.json`, and restarts nothing but the agent.
 
-**Do not only run the new ZTP script on such a switch.** The script does not look
-for the old service `sonic-operator-agent.service`, so the old agent would keep
-running next to the switchlet. A `SwitchArtifact` does not replace the old agent
+Switches of releases before v0.2.0-beta.1, switches that were ever managed by push
+delivery and switches whose agent runs in a container of `spec.containers` are not
+covered. [Reinstall](#reinstall-a-switch) them through ONIE. That also works for
+every other switch.
+
+> [!WARNING]
+> The migration is tested in the virtual lab, not yet on hardware. Start with a
+> switch whose loss is harmless, and have console access.
+
+The new ZTP script refuses a switch that still has the old agent, or whose
+migration is not complete. A `SwitchArtifact` does not replace the old agent
 either.
 
-1. Apply the CRDs, RBAC and admission policies of this release first, then update
-   the manager, the approver and `kubectl sonic` together. The [install
-   profile](../installation/kustomize.md#upgrade) also needs the URLs and digests
-   of the new switchlet and watchdog.
-2. [Reinstall](#reinstall-a-switch) one switch after the other. This raises
-   `spec.provisioningGeneration`, and with it the names of the switch's objects
-   change.
+**The cluster first.** Apply the CRDs, RBAC and admission policies of this
+release, then update the manager, the approver and `kubectl sonic` together. The
+[install profile](../installation/kustomize.md#upgrade) also needs the URLs and
+digests of the new switchlet and watchdog. Until a switch is migrated, it keeps its
+configuration, and its agent works with the `SwitchConfig`, Secret and Lease under
+the name of the switch. It does not know what is new in this release; for example,
+it does not enforce a [pause](switch-pause.md).
 
-Until a switch is reinstalled, it keeps its configuration, and its agent works
-with the `SwitchConfig`, Secret and Lease under the name of the switch. It does
-not know what is new in this release; for example, it does not enforce a
-[pause](switch-pause.md).
+Then, for one switch after the other:
+
+1. **Check the switch.** Copy the new `host-artifact-switchlet-linux-amd64` to
+   the switch, for example to `/root/sonic-operator-switchlet` (not to
+   `/usr/local/sbin`: the ZTP script installs it there), compare its SHA-256 with
+   `SHA256SUMS` of the release, and make it executable. Then:
+
+   ```sh
+   sudo /root/sonic-operator-switchlet migrate check
+   ```
+
+   It changes nothing. It refuses, and names what it found and what to do, for
+   example while a generation is not confirmed yet, a rollback or an upgrade is
+   pending, a journal cannot be read, the running configuration is not saved, or
+   there are files it does not know. Compare the serial number and MAC address it
+   prints with the `Switch`: enrollment is refused if they differ. If the running
+   configuration differs from the saved one on purpose, pass `--allow-unsaved` to
+   `check` and `run`. Keep a copy of `config_db.json`; it can hold passwords.
+
+2. **Take the old agent off.**
+
+   ```sh
+   sudo /root/sonic-operator-switchlet migrate run
+   ```
+
+   It stops the old agent and its rollback watchdog, copies their files, units,
+   journals and credentials to `/host/sonic-operator-agent-migration`, checks the
+   copies and removes the originals. From here until step 5 nothing applies a
+   `SwitchConfig` to the switch; its configuration and traffic stay.
+
+3. **Set the objects of the switch to `managementPolicy: Observe`**, and note which
+   ones had `Manage`. Do this only now: the old agent would have taken it as a
+   change. Remove the annotation `sonic.k8c.io/manage-admin-state` from its
+   `SwitchInterface` objects as well: it works with `Observe` too. Do not change
+   `spec.baseConfiguration` in the same step.
+
+4. **Open the provisioning window with manual approval.** Set
+   `spec.enrollment.approval: Manual` and `spec.provisioningGeneration` to its
+   current value plus one. This revokes the certificate of the old agent, and the
+   objects of the switch get [new names](#names-of-the-switchs-objects).
+
+5. **Run the ZTP script over SSH**, as in [Install the switchlet over
+   SSH](../installation/existing-switch.md#4-run-the-script).
+
+6. **Approve the enrollment** once the request is the switch's own. The two digests
+   have to be the same:
+
+   ```sh
+   # on the switch
+   sudo openssl req -in /var/lib/sonic-operator/switchlet/enrollment.csr -noout -pubkey | sha256sum
+   # in the cluster; kubectl get csr lists the request
+   kubectl get csr <name> -o jsonpath='{.spec.request}' | base64 -d | openssl req -noout -pubkey | sha256sum
+   ```
+
+   Check that the new `SwitchConfig` has nothing to write yet, then approve:
+
+   ```sh
+   kubectl get switchconfig -n sonic-switches <switch>-g<generation> -o yaml
+   kubectl certificate approve <name>
+   ```
+
+   `SwitchletConnected` of the `Switch` becomes `True`.
+
+7. **Set the objects back to `Manage` in groups**, and wait for each group to be
+   `Ready`: one unused port, then all ports, VLANs, L3 interfaces, BGP, and system
+   and management settings last. The switchlet adopts what is on the switch already.
+   An object that contradicts it is refused with `ForeignConflict` and changes
+   nothing.
+
+8. **Reboot the switch** in a maintenance window, and check that it is connected and
+   its objects are `Ready` again. Then remove the archive. It holds the private key
+   and the journals of the old agent:
+
+   ```sh
+   sudo rm -r /host/sonic-operator-agent-migration
+   ```
+
+What is different afterwards:
+
+- **Deletes.** The switchlet starts without a record of what the old agent
+  created, and adopts all of it. So deleting an object later leaves its
+  configuration on the switch, also what the old agent would have removed. Remove
+  it by hand if it has to go.
+- **DHCP relay.** Taking over a `DHCPRelay` can restart `dhcp_relay` once.
+
+##### If the migration stops halfway
+
+Every step can be interrupted, also by a reboot or a lost SSH session. `migrate
+check` says how far it got. Run `migrate run` again to go on, or `migrate restore`
+to go back. While a migration or a restore is not complete, the old agent does not
+start with a part of its files, and the ZTP script refuses the switch.
+
+If a change began while the agent was being stopped, `migrate run` starts the
+agent again, so that it confirms the change or rolls it back, and refuses. Repeat
+it later.
+
+##### Going back
+
+```sh
+sudo /root/sonic-operator-switchlet migrate restore
+```
+
+This puts the old agent back as it was and starts it, also if the ZTP script of
+step 5 ran already. It is possible until the switch has enrolled again. After that
+it refuses, because the old agent does not know what the new switchlet applied;
+reinstall SONiC through ONIE instead.
+
+- Before step 3, the old agent simply goes on. If you changed the
+  `managementPolicy` of objects, set it back **before** you restore, or the agent
+  applies the difference.
+- Once `spec.provisioningGeneration` was raised, the certificate of the old agent is
+  revoked, and lowering the generation does not bring it back. The restored agent
+  keeps the configuration and its rollback watchdog, but gets no changes. To
+  manage the switch again, migrate it again.
+
+##### Other limits
 
 - An agent of an earlier release does not know the new names. If it tries to
   enroll at a generation whose objects have them, it is refused with `409`
-  before the join token is used, with the event `EnrollmentRejected`. Reinstall
-  the switch.
-- A switch that did not finish enrolling before the upgrade has to be reinstalled
-  too, if the script of the earlier release already ran on it.
+  before the join token is used, with the event `EnrollmentRejected`. Migrate or
+  reinstall the switch.
+- A switch that did not finish enrolling before the upgrade, and on which the script
+  of the earlier release already ran, has to be migrated or reinstalled too.
 - RBAC rules of your own that name a switch's objects in `resourceNames`
   (`switchcommands`, for example) have to follow the generation.
 - Do not go back to v0.2.0-beta.1 once a switch enrolled under a new name: that
