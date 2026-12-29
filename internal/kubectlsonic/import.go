@@ -71,6 +71,9 @@ var importKinds = map[string]importKind{
 // importPort is the only kind with another name in the API.
 const importPort = "Port"
 
+// importPolicy is the policy of every printed object, and the default.
+const importPolicy = string(api.NetworkManagementPolicyObserve)
+
 func importAPIKind(kind string) string {
 	if kind == importPort {
 		return "SwitchInterface"
@@ -252,7 +255,7 @@ func (m *importManifests) exists(kind string, spec map[string]any, found []unstr
 	for _, e := range found {
 		policy, _, _ := unstructured.NestedString(e.Object, "spec", "managementPolicy")
 		if policy == "" {
-			policy = "Observe"
+			policy = importPolicy
 		}
 		m.res.Existing = append(m.res.Existing, fmt.Sprintf("%s %s (managementPolicy %s)", importAPIKind(kind), e.GetName(), policy))
 	}
@@ -265,7 +268,7 @@ func (m *importManifests) exists(kind string, spec map[string]any, found []unstr
 // NAMESPACE/NAME, that the spec refers to.
 func (m *importManifests) complete(obj switchcommand.ImportObject, spec map[string]any) (secret, refusal string, err error) {
 	spec["switchRef"] = map[string]any{"name": m.Switch}
-	spec["managementPolicy"] = "Observe"
+	spec["managementPolicy"] = importPolicy
 	if obj.SNMPCommunity {
 		snmp, ok := spec["snmp"].(map[string]any)
 		if !ok {
@@ -333,7 +336,7 @@ func importCompletes(e *unstructured.Unstructured, o ImportOptions) bool {
 	}
 	owner := metav1.GetControllerOf(e)
 	_, admin := e.GetAnnotations()["sonic.k8c.io/manage-admin-state"]
-	return (spec["managementPolicy"] == nil || spec["managementPolicy"] == "Observe") && !admin && e.GetDeletionTimestamp().IsZero() &&
+	return (spec["managementPolicy"] == nil || spec["managementPolicy"] == importPolicy) && !admin && e.GetDeletionTimestamp().IsZero() &&
 		owner != nil && owner.Kind == "Switch" && owner.UID == o.SwitchUID
 }
 
