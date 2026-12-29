@@ -21,8 +21,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/devicefacts"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 // A switchlet reports the device facts in status.device and
@@ -97,7 +97,7 @@ func switchletReport(ctx context.Context, c client.Reader, namespace string, s *
 			Message: fmt.Sprintf("Switch %s has no SwitchConfig in %s, in whose status its switchlet reports the device. The compiler writes the first one, also without any device object, unless the Switch is paused; see the Compiled condition of the Switch", s.Name, namespace)}, nil
 	case sc.Status.Device == nil && len(sc.Status.Interfaces) == 0:
 		return nil, &metav1.Condition{Status: metav1.ConditionUnknown, Reason: factsReasonNotReported,
-			Message: "The switchlet has not reported the device yet. It does so within a minute after it connected; an agent of an earlier release does not report it"}, nil
+			Message: "The switchlet has not reported the device yet. It does so within a minute after it connected; a switchlet of an earlier release does not report it"}, nil
 	}
 	return sc, nil, nil
 }
@@ -224,22 +224,22 @@ func (r *SwitchReconciler) takeOverInterfaces(ctx context.Context, log logr.Logg
 }
 
 // reportedInterface checks one entry of a report. The handle is derived here, never reported.
-func reportedInterface(raw api.SwitchConfigInterfaceStatus) (agent.Interface, api.SwitchConfigInterfaceStatus, bool) {
+func reportedInterface(raw api.SwitchConfigInterfaceStatus) (swtypes.Interface, api.SwitchConfigInterfaceStatus, bool) {
 	port, ok := devicefacts.Interface(raw)
 	if !ok {
-		return agent.Interface{}, port, false
+		return swtypes.Interface{}, port, false
 	}
-	handle, err := agent.NativeNameToAbstractName(port.Name)
+	handle, err := swtypes.NativeNameToAbstractName(port.Name)
 	if err != nil {
-		return agent.Interface{}, port, false
+		return swtypes.Interface{}, port, false
 	}
-	admin, _ := agent.APIAdminStateToAgentDeviceStatus(port.AdminState)
-	return agent.Interface{Name: handle, NativeName: port.Name, AdminStatus: admin}, port, true
+	admin, _ := swtypes.APIAdminStateToDeviceStatus(port.AdminState)
+	return swtypes.Interface{Name: handle, NativeName: port.Name, AdminStatus: admin}, port, true
 }
 
 // declaredInterface reports whether i is a SwitchInterface that somebody
 // else than the manager declared for iface of s. It stays theirs.
-func declaredInterface(i *api.SwitchInterface, s *api.Switch, iface agent.Interface) bool {
+func declaredInterface(i *api.SwitchInterface, s *api.Switch, iface swtypes.Interface) bool {
 	return metav1.GetControllerOf(i) == nil && interfaceIdentity(i, s.Name, iface)
 }
 
@@ -301,7 +301,7 @@ func (r *SwitchInterfaceReconciler) observe(ctx context.Context, i *api.SwitchIn
 func observeReported(i *api.SwitchInterface, s *api.Switch, sc *api.SwitchConfig) (api.SwitchInterfaceState, *metav1.Condition) {
 	connected := meta.FindStatusCondition(s.Status.Conditions, api.SwitchConditionSwitchletConnected)
 	stale, observing := switchletStale(connected)
-	handle, err := agent.NativeNameToAbstractName(i.Spec.NativeName)
+	handle, err := swtypes.NativeNameToAbstractName(i.Spec.NativeName)
 	if err != nil || !devicefacts.PortName(i.Spec.NativeName) || handle != i.Spec.Handle {
 		return api.SwitchInterfaceStateFailed, &metav1.Condition{Status: metav1.ConditionFalse, Reason: factsReasonIdentity,
 			Message: fmt.Sprintf("spec.handle %q and spec.nativeName %q do not name one port; the port Ethernet<n> has the handle eth<n/4>-<n%%4>", i.Spec.Handle, i.Spec.NativeName)}

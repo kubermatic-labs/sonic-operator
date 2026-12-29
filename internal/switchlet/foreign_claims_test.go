@@ -12,8 +12,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 // foreignStateApplier is a switch whose journal holds a record that no
@@ -27,7 +27,7 @@ func (a *foreignStateApplier) EngineStatus(context.Context) (txn.Status, error) 
 	return txn.Status{Applied: &a.applied}, nil
 }
 func (a *foreignStateApplier) Claims(context.Context) ([]string, error) {
-	return []string{agent.ClaimID("VRF", "7b1d-uid")}, nil
+	return []string{swtypes.ClaimID("VRF", "7b1d-uid")}, nil
 }
 
 // A SwitchConfig that was deleted and created again is not applied over

@@ -9,17 +9,17 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/artifactstate"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/artifactstate"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
 )
 
 func (n *Native) WithHostFence(ctx context.Context, action func() error) error {
 	return n.withHostFence(ctx, false, action)
 }
-func (n *Native) WithAgentRecoveryFence(ctx context.Context, owner, token, manifest string, action func() error) error {
+func (n *Native) WithSwitchletRecoveryFence(ctx context.Context, owner, token, manifest string, action func() error) error {
 	r, err := artifactstate.Read(n.Engine.reservationDir())
 	if err != nil || r == nil || r.Phase == "Idle" || r.Owner != owner || r.Token != token || r.Manifest != manifest {
-		return fmt.Errorf("missing agent dependency reservation")
+		return fmt.Errorf("missing switchlet dependency reservation")
 	}
 	return n.withHostFence(ctx, true, action)
 }
@@ -52,7 +52,7 @@ func (n *Native) withHostFence(ctx context.Context, dependency bool, action func
 	}
 	local := filepath.Join(e.root.Name(), dir)
 	if dependency {
-		return host.WithArtifactAgentRecoveryExclusion(ctx, local, action)
+		return host.WithArtifactSwitchletRecoveryExclusion(ctx, local, action)
 	}
 	return host.WithArtifactExclusion(ctx, local, action)
 }

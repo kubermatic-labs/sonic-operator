@@ -22,7 +22,7 @@ import (
 // The switchlet derives from a compiled SwitchConfig the ACL, QoS and buffer
 // requests recorded for the same device objects, in the same
 // order of kinds. Only the owner and the order inside lists differ: the
-// compiler sorts them, and the agent reads each of them as a set.
+// compiler sorts them, and the switchlet reads each of them as a set.
 func TestSwitchletSendsTheRecordedTraffic(t *testing.T) {
 	f, _ := trafficParityFixture()
 	compiled := compileSwitchConfig(1, f.sources, fixtureResolver)

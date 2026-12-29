@@ -17,18 +17,18 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/devicefacts"
+	swerrors "github.com/kubermatic-labs/sonic-operator/internal/switchlet/errors"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
-// FactsReader reads the device facts. The agent's backend implements it with
+// FactsReader reads the device facts. The switchlet's backend implements it with
 // the functions that also serve the read commands.
 type FactsReader interface {
-	GetDeviceInfo(ctx context.Context) (*agent.SwitchDevice, *agent.Status)
-	ListInterfaces(ctx context.Context) (*agent.InterfaceList, *agent.Status)
-	ListPorts(ctx context.Context) (*agent.PortList, *agent.Status)
-	GetInterfaceNeighbor(ctx context.Context, iface *agent.Interface) (*agent.InterfaceNeighbor, *agent.Status)
+	GetDeviceInfo(ctx context.Context) (*swtypes.SwitchDevice, *swtypes.Status)
+	ListInterfaces(ctx context.Context) (*swtypes.InterfaceList, *swtypes.Status)
+	ListPorts(ctx context.Context) (*swtypes.PortList, *swtypes.Status)
+	GetInterfaceNeighbor(ctx context.Context, iface *swtypes.Interface) (*swtypes.InterfaceNeighbor, *swtypes.Status)
 }
 
 const (
@@ -258,7 +258,7 @@ func (s *Switchlet) readDevice(ctx context.Context) (*api.SwitchConfigDeviceStat
 }
 
 // readFailed returns the failure of one read.
-func readFailed(what string, missing bool, st *agent.Status) error {
+func readFailed(what string, missing bool, st *swtypes.Status) error {
 	switch {
 	case st != nil && st.Code != 0:
 		return fmt.Errorf("reading the %s: %s", what, st.Message)
@@ -296,8 +296,8 @@ func (s *Switchlet) readInterfaces(ctx context.Context) ([]api.SwitchConfigInter
 			continue
 		}
 		// Unknown stays Unknown; the error only says so.
-		admin, _ := agent.AgentDeviceStatusToAPIAdminState(i.AdminStatus)
-		oper, _ := agent.AgentDeviceStatusToAPIOperationState(i.OperationStatus)
+		admin, _ := swtypes.DeviceStatusToAPIAdminState(i.AdminStatus)
+		oper, _ := swtypes.DeviceStatusToAPIOperationState(i.OperationStatus)
 		out = append(out, api.SwitchConfigInterfaceStatus{Name: i.NativeName, AdminState: admin, OperationalState: oper,
 			AliasName: i.AliasName, MACAddress: i.MacAddress, PhysicalPort: physical[i.NativeName]})
 	}
@@ -310,11 +310,11 @@ func (s *Switchlet) readInterfaces(ctx context.Context) ([]api.SwitchConfigInter
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		n, st := s.cfg.Facts.GetInterfaceNeighbor(ctx, &agent.Interface{TypeMeta: agent.TypeMeta{Kind: agent.InterfaceKind}, Name: out[i].Name})
+		n, st := s.cfg.Facts.GetInterfaceNeighbor(ctx, &swtypes.Interface{TypeMeta: swtypes.TypeMeta{Kind: swtypes.InterfaceKind}, Name: out[i].Name})
 		if n != nil && n.Status.Code != 0 {
 			st = &n.Status
 		}
-		if st == nil || st.Code != agenterrors.NOT_FOUND {
+		if st == nil || st.Code != swerrors.NOT_FOUND {
 			// Not known is not the same as no neighbor.
 			if err := readFailed("neighbor of "+out[i].Name, n == nil, st); err != nil {
 				return nil, err

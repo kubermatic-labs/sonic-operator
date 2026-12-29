@@ -1,6 +1,6 @@
 # The switchlet
 
-The switchlet is the agent on the switch. It fetches the configuration of its
+The switchlet is the operator's process on each switch. It fetches the configuration of its
 switch from kube-apiserver, the way a kubelet does. The manager opens no
 connection to a switch. The design is in
 `docs/design/target-architecture-revised.md`, "The switchlet".
@@ -17,7 +17,7 @@ connection to a switch. The design is in
   renewals, and creates the per-switch Role, RoleBinding and Lease, and the
   ClusterRole and ClusterRoleBinding that let the switch read back its
   renewal request.
-- The agent with `--switchconfig-transactions` and the rollback watchdog.
+- The switchlet with `--switchconfig-transactions` and the rollback watchdog.
   Every generation goes through the transaction engine. The generated ZTP
   script can install both; see [Installing the
   switchlet](provisioning.md#installing-the-switchlet).
@@ -136,7 +136,7 @@ Nothing is read while the switchlet applies a generation or a transaction is
 in flight, so a changed fact arrives after it. A read that is running then is
 dropped, a status write that was already sent is completed; a generation never
 waits for either. If a read fails,
-the last report stays, the agent logs why, and the switchlet retries after 5
+the last report stays, the switchlet logs why, and the switchlet retries after 5
 seconds, doubling up to a minute.
 
 **New switches.** The report does not need an applied generation. The compiler
@@ -149,7 +149,7 @@ is lifted.
 
 **Limits.** A report holds at most 1024 ports, and at most 256 KiB for them;
 beyond that the neighbors, then the aliases of the last ports are left out,
-which the agent logs. Texts are cut (128 bytes for a neighbor's name) and
+which the switchlet logs. Texts are cut (128 bytes for a neighbor's name) and
 stripped of characters that cannot be printed.
 
 **What the manager does with it.** The report is input from the switch. The
@@ -187,7 +187,7 @@ the report does not list has `Observed` `False` with reason `PortNotReported`
 and the states `Unknown`, not `Down`. Reason `IdentityConflict` means that
 `spec.handle` and `spec.nativeName` name different ports.
 
-Update the CRDs and the manager before the agents. A cluster with the CRDs of
+Update the CRDs and the manager before the switchlets. A cluster with the CRDs of
 an earlier release drops the facts; the switchlet then tries again every ten
 minutes.
 
@@ -240,10 +240,10 @@ The FRR mode and port breakouts are set when the switch is installed, see
 [Base configuration](provisioning.md#base-configuration). The switchlet does not
 change them.
 
-## The agent
+## Flags
 
 ```sh
-agent --switchlet --switchconfig-transactions \
+switchlet --switchlet --switchconfig-transactions \
   --transaction-journal-dir=... --network-journal-dir=... \
   --write-ceiling=base,network \
   --switchlet-serial-number=ABC1234567
@@ -251,7 +251,7 @@ agent --switchlet --switchconfig-transactions \
 
 | Flag | Default | Meaning |
 |------|---------|---------|
-| `--switchlet` | `false` | Required, `true`. An agent without it does not start: it has no other mode. It opens no port. |
+| `--switchlet` | `false` | Required, `true`. A switchlet without it does not start: it has no other mode. It opens no port. |
 | `--switchlet-bootstrap-file` | `/etc/sonic-operator/enrollment/bootstrap.json` | Bootstrap written by the ZTP script. Must be mode `0600`. |
 | `--switchlet-credentials-dir` | `/var/lib/sonic-operator/switchlet` | Directory (mode `0700`, created by the operator) for the switch's private key and certificate. |
 | `--switchlet-serial-number` | | Serial number the join token is bound to. |
@@ -260,10 +260,10 @@ agent --switchlet --switchconfig-transactions \
 | `--switchlet-renew-certificate` | `true` | Rotate the certificate through the CSR API. |
 | `--switchlet-commands` | `false` | Run the pending request of the switch's `SwitchCommand` and write the result to its status. See [Operator commands and kubectl sonic](switchcommand.md). |
 | `--switchlet-command-output-bytes` | `65536` | Output kept of one command, at most 262144 bytes. |
-| `--switchlet-command-record-dir` | `/host/sonic-operator-switchlet-commands` | Directory (mode `0700`, owned by the agent's user, created with its missing parents) for the switch's record of the `Reboot` requests it started. It must be on host storage that survives a reboot, a replacement of the agent and a change of the SONiC image: `/host`, not `/var/lib`, which is in the overlay of one image (earlier releases defaulted to `/var/lib/sonic-operator/switchlet-commands`; nothing is migrated). Mount it from the host at the same path when the agent runs in a container. No component of its path may be a symbolic link, and no parent may be writable by its group or everyone (unless sticky, like `/tmp`). Without a usable record no `Reboot` runs; a new record refuses every `Reboot` issued before it was created plus 1h2m, and every `Reboot` issued before the switchlet started plus 7 minutes is refused. The agent logs the path at startup, warns when there is no record and the directory does not exist (a container without the host directory mounted) or the default of earlier releases holds one, and warns loudly when it creates a new record. Two agents must not share the directory: a change of the record holds an `flock` on it, and an agent that cannot take it tries a new `Reboot` again later, or, after 30 seconds, refuses a `Reboot` it already marked `Running`; an agent that handles a `Reboot` holds an `flock` on `executed-requests.json.claim` until its result is written, and another agent that shares the directory leaves that `Reboot` alone meanwhile. See [Operator commands and kubectl sonic](switchcommand.md#the-switchs-record-of-executed-reboots). |
+| `--switchlet-command-record-dir` | `/host/sonic-operator-switchlet-commands` | Directory (mode `0700`, owned by the switchlet's user, created with its missing parents) for the switch's record of the `Reboot` requests it started. It must be on host storage that survives a reboot, a replacement of the switchlet and a change of the SONiC image: `/host`, not `/var/lib`, which is in the overlay of one image (earlier releases defaulted to `/var/lib/sonic-operator/switchlet-commands`; nothing is migrated). Mount it from the host at the same path when the switchlet runs in a container. No component of its path may be a symbolic link, and no parent may be writable by its group or everyone (unless sticky, like `/tmp`). Without a usable record no `Reboot` runs; a new record refuses every `Reboot` issued before it was created plus 1h2m, and every `Reboot` issued before the switchlet started plus 7 minutes is refused. The switchlet logs the path at startup, warns when there is no record and the directory does not exist (a container without the host directory mounted) or the default of earlier releases holds one, and warns loudly when it creates a new record. Two switchlets must not share the directory: a change of the record holds an `flock` on it, and a switchlet that cannot take it tries a new `Reboot` again later, or, after 30 seconds, refuses a `Reboot` it already marked `Running`; a switchlet that handles a `Reboot` holds an `flock` on `executed-requests.json.claim` until its result is written, and another switchlet that shares the directory leaves that `Reboot` alone meanwhile. See [Operator commands and kubectl sonic](switchcommand.md#the-switchs-record-of-executed-reboots). |
 
 The write ceiling and the per-kind gates limit what the switchlet writes; see
-[agent flags](agent.md).
+[switchlet flags](switchlet-reference.md).
 
 ### What it does
 
@@ -273,7 +273,7 @@ The write ceiling and the per-kind gates limit what the switchlet writes; see
    join token to `POST /enroll` and polls for the certificate every 5
    seconds. The key never leaves the switch. The request is stored in
    `enrollment.csr` and every attempt sends the same bytes, also after the
-   agent restarts: the provisioning server accepts a redeemed token again
+   switchlet restarts: the provisioning server accepts a redeemed token again
    only with the identical request and reports any other as
    `EnrollmentConflict`. A failed attempt is retried after 10 seconds, or
    after a minute once the provisioning server refused the token. The
@@ -306,7 +306,7 @@ The write ceiling and the per-kind gates limit what the switchlet writes; see
    generation of the old object is not confirmed. If the applied
    configuration broke the switch's path to kube-apiserver or its
    credentials, the write fails, and the engine (or the watchdog, if the
-   agent dies) rolls the generation back and latches it. An outage of
+   switchlet dies) rolls the generation back and latches it. An outage of
    kube-apiserver also makes the write fail, but does not latch the
    generation; see
    [API outage during confirmation](#api-outage-during-confirmation).
@@ -418,10 +418,10 @@ generation no longer lists keeps its configuration; only the record goes.
 #### System and management
 
 `system.ntp` and `system.snmp` become one request, `management` another. The
-agent applies them as described in
+switchlet applies them as described in
 [How it is applied](/usage/host-resources#how-it-is-applied):
 a 120-second deadline for the generation, and a rollback of the tables, the
-native files, the addresses, the routes and the MAC address. The agent needs
+native files, the addresses, the routes and the MAC address. The switchlet needs
 `host` in `--write-ceiling` and `--host-journal-dir`, and for the published
 image `--host-unit-dir`. Without them the generation is not applied.
 
@@ -458,12 +458,12 @@ SwitchConfig contains BGP. A switch
 Otherwise `frrMode` is empty and the mode is not checked: BGP on a switch in
 another mode then fails while it is applied, and the generation is rolled back.
 
-SNMP credentials are sent only to the agent's own transaction engine. They
+SNMP credentials are sent only to the switchlet's own transaction engine. They
 are never in the status, in a log, or in the output of `kubectl sonic diff`.
 
 #### ACLs, QoS and buffers
 
-Each part becomes a request of the agent, which checks it, verifies it and can
+Each part becomes a request of the switchlet, which checks it, verifies it and can
 roll it back:
 
 | SwitchConfig | Request |
@@ -474,15 +474,15 @@ roll it back:
 | `buffers.pools[]`, `buffers.profiles[]` | `BufferPool`, `BufferProfile` |
 | `ports[].buffers.priorityGroups[]`, `ports[].buffers.queues[]` | `BufferPG`, `BufferQueue` |
 
-- The agent needs `traffic-policy` in `--write-ceiling`, for example
+- The switchlet needs `traffic-policy` in `--write-ceiling`, for example
   `base,network,traffic-policy`. Without it the generation is not applied.
 - The limits of the kinds apply here too: see
   [ACL and QoS traffic policy](/usage/traffic-policy) and
   [Buffers](/usage/buffers). In particular, the rules of a bound ACL cannot
-  change, and the agent refuses QoS bindings and buffer writes when the
+  change, and the switchlet refuses QoS bindings and buffer writes when the
   switch's SONiC build does not provide the evidence it needs. A refused
   request rolls the whole generation back.
-- The agent writes ingress ACLs only, so an egress table is refused before
+- The switchlet writes ingress ACLs only, so an egress table is refused before
   anything is applied.
 - A routed port, or a member of a port channel, cannot have ACL, QoS or buffer
   rows of its own. Rows of other ports do not matter. See
@@ -501,9 +501,9 @@ What the switchlet does depends on `spec.mlag.mode`:
 
 - **`CheckOnly`, or no mode.** Nothing is written, deleted or claimed. MLAG
   configuration that the switch already has stays as it is. With a `checkID`,
-  the switchlet runs the agent's checks and reports in `status.mlag`. The rest
+  the switchlet runs its checks and reports in `status.mlag`. The rest
   of the generation is applied whatever the check says.
-- **`Apply`.** The section becomes one request. The agent repeats its checks before it writes. If they fail, the whole
+- **`Apply`.** The section becomes one request. The switchlet repeats its checks before it writes. If they fail, the whole
   generation is rolled back.
 
 An unknown mode is refused with `NotSupportedBySwitchlet`.
@@ -518,7 +518,7 @@ An unknown mode is refused with `NotSupportedBySwitchlet`.
 | `ConsumerNotReady` | No trusted, running `iccpd` and `mclagsyncd`, no [build manifest](mlag.md#trusted-build-manifest), or no container access |
 | `DependencyMissing` | A port channel, its members or the local address is missing, or the switch has another MLAG domain |
 | `PeerUnreachable` | The peer address is not reachable from the local address over a data port |
-| `ConfigurationConflict` | The section would change or remove MLAG configuration the switch has. The agent only adds to it |
+| `ConfigurationConflict` | The section would change or remove MLAG configuration the switch has. The switchlet only adds to it |
 | `CheckFailed` | The check could not run, for example because the switch was busy |
 
 While `CheckOnly` is set, the check runs every 30 seconds. The report is
@@ -557,7 +557,7 @@ Who owns what:
   policies and the UID of the `SwitchVLAN` (`spec.vlans[].reconcilePolicy`,
   `deletionPolicy`, `ownerID`). With [`Owned`](/usage/vlans#removing-members-owned) and `Delete`, only members and
   VLANs that this switch added for that `SwitchVLAN` are removed. A missing
-  policy means `Additive` and `Orphan`. `Delete` also needs the agent flag
+  policy means `Additive` and `Orphan`. `Delete` also needs the switchlet flag
   `--switchconfig-ownership-file`. A switchlet that cannot do what a
   `SwitchVLAN` asks for is reported in its
   [`Downgraded` condition](/usage/vlans#the-downgraded-condition).
@@ -626,13 +626,13 @@ does not find its own records: a VLAN of a `SwitchVLAN` with
 #### VXLAN, EVPN and DHCP relay
 
 `vxlan`, `vlans[].l2vni`, `evpnPeers` and `vlans[].dhcpRelay` come from `SwitchVXLANTunnel`, `SwitchVLANVNI`, `SwitchEVPN`, `SwitchEVPNPeer`
-and `SwitchDHCPRelay`. The agent needs
+and `SwitchDHCPRelay`. The switchlet needs
 `redundancy` in `--write-ceiling` for all but the relay. The checks and the
 order of [EVPN/VXLAN](/usage/evpn-vxlan#deployment-order) apply.
 
 **Peers come up last.** A generation can create BGP and EVPN peers with
 `adminState: Up`, also the first one of a new or reinstalled switch. A session
-must never run without its filters and limits, so the agent applies such a
+must never run without its filters and limits, so the switchlet applies such a
 generation in steps, inside one transaction:
 
 1. It writes everything, with the peers that have no session yet shut down.
@@ -708,7 +708,7 @@ generation that still runs out of time is rolled back.
 **Not removed.** An EVPN advertisement, an EVPN peer or a relay that a later
 generation no longer lists stays on the switch. Set peers
 to `Down` before you remove them. Mappings added to an advertisement that is
-already applied are refused by the agent and the generation is rolled back.
+already applied are refused by the switchlet and the generation is rolled back.
 
 #### Records that no switchlet wrote
 
@@ -764,7 +764,7 @@ that a changed value reaches the switch, the compiler counts the changes in
 
 `bgpPeers[].passwordSecretKey` is refused as `NotSupportedBySwitchlet`, and
 nothing of the generation is applied. The field is reserved: `SwitchBGPPeer`
-has no password field, so the compiler never sets it, and the agent's BGP backend cannot write a password. A password that is
+has no password field, so the compiler never sets it, and the switchlet's BGP backend cannot write a password. A password that is
 set on the switch by hand is not owned by the operator.
 
 ### Lost ownership record
@@ -774,7 +774,7 @@ record deletes nothing and reports `Configured` with reason
 `OwnershipUnknown` on every pass. The message names the annotation that
 confirms the claims of the applied generation, for example
 `sonic.k8c.io/confirm-ownership=4`. The switchlet then sends that generation
-once more with the confirmation, and the agent records its claims.
+once more with the confirmation, and the switchlet records its claims.
 
 If that transaction rolls back, the rollback restores the generation, so it
 stays reported as applied: `appliedGeneration` is unchanged,
@@ -803,7 +803,7 @@ switch stay frozen until the check has ended.
 
 After an inconclusive attempt:
 
-- The agent logs it. While kube-apiserver is unreachable, status cannot be
+- The switchlet logs it. While kube-apiserver is unreachable, status cannot be
   written. Once it is reachable, and before the generation is applied again,
   `Configured` turns `False` with reason `Inconclusive` and the attempt's
   number.
@@ -812,20 +812,20 @@ After an inconclusive attempt:
   applied.
 - At most 3 attempts are made: if the third is not confirmed either, the
   generation is latched. The count is kept in the transaction journal and survives an
-  agent restart. It is one count with the attempts that an agent restart, a
+  switchlet restart. It is one count with the attempts that a switchlet restart, a
   reboot or a switch that was not ready ended, each of which keeps its own
   limit (2 for restarts and reboots, 5 for not ready), so a mix of them can
   latch earlier. To apply a latched generation again, change the
   SwitchConfig.
 
 A rollback by the watchdog latches as before, and so does a deadline that
-passed while the agent was not running: neither can check kube-apiserver.
+passed while the switchlet was not running: neither can check kube-apiserver.
 
 ### Kept configuration of dropped objects
 
 With `--switchconfig-ownership-file`, a generation that drops an object
 deletes its configuration, except where the switch does not or cannot (see
-[Ownership and deletes](agent.md#ownership-and-deletes)). The generation is
+[Ownership and deletes](switchlet-reference.md#ownership-and-deletes)). The generation is
 then applied, with `Running` and `Persisted` `True`, but `Configured` is
 `False`, reason `DeleteBlocked`. The message names the claims, their first
 CONFIG_DB keys and the reason, for example a removed BGP instance. A staged
@@ -840,7 +840,7 @@ blocked for a reason that passes, such as a reference, is tried again with
 the next generation. For the rest, release the claims (see
 [Releasing kept configuration](switchcommand.md#releasing-kept-configuration)).
 
-Without the ownership record, the agent never deletes and does not report
+Without the ownership record, the switchlet never deletes and does not report
 what it kept; `kubectl sonic diff` still lists it as `Extra`.
 
 ### Re-enrollment after expiry
@@ -869,7 +869,7 @@ Bumping `spec.provisioningGeneration` gives the switch a new identity and
 revokes the old one, also while the old certificate is still valid: every
 request of the switchlet is then refused with `403 Forbidden`. After ZTP
 ran again and wrote the new identity's bootstrap, the switchlet re-enrolls
-as the new identity with its existing key, without an agent restart. It
+as the new identity with its existing key, without a switchlet restart. It
 reads the bootstrap (with the same `0600` checks as at start) every minute
 and at once when kube-apiserver refuses a request with `401` or `403`, and
 re-enrolls only if the bootstrap names a newer identity of the same
@@ -878,14 +878,14 @@ from the Switch object's UID:
 
 - a newer generation of the same object re-enrolls;
 - the same or an earlier generation is a stale bootstrap (an earlier ZTP
-  run, a restored file). It is logged and ignored, also at agent start, so
+  run, a restored file). It is logged and ignored, also at switchlet start, so
   that it can neither replace a newer identity nor block the start on a
   spent join token;
 - another object of the same name (the Switch was deleted and created
   again) cannot be ordered against the certificate's identity. The
   switchlet keeps its certificate while kube-apiserver accepts it and
   re-enrolls once kube-apiserver refuses it (see below);
-- a bootstrap for another switch name is logged and needs an agent restart.
+- a bootstrap for another switch name is logged and needs a switchlet restart.
 
 kube-apiserver refuses the certificate when it answers any request with
 `401 Unauthorized`, or when it answers the heartbeat's read of the
@@ -912,14 +912,14 @@ the switchlet renews its Lease and requests renewals as the new identity.
 This needs `--switchlet-renew-certificate` (default `true`), like
 re-enrollment after expiry.
 
-At agent start the switchlet enrolls before it starts when the bootstrap
+At switchlet start the switchlet enrolls before it starts when the bootstrap
 names a newer provisioning generation than its certificate (or another
 Switch object, with `--switchlet-renew-certificate=false`), although the
 certificate is still valid: the newer generation revoked it. It does not
 start until that enrollment succeeds: it applies no configuration and
 does not renew its Lease, and the switch keeps its last applied
 configuration. Every failed attempt is logged with its error, and at the
-first failure and then every 5 minutes the agent logs
+first failure and then every 5 minutes the switchlet logs
 `switchlet: not starting: ...` with both identities and what to do. If the
 join token in the bootstrap is spent or its window closed, open a new
 window for the new identity (`spec.enrollment.reopenWindow`, or

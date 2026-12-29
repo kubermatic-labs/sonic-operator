@@ -72,7 +72,7 @@ test-only: setup-envtest ## Run tests without generating manifests or code.
 # without it every test starts a Redis container with Docker.
 .PHONY: test-integration
 test-integration: setup-envtest controller-gen ## Run the integration-tagged tests.
-	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test -tags integration -timeout 30m ./internal/agent/...
+	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test -tags integration -timeout 30m ./internal/switchlet/...
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test -tags integration -timeout 30m -run '(Schema|APIRoundTrip)$$' ./internal/controller
 
 .PHONY: test
@@ -116,7 +116,7 @@ VLAB_LINT_FILES = test/vlab/*.sh test/vlab/scenarios/*.sh
 WORKFLOW_LINT_FILES = .github/workflows/vlab.yml .github/workflows/release.yml .github/workflows/publish-docker.yml .github/workflows/release-drafter.yml
 
 .PHONY: vlab-up
-vlab-up: ## Bring up the virtual lab (CLOS lab, agents, CRDs and the manager from this checkout).
+vlab-up: ## Bring up the virtual lab (CLOS lab, switchlets, CRDs and the manager from this checkout).
 	test/vlab/up.sh
 
 .PHONY: vlab-test
@@ -162,8 +162,8 @@ check-license: addlicense ## Check that every file has a license header present.
 proto: protoc-gen-go goimports
 	@echo "Generating protobuf files..."
 	protoc --plugin=protoc-gen-go=$(PROTOC_GEN_GO) --go_out=. --go_opt=paths=source_relative \
-		internal/agent/agentpb/messages.proto
-	$(GOIMPORTS) -w internal/agent/agentpb
+		internal/switchlet/switchletpb/messages.proto
+	$(GOIMPORTS) -w internal/switchlet/switchletpb
 
 ##@ Build
 
@@ -180,30 +180,30 @@ COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null)
 # or the release tool's clean-source check fails.
 .PHONY: host-artifact-binaries
 # Set RELEASE_BUILD_TAGS=legacy_release to declare only the eight legacy
-# capabilities, for releases that must stay readable by agents predating the
+# capabilities, for releases that must stay readable by switchlets predating the
 # imported MAC unit reader.
 RELEASE_BUILD_TAGS ?=
 HOST_ARTIFACT_DIR ?= bin/host-artifact-release
 host-artifact-binaries: ## Build the four Linux amd64 host artifact binaries from a clean checkout.
 	test -z "$$(git status --porcelain --untracked-files=normal)"
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=true -tags='$(RELEASE_BUILD_TAGS)' -ldflags='-s -w' -o $(HOST_ARTIFACT_DIR)/agent ./cmd/agent
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=true -tags='$(RELEASE_BUILD_TAGS)' -ldflags='-s -w' -o $(HOST_ARTIFACT_DIR)/switchlet ./cmd/switchlet
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=true -tags='$(RELEASE_BUILD_TAGS)' -ldflags='-s -w' -o $(HOST_ARTIFACT_DIR)/supervisor ./cmd/artifact-supervisor
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=true -tags='$(RELEASE_BUILD_TAGS)' -ldflags='-s -w' -o $(HOST_ARTIFACT_DIR)/watchdog ./cmd/host-recovery
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=true -tags='$(RELEASE_BUILD_TAGS)' -ldflags='-s -w' -o $(HOST_ARTIFACT_DIR)/controller ./cmd
 
 # The host-artifact-v1 release metadata for the binaries in HOST_ARTIFACT_DIR,
-# written content-addressed to HOST_ARTIFACT_RELEASE_OUT. The candidate agent is
+# written content-addressed to HOST_ARTIFACT_RELEASE_OUT. The candidate switchlet is
 # also its own fallback, as in docs/site-artifacts.md.
-HOST_ARTIFACT_RELEASE_OUT ?= config/agent/releases
+HOST_ARTIFACT_RELEASE_OUT ?= config/switchlet/releases
 .PHONY: host-artifact-release
 host-artifact-release: host-artifact-binaries ## Build the host artifact binaries and generate their host-artifact-v1 release metadata.
 	go run ./hack/host-artifact-release \
 		--out $(HOST_ARTIFACT_RELEASE_OUT) \
-		--agent $(HOST_ARTIFACT_DIR)/agent \
+		--switchlet $(HOST_ARTIFACT_DIR)/switchlet \
 		--supervisor $(HOST_ARTIFACT_DIR)/supervisor \
 		--watchdog $(HOST_ARTIFACT_DIR)/watchdog \
 		--controller $(HOST_ARTIFACT_DIR)/controller \
-		--fallbacks $(HOST_ARTIFACT_DIR)/agent
+		--fallbacks $(HOST_ARTIFACT_DIR)/switchlet
 
 # Release builds of kubectl-sonic. RELEASE_DIR must be ignored by git or
 # outside the checkout.
@@ -224,9 +224,9 @@ docs: crd-ref-docs ## Generate API reference documentation.
 	$(CRD_REF_DOCS) --source-path=./api/v1alpha1 --config=./hack/api-reference/config.yaml --renderer=markdown --output-path=./docs/api-reference/api.md
 
 
-.PHONY: build-agent
-build-agent: fmt vet ## Build agent binary.
-	go build -o bin/agent_server cmd/agent/main.go
+.PHONY: build-switchlet
+build-switchlet: fmt vet ## Build switchlet binary.
+	go build -o bin/switchlet cmd/switchlet/main.go
 	go build -o bin/sonic-operator-host-recovery ./cmd/host-recovery
 
 .PHONY: kubectl-sonic
@@ -234,7 +234,7 @@ kubectl-sonic: fmt vet ## Build the kubectl sonic plugin.
 	go build -o bin/kubectl-sonic ./cmd/kubectl-sonic
 
 .PHONY: build
-build: manifests generate fmt vet build-agent kubectl-sonic ## Build manager binary.
+build: manifests generate fmt vet build-switchlet kubectl-sonic ## Build manager binary.
 	go build -o bin/manager ./cmd
 
 

@@ -18,7 +18,7 @@ func TestBGPPeerImportPrefixesWireShape(t *testing.T) {
 			ImportPrefixes: prefixes,
 		}}
 	}
-	// Unset: the field must not be sent, older agents reject unknown fields.
+	// Unset: the field must not be sent, older switchlets reject unknown fields.
 	r, _, err := networkDesired("BGPPeer", peer())
 	if err != nil {
 		t.Fatal(err)

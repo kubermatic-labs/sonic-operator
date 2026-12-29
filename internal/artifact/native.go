@@ -65,10 +65,10 @@ func (n *Native) Preflight(Bundle) error {
 		return err
 	}
 	// Only a unit the supervisor generated can be restored. Its exact bytes also
-	// mean that no journal of the installed agent is dropped or moved.
-	unit, _, err := n.Engine.read(agentUnitPath)
+	// mean that no journal of the installed switchlet is dropped or moved.
+	unit, _, err := n.Engine.read(switchletUnitPath)
 	if err != nil {
-		return fmt.Errorf("installed agent unit unreadable")
+		return fmt.Errorf("installed switchlet unit unreadable")
 	}
 	_, err = releaseSwitchletOptions(unit)
 	return err
@@ -83,7 +83,7 @@ func (n *Native) Finalize() error {
 func (n *Native) PID() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	out, err := n.command(ctx, "/usr/bin/systemctl", "show", "--property=MainPID", "--value", "sonic-operator-agent.service")
+	out, err := n.command(ctx, "/usr/bin/systemctl", "show", "--property=MainPID", "--value", "sonic-operator-switchlet.service")
 	if err != nil {
 		return ""
 	}
@@ -119,10 +119,10 @@ func (n *Native) Uptime() time.Duration {
 func (n *Native) Health() error {
 	return n.health(false)
 }
-func (n *Native) AgentRecoveryHealth() error { return n.health(true) }
+func (n *Native) SwitchletRecoveryHealth() error { return n.health(true) }
 
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
-func (n *Native) health(agentOnly bool) error {
+func (n *Native) health(switchletOnly bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	command := func(name string, args ...string) ([]byte, error) { return n.command(ctx, name, args...) }
@@ -141,7 +141,7 @@ func (n *Native) health(agentOnly bool) error {
 		copy.Phase = "Confirmed"
 		j = &copy
 	}
-	if agentOnly {
+	if switchletOnly {
 		copy := *j
 		copy.Phase = "RollingBack"
 		if j.BootPriorPhase != "" && j.Active != nil {
@@ -157,31 +157,31 @@ func (n *Native) health(agentOnly bool) error {
 	if err := e.verifyProvisioned(); err != nil {
 		return err
 	}
-	for _, service := range []string{"sonic-operator-agent.service", "sonic-operator-artifact-supervisor.service"} {
+	for _, service := range []string{"sonic-operator-switchlet.service", "sonic-operator-artifact-supervisor.service"} {
 		if _, err := command("/usr/bin/systemctl", "is-enabled", "--quiet", service); err != nil {
 			return err
 		}
 	}
 	pid := n.PID()
-	if pid == "" || (agentMutation(j) && j.Phase != "RollingBack" && j.PreviousPID != "" && pid == j.PreviousPID) {
-		return fmt.Errorf("restarted agent process not verified")
+	if pid == "" || (switchletMutation(j) && j.Phase != "RollingBack" && j.PreviousPID != "" && pid == j.PreviousPID) {
+		return fmt.Errorf("restarted switchlet process not verified")
 	}
-	if agentMutation(j) && j.Phase == "RollingBack" && j.RollbackPID != "" && pid == j.RollbackPID {
-		return fmt.Errorf("recovered agent process has not restarted")
+	if switchletMutation(j) && j.Phase == "RollingBack" && j.RollbackPID != "" && pid == j.RollbackPID {
+		return fmt.Errorf("recovered switchlet process has not restarted")
 	}
 	// /proc/PID/exe is a kernel magic symlink, read only here with a validated PID.
 	running, err := os.Open("/proc/" + pid + "/exe")
 	if err != nil {
-		return fmt.Errorf("running agent executable unavailable")
+		return fmt.Errorf("running switchlet executable unavailable")
 	}
 	data, err := io.ReadAll(io.LimitReader(running, MaxBundleBytes+1))
 	_ = running.Close()
 	if err != nil || len(data) > MaxBundleBytes {
-		return fmt.Errorf("running agent executable unreadable")
+		return fmt.Errorf("running switchlet executable unreadable")
 	}
-	installed, _, err := e.read(agentBinaryPath)
+	installed, _, err := e.read(switchletBinaryPath)
 	if err != nil || Digest(data) != Digest(installed) {
-		return fmt.Errorf("running and installed agent executables differ")
+		return fmt.Errorf("running and installed switchlet executables differ")
 	}
 	if err := validateRelease(e.accepted(j), Digest(data)); err != nil {
 		return err
@@ -205,7 +205,7 @@ func (n *Native) health(agentOnly bool) error {
 			}
 			commandLine, err := os.ReadFile("/proc/" + pid + "/cmdline")
 			if err != nil || expected == "" || strings.Join(strings.Split(strings.TrimRight(string(commandLine), "\x00"), "\x00"), " ") != expected {
-				return fmt.Errorf("active agent options differ from declared unit")
+				return fmt.Errorf("active switchlet options differ from declared unit")
 			}
 		}
 	}
@@ -221,13 +221,13 @@ func (n *Native) RestoreBootRuntime() error {
 	}
 	return n.Engine.Health()
 }
-func (n *Native) ActivateAgentRecovery() error {
+func (n *Native) ActivateSwitchletRecovery() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := n.command(ctx, "/usr/bin/systemctl", "daemon-reload"); err != nil {
 		return err
 	}
-	_, err := n.command(ctx, "/usr/bin/systemctl", "--no-block", "restart", "sonic-operator-agent.service")
+	_, err := n.command(ctx, "/usr/bin/systemctl", "--no-block", "restart", "sonic-operator-switchlet.service")
 	return err
 }
 func (n *Native) Activate() error {
@@ -241,14 +241,14 @@ func (n *Native) Activate() error {
 	if _, err := n.command(ctx, "/usr/bin/systemctl", "daemon-reload"); err != nil {
 		return err
 	}
-	if _, err := n.command(ctx, "/usr/bin/systemctl", "enable", "sonic-operator-agent.service"); err != nil {
+	if _, err := n.command(ctx, "/usr/bin/systemctl", "enable", "sonic-operator-switchlet.service"); err != nil {
 		return err
 	}
-	// Nonblocking is essential during ordered boot: the agent is After this
-	// supervisor, whose readiness must not wait on the agent startup job.
-	if !agentMutation(j) {
+	// Nonblocking is essential during ordered boot: the switchlet is After this
+	// supervisor, whose readiness must not wait on the switchlet startup job.
+	if !switchletMutation(j) {
 		return nil
 	}
-	_, err = n.command(ctx, "/usr/bin/systemctl", "--no-block", "restart", "sonic-operator-agent.service")
+	_, err = n.command(ctx, "/usr/bin/systemctl", "--no-block", "restart", "sonic-operator-switchlet.service")
 	return err
 }

@@ -49,7 +49,7 @@ sl::ensure_switchlet
 P="vlab-096"
 VRF="Vrf096"
 SAVED="/etc/sonic/config_db.json"
-UNIT="sonic-operator-agent.service"
+UNIT="sonic-operator-switchlet.service"
 
 REPORT="${VLAB_ARTIFACTS_DIR}/scenarios/first-boot-cleanup.log"
 mkdir -p "${REPORT%/*}"

@@ -31,13 +31,13 @@ sl::require
 sl::pick
 P="vlab-095"
 VRF="Vrf095"
-FILES="/usr/local/sbin/sonic-operator-agent /usr/local/sbin/sonic-operator-host-recovery /etc/systemd/system/sonic-operator-agent.service /etc/systemd/system/sonic-operator-host-recovery.service /etc/systemd/system/sonic-operator-host-recovery.timer /etc/sonic/sonic-operator-host-recovery.json ${SL_BOOTSTRAP}"
+FILES="/usr/local/sbin/sonic-operator-switchlet /usr/local/sbin/sonic-operator-host-recovery /etc/systemd/system/sonic-operator-switchlet.service /etc/systemd/system/sonic-operator-host-recovery.service /etc/systemd/system/sonic-operator-host-recovery.timer /etc/sonic/sonic-operator-host-recovery.json ${SL_BOOTSTRAP}"
 
 cleanup() {
   set +e
   kubectl delete switchvrf "${P}" --ignore-not-found --wait=false >/dev/null 2>&1
   mkdir -p "${VLAB_ARTIFACTS_DIR}/switches/${SL_SW}"
-  vlab::ssh "${SL_IP}" "sudo journalctl --no-pager -u sonic-operator-agent.service -u sonic-operator-host-recovery.service" \
+  vlab::ssh "${SL_IP}" "sudo journalctl --no-pager -u sonic-operator-switchlet.service -u sonic-operator-host-recovery.service" \
     >"${VLAB_ARTIFACTS_DIR}/switches/${SL_SW}/ztp-install.log" 2>&1
 }
 trap cleanup EXIT
@@ -81,7 +81,7 @@ sl::wait_applied "${SL_SW}" "${before}" "${SL_SW}: generation with ${VRF} from t
 sl::vrf_exists "${SL_IP}" "${VRF}" || vlab::die "${SL_SW}: VRF|${VRF} is not in CONFIG_DB"
 
 # 3. The window is spent, so this script carries no token.
-main_pid() { vlab::ssh "${SL_IP}" "systemctl show --property=MainPID --value sonic-operator-agent.service" | tr -d '\r'; }
+main_pid() { vlab::ssh "${SL_IP}" "systemctl show --property=MainPID --value sonic-operator-switchlet.service" | tr -d '\r'; }
 pid="$(main_pid)"
 sl::run_ztp "${gen}" || vlab::die "${SL_SW}: the second ZTP run failed"
 [[ -n "${pid}" && "${pid}" != 0 && "$(main_pid)" == "${pid}" ]] || vlab::die "${SL_SW}: the second ZTP run restarted the switchlet"

@@ -20,7 +20,7 @@ import (
 // Subnet is a Layer-2 segment of a VPC, stretched over EVPN. The intent
 // compiler produces, per switch of the VPC, a SwitchVLAN and a SwitchVLANVNI,
 // in Manage policy and owned by the Subnet. It produces no gateway VLAN
-// interface while the switch agent does not support IRB (condition Gateway).
+// interface while the switchlet does not support IRB (condition Gateway).
 type SubnetApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:",inline"`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`

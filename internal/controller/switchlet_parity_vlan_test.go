@@ -9,8 +9,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 // The switchlet derives from a compiled SwitchConfig the VLAN requests
@@ -28,7 +28,7 @@ func TestSwitchletSendsTheRecordedVLANs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sent := map[string]*agent.NetworkRequest{}
+	sent := map[string]*swtypes.NetworkRequest{}
 	for _, e := range d.Entries {
 		sent[e.Source] = e.Network
 	}

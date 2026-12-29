@@ -16,7 +16,7 @@ var trafficName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
 var trafficQoSName = regexp.MustCompile(`^[A-Za-z0-9][-A-Za-z0-9_]{0,31}$`)
 
 // trafficDesired mirrors admission checks for fake/admission-bypassing callers.
-// Device-dependent bounds and applied dependency evidence belong to agent preflight.
+// Device-dependent bounds and applied dependency evidence belong to switchlet preflight.
 //
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
 func trafficDesired(spec any) (string, error) {

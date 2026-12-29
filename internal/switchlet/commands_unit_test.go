@@ -13,22 +13,22 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchcommand"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 // observingCommander answers Observe: every entry whose owner ID is in
 // drifted differs, every other one is in sync.
 type observingCommander struct {
 	fakeCommander
-	drifted func(e agent.SwitchConfigEntry) bool
+	drifted func(e swtypes.SwitchConfigEntry) bool
 }
 
-func (o *observingCommander) Observe(_ context.Context, e agent.SwitchConfigEntry) (*agent.NetworkResult, error) {
+func (o *observingCommander) Observe(_ context.Context, e swtypes.SwitchConfigEntry) (*swtypes.NetworkResult, error) {
 	if o.drifted != nil && o.drifted(e) {
-		return &agent.NetworkResult{Exists: true, Observed: json.RawMessage(`{"drifted":true,"password":"s3cret"}`)}, nil
+		return &swtypes.NetworkResult{Exists: true, Observed: json.RawMessage(`{"drifted":true,"password":"s3cret"}`)}, nil
 	}
-	return &agent.NetworkResult{Exists: true, ConfigurationVerified: true, Observed: e.Network.Spec}, nil
+	return &swtypes.NetworkResult{Exists: true, ConfigurationVerified: true, Observed: e.Network.Spec}, nil
 }
 
 // diffSwitchlet returns a switchlet whose watch holds sc, without an API.
@@ -60,7 +60,7 @@ func TestDiffReportStaysParseableAtTheOutputLimit(t *testing.T) {
 	sc := bigSwitchConfig(400)
 
 	// Few drift: the report lists only those, with desired and observed.
-	few := &observingCommander{drifted: func(e agent.SwitchConfigEntry) bool { return strings.Contains(string(e.Network.Spec), "10.0.7.0/24") }}
+	few := &observingCommander{drifted: func(e swtypes.SwitchConfigEntry) bool { return strings.Contains(string(e.Network.Spec), "10.0.7.0/24") }}
 	out := &switchcommand.LimitedBuffer{Limit: DefaultCommandOutput}
 	note, err := diffSwitchlet(t, sc, few).diff(t.Context(), out, DefaultCommandOutput)
 	if err != nil {
@@ -81,7 +81,7 @@ func TestDiffReportStaysParseableAtTheOutputLimit(t *testing.T) {
 	}
 
 	// Everything drifts: the report is cut at an entry boundary.
-	all := &observingCommander{drifted: func(agent.SwitchConfigEntry) bool { return true }}
+	all := &observingCommander{drifted: func(swtypes.SwitchConfigEntry) bool { return true }}
 	out = &switchcommand.LimitedBuffer{Limit: DefaultCommandOutput}
 	note, err = diffSwitchlet(t, sc, all).diff(t.Context(), out, DefaultCommandOutput)
 	if err != nil {

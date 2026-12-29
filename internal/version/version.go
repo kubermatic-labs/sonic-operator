@@ -7,7 +7,7 @@
 // later). Builds without a checkout, such as the container images, pass the
 // version and commit with -ldflags -X instead.
 //
-// The host artifact binaries (agent, supervisor, watchdog, controller) must
+// The host artifact binaries (switchlet, supervisor, watchdog, controller) must
 // never be built with -X: the release bundle generator refuses any link-time
 // override and reads the commit from the Go VCS provenance itself. This
 // package only reports a version; it is not release provenance.

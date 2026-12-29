@@ -24,7 +24,7 @@ verified alongside the rest of your switch configuration.
 ## Prerequisites
 
 `managementPolicy: Manage` needs `host` in the
-[write ceiling](agent.md#local-write-ceiling) of the switchlet, which is not in the
+[write ceiling](switchlet-reference.md#local-write-ceiling) of the switchlet, which is not in the
 default ceiling of a switch that ZTP installs, and `--switchconfig-transactions`,
 `--host-journal-dir` and, for the published image, `--host-unit-dir`.
 
@@ -32,7 +32,7 @@ You also need:
 
 - A qualified host profile installed on the switch (see
   [Qualified native inputs](#qualified-native-inputs)).
-- The [rollback watchdog](agent.md#independent-rollback-watchdog), built from the
+- The [rollback watchdog](switchlet-reference.md#independent-rollback-watchdog), built from the
   same release: its heartbeat must cover the `management` and `system` table groups.
   The ZTP installation installs both.
 
@@ -102,7 +102,7 @@ spec:
       limit: 3              # ... during the first 3 clock updates after start
 ```
 
-- The agent owns `/etc/chrony/conf.d/sonic-operator-makestep.conf`. It writes the
+- The switchlet owns `/etc/chrony/conf.d/sonic-operator-makestep.conf`. It writes the
   file with fixed content (`makestep <thresholdSeconds> <limit>` plus a header) and
   restarts chronyd through the normal activation. Omitting `makeStep` removes the
   file.
@@ -169,7 +169,7 @@ spec:
 | Passphrases | 8–64 printable ASCII characters without whitespace, `"`, `'`, `\`, `#`, `@` or `:` |
 
 SONiC's `snmpd.conf.j2` renders passphrases as unquoted Net-SNMP tokens, so the
-agent rejects anything outside these rules instead of quoting it. Like communities,
+switchlet rejects anything outside these rules instead of quoting it. Like communities,
 passphrases are stored in plaintext in CONFIG_DB and `/etc/sonic/config_db.json`,
 which is how SONiC stores them natively.
 
@@ -253,8 +253,8 @@ directory private (0700).
   commit-confirm deadline instead of the default 60 seconds (the longest deadline of
   the generation's table groups wins; deadlines are not added up). 30 seconds of the
   120 are kept for the confirmation, so applying and verifying may take 90.
-  For management, a changed MAC cycles the link, the agent pings every gateway, and the switchlet must reach kube-apiserver again over a new connection. For system, the
-  agent renders the NTP and SNMP configuration with `sonic-cfggen` several times and
+  For management, a changed MAC cycles the link, the switchlet pings every gateway, and the switchlet must reach kube-apiserver again over a new connection. For system, the
+  switchlet renders the NTP and SNMP configuration with `sonic-cfggen` several times and
   restarts the NTP daemon and the SNMP container, which took more than 45 seconds on a
   Dell Z9100. When the time runs out,
   the rollback reason says `out of time` and names the deadline.
@@ -284,10 +284,10 @@ directory private (0700).
 - **External programs.** The host kinds need the switch's programs
   (`sonic-cfggen`, `python3` for the daemon check, `chronyd`, `chronyc` or
   `ntpq`, and `ip` for the `eth0` writes) and the qualified host profile. The
-  published agent image has none of them; with `--host-unit-dir` the agent
+  published switchlet image has none of them; with `--host-unit-dir` the switchlet
   runs them on the host as systemd transient units (see
-  [Host units](agent.md#host-units)). SNMP also needs
-  [SONiC container access](agent.md#sonic-container-access). When one is
+  [Host units](switchlet-reference.md#host-units)). SNMP also needs
+  [SONiC container access](switchlet-reference.md#sonic-container-access). When one is
   missing, the change, and a rollback that needs it, is refused before
   anything is written, naming what is missing, and the
   generation is rolled back.
@@ -295,14 +295,14 @@ directory private (0700).
 ## The rollback watchdog
 
 Management changes can cut off connectivity, so rollback runs on the switch itself,
-independently of the agent and Kubernetes. The ZTP installation installs the
-watchdog; the steps below are for an agent that you install yourself.
+independently of the switchlet and Kubernetes. The ZTP installation installs the
+watchdog; the steps below are for a switchlet that you install yourself.
 
 ### Installation
 
-1. Build and install `sonic-operator-host-recovery` separately from the agent.
-2. Install and enable the service and timer from `config/agent/`.
-3. Do not include it in agent self-updates. It must keep running while the agent is
+1. Build and install `sonic-operator-host-recovery` separately from the switchlet.
+2. Install and enable the service and timer from `config/switchlet/`.
+3. Do not include it in switchlet self-updates. It must keep running while the switchlet is
    down.
 4. Create its configuration at `/etc/sonic/sonic-operator-host-recovery.json`,
    owned by root with mode 0600:
@@ -321,11 +321,11 @@ Requirements for this configuration:
 
 - These paths must match every reader and writer. Keep all
   cooperating journals. The switchlet also needs `"transactionJournalDir": "/host/sonic-operator-transaction-journal"`, the
-  agent's transaction journal, so that the watchdog is also the independent
+  switchlet's transaction journal, so that the watchdog is also the independent
   rollback watchdog of SwitchConfig transactions.
 - The host journal directory must already exist as a private, root-owned directory.
-- The agent requires exactly the same configuration before it enables host writes.
-- Keep `--host-journal-dir` configured on every cooperating agent after first use.
+- The switchlet requires exactly the same configuration before it enables host writes.
+- Keep `--host-journal-dir` configured on every cooperating switchlet after first use.
 - Overlapping journal locations are rejected.
 - Existing data in `/var/lib/sonic-operator/host` needs a deliberate migration. It is
   never adopted, copied or removed automatically.
@@ -333,7 +333,7 @@ Requirements for this configuration:
 The standalone command uses `NewRecoveryEngine(RecoveryConfig, backend)` to bind the
 host journal and every configured dependency journal before creating the native
 backend and engine, so dependency recovery uses the same host path even when the
-agent is absent.
+switchlet is absent.
 
 ### Writer exclusion
 
@@ -347,13 +347,13 @@ publication and dispatch:
 5. host journal
 
 A read of the host settings can take seconds on a slow switch, so it does not hold
-the host journal lock meanwhile. The agent reads the host record, observes the
+the host journal lock meanwhile. The switchlet reads the host record, observes the
 switch without the lock, and then takes the lock again: it returns the observation
 only if the record file, the artifact reservation, the transaction journal and the
 host installation are the same as before. Otherwise it discards the observation and
 observes once more under the lock. It observes under the lock from the start while a
 management change, a SwitchConfig transaction or an artifact operation is pending,
-and for management settings of a switch with an imported boot MAC hook. An agent runs
+and for management settings of a switch with an imported boot MAC hook. A switchlet runs
 one such observation at a time.
 
 While management has a pending transaction, other network, VLAN, breakout and
@@ -421,7 +421,7 @@ consumers. Their paths are fixed in code.
 | NTP | `ntp-generator`, `ntp-startup`, `ntp-daemon` |
 | SNMP | `snmp-init`, `snmp-startup`, `snmp-importer`, `snmp-supervisor-template`, `snmp-daemon`, `snmp-library` |
 
-The two profiles in `config/agent/profiles/` contain hashes measured read-only on the
+The two profiles in `config/switchlet/profiles/` contain hashes measured read-only on the
 supported image families:
 
 | SONiC image | NTP backend | Template |
@@ -507,6 +507,6 @@ It reads its targets from these environment variables (see the test for details)
 ```sh
 SONIC_HOST_READONLY_QUALIFY=1 \
 SONIC_HOST_SSH_ROOT=/path/to/sonic \
-GOMAXPROCS=3 go test -p 2 ./internal/agent/host \
+GOMAXPROCS=3 go test -p 2 ./internal/switchlet/host \
   -run '^TestNativeReadOnlyQualification$' -v -count=1
 ```

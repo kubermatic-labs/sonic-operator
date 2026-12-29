@@ -85,18 +85,18 @@ A `Subnet` has a third condition, `Gateway`. It is `False` with reason `IRBNotSu
 
 ## No gateway yet
 
-A `Subnet` is a Layer-2 segment stretched over EVPN, **without a routed gateway**. The switch agent refuses a VLAN interface (`Vlan<id>`, an SVI) on a VLAN that has an L2VNI mapping, whichever of the two is written first, because it does not support IRB. A `SwitchConfig` generation that contains both fails on the second one and, with the transaction engine, is rolled back, so that every other change to that switch is held as long as the Subnet exists. The intent compiler therefore produces no gateway `SwitchL3Interface`; `spec.gateway` is validated and reported in the `Gateway` condition, but not configured. A gateway `SwitchL3Interface` produced by an earlier version is deleted.
+A `Subnet` is a Layer-2 segment stretched over EVPN, **without a routed gateway**. The switchlet refuses a VLAN interface (`Vlan<id>`, an SVI) on a VLAN that has an L2VNI mapping, whichever of the two is written first, because it does not support IRB. A `SwitchConfig` generation that contains both fails on the second one and, with the transaction engine, is rolled back, so that every other change to that switch is held as long as the Subnet exists. The intent compiler therefore produces no gateway `SwitchL3Interface`; `spec.gateway` is validated and reported in the `Gateway` condition, but not configured. A gateway `SwitchL3Interface` produced by an earlier version is deleted.
 
 Consequences:
 
 - Hosts in a Subnet reach each other across leaves (L2VNI), but nothing routes for them: traffic between Subnets, and between a Subnet and an `External`, has no gateway.
 - An `External`'s BGP instance carries the VPC's Subnet prefixes as `network` statements. With no connected route for them in the VRF, FRR does not advertise them (`bgp network import-check`, FRR's default); the external router's routes are still imported into the VRF.
 
-Gateways need agent support for an SVI on an L2VNI VLAN (asymmetric or symmetric IRB), with tests on switches. That change to the agent's checks is outside the intent layer.
+Gateways need switchlet support for an SVI on an L2VNI VLAN (asymmetric or symmetric IRB), with tests on switches. That change to the switchlet's checks is outside the intent layer.
 
 ## Adding a Subnet to a running fabric
 
-The switch agent applies a new or changed L2VNI mapping only while no BGP neighbor of the switch is up, once EVPN advertisement (`advertise-all-vni`) is enabled: otherwise it refuses the mapping (`shutdown neighbors before initialized mapping changes`). This holds for every `SwitchVLANVNI`, also for those a Subnet produces. On a leaf whose EVPN and BGP neighbors are up, a new Subnet's `SwitchVLANVNI` is therefore refused at apply time: the generation fails (with the transaction engine it is rolled back, and other changes to that leaf are held until the generation applies), the `SwitchVLANVNI` and its Subnet report `Applied=False` with the agent's message. To add a Subnet, the platform team has to take the leaf's BGP neighbors down for the change (`adminState: Down` on its `SwitchBGPPeer`s), one leaf at a time, and bring them up again. Adding mappings to a running leaf without that needs an agent change.
+The switchlet applies a new or changed L2VNI mapping only while no BGP neighbor of the switch is up, once EVPN advertisement (`advertise-all-vni`) is enabled: otherwise it refuses the mapping (`shutdown neighbors before initialized mapping changes`). This holds for every `SwitchVLANVNI`, also for those a Subnet produces. On a leaf whose EVPN and BGP neighbors are up, a new Subnet's `SwitchVLANVNI` is therefore refused at apply time: the generation fails (with the transaction engine it is rolled back, and other changes to that leaf are held until the generation applies), the `SwitchVLANVNI` and its Subnet report `Applied=False` with the switchlet's message. To add a Subnet, the platform team has to take the leaf's BGP neighbors down for the change (`adminState: Down` on its `SwitchBGPPeer`s), one leaf at a time, and bring them up again. Adding mappings to a running leaf without that needs a switchlet change.
 
 ## The fabric underlay
 
@@ -253,7 +253,7 @@ The produced device resources' status-only updates that cannot change their inte
 
 ## Limits of schema version 1
 
-- **No gateway (no IRB).** The switch agent refuses a VLAN interface on an L2VNI VLAN, so Subnets have no gateway (see [No gateway yet](#no-gateway-yet)). Once the agent supports it, schema version 1 still has no L3VNI, so only asymmetric IRB is possible: every Subnet of a VPC is configured on every switch of the VPC.
+- **No gateway (no IRB).** The switchlet refuses a VLAN interface on an L2VNI VLAN, so Subnets have no gateway (see [No gateway yet](#no-gateway-yet)). Once the switchlet supports it, schema version 1 still has no L3VNI, so only asymmetric IRB is possible: every Subnet of a VPC is configured on every switch of the VPC.
 - **No anycast gateway MAC.** Schema version 1 cannot set a shared gateway MAC (SAG); with gateways, hosts would see a different gateway MAC per leaf.
 - **New Subnets need the leaf's BGP neighbors down** while the mapping is applied (see [Adding a Subnet to a running fabric](#adding-a-subnet-to-a-running-fabric)).
 - **No route leaking.** `VPCPeering` is validated but produces nothing; an `External` serves exactly one VPC.

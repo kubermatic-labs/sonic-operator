@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
 )
 
 const (
@@ -116,7 +116,7 @@ def get_paths_to_platform_and_hwsku_dirs():
 	h.write("bin/config", strings.ReplaceAll(configCLIStub, "ROOT", h.root), 0o755)
 	h.write("bin/ip", "#!/bin/sh\ncat "+h.path("address")+" 2>/dev/null || true\n", 0o755)
 	systemctl := h.read("bin/systemctl")
-	h.write("bin/systemctl", strings.Replace(systemctl, "#!/bin/bash\n", "#!/bin/bash\nif [ \"$*\" = \"is-active --quiet sonic-operator-agent.service\" ]; then test -e "+h.path(testUnitPath)+"; exit; fi\n", 1), 0o755)
+	h.write("bin/systemctl", strings.Replace(systemctl, "#!/bin/bash\n", "#!/bin/bash\nif [ \"$*\" = \"is-active --quiet sonic-operator-switchlet.service\" ]; then test -e "+h.path(testUnitPath)+"; exit; fi\n", 1), 0o755)
 	h.edit = func(script string) string {
 		script = strings.ReplaceAll(script, `"/sys/class/net/"`, `"`+h.path("net")+`/"`)
 		return strings.Replace(script, "WAIT = 90 ", "WAIT = 0 ", 1)
@@ -195,7 +195,7 @@ func TestGeneratedScriptOrdersTheBaseConfiguration(t *testing.T) {
 	}
 	last := -1
 	for _, c := range []string{"config interface breakout Ethernet0", "config interface breakout Ethernet4", "config hostname",
-		"systemctl restart bgp.service", "systemctl restart sonic-operator-agent.service"} {
+		"systemctl restart bgp.service", "systemctl restart sonic-operator-switchlet.service"} {
 		at := strings.Index(h.calls(), c)
 		if at <= last {
 			t.Fatalf("%q is missing or out of order:\n%s", c, h.calls())
@@ -248,7 +248,7 @@ func TestGeneratedScriptRefusesBreakouts(t *testing.T) {
 		"no saved file":     {func(h *ztpHost) { h.write(testSaved, "[]", 0o644) }, "is not a saved configuration"},
 		"unreadable state":  {func(h *ztpHost) { h.write("live.json", "not json", 0o644) }, "cannot read the running configuration"},
 		"ran a switchlet":   {func(h *ztpHost) { h.write(testTxnDir+"/journal.json", `{"version":1}`, 0o600) }, "applied only at first boot"},
-		"switchlet runs":    {func(h *ztpHost) { h.write(testUnitPath, "", 0o600) }, "sonic-operator-agent.service runs"},
+		"switchlet runs":    {func(h *ztpHost) { h.write(testUnitPath, "", 0o600) }, "sonic-operator-switchlet.service runs"},
 		"port not up yet":   {func(h *ztpHost) { h.write("no-oid", "", 0o600) }, "orchagent has not created Ethernet0"},
 		"port carries ZTP": {func(h *ztpHost) {
 			h.write("address", "5: Ethernet0    inet 192.0.2.5/24 scope global Ethernet0", 0o600)

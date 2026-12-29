@@ -243,9 +243,9 @@ func (e *Engine) switchletBundle(ctx context.Context, r SwitchletRequest) (Bundl
 	if !shaPattern.MatchString(r.SHA256) {
 		return b, fmt.Errorf("invalid switchlet digest")
 	}
-	unit, _, err := e.read(agentUnitPath)
+	unit, _, err := e.read(switchletUnitPath)
 	if err != nil {
-		return b, fmt.Errorf("installed agent unit unreadable")
+		return b, fmt.Errorf("installed switchlet unit unreadable")
 	}
 	options, err := releaseSwitchletOptions(unit)
 	if err != nil {
@@ -258,7 +258,7 @@ func (e *Engine) switchletBundle(ctx context.Context, r SwitchletRequest) (Bundl
 	if !bytes.Contains(data, []byte(SwitchletUpgradeProtocol)) {
 		return b, fmt.Errorf("the declared switchlet cannot request upgrades itself; it is older than this feature and could not be replaced from the cluster again")
 	}
-	return Bundle{Provisioned: true, Owner: r.Owner, Target: r.Target, Generation: r.Generation, Baseline: e.Policy.Baseline, Agent: &options,
+	return Bundle{Provisioned: true, Owner: r.Owner, Target: r.Target, Generation: r.Generation, Baseline: e.Policy.Baseline, Unit: &options,
 		Files: []File{{Slot: slotBinary, SHA256: r.SHA256, Data: data}}}, nil
 }
 

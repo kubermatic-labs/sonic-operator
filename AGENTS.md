@@ -7,16 +7,16 @@ the code safely and how to check a change.
 ## What this is
 
 A Kubernetes operator (kubebuilder, API group `sonic.k8c.io`) that configures
-SONiC switches, plus the agent that runs on each switch.
+SONiC switches, plus the switchlet that runs on each switch.
 
 | Path | What it is |
 | --- | --- |
 | `api/v1alpha1` | CRD types. Generated from them: `zz_generated.*`, the applyconfigurations, the CRDs in `config/crd` and `docs/api-reference/api.md` |
-| `cmd/` | Binaries: the manager (`main.go`), `agent`, `kubectl-sonic`, `host-recovery` and `artifact-supervisor` |
+| `cmd/` | Binaries: the manager (`main.go`), `switchlet`, `kubectl-sonic`, `host-recovery` and `artifact-supervisor` |
 | `internal/controller` | Manager controllers: Switch, SwitchConfig delivery, the intent compiler, SwitchArtifact and its rollouts, the CSR approver and switch access |
-| `internal/agent/txn` | The agent's transaction engine: snapshot, journal, watchdog, apply, verify, confirm and rollback |
-| `internal/agent/sonic` | CONFIG_DB backends: the network journal and ownership, the breakout journal and the host journal |
-| `internal/agent/agent_server` | The agent process: start-up, and the apply, verify, ownership and read path of the switchlet. It must not import gRPC |
+| `internal/switchlet/txn` | The switchlet's transaction engine: snapshot, journal, watchdog, apply, verify, confirm and rollback |
+| `internal/switchlet/sonic` | CONFIG_DB backends: the network journal and ownership, the breakout journal and the host journal |
+| `internal/switchlet/server` | The switchlet process: start-up, and its apply, verify, ownership and read path. It must not import gRPC |
 | `internal/switchlet` | The switchlet, which delivers configuration on the switch side when the switch enrolls itself |
 | `internal/enrollment`, `internal/ztp`, `internal/onie` | Enrollment, ZTP script rendering and ONIE |
 | `test/vlab` | The virtual lab: SONiC-VS VMs, the scenarios and `run.sh`. See [test/vlab/README.md](test/vlab/README.md) |
@@ -27,7 +27,7 @@ Development happens on **`main`**. Unless you are told otherwise, branch from
 
 ## Safety rules for switch-side changes
 
-The agent writes to production switches. Every change to the agent, the
+The switchlet writes to production switches. Every change to the switchlet, the
 transaction engine, the journals or the delivery path must keep these three
 properties. Reviews check exactly these:
 
@@ -49,7 +49,7 @@ In practice this means:
   is a refusal, never "nothing to do".
 - Every refusal names what it found and what the operator has to do.
 - New table groups must pass the shared crash suite in
-  `internal/agent/txn/txntest`. See `TestNetworkTransactionGroupSuite` for an
+  `internal/switchlet/txn/txntest`. See `TestNetworkTransactionGroupSuite` for an
   example.
 - A regression test must fail on the code from before your fix. Check that
   it does.
@@ -76,7 +76,7 @@ generated files together with the change that needs them.
 - The controller tests use envtest. Set `KUBEBUILDER_ASSETS` (the `make`
   targets do this) and give them time: `go test -timeout 30m
   ./internal/controller/`.
-- The integration tests in `internal/agent/sonic` take 12–13 minutes. Use
+- The integration tests in `internal/switchlet/sonic` take 12–13 minutes. Use
   `-timeout 30m` or more.
 - Without `SONIC_TEST_REDIS_SERVER`, every integration test starts its own
   Redis container. That is slow, and a killed test run leaves its containers

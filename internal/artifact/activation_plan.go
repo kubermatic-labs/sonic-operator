@@ -8,7 +8,7 @@ func fileChanged(f savedFile) bool {
 // rollbackFileChanged reports whether rollback writes something other than
 // the pre-stage observation. Rollback restores the last confirmed bytes, which
 // can differ from the observation even when the candidate matched it (for
-// example a hand-installed agent), so it cannot reuse fileChanged.
+// example a hand-installed switchlet), so it cannot reuse fileChanged.
 func rollbackFileChanged(f savedFile) bool {
 	if !f.Existed {
 		return f.ObservedExisted
@@ -16,8 +16,8 @@ func rollbackFileChanged(f savedFile) bool {
 	return !f.ObservedExisted || f.ObservedHash != f.PreviousHash || f.ObservedMode != f.PreviousMode
 }
 
-func agentMutation(j *journal) bool {
-	if j.RuntimeAgentDrift {
+func switchletMutation(j *journal) bool {
+	if j.RuntimeSwitchletDrift {
 		return true
 	}
 	for _, f := range j.Files {

@@ -127,7 +127,7 @@ cleanup() {
   # The switchlet as it was first, so that it applies the generation
   # without the VLAN.
   if ((restarted)); then
-    sl::restore_agent || vlab::log "${SL_SW}: the switchlet did not reconnect after the restart"
+    sl::restore_switchlet || vlab::log "${SL_SW}: the switchlet did not reconnect after the restart"
   fi
   vlan_cleanup || failed=1
   # A cleanup failure fails the scenario, also a skipped one; an earlier
@@ -169,7 +169,7 @@ if [[ -n "${port}" ]]; then
 fi
 vlab::log "${SL_SW}: the switchlet applied and persisted Vlan${V}${port:+ with ${port} tagged}"
 
-mapfile -t args < <(sl::agent_args)
+mapfile -t args < <(sl::switchlet_args)
 sl::args_value sonic-container-socket "${args[@]}" >/dev/null ||
   vlab::die "${SL_SW}: its ZTP script installed the switchlet without SONiC container access"
 
@@ -178,8 +178,8 @@ restarted=1
 since="$(vlab::ssh "${SL_IP}" "date -u +%Y-%m-%dT%H:%M:%SZ" | tr -d '\r')"
 sl::run_own "${args[@]}" -switchlet-commands ||
   vlab::die "${SL_SW}: the switchlet did not reconnect with --switchlet-commands"
-grep -q 'SONiC container access on' <<<"$(sl::agent_log "${since}")" ||
-  vlab::die "${SL_SW}: the agent does not report SONiC container access"
+grep -q 'SONiC container access on' <<<"$(sl::switchlet_log "${since}")" ||
+  vlab::die "${SL_SW}: the switchlet does not report SONiC container access"
 
 # show_json WHAT: the command succeeds and its output is one JSON object.
 show_json() {

@@ -78,8 +78,8 @@ and pushes it to a local registry container (`clos-lab-registry`) on the `kind`
 Docker network. The download and build happen once; the result is cached in
 `~/.cache/sonic-operator-lab` and reused by later deployments.
 
-### Agent
-`deploy.sh` starts no agent on the switches. [`test/vlab/up.sh`](../../vlab/README.md)
+### Switchlet
+`deploy.sh` starts no switchlet on the switches. [`test/vlab/up.sh`](../../vlab/README.md)
 runs `deploy.sh`, starts the manager with enrollment and installs the switchlet on
 every switch with its generated ZTP script.
 

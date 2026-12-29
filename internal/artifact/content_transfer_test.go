@@ -35,7 +35,7 @@ func TestMaximumAdmittedStageMemoryBudget(t *testing.T) {
 	f := newFakeSwitch(t)
 	old := make([]byte, MaxSwitchletBytes)
 	copy(old, f.oldBin)
-	f.write(agentBinaryPath, old, 0755)
+	f.write(switchletBinaryPath, old, 0755)
 	f.e.Policy.SwitchletUpgrades.Accepted = []string{Digest(old)}
 	runtime.GC()
 	var initial runtime.MemStats

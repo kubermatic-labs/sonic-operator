@@ -85,7 +85,7 @@ disconnected() { [[ "$(sl::condition "${SL_SW}" SwitchletConnected status)" == "
 vlab::wait_for 180 5 "the manager to report ${SL_SW} disconnected" disconnected ||
   vlab::die "${SL_SW}: SwitchletConnected is still $(sl::condition "${SL_SW}" SwitchletConnected reason) after the revocation"
 vlab::log "${SL_SW}: SwitchletConnected False ($(sl::condition "${SL_SW}" SwitchletConnected reason)): $(sl::condition "${SL_SW}" SwitchletConnected message)"
-log_refused() { sl::agent_log "${since}" | grep -E "renewing Lease ${SL_NAMESPACE}/${SL_SW}: .*(forbidden|Forbidden)" | tail -n1 | grep .; }
+log_refused() { sl::switchlet_log "${since}" | grep -E "renewing Lease ${SL_NAMESPACE}/${SL_SW}: .*(forbidden|Forbidden)" | tail -n1 | grep .; }
 vlab::wait_for 60 5 "the switchlet to log the refusal" log_refused >/dev/null ||
   vlab::die "${SL_SW}: the switchlet does not log that kube-apiserver refuses it"
 line="$(log_refused)"
@@ -103,7 +103,7 @@ sleep 90
 sl::vrf_absent "${SL_IP}" "${VRF}" || vlab::die "${SL_SW}: the revoked switch received generation ${missed}: VRF|${VRF} is in CONFIG_DB"
 [[ "$(sl::sc_field "${SL_SW}" '{.status.appliedGeneration}')" == "${applied}" ]] ||
   vlab::die "${SL_SW}: appliedGeneration moved to $(sl::sc_field "${SL_SW}" '{.status.appliedGeneration}') after the revocation"
-if grep -q "applying SwitchConfig ${SL_NAMESPACE}/${SL_SW} generation ${missed} " <<<"$(sl::agent_log "${since}")"; then
+if grep -q "applying SwitchConfig ${SL_NAMESPACE}/${SL_SW} generation ${missed} " <<<"$(sl::switchlet_log "${since}")"; then
   vlab::die "${SL_SW}: the revoked switchlet started applying generation ${missed}"
 fi
 vlab::check_saved_config "${SL_IP}" "${saved}" || vlab::die "${SL_SW}: config_db.json changed after the revocation"
@@ -133,8 +133,8 @@ sl::vrf_exists "${SL_IP}" "${VRF}" || vlab::die "${SL_SW}: VRF|${VRF} is not in 
   vlab::die "${SL_SW}: the new identity cannot read its SwitchConfig"
 [[ "$(can_i get "switchconfigs.sonic.k8c.io/${SL_SW}")" == no ]] ||
   vlab::die "${SL_SW}: ${old_identity} regained access with the next identity"
-grep -q "re-enrolling as $(sl::identity)" <<<"$(sl::agent_log "${since}")" ||
-  vlab::log "${SL_SW}: note: the agent log does not show the re-enrollment message"
+grep -q "re-enrolling as $(sl::identity)" <<<"$(sl::switchlet_log "${since}")" ||
+  vlab::log "${SL_SW}: note: the switchlet log does not show the re-enrollment message"
 
 gen="$(sl::sc_generation "${SL_SW}")"
 kubectl delete switchvrf "${P}" --wait=false >/dev/null

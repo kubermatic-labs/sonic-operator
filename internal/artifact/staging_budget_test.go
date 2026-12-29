@@ -11,7 +11,7 @@ import (
 func TestRepeatedLatePathFailureDoesNotAccumulatePayloads(t *testing.T) {
 	f := newFakeSwitch(t)
 	// The unit is staged after the large binary.
-	unit := filepath.Join(f.root, agentUnitPath)
+	unit := filepath.Join(f.root, switchletUnitPath)
 	if err := os.Remove(unit); err != nil {
 		t.Fatal(err)
 	}

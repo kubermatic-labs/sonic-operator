@@ -8,7 +8,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// NetworkManagementPolicy permits writes only within the write ceiling of the agent.
+// NetworkManagementPolicy permits writes only within the write ceiling of the switchlet.
 // +kubebuilder:validation:Enum=Observe;Manage
 type NetworkManagementPolicy string
 

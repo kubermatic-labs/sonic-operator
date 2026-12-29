@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/nativeprog"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/nativeprog"
 )
 
 func TestHostUnitDir(t *testing.T) {
@@ -55,7 +55,7 @@ func TestHostUnitDirRefusesSharedDirectories(t *testing.T) {
 	}
 	sw := &networkingv1alpha1.Switch{}
 	sw.Name = "leaf-1"
-	sw.Spec.Containers = []networkingv1alpha1.Container{{Name: "sonic-agent", Image: "agent", Args: []string{"-host-unit-dir", "/tmp"}}}
+	sw.Spec.Containers = []networkingv1alpha1.Container{{Name: "sonic-switchlet", Image: "switchlet", Args: []string{"-host-unit-dir", "/tmp"}}}
 	if _, err := renderGeneratedScript(sw, "/nonexistent/control-kubeconfig"); err == nil || !strings.Contains(err.Error(), "shared system directory") {
 		t.Errorf("rendered with /tmp: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestHostUnitDirRefusesHomes(t *testing.T) {
 }
 
 // The script uses an existing host unit directory only when it is the
-// agent's own (the script's user's, holding only the agent's files) or an
+// switchlet's own (the script's user's, holding only the switchlet's files) or an
 // empty directory a container runtime made; anything else is refused and left
 // unchanged (kubermatic-labs/sonic-operator#209).
 func TestGeneratedScriptHostUnitDirectoryCheck(t *testing.T) {
@@ -94,7 +94,7 @@ func TestGeneratedScriptHostUnitDirectoryCheck(t *testing.T) {
 		accept bool
 	}{
 		"missing": {func(*testing.T, string) {}, true},
-		"agent's own": {func(t *testing.T, units string) {
+		"switchlet's own": {func(t *testing.T, units string) {
 			mkdir(t, units, 0o700)
 			writeFile(t, filepath.Join(units, nativeprog.ConfigSaveLock))
 			writeFile(t, filepath.Join(units, ".input-123"))
@@ -109,7 +109,7 @@ func TestGeneratedScriptHostUnitDirectoryCheck(t *testing.T) {
 			mkdir(t, units, 0o700)
 			writeFile(t, filepath.Join(units, "notes"))
 		}, false},
-		"agent's files but mode 0755": {func(t *testing.T, units string) {
+		"switchlet's files but mode 0755": {func(t *testing.T, units string) {
 			mkdir(t, units, 0o755)
 			writeFile(t, filepath.Join(units, ".input-123"))
 		}, false},
@@ -139,7 +139,7 @@ func TestGeneratedScriptHostUnitDirectoryCheck(t *testing.T) {
 			if info, err := os.Lstat(units); err == nil {
 				before = info
 			}
-			// The lock file in a directory that is not the agent's own, or
+			// The lock file in a directory that is not the switchlet's own, or
 			// in a link's target: the hostname save must not create it.
 			foreignLock := filepath.Join(units, nativeprog.ConfigSaveLock)
 			_, lockErr := os.Stat(foreignLock)
@@ -161,14 +161,14 @@ func TestGeneratedScriptHostUnitDirectoryCheck(t *testing.T) {
 			if err == nil || string(marker) != units+"\n" {
 				t.Errorf("refusal not reported: exit %v, marker %q", err, marker)
 			}
-			if !strings.Contains(string(out), "host unit directory "+units) || !strings.Contains(string(out), "container sonic-agent failed") || !strings.Contains(string(out), "host unit directory refused, its container is not started") {
+			if !strings.Contains(string(out), "host unit directory "+units) || !strings.Contains(string(out), "container sonic-switchlet failed") || !strings.Contains(string(out), "host unit directory refused, its container is not started") {
 				t.Errorf("output %s", out)
 			}
 			if info, err := os.Lstat(units); err != nil || info.Mode() != before.Mode() {
 				t.Errorf("directory changed: %v %v", info, err)
 			}
 			if _, err := os.Stat(foreignLock); err == nil && !lockExisted {
-				t.Errorf("the hostname save created %s in a directory that is not the agent's", foreignLock)
+				t.Errorf("the hostname save created %s in a directory that is not the switchlet's", foreignLock)
 			}
 		})
 	}

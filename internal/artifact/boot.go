@@ -38,7 +38,7 @@ func (e *Engine) restoreBootLocked() error {
 	}
 	active := *j
 	active.Token = j.Active.Token
-	if err := e.validateProtectedAgent(&active, "new", j.Active.Files); err != nil {
+	if err := e.validateProtectedSwitchlet(&active, "new", j.Active.Files); err != nil {
 		return err
 	}
 	if err := e.reserve(j); err != nil {

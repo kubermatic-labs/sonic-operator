@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/releaseinfo"
 )
 
 func TestNoHookProfilesRemainReadable(t *testing.T) {
 	for _, name := range []string{"202411.1216684-48c2d4c3e.json", "202511.1217682-4784cca11.json"} {
-		raw, err := os.ReadFile(filepath.Join("../../config/agent/profiles", name))
+		raw, err := os.ReadFile(filepath.Join("../../config/switchlet/profiles", name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -30,8 +30,8 @@ func TestReleaseRejectsUnknownCapabilityAndWrongAcceptedFallback(t *testing.T) {
 	i := releaseinfo.Current()
 	i.SourceCommit = strings.Repeat("a", 40)
 	b := Binary{Info: i, SHA256: strings.Repeat("b", 64), Size: 1, GoVersion: "go1.26.0"}
-	r := Release{Format: Format, ReviewRequired: true, Builds: map[string]Binary{}, Fallbacks: []Binary{b}, AgentBuilds: map[string]releaseinfo.Info{b.SHA256: i}, SourceFloors: []string{i.SourceCommit, strings.Repeat("b", 40)}}
-	for _, role := range []string{"agent", "supervisor", "watchdog", "controller"} {
+	r := Release{Format: Format, ReviewRequired: true, Builds: map[string]Binary{}, Fallbacks: []Binary{b}, SwitchletBuilds: map[string]releaseinfo.Info{b.SHA256: i}, SourceFloors: []string{i.SourceCommit, strings.Repeat("b", 40)}}
+	for _, role := range []string{"switchlet", "supervisor", "watchdog", "controller"} {
 		r.Builds[role] = b
 	}
 	saved := Floors
@@ -46,23 +46,23 @@ func TestReleaseRejectsUnknownCapabilityAndWrongAcceptedFallback(t *testing.T) {
 	legacy.Capabilities = slices.DeleteFunc(slices.Clone(b.Capabilities), func(s string) bool { return s == releaseinfo.ImportedMACUnit })
 	legacy.SHA256 = strings.Repeat("f", 64)
 	r.Fallbacks = []Binary{legacy}
-	r.AgentBuilds[legacy.SHA256] = legacy.Info
+	r.SwitchletBuilds[legacy.SHA256] = legacy.Info
 	if ValidateRelease(r) == nil {
 		t.Fatal("legacy fallback cannot read new capability policy")
 	}
 	r.Fallbacks = []Binary{b}
-	delete(r.AgentBuilds, legacy.SHA256)
+	delete(r.SwitchletBuilds, legacy.SHA256)
 	duplicated := r
 	duplicated.SourceFloors = append([]string(nil), r.SourceFloors...)
 	duplicated.SourceFloors[1] = duplicated.SourceFloors[0]
 	if ValidateRelease(duplicated) == nil {
 		t.Fatal("duplicate source floors disagree with schema")
 	}
-	r.AgentBuilds[b.SHA256] = releaseinfo.Info{SourceCommit: i.SourceCommit, Capabilities: append(i.Capabilities, "unknown")}
+	r.SwitchletBuilds[b.SHA256] = releaseinfo.Info{SourceCommit: i.SourceCommit, Capabilities: append(i.Capabilities, "unknown")}
 	if ValidateRelease(r) == nil {
 		t.Fatal("unknown capability accepted")
 	}
-	r.AgentBuilds[b.SHA256] = i
+	r.SwitchletBuilds[b.SHA256] = i
 	r.Fallbacks[0].SHA256 = strings.Repeat("c", 64)
 	if ValidateRelease(r) == nil {
 		t.Fatal("wrong fallback set accepted")

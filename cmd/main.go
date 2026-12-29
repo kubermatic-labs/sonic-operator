@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/releaseinfo"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.

@@ -16,8 +16,8 @@ import (
 	"golang.org/x/sys/unix"
 
 	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
 	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
 )
 
 const (
@@ -158,7 +158,7 @@ func TestFirstBootFailureIsRetried(t *testing.T) {
 			if left, _ := filepath.Glob(h.path("var/lib/sonic-operator/ztp-install.*")); len(left) != 0 {
 				t.Errorf("staging directories left: %v", left)
 			}
-			if stopped := strings.Contains(h.calls(), "systemctl disable --now sonic-operator-agent.service"); stopped != tc.started {
+			if stopped := strings.Contains(h.calls(), "systemctl disable --now sonic-operator-switchlet.service"); stopped != tc.started {
 				t.Errorf("switchlet stopped: %v, want %v", stopped, tc.started)
 			}
 			tc.fix(h)
@@ -198,7 +198,7 @@ func TestMissingConfigurationOutsideTheFirstBoot(t *testing.T) {
 				t.Fatalf("error %v, want %q:\n%s", err, tc.want, out)
 			}
 			h.noSavedConfiguration()
-			if h.calls() != "" || h.read("live.json") != live || !h.missing(testBootstrap) || !h.missing(testAgentPath) {
+			if h.calls() != "" || h.read("live.json") != live || !h.missing(testBootstrap) || !h.missing(testSwitchletPath) {
 				t.Errorf("the refused run changed something:\n%s", h.calls())
 			}
 		})

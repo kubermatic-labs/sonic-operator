@@ -4,7 +4,7 @@ Five cluster-scoped resources manage ingress ACLs and QoS maps, schedulers and p
 
 The examples on this page are Observe-only intent. They do not show that a switch supports or has applied the policy.
 
-| Kubernetes kind | Agent kind | Immutable target on a switch |
+| Kubernetes kind | Switchlet kind | Immutable target on a switch |
 | --- | --- | --- |
 | `SwitchACLPolicy` | `ACLPolicy` | `name` |
 | `SwitchACLBinding` | `ACLBinding` | `policy` |
@@ -20,7 +20,7 @@ The examples on this page are Observe-only intent. They do not show that a switc
 | Component | Requirement |
 | --- | --- |
 | Resource | `managementPolicy: Manage` |
-| Switchlet | `network` and `traffic-policy` in its [write ceiling](agent.md#local-write-ceiling) |
+| Switchlet | `network` and `traffic-policy` in its [write ceiling](switchlet-reference.md#local-write-ceiling) |
 
 The switchlet checks capabilities, existing configuration and dependencies before
 it writes. A resource that it cannot apply rolls the generation back.
@@ -42,7 +42,7 @@ Ownership and activation:
 - The policy owns the table and rule fields. The binding owns only the table's `ports@` field. Policy staging never writes an empty `ports@` field.
 - Binding requires consumer support for unbound tables and complete applied table, rule and counter evidence. Missing or unsupported evidence blocks activation.
 - Binding `interfaces` are unique `EthernetN` or `PortChannel0..9999` names, up to 256.
-- Do not bind an ACL to an interface that has an address: the agent refuses the address while the binding exists. ACLs and QoS bindings of other ports do not matter. See [Coexistence with other configuration](./lag-l3-mappings.md#coexistence-with-other-configuration).
+- Do not bind an ACL to an interface that has an address: the switchlet refuses the address while the binding exists. ACLs and QoS bindings of other ports do not matter. See [Coexistence with other configuration](./lag-l3-mappings.md#coexistence-with-other-configuration).
 
 ```yaml
 apiVersion: sonic.k8c.io/v1alpha1
@@ -105,7 +105,7 @@ Profile names contain 1..32 letters, digits, underscores or hyphens and start wi
 | `TCToQueue` | Traffic class | Queue index |
 | `TCToPriorityGroup` | Traffic class `0..15` | PG `0..7`, also checked against the native port topology |
 
-Each map has 1..256 entries with unique `from` values. Traffic class and queue values are uint32 in the API; agent preflight enforces the tighter native storage limits and the device's actual capabilities and queue maps. Passing schema validation does not mean the hardware supports a value.
+Each map has 1..256 entries with unique `from` values. Traffic class and queue values are uint32 in the API; switchlet preflight enforces the tighter native storage limits and the device's actual capabilities and queue maps. Passing schema validation does not mean the hardware supports a value.
 
 ### Schedulers
 
@@ -188,7 +188,7 @@ spec:
       scheduler: ExampleWeighted
 ```
 
-These samples assume the switch supports the listed traffic classes and queues; the agent verifies this. Bindings affect only the selected port and queues. PFC, WRED, buffer configuration and ACL policer actions are not exposed.
+These samples assume the switch supports the listed traffic classes and queues; the switchlet verifies this. Bindings affect only the selected port and queues. PFC, WRED, buffer configuration and ACL policer actions are not exposed.
 
 ## Status
 

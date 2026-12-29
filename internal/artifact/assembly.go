@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
 )
 
 type WriterFence interface {
 	WithMutation(context.Context, func() error) error
-	WithAgentRecovery(context.Context, string, string, string, func() error) error
+	WithSwitchletRecovery(context.Context, string, string, string, func() error) error
 }
 
 // NewNativeEngine is shared by the supervisor command and recovery tests.
@@ -39,14 +39,14 @@ func NewNativeEngine(root, state string, policy Policy, fence WriterFence) (*Eng
 			return fence.WithMutation(ctx, func() error { return n.WithHostFence(ctx, guarded) })
 		}, action)
 	}
-	e.AgentRecoveryGuard = func(ctx context.Context, owner, token, manifest string, action func() error) error {
+	e.SwitchletRecoveryGuard = func(ctx context.Context, owner, token, manifest string, action func() error) error {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		return retryHostBusy(ctx, n.hostRecordHeld, func(guarded func() error) error {
-			return fence.WithAgentRecovery(ctx, owner, token, manifest, func() error { return n.WithAgentRecoveryFence(ctx, owner, token, manifest, guarded) })
+			return fence.WithSwitchletRecovery(ctx, owner, token, manifest, func() error { return n.WithSwitchletRecoveryFence(ctx, owner, token, manifest, guarded) })
 		}, action)
 	}
-	e.ActivateAgentRecovery, e.AgentRecoveryHealth = n.ActivateAgentRecovery, n.AgentRecoveryHealth
+	e.ActivateSwitchletRecovery, e.SwitchletRecoveryHealth = n.ActivateSwitchletRecovery, n.SwitchletRecoveryHealth
 	e.BootRuntimeRestore = n.RestoreBootRuntime
 	return e, n, nil
 }
@@ -55,7 +55,7 @@ func NewNativeEngine(root, state string, policy Policy, fence WriterFence) (*Eng
 // hostBusyMaxWait, which limits a guard to about 25 full attempts in its two
 // seconds. While the lock is seen as held, only the cheap hint is repeated, at
 // hostBusyPoll: short enough to use a gap of a few dozen milliseconds between
-// two long agent observations.
+// two long switchlet observations.
 const (
 	hostBusyMinWait = 5 * time.Millisecond
 	hostBusyMaxWait = 100 * time.Millisecond

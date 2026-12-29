@@ -71,7 +71,7 @@ vtysh_on() { # IP COMMAND...: vtysh in the bgp container
 }
 dump() {
   kubectl get switchconfig -n "${SL_NAMESPACE}" "${SL_SW}" -o yaml >&2 || true
-  sl::agent_log "" | tail -n 60 >&2 || true
+  sl::switchlet_log "" | tail -n 60 >&2 || true
   vtysh_on "${SL_IP}" "show running-config" >&2 || true
   vtysh_on "${SL_IP}" "show bgp summary" >&2 || true
   vtysh_on "${SPINE_IP}" "show bgp summary" >&2 || true
@@ -81,7 +81,7 @@ fail() {
   vlab::die "$*"
 }
 
-# reload_config MODE: with the agent stopped, loads the leaf's configuration:
+# reload_config MODE: with the switchlet stopped, loads the leaf's configuration:
 # "unified" is config_db.json in unified mode without BGP configuration,
 # "backup" the copy from before the scenario. A transaction that is in flight
 # is rolled back first, by the rollback watchdog.
@@ -179,7 +179,7 @@ cleanup() {
       left "${SL_SW}" "bgp does not run bgpcfgd after the configuration was put back. ${restore}"
     # sl::first_boot exits on failure.
     elif ! (sl::first_boot) || ! vlab::wait_for 300 5 "${SL_SW}: the generation without the peer" settled; then
-      left "${SL_SW}" "its configuration is back, but its switchlet does not deliver it. Manual step: read the agent's log, and enroll the leaf again with 050"
+      left "${SL_SW}" "its configuration is back, but its switchlet does not deliver it. Manual step: read the switchlet's log, and enroll the leaf again with 050"
     else
       vlab::ssh "${SL_IP}" "sudo rm -f ${BACKUP}" || left "${SL_SW}" "${BACKUP}. Manual step: remove it"
     fi

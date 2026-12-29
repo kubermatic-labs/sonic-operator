@@ -2208,7 +2208,7 @@ func (r *SubnetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 				RouteDistinguisher: api.RouteIdentifier(fmt.Sprintf("%s:%d", tunnel.Spec.SourceAddress, subnet.Status.VLANID)),
 				ImportRouteTargets: []api.RouteIdentifier{subnet.Status.RouteTarget}, ExportRouteTargets: []api.RouteIdentifier{subnet.Status.RouteTarget},
 			}
-			// No gateway SwitchL3Interface (Vlan<id>): the agent refuses
+			// No gateway SwitchL3Interface (Vlan<id>): the switchlet refuses
 			// a VLAN interface on a VLAN with an L2VNI in either order
 			// (IRB is not supported), and a SwitchConfig generation with
 			// both would fail and be rolled back on every switch of the
@@ -2288,7 +2288,7 @@ func (r *SubnetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 }
 
 // subnetGatewayCondition reports that the Subnet's gateway is not configured.
-// The switch agent refuses a VLAN interface (SVI) on a VLAN that has an L2VNI
+// The switchlet refuses a VLAN interface (SVI) on a VLAN that has an L2VNI
 // mapping, whichever is written first, because it does not support IRB yet.
 // Until it does, a Subnet is a Layer-2 segment stretched over EVPN, without a
 // routed gateway.
@@ -2299,7 +2299,7 @@ func subnetGatewayCondition(generation int64, gateway string) metav1.Condition {
 	}
 	return metav1.Condition{
 		Type: api.SubnetConditionGateway, Status: metav1.ConditionFalse, ObservedGeneration: generation, Reason: intentReasonIRBNotSupported,
-		Message: message + ": the switch agent refuses a VLAN interface on a VLAN with an L2VNI (IRB is not supported), so the Subnet is a Layer-2 segment without a routed gateway",
+		Message: message + ": the switchlet refuses a VLAN interface on a VLAN with an L2VNI (IRB is not supported), so the Subnet is a Layer-2 segment without a routed gateway",
 	}
 }
 

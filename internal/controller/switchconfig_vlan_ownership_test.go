@@ -94,7 +94,7 @@ func TestVLANDowngradedFollowsTheCapabilities(t *testing.T) {
 	}{
 		"no SwitchConfig":            {nil, api.VLANDeletionPolicyOrphan, api.SwitchVLANReasonSwitchletAdditive, "stays on the switch"},
 		"no driver":                  {&api.SwitchConfig{}, api.VLANDeletionPolicyDelete, api.SwitchVLANReasonSwitchletAdditive, "deletionPolicy Delete is not in effect"},
-		"old switchlet":              {config("vlans"), api.VLANDeletionPolicyOrphan, api.SwitchVLANReasonSwitchletAdditive, "upgrade the switch's agent"},
+		"old switchlet":              {config("vlans"), api.VLANDeletionPolicyOrphan, api.SwitchVLANReasonSwitchletAdditive, "upgrade the switchlet"},
 		"no ownership file, Delete":  {config(ownership), api.VLANDeletionPolicyDelete, api.SwitchVLANReasonSwitchletNoDeletion, "--switchconfig-ownership-file"},
 		"no ownership file, Orphan":  {config(ownership), api.VLANDeletionPolicyOrphan, "", ""},
 		"everything":                 {config(ownership, deletion), api.VLANDeletionPolicyDelete, "", ""},

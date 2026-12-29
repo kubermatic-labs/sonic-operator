@@ -53,7 +53,7 @@ const (
 	// switchConfigSecretResync bounds how long a rotated referenced Secret
 	// value takes to reach the per-switch Secret. Secrets are read uncached
 	// with get only, so they are polled, not watched, at the interval of the
-	// HostReconciler that sends the same values to the agent.
+	// HostReconciler that sends the same values to the switchlet.
 	switchConfigSecretResync = 30 * time.Second
 )
 

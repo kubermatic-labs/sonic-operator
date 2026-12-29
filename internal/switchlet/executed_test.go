@@ -217,7 +217,7 @@ func TestExecutedRecordCreatesMissingParents(t *testing.T) {
 // The path to the record is refused when a component is a symbolic link,
 // a parent its group or everyone can write to (without the sticky bit),
 // or a component owned by another user; the directory itself must be 0700
-// and the agent's, and so must the record file. / is checked like any
+// and the switchlet's, and so must the record file. / is checked like any
 // other component.
 func TestExecutedRecordPathIsChecked(t *testing.T) {
 	now := time.Now()
@@ -285,7 +285,7 @@ func TestExecutedRecordPathIsChecked(t *testing.T) {
 		t.Fatalf("a directory of another user: %v", err)
 	}
 	processUID = orig
-	// A record file of another user in the agent's directory.
+	// A record file of another user in the switchlet's directory.
 	if os.Geteuid() == 0 {
 		if err := os.Chown(filepath.Join(dir, executedRecordFile), 65534, 65534); err != nil {
 			t.Fatal(err)
@@ -304,15 +304,15 @@ func TestExecutedRecordPathIsChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	processUID = func() uint32 { return other }
-	if _, err := readRecordFile(d); err == nil || !strings.Contains(err.Error(), "owned by the agent's user") {
+	if _, err := readRecordFile(d); err == nil || !strings.Contains(err.Error(), "owned by the switchlet's user") {
 		t.Fatalf("a record file of another user: %v", err)
 	}
 }
 
 // A parent of the record directory that its group can write to is refused:
-// a member of the group (not the agent) could rename the record directory
+// a member of the group (not the switchlet) could rename the record directory
 // away. And a record directory that was renamed away anyway (by root or
-// the agent's user) is a missing record, never an empty one.
+// the switchlet's user) is a missing record, never an empty one.
 //
 // Before, only a parent everyone could write to was refused, and the
 // switchlet then created a new, empty record in place of the renamed one.

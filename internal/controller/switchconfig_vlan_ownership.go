@@ -74,7 +74,7 @@ func setVLANDowngraded(v *api.SwitchVLAN, sw *api.Switch, sc *api.SwitchConfig) 
 	if members {
 		reason, message = api.SwitchVLANReasonSwitchletAdditive, fmt.Sprintf("The switchlet of switch %s does not report that it removes VLAN members, "+
 			"and applies every VLAN as Additive: reconcilePolicy Owned is not in effect, and a member removed from the spec stays on the switch", sw.Name)
-		remedy = "Remove them on the switch by hand, or upgrade the switch's agent"
+		remedy = "Remove them on the switch by hand, or upgrade the switchlet"
 	}
 	if deletion {
 		message += "; deletionPolicy Delete is not in effect, and deleting this SwitchVLAN leaves VLAN " + strconv.FormatUint(uint64(v.Spec.VLANID), 10) + " and its members on the switch"

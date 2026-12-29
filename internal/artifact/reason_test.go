@@ -15,8 +15,8 @@ func TestSafeReason(t *testing.T) {
 		want string
 	}{
 		{nil, ""},
-		{errors.New("agent binary is outside accepted release set"), "agent binary is outside accepted release set"},
-		{fmt.Errorf("stage: %w", errors.New("running and installed agent executables differ")), "stage: running and installed agent executables differ"},
+		{errors.New("switchlet binary is outside accepted release set"), "switchlet binary is outside accepted release set"},
+		{fmt.Errorf("stage: %w", errors.New("running and installed switchlet executables differ")), "stage: running and installed switchlet executables differ"},
 		{fmt.Errorf("lock: %w", context.DeadlineExceeded), "deadline exceeded"},
 		{context.Canceled, "canceled"},
 		{errors.New("confirmation token mismatch"), "confirmation token mismatch"},

@@ -15,20 +15,20 @@ import (
 	"strings"
 
 	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/config/agent/profiles"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/ceiling"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/nativeprog"
+	"github.com/kubermatic-labs/sonic-operator/config/switchlet/profiles"
 	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
 	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/ceiling"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/nativeprog"
 )
 
 const (
-	// switchletBinary and switchletUnit are where a release of the
-	// switchlet is installed too: only one agent can run on a switch, and the script
+	// switchletBinary and switchletUnit are where a release is
+	// installed too: only one switchlet can run on a switch, and the script
 	// refuses files at these paths that it did not write.
-	switchletBinary = "/usr/local/sbin/sonic-operator-agent"
-	switchletUnit   = "sonic-operator-agent.service"
+	switchletBinary = "/usr/local/sbin/sonic-operator-switchlet"
+	switchletUnit   = "sonic-operator-switchlet.service"
 	// switchletHostUnitDir holds the save lock the script's hostname save
 	// shares with the switchlet.
 	switchletHostUnitDir = artifact.SwitchletHostUnitDir
@@ -42,8 +42,8 @@ const (
 	DefaultSwitchletWriteCeiling = "base,network"
 )
 
-// SwitchletInstall is what the generated ZTP script installs on a switch
-// delivered by its switchlet: the switchlet (cmd/agent) and the independent
+// SwitchletInstall is what the generated ZTP script installs on a switch:
+// the switchlet (cmd/switchlet) and the independent
 // rollback watchdog (cmd/host-recovery), without which the switchlet refuses
 // to apply, and optionally the artifact supervisor. All are single binaries,
 // pinned by digest.
@@ -157,7 +157,7 @@ func switchletInstallData(sw *networkingv1alpha1.Switch, install *SwitchletInsta
 	}
 	for _, c := range sw.Spec.Containers {
 		if runsSwitchlet(c) {
-			return nil, fmt.Sprintf("spec.containers entry %s already runs the agent as switchlet; the switchlet and its rollback watchdog are not installed. Remove the container to let ZTP install them", c.Name), nil
+			return nil, fmt.Sprintf("spec.containers entry %s already runs the switchlet; the switchlet and its rollback watchdog are not installed. Remove the container to let ZTP install them", c.Name), nil
 		}
 	}
 	if !unitSafeSerial.MatchString(sw.Spec.SerialNumber) {
@@ -184,7 +184,7 @@ func switchletInstallData(sw *networkingv1alpha1.Switch, install *SwitchletInsta
 	var supervisor *generatedSupervisor
 	if install.Supervisor.URL != "" {
 		// An upgrade replaces only a unit that the supervisor generates.
-		unit, err = artifact.AgentUnit(artifact.AgentOptions{HostGuard: true, Transactions: true, Ownership: true, ContainerAccess: true,
+		unit, err = artifact.SwitchletUnit(artifact.UnitOptions{HostGuard: true, Transactions: true, Ownership: true, ContainerAccess: true,
 			WriteCeiling: strings.Split(c.String(), ","), Switchlet: &artifact.SwitchletOptions{SerialNumber: sw.Spec.SerialNumber}})
 		if err != nil {
 			return nil, "", err
@@ -204,7 +204,7 @@ func switchletInstallData(sw *networkingv1alpha1.Switch, install *SwitchletInsta
 		Supervisor:        supervisor,
 		SupervisorJournal: artifact.StateDir + "/journal.json",
 		Serial:            sw.Spec.SerialNumber,
-		Switchlet:         newGeneratedArtifact(install.Switchlet, switchletBinary, "sonic-operator-agent"),
+		Switchlet:         newGeneratedArtifact(install.Switchlet, switchletBinary, "sonic-operator-switchlet"),
 		Watchdog:          newGeneratedArtifact(install.Watchdog, host.RecoveryBinaryFile, "sonic-operator-host-recovery"),
 		Profiles:          known,
 		NeedsProfile:      c.Allows(ceiling.Host),
@@ -226,7 +226,7 @@ func switchletInstallData(sw *networkingv1alpha1.Switch, install *SwitchletInsta
 	}, "", nil
 }
 
-// runsSwitchlet reports whether the container's arguments start the agent
+// runsSwitchlet reports whether the container's arguments start the switchlet
 // with -switchlet.
 func runsSwitchlet(c networkingv1alpha1.Container) bool {
 	return slices.ContainsFunc(slices.Concat(c.Command, c.Args), func(a string) bool {
@@ -274,7 +274,7 @@ func hostProfiles() ([]generatedProfile, error) {
 }
 
 // switchletServiceUnit is the systemd unit of the switchlet. Its journals
-// are exactly those of the FleetHostV2 watchdog: the agent refuses to start
+// are exactly those of the FleetHostV2 watchdog: the switchlet refuses to start
 // next to a watchdog that watches others.
 func switchletServiceUnit(cfg host.RecoveryConfig, serial, writeCeiling string) []byte {
 	args := []string{
@@ -294,7 +294,7 @@ func switchletServiceUnit(cfg host.RecoveryConfig, serial, writeCeiling string) 
 		"--host-unit-dir=" + switchletHostUnitDir,
 	}
 	return []byte(`[Unit]
-Description=SONiC operator agent (switchlet)
+Description=SONiC operator switchlet
 After=network.target database.service docker.service sonic-operator-host-recovery.timer
 RequiresMountsFor=/host
 

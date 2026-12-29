@@ -30,7 +30,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 # shellcheck source=test/vlab/switchlet.sh
 source "${VLAB_DIR}/switchlet.sh"
 
-# Commit-confirm deadline of the agent (-transaction-deadline), and how long
+# Commit-confirm deadline of the switchlet (-transaction-deadline), and how long
 # after it the attempt must be reported inconclusive: a confirmation in
 # progress (30 s), the check after the rollback (30 s), and the restore.
 : "${VLAB_TXN_DEADLINE:=60}"
@@ -104,7 +104,7 @@ done
 iptables -w 10 -I "$@"
 setsid nohup bash -c 'sleep "$1"; shift; iptables -w 10 -D "$@"' vlab-065-outage "${max}" "$@" >/dev/null 2>&1 </dev/null &
 EOS
-  sl::agent_log "${since}" | tail -n 40 >&2
+  sl::switchlet_log "${since}" | tail -n 40 >&2
   vlab::die "${SL_SW}: the outage did not start"
 fi
 outage_at=${SECONDS}
@@ -118,10 +118,10 @@ vlab::log "${SL_SW}: generation ${gen} is applied and kube-apiserver is unreacha
 
 # Rolled back at the deadline, and not latched.
 limit=$((VLAB_TXN_DEADLINE + VLAB_OUTAGE_SLACK))
-inconclusive() { grep -F "/${gen}: inconclusive, not latched" <<<"$(sl::agent_log "${since}")" >/dev/null; }
+inconclusive() { grep -F "/${gen}: inconclusive, not latched" <<<"$(sl::switchlet_log "${since}")" >/dev/null; }
 if ! vlab::wait_for "${limit}" 3 "the attempt of generation ${gen} to end inconclusive" inconclusive; then
-  sl::agent_log "${since}" | tail -n 40 >&2
-  vlab::die "${SL_SW}: the agent did not report an inconclusive attempt"
+  sl::switchlet_log "${since}" | tail -n 40 >&2
+  vlab::die "${SL_SW}: the switchlet did not report an inconclusive attempt"
 fi
 vlab::log "${SL_SW}: inconclusive $((SECONDS - outage_at))s after the outage started"
 vlab::wait_for 15 1 "VRF|${VRF} to go from ${SL_SW}" sl::vrf_absent "${SL_IP}" "${VRF}" ||

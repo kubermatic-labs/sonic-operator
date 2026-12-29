@@ -4,9 +4,9 @@ sonic-operator is a Kubernetes-native, declarative operator for onboarding and m
 
 ## Components
 - **Controller manager** runs in the cluster, compiles the custom resources of each switch into its `SwitchConfig` and maintains their status.
-- **Switch agent** runs on the switch as [switchlet](/usage/switchlet): it fetches the `SwitchConfig` from kube-apiserver and applies it in a transaction.
+- **[Switchlet](/usage/switchlet)** runs on each switch: it fetches the `SwitchConfig` from kube-apiserver and applies it in a transaction.
 - **Provisioning server** serves ZTP scripts, enrollment and ONIE installer artifacts.
-- **Rollback watchdog** runs on the switch, independent of the agent, and rolls back a change that was not confirmed in time.
+- **Rollback watchdog** runs on the switch, independent of the switchlet, and rolls back a change that was not confirmed in time.
 - **Artifact supervisor** (optional) runs on the switch and [upgrades the switchlet](/site-artifacts#switchlet-upgrade).
 - **CSR approver** gives each enrolled switch access to its own objects only.
 

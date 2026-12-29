@@ -210,7 +210,7 @@ var _ = Describe("Intent compiler", func() {
 		Expect(mapping.Spec.ManagementPolicy).To(Equal(api.NetworkManagementPolicyManage))
 		Expect(mapping.Spec.RouteDistinguisher).To(Equal(api.RouteIdentifier(fmt.Sprintf("10.255.0.1:%d", web.Status.VLANID))))
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: webName}, &api.SwitchL3Interface{})).NotTo(Succeed(),
-			"no gateway SVI: the agent refuses a VLAN interface on a VLAN with an L2VNI")
+			"no gateway SVI: the switchlet refuses a VLAN interface on a VLAN with an L2VNI")
 		gw := condition(web.Status.Conditions, api.SubnetConditionGateway)
 		Expect(gw).NotTo(BeNil())
 		Expect(gw.Status).To(Equal(metav1.ConditionFalse))
@@ -247,7 +247,7 @@ var _ = Describe("Intent compiler", func() {
 					ImportRouteTargets: []api.RouteIdentifier{s.Status.RouteTarget}, ExportRouteTargets: []api.RouteIdentifier{s.Status.RouteTarget}, Advertise: true,
 				}}), "Subnet %s on %s", name, sw)
 			}
-			// The agent refuses a VLAN interface on a VLAN with an L2VNI, in
+			// The switchlet refuses a VLAN interface on a VLAN with an L2VNI, in
 			// either order: no generation may contain both.
 			for _, v := range spec.VLANs {
 				if v.L2VNI != nil {

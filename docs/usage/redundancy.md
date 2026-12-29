@@ -9,7 +9,7 @@ See the [Observe-only samples](../../config/samples/redundancy.yaml) for complet
 | Component | Requirement |
 | --- | --- |
 | Resource | `managementPolicy: Manage` |
-| Switchlet | `network` and `redundancy` in its [write ceiling](/usage/agent) |
+| Switchlet | `network` and `redundancy` in its [write ceiling](/usage/switchlet-reference) |
 
 Deleting a `SwitchMLAG`, a `SwitchEVPN` or a `SwitchEVPNPeer` keeps its
 configuration on the switch.
@@ -77,7 +77,7 @@ A report counts as old by the manager's clock. Synchronize the clocks of the swi
 
 **What stays once MLAG is released.** Old reports, a disconnected switchlet, a manager restart or a pair that no longer matches do not take it back. A mismatch is reported, and the message says that the switch keeps the MLAG.
 
-**Changing a released pair.** Edit both objects. While they do not match, both switches keep the released section. Once they match again, the pair is checked like a new one, and released in the same order. Until then both switches keep the MLAG configuration they have; nothing is removed. The agent only adds to MLAG configuration: you can add members, but a changed address, peer link or timer, or a removed member, is reported as `ConfigurationConflict`. Undo the change, or reprovision the switch.
+**Changing a released pair.** Edit both objects. While they do not match, both switches keep the released section. Once they match again, the pair is checked like a new one, and released in the same order. Until then both switches keep the MLAG configuration they have; nothing is removed. The switchlet only adds to MLAG configuration: you can add members, but a changed address, peer link or timer, or a removed member, is reported as `ConfigurationConflict`. Undo the change, or reprovision the switch.
 
 **Deleting one side.** The switch of the deleted object keeps its MLAG configuration, because the switch never deletes it, and reports it as `DeleteBlocked` (see [Releasing kept configuration](switchcommand.md#releasing-kept-configuration)). The other switch keeps its MLAG too and reports the mismatch.
 

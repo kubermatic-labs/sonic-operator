@@ -158,7 +158,7 @@ raises an `EnrollmentConflict`.
 | `X-Sonic-Enrollment: WindowClosed` or `TooManyTokens` | Open a new window, see below. |
 | `X-Sonic-Enrollment: AlreadyRedeemed` | A switch enrolled in this window already. If it was not this one, find out which one did before you open a new window. |
 | `the switch reports serial number ...` | Correct `spec.serialNumber`, or `spec.ztp.sourceAddress` if this is another switch. |
-| `... was not installed by this script (left unchanged)` | Another agent or an earlier installation is on the switch. The message names the file. |
+| `... was not installed by this script (left unchanged)` | Another switchlet or an earlier installation is on the switch. The message names the file. |
 
 To open a new window:
 
@@ -176,7 +176,7 @@ kubectl get switchinterfaces | grep leaf-01
 `SwitchletConnected` and `DeviceReported` are `True`, and there is one
 `SwitchInterface` per port. If not, see [What you should
 see](/installation/first-switch#5-what-you-should-see), and on the switch
-`journalctl -u sonic-operator-agent`.
+`journalctl -u sonic-operator-switchlet`.
 
 ## 6. Take over configuration
 
@@ -194,4 +194,4 @@ the cluster.
 Start with one object that carries no traffic, as in [Manage one
 object](/installation/first-switch#6-manage-one-object), and then take over the
 rest step by step. [Ownership and
-deletes](/usage/agent#ownership-and-deletes) has the details.
+deletes](/usage/switchlet-reference#ownership-and-deletes) has the details.

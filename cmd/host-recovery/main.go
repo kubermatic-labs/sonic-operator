@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// The host recovery binary is independently installed from the agent. Its local
-// systemd timer remains operational when the agent or cluster connection stops.
+// The host recovery binary is independently installed from the switchlet. Its local
+// systemd timer remains operational when the switchlet or cluster connection stops.
 // Every run recovers expired management transactions and, when the recovery
 // configuration names a transaction journal, is one pass of the independent
-// rollback watchdog of the agent's transaction engine.
+// rollback watchdog of the switchlet's transaction engine.
 package main
 
 import (
@@ -14,10 +14,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/releaseinfo"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/sonic"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
 	"github.com/kubermatic-labs/sonic-operator/internal/version"
 )
 
@@ -52,7 +52,7 @@ func main() {
 			log.Fatal("host installation storage unavailable")
 		}
 	}
-	m, err := sonic.NewSonicRedisAgent(cfg.RedisAddress)
+	m, err := sonic.NewSonicRedisBackend(cfg.RedisAddress)
 	if err != nil {
 		log.Fatal("host recovery backend unavailable")
 	}
@@ -61,7 +61,7 @@ func main() {
 		log.Fatal("host recovery journal unavailable")
 	}
 	// The recovery runs on the host, where its programs are: it starts
-	// them as before instead of the agent's D-Bus, netlink and Docker API.
+	// them as before instead of the switchlet's D-Bus, netlink and Docker API.
 	n.Programs = host.StartPrograms
 	if *check {
 		if _, ok := host.FleetLayout(cfg); !ok {
@@ -95,9 +95,9 @@ func main() {
 	}
 	if cfg.TransactionJournalDir != "" {
 		if err := watchTransactions(ctx, cfg.TransactionJournalDir, m, e); err != nil {
-			// No heartbeat is written: the agent refuses SwitchConfig
+			// No heartbeat is written: the switchlet refuses SwitchConfig
 			// transactions until a pass succeeds.
-			log.Printf("transaction rollback watchdog over %s (transactionJournalDir of %s) failed; the agent refuses SwitchConfig transactions until a pass succeeds: %v", cfg.TransactionJournalDir, host.RecoveryConfigFile, err)
+			log.Printf("transaction rollback watchdog over %s (transactionJournalDir of %s) failed; the switchlet refuses SwitchConfig transactions until a pass succeeds: %v", cfg.TransactionJournalDir, host.RecoveryConfigFile, err)
 			failed = true
 		}
 	}
@@ -109,10 +109,10 @@ func main() {
 // watchTransactions is one pass of the independent rollback watchdog: it
 // restores the snapshot of a generation that passed its deadline without
 // confirmation, with the same journal code and table group drivers as the
-// agent (network, and the management and system groups of the host engine
-// h), and then refreshes the heartbeat the agent requires before it
+// switchlet (network, and the management and system groups of the host engine
+// h), and then refreshes the heartbeat the switchlet requires before it
 // applies.
-func watchTransactions(ctx context.Context, dir string, m *sonic.SonicAgent, h *host.Engine) error {
+func watchTransactions(ctx context.Context, dir string, m *sonic.SonicBackend, h *host.Engine) error {
 	group, err := m.NetworkTransactionGroup()
 	if err != nil {
 		return err

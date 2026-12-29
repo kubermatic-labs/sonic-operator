@@ -8,7 +8,7 @@ switch's switchlet runs the request and writes the result to its status.
 This needs an enrolled switch whose [switchlet](switchlet.md) runs with
 `--switchlet-commands`. The flag is off by default, and the units that the ZTP
 script and a [switchlet upgrade](../site-artifacts.md#switchlet-upgrade) write
-do not set it: add it to `sonic-operator-agent.service` on the switch. Without it
+do not set it: add it to `sonic-operator-switchlet.service` on the switch. Without it
 a request stays unanswered; `kubectl sonic status` and `preflight` work.
 
 ## SwitchCommand
@@ -56,7 +56,7 @@ status:
   to its record of executed requests (see
   [The switch's record of executed Reboots](#the-switchs-record-of-executed-reboots)),
   which survives restarts of the switchlet, reboots, and a replacement of
-  the agent whose record directory is mounted from the host. An id in the
+  the switchlet whose record directory is mounted from the host. An id in the
   record is refused (`Refused`, reason `AlreadyRun`), also when another
   request ran in between, when the `SwitchCommand` was deleted and created
   again, or when `status` was reset. If the record cannot be read or
@@ -107,7 +107,7 @@ status:
   still pending read again; a `Reboot` is protected by the switch's record.
   Grant that write to nobody but the switch.
 - One switchlet serves a switch. A second switchlet process for the same
-  switch (for example a second agent started by hand) that does not share
+  switch (for example a second switchlet started by hand) that does not share
   the record would find the first one's `Running` request and report it
   `Interrupted` while it still runs. If both share the record, a process
   that handles a `Reboot` holds an `flock` on the file
@@ -127,7 +127,7 @@ status:
   reference on first use. The CSR approver, which writes the switch's other
   objects, does not create it: whoever can create a `SwitchCommand` can run
   commands.
-- `status.output` keeps the first 64 KiB of output (agent flag
+- `status.output` keeps the first 64 KiB of output (switchlet flag
   `--switchlet-command-output-bytes`, at most 256 KiB);
   `status.outputBytes` is the full size and `status.outputTruncated` says
   whether it was cut.
@@ -199,52 +199,52 @@ new id).
 ### The switch's record of executed Reboots
 
 The switch keeps the ids of the `Reboot` requests it started in a record on
-its own storage: agent flag `--switchlet-command-record-dir` (default
+its own storage: switchlet flag `--switchlet-command-record-dir` (default
 `/host/sonic-operator-switchlet-commands`), one file
 `executed-requests.json` with each id, `issuedAt`, `notAfter`, the time the
 switch started it (on its own clock, for people only), the boot ID and the
 object's UID.
 
-- The directory is `0700` and owned by the agent's user; the file is
+- The directory is `0700` and owned by the switchlet's user; the file is
   `0600`, owned by that user, replaced atomically (written, fsynced,
   renamed, the directory fsynced). The directory is created with its
   missing parents (each `0700`, each parent fsynced after it). The switch
   walks the path from `/` one component at a time, never following a
   symbolic link, and works through the opened directory, so the path
   cannot be swapped between check and use. `/` and every parent must be
-  owned by root or the agent's user and must not be writable by its group
+  owned by root or the switchlet's user and must not be writable by its group
   or everyone, unless it has the sticky bit (like `/tmp`): otherwise
   another user could rename the record away. A record that is missing is
   never read as an empty one.
 - Every change of the record (create, add, rebase) holds an exclusive
   `flock` on the directory, from reading the file to replacing it, so two
-  agents that share the directory (which they must not: one switchlet
+  switchlets that share the directory (which they must not: one switchlet
   serves a switch) cannot write over each other's entries. Every holder
-  keeps the lock for one read-modify-write. An agent that cannot take the
+  keeps the lock for one read-modify-write. A switchlet that cannot take the
   lock within 2 seconds while it checks a new `Reboot` writes nothing and
   tries again later (the request is refused as `Expired` if it is no
   longer valid by then); one that cannot take it within 30 seconds when it
   records a `Reboot` it already marked `Running` refuses that `Reboot`
   with reason `RecordUnavailable` ("another process held its lock ... for
   longer than the switchlet waits"); the kernel releases the lock when the
-  process that holds it ends, so an agent that died leaves none behind.
-  Each write also carries a random name, so that a write over this agent's
+  process that holds it ends, so a switchlet that died leaves none behind.
+  Each write also carries a random name, so that a write over this switchlet's
   own by one that did not read it is noticed like a record that went back
   (see below), and a rebase (see `since` below) names the state it started
-  from, so that another agent that shares the record does not take it for
+  from, so that another switchlet that shares the record does not take it for
   a record that went back and rebase it again in turn.
 - It must be on host storage that survives a reboot, a replacement of the
-  agent and a change of the SONiC image. On SONiC that is `/host`, the
+  switchlet and a change of the SONiC image. On SONiC that is `/host`, the
   partition that holds every installed image; `/var/lib` is in the overlay
   of one image, so after an upgrade, or a fallback to the other image, it
-  holds another, older record or none. When the agent runs in a container,
+  holds another, older record or none. When the switchlet runs in a container,
   mount the directory from the host at the same path (for example
   `-v /host/sonic-operator-switchlet-commands:/host/sonic-operator-switchlet-commands`).
   When the switchlet starts without a record, it logs a warning if the
   directory itself does not exist (as in a container without the mount,
   after every replacement) or if the old default directory below holds a
   record.
-  An agent replaced with the directory mounted keeps working with the same
+  A switchlet replaced with the directory mounted keeps working with the same
   record. Earlier releases used `/var/lib/sonic-operator/switchlet-commands`:
   nothing is migrated. A switch that starts with the new default creates a
   new record there (see below), so it refuses every `Reboot` for about an
@@ -276,10 +276,10 @@ object's UID.
   This holds as long as kube-apiserver's clock does not step back by more
   than an hour. An entry without a `notAfter` is never dropped. When the
   record is full and no entry may be dropped, every `Reboot` is refused
-  (`RecordUnavailable`, "it is full"). To clear it: stop the agent, remove
+  (`RecordUnavailable`, "it is full"). To clear it: stop the switchlet, remove
   from the file the entries whose `notAfter` lies more than an hour in the
   past on a correct clock (keep the file `0600` and valid JSON), and start
-  the agent again. Do not delete the file: see below.
+  the switchlet again. Do not delete the file: see below.
 - The record is trusted only from a time on kube-apiserver's clock on, its
   `since`, which only ever moves forward. A `Reboot` issued before `since`
   plus 1h2m is refused, with reason `RecordUnavailable`: it may have run
@@ -292,8 +292,8 @@ object's UID.
     kube-apiserver's clock three times, each within 2 minutes of the
     switch's own clock, and takes the latest (when a `Reboot` comes, the
     reading of its clock check is a fourth). A missing record may mean
-    that one was lost: a new disk, an agent container without the
-    directory mounted, a removed directory. The agent logs a warning, louder
+    that one was lost: a new disk, a switchlet container without the
+    directory mounted, a removed directory. The switchlet logs a warning, louder
     when the `SwitchCommand`'s status shows a request this switch handled.
     On a new switch the record is created when the switchlet first starts,
     so this affects only a `Reboot` issued before or within an hour after
@@ -306,14 +306,14 @@ object's UID.
 
   Issue a refused reboot again; `kubectl sonic` gives it a new id. A
   `since` read from a kube-apiserver whose clock was ahead keeps refusing
-  every `Reboot` until that clock passes it; to reset it, stop the agent,
-  remove the record and start the agent again (it creates a new record).
+  every `Reboot` until that clock passes it; to reset it, stop the switchlet,
+  remove the record and start the switchlet again (it creates a new record).
 - A `Reboot` issued before the switchlet started plus 7 minutes is refused
   as well, with reason `RecordUnavailable`. Across a restart of the
   switchlet the record may have come back as an older copy without being
   noticed: the switch booted another SONiC image (with an earlier
   release's `/var/lib` default), a disk or VM snapshot was restored, or an
-  older copy was put back while the agent was stopped. Every request that
+  older copy was put back while the switchlet was stopped. Every request that
   ran before was issued before the switchlet started, so none runs again.
   The start is estimated on kube-apiserver's clock from the latest of the
   switchlet's readings minus the time since it started (on a monotonic
@@ -326,7 +326,7 @@ object's UID.
   stepped back by up to 5 minutes between the run and the replay; a
   record that came back older together with a larger step is not
   covered. In practice: after the switch is back from a reboot, or the
-  agent restarted, wait until the switchlet has run for a few minutes
+  switchlet restarted, wait until the switchlet has run for a few minutes
   before the next `Reboot`.
 - A `Reboot` found `Running` after a restart of the switchlet, without an
   entry in the record, is reported as never started (and recorded as such)
@@ -405,19 +405,19 @@ kube-apiserver and again on the switch before they are used.
 
 | Command | What runs on the switch | Arguments |
 | --- | --- | --- |
-| `ShowVersion` | the agent's device read | |
-| `ShowInterfaces` | the agent's interface list | |
-| `ShowInterface` | the agent's interface read and its LLDP neighbor | `interface`, e.g. `Ethernet0`, `PortChannel1`, `Vlan100`, `Ethernet0.10` |
-| `ShowPorts` | the agent's port list | |
+| `ShowVersion` | the switchlet's device read | |
+| `ShowInterfaces` | the switchlet's interface list | |
+| `ShowInterface` | the switchlet's interface read and its LLDP neighbor | `interface`, e.g. `Ethernet0`, `PortChannel1`, `Vlan100`, `Ethernet0.10` |
+| `ShowPorts` | the switchlet's port list | |
 | `ShowBGPSummary` | `/usr/bin/docker exec bgp vtysh -c "show bgp vrf all summary json"` | |
 | `ShowIPRoute` | `/usr/bin/docker exec bgp vtysh -c "show ip route [vrf <vrf>] json"` | `vrf`: `default`, `mgmt` or `Vrf…` |
 | `Diff` | the SwitchConfig, translated by the switchlet, read back entry by entry | |
 | `Reboot` | a cold reboot through SONiC's host service (D-Bus `org.SONiC.HostService.reboot`) | |
-| `ReleaseClaims` | the agent drops its ownership records of dropped configuration; see [Releasing kept configuration](#releasing-kept-configuration) | `claims`, 1 to 16, e.g. `BGP/switchlet-4f…` |
+| `ReleaseClaims` | the switchlet drops its ownership records of dropped configuration; see [Releasing kept configuration](#releasing-kept-configuration) | `claims`, 1 to 16, e.g. `BGP/switchlet-4f…` |
 
 The exec commands run their argv directly with an empty environment. They
 need the `docker` CLI and the `bgp` container on the switch; in the
-distroless agent image they fail with `CommandFailed`.
+distroless switchlet image they fail with `CommandFailed`.
 
 Every command except `Reboot` and `ReleaseClaims` only reads and runs under
 every write ceiling, `observe-only` included. `ReleaseClaims` needs the group
@@ -441,7 +441,7 @@ refused.
 A `ReleaseClaims` is refused in the same cases. While it runs, the switchlet
 applies no generation.
 
-`Diff` never writes: it calls the agent's read of each entry
+`Diff` never writes: it calls the switchlet's read of each entry
 (`GetNetworkResource`). Values of keys that may hold secrets are replaced by
 `<redacted>`, because the output is readable by everyone who may read the
 `SwitchCommand`: keys with a word such as password, secret, token or psk
@@ -463,7 +463,7 @@ Raise `--switchlet-command-output-bytes` to see everything.
 When a generation drops an object, the switch may keep its configuration: it
 never deletes some kinds (BGP, DHCP relay, buffers, MLAG, EVPN), and it blocks
 a delete that is not safe (see
-[Ownership and deletes](agent.md#ownership-and-deletes)). The `SwitchConfig`
+[Ownership and deletes](switchlet-reference.md#ownership-and-deletes)). The `SwitchConfig`
 then reports `Configured=False`, reason `DeleteBlocked`, and names the claims
 (`<kind>/<owner>`) and the CONFIG_DB keys they cover. `kubectl sonic diff`
 lists all of them as `Extra`.
@@ -488,7 +488,7 @@ kubectl sonic release leaf1 BGP/switchlet-4f1c... --yes
   - `NotReleasable`: the current generation of the `SwitchConfig` is not the
     one the switch applied last; that generation still wants a claim; the
     switch does not hold a claim; the switch lost its ownership record
-    (`OwnershipUnknown`: confirm the claims first); the agent runs without
+    (`OwnershipUnknown`: confirm the claims first); the switchlet runs without
     `--switchconfig-ownership-file`; another operation on the switch is
     unfinished; or a record that stays needs the claim's (an ACL binding its
     policy, an EVPN peer its BGP peer and the global EVPN object, the global
@@ -502,7 +502,7 @@ kubectl sonic release leaf1 BGP/switchlet-4f1c... --yes
   of executed Reboots: a repeated release finds nothing to release. A release
   that was cut off (`Interrupted`) can be issued again; the claims that
   `Configured` still names are not released yet.
-- The API audit log records who issued it, with the claims, and the agent logs
+- The API audit log records who issued it, with the claims, and the switchlet logs
   the request id and the claims. `status.output` lists the released claims
   and their CONFIG_DB keys.
 
@@ -563,13 +563,13 @@ issue a request, create a `SwitchCommand` or touch another switch's.
   `/var/lib/sonic-operator/switchlet-commands`; the default of
   `--switchlet-command-record-dir` is now
   `/host/sonic-operator-switchlet-commands`, and nothing is migrated. A
-  switch whose agent is upgraded across this change starts with a new,
+  switch whose switchlet is upgraded across this change starts with a new,
   empty record, and a new record refuses every `Reboot` issued before it
   was created plus 1h2m (see
   [The switch's record of executed Reboots](#the-switchs-record-of-executed-reboots)):
   for about an hour after the upgrade every `Reboot` of that switch is
   refused with reason `RecordUnavailable` ("it is trusted from ..."), and
-  the agent logs a warning that the old directory holds a record. Other
+  the switchlet logs a warning that the old directory holds a record. Other
   commands are not affected. Either plan for that hour (issue the `Reboot`
   again afterwards; `kubectl sonic` gives it a new id), or keep the old
   location for now with `--switchlet-command-record-dir=/var/lib/sonic-operator/switchlet-commands`

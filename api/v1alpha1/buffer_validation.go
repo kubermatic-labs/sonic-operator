@@ -26,7 +26,7 @@ func BufferRange(value string, max uint64) (uint64, uint64, error) {
 	return lo, hi, nil
 }
 
-// ValidateBufferSpec mirrors admission validation for controllers and strict agent RPC decoding.
+// ValidateBufferSpec mirrors admission validation for controllers and strict switchlet RPC decoding.
 // Dependency direction, available memory and actual hardware bounds require native checks.
 func ValidateBufferSpec(spec any) (string, error) {
 	name := func(n BufferName) bool { return bufferNamePattern.MatchString(string(n)) }

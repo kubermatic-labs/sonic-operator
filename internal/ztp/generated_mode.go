@@ -14,7 +14,7 @@ import (
 	"text/template"
 
 	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/nativeprog"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/nativeprog"
 )
 
 var generatedModeTemplate = template.Must(
@@ -34,7 +34,7 @@ type generatedModeTemplateData struct {
 	// at first boot without a certificate needs a join token.
 	ClientFile string
 	Containers []generatedModeContainerData
-	// ConfigSaveLock is the host path of the agent's config save lock (in
+	// ConfigSaveLock is the host path of the switchlet's config save lock (in
 	// its host unit directory), which the hostname save holds; empty when
 	// no container has a host unit directory.
 	ConfigSaveLock string
@@ -66,7 +66,7 @@ type generatedModeContainerData struct {
 	Privileged   bool
 	DockerUser   string
 	VolumeMounts []string
-	// HostUnitDir is the host directory of the agent's host units
+	// HostUnitDir is the host directory of the switchlet's host units
 	// (-host-unit-dir), created private before the container starts.
 	HostUnitDir              string
 	InjectControlKubeconfig  bool
@@ -280,10 +280,10 @@ func containerVolumeMounts(container networkingv1alpha1.Container, volumes map[s
 // with a path that is not absolute. A shared system directory (/tmp,
 // /var/lib, ...) or one under /etc, /home or /root (a user's home) is an
 // error: the script would make it root's and private (install -d -m 0700 -o
-// root) and the agent removes its own entries there, so it must be a
-// directory of the agent's own; the agent refuses one as well. The script
+// root) and the switchlet removes its own entries there, so it must be a
+// directory of the switchlet's own; the switchlet refuses one as well. The script
 // also refuses, on the switch, an existing directory that is not root's or
-// holds files that are not the agent's.
+// holds files that are not the switchlet's.
 func hostUnitDir(container networkingv1alpha1.Container, volumes map[string]string) (string, error) {
 	flag := func(name string) string {
 		value := ""
@@ -312,7 +312,7 @@ func hostUnitDir(container networkingv1alpha1.Container, volumes map[string]stri
 	}
 	for _, p := range []string{dir, hostDir} {
 		if path.IsAbs(p) && nativeprog.SharedDir(path.Clean(p)) {
-			return "", fmt.Errorf("host unit directory %s is a shared system directory, or one under /etc, /home or /root; give the agent a directory of its own, for example /var/lib/sonic-operator-host-units", path.Clean(p))
+			return "", fmt.Errorf("host unit directory %s is a shared system directory, or one under /etc, /home or /root; give the switchlet a directory of its own, for example /var/lib/sonic-operator-host-units", path.Clean(p))
 		}
 	}
 	return path.Clean(hostDir), nil

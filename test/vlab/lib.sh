@@ -44,7 +44,7 @@ REPO_ROOT="$(cd -- "${VLAB_DIR}/../.." && pwd)"
 
 # The transaction journal directories vlab::sync_saved_config checks and locks
 # before it saves: that of the switchlet the ZTP script installs. One that does
-# not exist on a switch is skipped; add the directory of an agent that keeps its
+# not exist on a switch is skipped; add the directory of a switchlet that keeps its
 # journal elsewhere.
 : "${VLAB_TXN_DIRS:=/host/sonic-operator-transaction-journal}"
 # Seconds it waits for a transaction in flight to be confirmed or rolled back.
@@ -81,7 +81,7 @@ VLAB_SWITCH_LABEL="vlab.sonic.k8c.io/lab=clos"
 # Exit code a scenario uses to report that it was skipped.
 VLAB_SKIP_CODE=77
 # Exit code a scenario uses when its cleanup left the lab unclean (backups
-# kept, an agent stopped, objects left): run.sh then starts no further
+# kept, a switchlet stopped, objects left): run.sh then starts no further
 # scenario. A line containing "LEFT ON " in the scenario's cleanup report,
 # scenarios/NAME-cleanup.log in the artifacts, has the same effect, whatever
 # the exit code. See "Scenarios" in README.md.

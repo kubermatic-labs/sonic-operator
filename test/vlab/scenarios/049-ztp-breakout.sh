@@ -167,7 +167,7 @@ restart_swss() {
 # host interface. SONiC-VS binds the host interface of EthernetN to the VM
 # NIC eth(N/4+1); a port whose NIC is missing has none (orchagent logs
 # "Failed to create host interface") and orchagent aborts when the port is
-# removed, by the agent or by the CLI ("Remove hostif for the port failed").
+# removed, by the switchlet or by the CLI ("Remove hostif for the port failed").
 port="$(vlab::ssh "${ip}" "bash -s" <<'EOF' | tr -d '\r'
 bad=$(sudo grep -ohE 'Failed to create host interface for port Ethernet[0-9]+$' /var/log/syslog | awk '{print $NF}' | sort -u)
 usable=()
@@ -238,7 +238,7 @@ settled() {
   local g
   g="$(sl::sc_field "${sw}" '{.metadata.generation}')"
   [[ -n "${g}" && "$(sl::sc_field "${sw}" '{.status.appliedGeneration}')" == "${g}" ]] || return 1
-  [[ "$(vlab::ssh "${ip}" 'sudo journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value sonic-operator-agent.service)"')" == *"generation ${g} applied, confirmed and persisted"* ]]
+  [[ "$(vlab::ssh "${ip}" 'sudo journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value sonic-operator-switchlet.service)"')" == *"generation ${g} applied, confirmed and persisted"* ]]
 }
 # children_gone succeeds once the switchlet's report lists the parent and none of
 # the ports the breakout added.
@@ -265,7 +265,7 @@ cleanup() {
   if [[ -n "${taken}" && -z "${unclean}" ]]; then
     # sl::first_boot exits on failure.
     if ! (sl::first_boot) || ! vlab::wait_for 300 5 "${sw}: its SwitchConfig" settled; then
-      left "its configuration is back, but its switchlet does not deliver it. Manual step: read the agent's log, and enroll the leaf again with 050"
+      left "its configuration is back, but its switchlet does not deliver it. Manual step: read the switchlet's log, and enroll the leaf again with 050"
     fi
   fi
   forget_children || left "SwitchInterfaces of ${children[*]:1}. Manual step: delete them"
@@ -274,7 +274,7 @@ cleanup() {
 }
 undo() {
   if [[ -n "${taken}" ]] && ! vlab::wait_for 300 15 "the switchlet of ${sw} to be removed" sl::uninstall; then
-    left "the breakout of ${port} to ${four}, with a switchlet that has a transaction in flight. Manual step: read the agent's log; then recreate the lab, or uninstall the switchlet, merge ${port} with 'config interface breakout ${port} \"${one}\"' and write back the rows of ${snap}"
+    left "the breakout of ${port} to ${four}, with a switchlet that has a transaction in flight. Manual step: read the switchlet's log; then recreate the lab, or uninstall the switchlet, merge ${port} with 'config interface breakout ${port} \"${one}\"' and write back the rows of ${snap}"
     return
   fi
   kubectl patch switch "${sw}" --type=json -p '[{"op": "remove", "path": "/spec/baseConfiguration"}]' >/dev/null 2>&1

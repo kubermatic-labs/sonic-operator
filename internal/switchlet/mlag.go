@@ -14,16 +14,16 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 const kindMLAG = "MLAG"
 
-// MLAGChecker is the agent's side of spec.mlag.mode CheckOnly.
+// MLAGChecker is the switchlet's side of spec.mlag.mode CheckOnly.
 type MLAGChecker interface {
 	// CheckMLAG reports whether the switch could take the MLAG request now.
 	// It writes nothing. An error means that the check could not run.
-	CheckMLAG(ctx context.Context, r *agent.NetworkRequest) (MLAGCheck, error)
+	CheckMLAG(ctx context.Context, r *swtypes.NetworkRequest) (MLAGCheck, error)
 }
 
 // MLAGCheck is the result of one check.
@@ -71,7 +71,7 @@ func checkedMLAGClaim(spec *api.SwitchConfigSpec) string {
 	if spec.MLAG == nil || spec.MLAG.Mode == api.SwitchConfigMLAGApply {
 		return ""
 	}
-	return agent.ClaimID(kindMLAG, OwnerID(kindMLAG, mlagTarget(spec.MLAG)))
+	return swtypes.ClaimID(kindMLAG, OwnerID(kindMLAG, mlagTarget(spec.MLAG)))
 }
 
 func mlagSpecOf(m *api.SwitchConfigMLAG, common api.NetworkResourceSpec) *api.SwitchMLAGSpec {
@@ -162,20 +162,20 @@ func (s *Switchlet) syncMLAG(ctx context.Context) time.Duration {
 	return s.cfg.MLAGCheckInterval
 }
 
-// checkMLAG runs the agent's read-only check of sc's section.
+// checkMLAG runs the switchlet's read-only check of sc's section.
 func (s *Switchlet) checkMLAG(ctx context.Context, sc *api.SwitchConfig) MLAGCheck {
 	failed := func(err error) MLAGCheck {
 		return MLAGCheck{Reason: api.SwitchConfigMLAGReasonCheckFailed, Message: "the check could not run: " + err.Error()}
 	}
 	if s.cfg.MLAGChecker == nil {
-		return failed(errors.New("this agent cannot check MLAG"))
+		return failed(errors.New("this switchlet cannot check MLAG"))
 	}
 	m := sc.Spec.MLAG
 	raw, err := json.Marshal(mlagSpecOf(m, api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: sc.Name}, ManagementPolicy: api.NetworkManagementPolicyManage}))
 	if err != nil {
 		return failed(err)
 	}
-	check, err := s.cfg.MLAGChecker.CheckMLAG(ctx, &agent.NetworkRequest{Kind: kindMLAG, OwnerID: OwnerID(kindMLAG, mlagTarget(m)), Spec: raw})
+	check, err := s.cfg.MLAGChecker.CheckMLAG(ctx, &swtypes.NetworkRequest{Kind: kindMLAG, OwnerID: OwnerID(kindMLAG, mlagTarget(m)), Spec: raw})
 	if err != nil {
 		return failed(err)
 	}

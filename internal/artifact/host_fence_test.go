@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/artifactstate"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/artifactstate"
 )
 
 func TestArtifactMutationsRespectManagementRecoveryFence(t *testing.T) {

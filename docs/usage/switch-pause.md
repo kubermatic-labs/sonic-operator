@@ -85,10 +85,10 @@ its revision in order when it is released again.
 - **A written generation.** The switchlet applies whatever its `SwitchConfig`
   already carries, also a generation written right before the pause.
 - **SwitchCommand.** Operator commands (`kubectl sonic`, `SwitchCommand`,
-  including `Reboot`) are executed by the agent and are not held by the
+  including `Reboot`) are executed by the switchlet and are not held by the
   pause. Do not issue commands to a paused switch that you do not mean to
   run.
-- **Direct changes on the switch** (CLI, `config` commands, a local agent
+- **Direct changes on the switch** (CLI, `config` commands, a local switchlet
   tool) are not affected.
 - The pause is enforced by the manager. It is not a lock on the switch: a
   second manager that does not know the field, or one from an older release,

@@ -33,7 +33,7 @@ func TestPreflight(t *testing.T) {
 		"no unit":      {func(p *provisionedSwitch) { _ = os.Remove(filepath.Join(p.root, switchletUnitFile)) }, "unreadable"},
 		// Another journal path may hold a transaction in flight.
 		"moved journal": {func(p *provisionedSwitch) {
-			unit, _ := AgentUnit(*switchletOptions("ABC123"))
+			unit, _ := SwitchletUnit(*switchletOptions("ABC123"))
 			p.write(switchletUnitFile, []byte(strings.Replace(string(unit), "--transaction-journal-dir=/host/", "--transaction-journal-dir=/var/", 1)), 0644)
 		}, "not the generated one"},
 		"foreign supervisor": {func(p *provisionedSwitch) { p.write(supervisorUnitPath, []byte("x"), 0644) }, "supervisor unit"},
@@ -49,8 +49,8 @@ func TestPreflight(t *testing.T) {
 	}
 }
 
-// Activation touches the agent service only.
-func TestActivateRestartsTheAgentOnly(t *testing.T) {
+// Activation touches the switchlet service only.
+func TestActivateRestartsTheSwitchletOnly(t *testing.T) {
 	p, n := nativeSwitch(t)
 	data := release(p.fakeSwitch, "v2")
 	p.store(data)
@@ -65,7 +65,7 @@ func TestActivateRestartsTheAgentOnly(t *testing.T) {
 	if err := n.Activate(); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"/usr/bin/systemctl daemon-reload", "/usr/bin/systemctl enable sonic-operator-agent.service", "/usr/bin/systemctl --no-block restart sonic-operator-agent.service"}; !slices.Equal(calls, want) {
+	if want := []string{"/usr/bin/systemctl daemon-reload", "/usr/bin/systemctl enable sonic-operator-switchlet.service", "/usr/bin/systemctl --no-block restart sonic-operator-switchlet.service"}; !slices.Equal(calls, want) {
 		t.Fatalf("%q", calls)
 	}
 }
@@ -77,7 +77,7 @@ func TestBootRestorationWaitsForTheSwitchlet(t *testing.T) {
 	p.reboot()
 	n.Engine = p.e
 	p.e.BootRuntimeRestore = n.RestoreBootRuntime
-	p.write("usr/local/sbin/sonic-operator-agent", p.oldBin, 0755) // reset by the image
+	p.write("usr/local/sbin/sonic-operator-switchlet", p.oldBin, 0755) // reset by the image
 	if err := p.e.RestoreBoot(); err != nil {
 		t.Fatal(err)
 	}

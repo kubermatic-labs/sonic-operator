@@ -34,7 +34,7 @@ const (
 	IntentConditionApplied = "Applied"
 	// SubnetConditionGateway reports whether the Subnet's gateway is
 	// configured on the switches. It is False (reason IRBNotSupported) while
-	// the switch agent refuses a VLAN interface on a VLAN with an L2VNI.
+	// the switchlet refuses a VLAN interface on a VLAN with an L2VNI.
 	SubnetConditionGateway = "Gateway"
 	// IntentConditionProductPolicy is False while the manager does not find
 	// the admission policy that reserves the intent layer's device objects
@@ -215,7 +215,7 @@ type SubnetSpec struct {
 	Prefix NetworkPrefix `json:"prefix"`
 	// Gateway is the anycast gateway address for the VLAN interface of every
 	// switch of the VPC. Defaults to the first address of the prefix. It is
-	// validated but not configured yet: the switch agent refuses a VLAN
+	// validated but not configured yet: the switchlet refuses a VLAN
 	// interface on a VLAN with an L2VNI (IRB is not supported), so the
 	// Subnet's Gateway condition is False with reason IRBNotSupported.
 	// +optional
@@ -328,7 +328,7 @@ type SubnetReleasedVLAN struct {
 // Subnet is a Layer-2 segment of a VPC, stretched over EVPN. The intent
 // compiler produces, per switch of the VPC, a SwitchVLAN and a SwitchVLANVNI,
 // in Manage policy and owned by the Subnet. It produces no gateway VLAN
-// interface while the switch agent does not support IRB (condition Gateway).
+// interface while the switchlet does not support IRB (condition Gateway).
 type Subnet struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

@@ -14,14 +14,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 // The switchlet derives from a compiled SwitchConfig the port channel, VRF,
 // L3 interface, route and BGP requests recorded for the same
 // device objects, in the same order of kinds. Only the order inside lists
-// differs: the compiler sorts them, and the agent reads each of them as a
+// differs: the compiler sorts them, and the switchlet reads each of them as a
 // set.
 //
 // The BGP object is Unified: the switchlet has no way to send another mode,
@@ -53,7 +53,7 @@ func TestSwitchletSendsTheRecordedRouting(t *testing.T) {
 }
 
 // A known difference: the recorded request has the mode of a Traditional
-// SwitchBGP, and the switchlet leaves it out, which the agent reads as
+// SwitchBGP, and the switchlet leaves it out, which is read as
 // Unified. The mode reaches the SwitchConfig only as system.frrMode of the
 // base configuration.
 func TestSwitchletSendsATraditionalBGPAsUnified(t *testing.T) {
@@ -91,7 +91,7 @@ func TestEveryDeliveredKindHasARecordedRequest(t *testing.T) {
 			recorded[kind] = true
 		}
 	}
-	for _, kind := range agent.SwitchConfigDeliveredKinds() {
+	for _, kind := range swtypes.SwitchConfigDeliveredKinds() {
 		if !recorded[kind] {
 			t.Errorf("no recorded request for the kind %s", kind)
 		}
@@ -101,7 +101,7 @@ func TestEveryDeliveredKindHasARecordedRequest(t *testing.T) {
 // translatedRequests compiles the objects of f, all of which must compile,
 // and returns the requests the switchlet derives by source, and their kinds
 // in the order it sends them.
-func translatedRequests(t *testing.T, f *compileFixture) (map[string]*agent.NetworkRequest, []string) {
+func translatedRequests(t *testing.T, f *compileFixture) (map[string]*swtypes.NetworkRequest, []string) {
 	t.Helper()
 	compiled := compileSwitchConfig(1, f.sources, fixtureResolver)
 	for id, o := range compiled.Outcomes {
@@ -113,7 +113,7 @@ func translatedRequests(t *testing.T, f *compileFixture) (map[string]*agent.Netw
 	if err != nil {
 		t.Fatal(err)
 	}
-	sent, kinds := map[string]*agent.NetworkRequest{}, []string{}
+	sent, kinds := map[string]*swtypes.NetworkRequest{}, []string{}
 	for _, e := range d.Entries {
 		sent[e.Source] = e.Network
 		kinds = append(kinds, e.Network.Kind)

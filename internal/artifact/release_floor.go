@@ -8,29 +8,29 @@ import (
 
 func validateRelease(accepted []string, binarySHA256 string) error {
 	if !shaPattern.MatchString(binarySHA256) || !slices.Contains(accepted, binarySHA256) {
-		return fmt.Errorf("agent binary is outside accepted release set")
+		return fmt.Errorf("switchlet binary is outside accepted release set")
 	}
 	return nil
 }
 
-// validateAgentPlans checks the recovery set of a switchlet: the binary and the
+// validateSwitchletPlans checks the recovery set of a switchlet: the binary and the
 // unit, each with a previous version that can be restored.
-func validateAgentPlans(accepted []string, plans []stagedPlan) error {
-	agent := map[string]stagedPlan{}
+func validateSwitchletPlans(accepted []string, plans []stagedPlan) error {
+	switchlet := map[string]stagedPlan{}
 	for _, p := range plans {
-		agent[p.file.Slot] = p
+		switchlet[p.file.Slot] = p
 	}
-	binary, hasBinary := agent[slotBinary]
-	unit, hasUnit := agent[slotUnit]
+	binary, hasBinary := switchlet[slotBinary]
+	unit, hasUnit := switchlet[slotUnit]
 	if len(plans) != 2 || !hasBinary || !hasUnit {
-		return fmt.Errorf("the recovery set of a switchlet is AgentBinary and AgentUnit only")
+		return fmt.Errorf("the recovery set of a switchlet is SwitchletBinary and SwitchletUnit only")
 	}
 	for _, p := range plans {
 		if !p.record.Existed || len(p.previous) == 0 {
-			return fmt.Errorf("protected old agent input required")
+			return fmt.Errorf("protected old switchlet input required")
 		}
 		if _, mode, _ := destination(p.file.Slot); p.record.PreviousMode != mode {
-			return fmt.Errorf("protected old agent input mode is not restorable")
+			return fmt.Errorf("protected old switchlet input mode is not restorable")
 		}
 	}
 	old, err := releaseSwitchletOptions(unit.previous)
@@ -51,8 +51,8 @@ func validateAgentPlans(accepted []string, plans []stagedPlan) error {
 }
 
 // Recheck protected bytes on restart and before any recovery write. Historical
-// journals remain readable, but an incomplete/below-floor agent set stays fenced.
-func (e *Engine) validateProtectedAgent(j *journal, which string, files []savedFile) error {
+// journals remain readable, but an incomplete/below-floor switchlet set stays fenced.
+func (e *Engine) validateProtectedSwitchlet(j *journal, which string, files []savedFile) error {
 	var plans []stagedPlan
 	for i, f := range files {
 		data, _, err := e.read(e.storage(j, which, i))
@@ -63,9 +63,9 @@ func (e *Engine) validateProtectedAgent(j *journal, which string, files []savedF
 			mode = f.PreviousMode
 		}
 		if err != nil || Digest(data) != hash {
-			return fmt.Errorf("protected agent recovery identity unavailable")
+			return fmt.Errorf("protected switchlet recovery identity unavailable")
 		}
 		plans = append(plans, stagedPlan{file: File{Slot: f.Slot, Data: data, SHA256: hash}, record: savedFile{Existed: true, PreviousMode: mode}, previous: data})
 	}
-	return validateAgentPlans(e.accepted(j), plans)
+	return validateSwitchletPlans(e.accepted(j), plans)
 }

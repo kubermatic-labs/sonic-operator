@@ -249,7 +249,7 @@ func (c *Credentials) DropRenewal() error {
 // EnrollmentRequest returns the certificate request of the switch's key for
 // username that enrollment sends, generating the key if there is none. The
 // request is created once and stored next to the key, so that every
-// attempt sends the identical bytes, also after the agent restarts: ECDSA
+// attempt sends the identical bytes, also after the switchlet restarts: ECDSA
 // signatures are randomized, and the provisioning server accepts a redeemed
 // join token again only with the identical request; any other request is
 // an enrollment conflict. A stored request for another key or identity is

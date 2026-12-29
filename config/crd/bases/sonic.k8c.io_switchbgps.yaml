@@ -83,7 +83,7 @@ spec:
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only within the
-                  write ceiling of the agent.
+                  write ceiling of the switchlet.
                 enum:
                 - Observe
                 - Manage

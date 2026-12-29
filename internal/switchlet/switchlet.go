@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package switchlet is the agent's Kubernetes API client mode: like a kubelet
+// Package switchlet is the Kubernetes API client of the switchlet: like a kubelet
 // on a node, it holds the switch's own client certificate, watches the
 // switch's SwitchConfig with a metadata.name field selector, hands each new
-// generation to the agent's transaction engine, confirms it by writing
+// generation to the switchlet's transaction engine, confirms it by writing
 // status.attemptedGeneration over a new connection, reports status only
 // when it changes, renews its Lease as heartbeat, and runs the one pending
 // request of the switch's SwitchCommand (see Commander).
@@ -35,27 +35,27 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	agenterrors "github.com/kubermatic-labs/sonic-operator/internal/agent/errors"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/devicefacts"
 	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
+	swerrors "github.com/kubermatic-labs/sonic-operator/internal/switchlet/errors"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
-// Applier is the agent side: the write gates, the transaction engine, the
+// Applier is the switchlet side: the write gates, the transaction engine, the
 // ownership record and the latch.
 type Applier interface {
 	// ApplySwitchConfig applies one generation through the transaction
-	// engine and returns the generation status code (agent errors; 0 is
+	// engine and returns the generation status code (switchlet errors; 0 is
 	// applied, confirmed and persisted) and message.
-	ApplySwitchConfig(ctx context.Context, d *agent.SwitchConfigDelivery) (ApplyResult, error)
+	ApplySwitchConfig(ctx context.Context, d *swtypes.SwitchConfigDelivery) (ApplyResult, error)
 	// EngineStatus returns the transaction journal's state: the last
 	// applied generation and the latched failure.
 	EngineStatus(ctx context.Context) (txn.Status, error)
 	// Claims returns the claims of the network journal and of the
 	// ownership record.
 	Claims(ctx context.Context) ([]string, error)
-	// OwnershipUnknown reports whether the agent keeps an ownership record
+	// OwnershipUnknown reports whether the switchlet keeps an ownership record
 	// (--switchconfig-ownership-file) and has lost it: it then deletes
 	// nothing until an operator confirms the claims of a generation.
 	OwnershipUnknown(ctx context.Context) (bool, error)
@@ -65,15 +65,15 @@ type Applier interface {
 	RoutingMode(ctx context.Context) (string, error)
 }
 
-// ApplyResult is the agent's answer to one generation.
+// ApplyResult is the switchlet's answer to one generation.
 type ApplyResult struct {
 	Code    uint32
 	Message string
-	// Ownership is agent.OwnershipKnown, agent.OwnershipUnknown or empty.
+	// Ownership is swtypes.OwnershipKnown, swtypes.OwnershipUnknown or empty.
 	Ownership     string
 	Deleted       []string
 	DeleteBlocked []string
-	Results       []agent.SwitchConfigEntryResult
+	Results       []swtypes.SwitchConfigEntryResult
 }
 
 // Condition reasons the switchlet reports on SwitchConfig.
@@ -154,7 +154,7 @@ type Config struct {
 	// VLANs keeps the owners of VLAN records and reads the members back for
 	// status.vlans. nil reports neither them nor the capability.
 	VLANs VLANBackend
-	// VLANDeletion: the agent keeps the ownership record that deletionPolicy
+	// VLANDeletion: the switchlet keeps the ownership record that deletionPolicy
 	// Delete of a VLAN needs.
 	VLANDeletion bool
 	// MLAGChecker checks spec.mlag on the switch; nil reports every requested
@@ -564,7 +564,7 @@ type refusal struct {
 
 // derive returns the delivery of sc, or why the switchlet refuses it. An
 // error is no answer about sc: it is retried and not reported.
-func (s *Switchlet) derive(ctx context.Context, sc *api.SwitchConfig, secrets *SecretValues) (*agent.SwitchConfigDelivery, *refusal, error) {
+func (s *Switchlet) derive(ctx context.Context, sc *api.SwitchConfig, secrets *SecretValues) (*swtypes.SwitchConfigDelivery, *refusal, error) {
 	d, err := Translate(sc, confirmedOwnership(sc), secrets)
 	if err != nil {
 		reason := ReasonInvalidSpec
@@ -604,7 +604,7 @@ func (s *Switchlet) checkRoutingMode(ctx context.Context, sc *api.SwitchConfig) 
 	return fmt.Sprintf("spec.system.frrMode is %s, but the switch is configured for %s (docker_routing_config_mode and frr_mgmt_framework_config of DEVICE_METADATA|localhost in CONFIG_DB); the switchlet does not change the mode. Provision the switch with %s", want, have, want), nil
 }
 
-// report reports the agent's answer to one generation. resend and
+// report reports the switchlet's answer to one generation. resend and
 // notApplied are those of Sync.
 func (s *Switchlet) report(ctx context.Context, sc *api.SwitchConfig, st *api.SwitchConfigStatus, res ApplyResult, resend bool, notApplied func(reason, message string)) time.Duration {
 	gen := sc.Generation
@@ -612,13 +612,13 @@ func (s *Switchlet) report(ctx context.Context, sc *api.SwitchConfig, st *api.Sw
 	case 0:
 		st.AppliedGeneration = gen
 		s.cfg.Logf("generation %d applied, confirmed and persisted", gen)
-		if res.Ownership == agent.OwnershipUnknown {
+		if res.Ownership == swtypes.OwnershipUnknown {
 			markApplied(st, gen, ownershipUnknownNote(gen))
 			return s.syncVLANs(ctx, sc, s.write(ctx, sc, st, 0))
 		}
 		s.blocked = newBlockedDeletes(sc, res.DeleteBlocked)
 		return s.syncVLANs(ctx, sc, s.reportApplied(ctx, sc, st))
-	case agenterrors.ROLLED_BACK:
+	case swerrors.ROLLED_BACK:
 		if resend {
 			// The rollback restored the generation, which stays applied.
 			markApplied(st, gen, confirmationRolledBackNote(gen, res.Message))
@@ -628,9 +628,9 @@ func (s *Switchlet) report(ctx context.Context, sc *api.SwitchConfig, st *api.Sw
 		markFailed(st, gen, res.Message)
 		s.cfg.Logf("generation %d rolled back: %s", gen, res.Message)
 		return s.write(ctx, sc, st, 0)
-	case agenterrors.NETWORK_OPERATION_PENDING:
+	case swerrors.NETWORK_OPERATION_PENDING:
 		notApplied(ReasonOperationPending, res.Message)
-	case agenterrors.INCONCLUSIVE:
+	case swerrors.INCONCLUSIVE:
 		s.cfg.Logf("generation %d not applied: %s", gen, res.Message)
 		s.keepInconclusive(sc, res.Message)
 		s.reportInconclusive(ctx, sc, st, notApplied)
@@ -644,9 +644,9 @@ func (s *Switchlet) report(ctx context.Context, sc *api.SwitchConfig, st *api.Sw
 }
 
 // syncApplied reports the generation the engine applied. It returns done
-// false when the generation is to be sent again: the agent lost its
+// false when the generation is to be sent again: the switchlet lost its
 // ownership record and the operator confirmed the claims of this
-// generation, so that the agent records them and deletes dropped claims
+// generation, so that the switchlet records them and deletes dropped claims
 // again from the next generation. Until then the OwnershipUnknown warning
 // stays on every pass.
 //
@@ -1169,7 +1169,7 @@ func (s *Switchlet) bootstrapIdentityChanged(current string) (string, bool) {
 	case err != nil:
 		problem = fmt.Sprintf("reading the enrollment bootstrap's identity: %v", err)
 	case name != s.cfg.Name:
-		problem = fmt.Sprintf("the enrollment bootstrap names switch %q, this switchlet runs for %q; restart the agent to run as the bootstrap's switch", name, s.cfg.Name)
+		problem = fmt.Sprintf("the enrollment bootstrap names switch %q, this switchlet runs for %q; restart the switchlet to run as the bootstrap's switch", name, s.cfg.Name)
 	case username == "" || username == current:
 	default:
 		problem = s.identityOrder(username, current)

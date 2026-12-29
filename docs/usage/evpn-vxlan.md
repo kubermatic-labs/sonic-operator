@@ -10,7 +10,7 @@ For the design rationale, see the [operational L2 EVPN design](../operational-l2
 
 All resources use the common `switchRef` and `managementPolicy` fields. Start with `Observe`. Managing these resources requires:
 
-- `network` and `redundancy` in the [write ceiling](agent.md#local-write-ceiling) of the switchlet, and
+- `network` and `redundancy` in the [write ceiling](switchlet-reference.md#local-write-ceiling) of the switchlet, and
 - `managementPolicy: Manage`.
 
 | Resource | Immutable target identity | Spec fields |
@@ -204,8 +204,8 @@ Notes:
 Off-switch tests cover consumer/version failures, source-specific routing, management-path rejection, carrier loss, FRR AF/VNI scope, export isolation, ASIC name/OID/termination/mapper/RID correlation, and the journal/CAS engine against real Redis (failures before write, foreign neighbors, native RT encoding, AF-only ownership, interrupted saves, pre-mapping initialization, changed declarations, missing hardware, and both SVI/mapping creation orders).
 
 ```sh
-go test ./internal/agent/sonic -run '^TestEVPN' -count=1
-go test -tags=integration ./internal/agent/sonic -run '^TestEVPN' -count=1
+go test ./internal/switchlet/sonic -run '^TestEVPN' -count=1
+go test -tags=integration ./internal/switchlet/sonic -run '^TestEVPN' -count=1
 ```
 
 These tests do not exercise switch hardware or packet forwarding.

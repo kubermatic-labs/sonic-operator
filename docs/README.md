@@ -16,8 +16,8 @@ This directory contains the documentation for sonic-operator.
 
 ## Switches
 - [Provisioning](usage/provisioning.md): ZTP scripts, enrollment, base configuration and ONIE installers.
-- [The switchlet](usage/switchlet.md): how the agent on the switch fetches and applies its `SwitchConfig`, and what it reports.
-- [Switch agent](usage/agent.md): the flags, files and transaction engine of the agent.
+- [The switchlet](usage/switchlet.md): how it fetches and applies its `SwitchConfig`, and what it reports.
+- [Switchlet reference](usage/switchlet-reference.md): flags, files and the transaction engine.
 
 ## Configuration
 - [Layer-2 VLANs](usage/vlans.md)

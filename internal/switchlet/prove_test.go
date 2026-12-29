@@ -11,7 +11,7 @@ import (
 	"time"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/txn"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
 )
 
 // journalApplier has a transaction journal that cannot be read.

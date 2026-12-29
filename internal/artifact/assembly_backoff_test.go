@@ -13,8 +13,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/artifactstate"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/artifactstate"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
 )
 
 // countingFence counts the full attempts, each of which would lock, sync and
@@ -31,7 +31,7 @@ func (f *countingFence) WithMutation(_ context.Context, action func() error) err
 	}
 	return action()
 }
-func (f *countingFence) WithAgentRecovery(ctx context.Context, _, _, _ string, action func() error) error {
+func (f *countingFence) WithSwitchletRecovery(ctx context.Context, _, _, _ string, action func() error) error {
 	return f.WithMutation(ctx, action)
 }
 
@@ -62,7 +62,7 @@ func TestArtifactAssemblyBacksOffWhileHostLockIsHeld(t *testing.T) {
 		// The hint sees no holder, so only the growing wait limits the attempts.
 		{name: "busy without a visible holder", err: host.ErrBusy, want: context.DeadlineExceeded, earliest: 2000 * ms, latest: 2000 * ms, maxAttempts: 25},
 	} {
-		for _, guard := range []string{"mutation", "agent-recovery"} {
+		for _, guard := range []string{"mutation", "switchlet-recovery"} {
 			t.Run(tc.name+"/"+guard, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					old, root := testEngine(t)
@@ -144,7 +144,7 @@ func TestArtifactAssemblyBacksOffWhileHostLockIsHeld(t *testing.T) {
 					if guard == "mutation" {
 						err = e.MutationGuard(ctx, action)
 					} else {
-						err = e.AgentRecoveryGuard(ctx, "owner", token, manifest, action)
+						err = e.SwitchletRecoveryGuard(ctx, "owner", token, manifest, action)
 					}
 					took := time.Since(start)
 					cancel()

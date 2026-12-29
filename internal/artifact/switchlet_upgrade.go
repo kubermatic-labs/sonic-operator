@@ -21,7 +21,7 @@ import (
 // candidate proves itself: once it runs and has reached kube-apiserver over a
 // new connection, it says so on the supervisor's socket. The supervisor does
 // not believe that alone. It checks that the caller is the main process of the
-// agent service, that this process started after the installation, and through
+// switchlet service, that this process started after the installation, and through
 // Health that it executes the candidate's bytes with the candidate's command
 // line. The version being replaced therefore cannot confirm its successor.
 // Without the proof before the deadline the supervisor restores the previous
@@ -35,7 +35,7 @@ import (
 // deadline is condemned at once.
 
 // SwitchletProofProtocol names the proof. It is sent with every report and
-// therefore compiled into every agent that can prove itself; the supervisor
+// therefore compiled into every switchlet that can prove itself; the supervisor
 // refuses to stage a switchlet binary without it, which could only time out.
 const SwitchletProofProtocol = "SONIC-SWITCHLET-PROOF-V1"
 
@@ -67,7 +67,7 @@ type SwitchletUpgrade struct {
 	Settled bool `json:"settled,omitempty"`
 }
 
-var errNotTheSwitchlet = errors.New("the report is not from the main process of the installed agent service")
+var errNotTheSwitchlet = errors.New("the report is not from the main process of the installed switchlet service")
 
 // stageSwitchlet completes the journal of a staged switchlet upgrade. old is
 // the journal it replaces.
@@ -83,7 +83,7 @@ func (e *Engine) stageSwitchlet(j, old *journal, b Bundle) error {
 	}
 	// The restart is part of the proof, also when the files are the
 	// installed ones: only a process that started afterwards may confirm.
-	j.RuntimeAgentDrift, j.Changed = true, true
+	j.RuntimeSwitchletDrift, j.Changed = true, true
 	return nil
 }
 

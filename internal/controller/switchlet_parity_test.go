@@ -13,9 +13,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/host"
-	agent "github.com/kubermatic-labs/sonic-operator/internal/agent/types"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 // The switchlet derives from a compiled SwitchConfig the port, management
@@ -29,7 +29,7 @@ func TestSwitchletSendsTheRecordedHostRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sent := map[string]*agent.NetworkRequest{}
+	sent := map[string]*swtypes.NetworkRequest{}
 	for _, e := range d.Entries {
 		sent[e.Source] = e.Network
 	}
@@ -43,7 +43,7 @@ func TestSwitchletSendsTheRecordedHostRequests(t *testing.T) {
 			t.Errorf("%s is not sent", want.Source)
 			continue
 		}
-		if !agent.HostKind(got.Kind) {
+		if !swtypes.HostKind(got.Kind) {
 			if g, w := portFieldsSent(t, got.Spec), portFieldsSent(t, want.Spec); !reflect.DeepEqual(g, w) {
 				t.Errorf("%s:\n got %v\nwant %v", want.Source, g, w)
 			}
@@ -101,7 +101,7 @@ func hostParityFixture() (*compileFixture, []parityObject) {
 }
 
 // portFieldsSent returns the fields of a Port request, without those the
-// agent accepts but does not write.
+// switchlet accepts but does not write.
 func portFieldsSent(t *testing.T, raw []byte) map[string]any {
 	t.Helper()
 	out := map[string]any{}

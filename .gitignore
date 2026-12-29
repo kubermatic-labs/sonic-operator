@@ -31,5 +31,5 @@ go.work
 .worktrees/
 
 # Generated host artifact releases
-config/agent/releases/*.json
-!config/agent/releases/host-artifact-v1.schema.json
+config/switchlet/releases/*.json
+!config/switchlet/releases/host-artifact-v1.schema.json

@@ -65,7 +65,7 @@ func TestFailedSource(t *testing.T) {
 		"apply failed: VRF/VrfA refused: name is taken (and 2 more entries failed)":     "VRF/vrf-a",
 		"verification failed: VLAN/10: configured, but not in effect on the switch":     "VLAN/v10",
 		"verification failed at confirmation: VLAN/10: configuration not verified":      "VLAN/v10",
-		"the agent stopped 3 times: apply failed: VLAN/10 failed: x":                    "VLAN/v10",
+		"the switchlet stopped 3 times: apply failed: VLAN/10 failed: x":                "VLAN/v10",
 		"apply failed: out of time, the 4m0s for apply passed: VRF/VrfA failed: killed": "VRF/vrf-a",
 		"apply failed: VRF/VrfB failed: x":                                              "",
 		"apply failed: config save: no space left":                                      "",

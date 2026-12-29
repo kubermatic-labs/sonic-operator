@@ -21,7 +21,7 @@ assets to the draft. A maintainer reviews the draft and publishes it by hand.
 
 | Asset | What it is |
 | --- | --- |
-| `host-artifact-agent-linux-amd64` | The switch agent (`cmd/agent`) |
+| `host-artifact-switchlet-linux-amd64` | The switchlet (`cmd/switchlet`) |
 | `host-artifact-supervisor-linux-amd64` | The artifact supervisor (`cmd/artifact-supervisor`) |
 | `host-artifact-watchdog-linux-amd64` | Host recovery, the independent rollback watchdog (`cmd/host-recovery`) |
 | `host-artifact-controller-linux-amd64` | The manager (`cmd`), the same build the release metadata records |
@@ -34,7 +34,7 @@ assets to the draft. A maintainer reviews the draft and publishes it by hand.
 
 The container images are
 `ghcr.io/kubermatic-labs/sonic-operator-controller-manager` and
-`ghcr.io/kubermatic-labs/sonic-agent`, tagged `<version>` (for example
+`ghcr.io/kubermatic-labs/sonic-switchlet`, tagged `<version>` (for example
 `v0.1.0`) and `<version without v>` (`0.1.0`), for linux/amd64 and
 linux/arm64. Use the digests from `images.txt`, not the tags.
 
@@ -46,8 +46,8 @@ builder image in the `Dockerfile`, not with the minimum version in `go.mod`.
 The workflow fails if a binary reports another Go version.
 
 Every binary reports its build: `<binary> --version` prints the version (the
-tag), the commit and the Go version; the manager, the agent and the
-supervisor also log it at start. `--release-info` (agent, supervisor,
+tag), the commit and the Go version; the manager, the switchlet and the
+supervisor also log it at start. `--release-info` (switchlet, supervisor,
 watchdog, manager) prints the release capabilities and the source commit.
 
 ## Before you release
@@ -112,14 +112,14 @@ release-drafter rewrites the draft on every push to `main`, and a merged
 | Job | Permissions | What it does |
 | --- | --- | --- |
 | Prepare | `contents: read` | Checks the tag and decides whether this run publishes. |
-| Host artifact binaries | `contents: read` | `make host-artifact-release`: builds the four binaries from the clean checkout (`CGO_ENABLED=0`, `-trimpath`, `-buildvcs=true`, `-ldflags='-s -w'`, no build cache) and runs `hack/host-artifact-release` on them, with the agent as its own fallback. Rebuilds them with an empty build cache and compares the bytes. Checks that each binary reports the tag and commit. |
+| Host artifact binaries | `contents: read` | `make host-artifact-release`: builds the four binaries from the clean checkout (`CGO_ENABLED=0`, `-trimpath`, `-buildvcs=true`, `-ldflags='-s -w'`, no build cache) and runs `hack/host-artifact-release` on them, with the switchlet as its own fallback. Rebuilds them with an empty build cache and compares the bytes. Checks that each binary reports the tag and commit. |
 | kubectl-sonic | `contents: read` | `make release-kubectl-sonic`: builds the plugin for linux and darwin, amd64 and arm64. |
 | Container image digests | `contents: read`, `packages: read` | Publishing runs only. Waits (up to 80 minutes) until `publish-docker.yml` has pushed **and signed** both images for the tag, verifies the signatures and writes `images.txt`. |
 | Checksums and SBOM | `contents: read` | Generates the SBOM with syft and writes `SHA256SUMS`. |
 | Sign and attest | `contents: read`, `id-token: write`, `attestations: write` | Publishing runs only. Signs `SHA256SUMS` with cosign (keyless, GitHub OIDC), verifies the signature and creates a SLSA build provenance attestation for every file in `SHA256SUMS`. |
 | Attach to the draft release | `contents: write` | Publishing runs only. Finds the one draft release for the tag and uploads all assets to it. It refuses a release that is already published. |
 
-`publish-docker.yml` builds the manager and agent images for linux/amd64 and
+`publish-docker.yml` builds the manager and switchlet images for linux/amd64 and
 linux/arm64 with BuildKit provenance and SBOM attestations, signs each pushed
 image with cosign and attests its build provenance. It does this on every
 push to `main` and every `v*` tag. Pull request images (label `ok-to-image`)
@@ -190,7 +190,7 @@ sha256sum --check --ignore-missing SHA256SUMS
 The build provenance of any asset, with the GitHub CLI:
 
 ```sh
-gh attestation verify host-artifact-agent-linux-amd64 --repo kubermatic-labs/sonic-operator
+gh attestation verify host-artifact-switchlet-linux-amd64 --repo kubermatic-labs/sonic-operator
 ```
 
 The container images, by the digests in `images.txt`:
@@ -214,10 +214,10 @@ gh attestation verify oci://ghcr.io/kubermatic-labs/sonic-operator-controller-ma
    jq -r '.builds | to_entries[] | "\(.value.sha256)  host-artifact-\(.key)-linux-amd64"' host-artifact-v1-*.json | sha256sum --check
    ```
 
-3. Publish the agent, the watchdog and the supervisor on a server that the
+3. Publish the switchlet, the watchdog and the supervisor on a server that the
    switches reach, and set their URLs and digests in the [install
    profile](../installation/kustomize.md): a switch gets them with ZTP.
-4. A switch that runs already gets the agent through a
+4. A switch that runs already gets the switchlet through a
    [`SwitchArtifact`](../site-artifacts.md).
 
 The release metadata always carries `reviewRequired: true`: a release

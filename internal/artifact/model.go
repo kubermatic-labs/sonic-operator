@@ -17,8 +17,8 @@ const MaxBundleBytes = 128 << 20
 
 var shaPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-// AgentOptions are the options of the generated agent unit.
-type AgentOptions struct {
+// UnitOptions are the options of the generated switchlet unit.
+type UnitOptions struct {
 	HostGuard bool `json:"hostGuard,omitempty"`
 	noListener
 	// Transactions runs SwitchConfig generations through the transaction
@@ -28,12 +28,12 @@ type AgentOptions struct {
 	// Ownership keeps the local ownership record at the fixed
 	// OwnershipFile (--switchconfig-ownership-file).
 	Ownership bool `json:"switchConfigOwnership,omitempty"`
-	// ContainerAccess gives the agent the switch's Docker Engine API socket
+	// ContainerAccess gives the switchlet the switch's Docker Engine API socket
 	// ContainerSocket (--sonic-container-socket).
 	ContainerAccess bool `json:"sonicContainerAccess,omitempty"`
 	// WriteCeiling is rendered as --write-ceiling.
 	WriteCeiling []string `json:"writeCeiling,omitempty"`
-	// Switchlet runs the agent as switchlet.
+	// Switchlet holds the options of the enrollment.
 	Switchlet *SwitchletOptions `json:"switchlet,omitempty"`
 }
 
@@ -46,7 +46,7 @@ type noListener struct {
 	Port        int    `json:"port"`
 }
 
-// Fixed switch paths of the typed agent options. The ownership record lives on
+// Fixed switch paths of the typed switchlet options. The ownership record lives on
 // /host, which survives a SONiC image change; /var/lib is in the overlay of the
 // running image. The transaction journal is host.FleetTransactionJournalDir,
 // the journal the FleetHostV2 watchdog watches. None is configurable, like the
@@ -69,13 +69,13 @@ type File struct {
 // (switchlet_request.go). Its JSON is hashed into Identity.
 type Bundle struct {
 	// Provisioned is always set; it is part of the identity.
-	Provisioned bool          `json:"provisioned,omitempty"`
-	Owner       string        `json:"owner"`
-	Target      string        `json:"target"`
-	Generation  int64         `json:"generation"`
-	Baseline    string        `json:"baseline"`
-	Files       []File        `json:"files"`
-	Agent       *AgentOptions `json:"agent,omitempty"`
+	Provisioned bool         `json:"provisioned,omitempty"`
+	Owner       string       `json:"owner"`
+	Target      string       `json:"target"`
+	Generation  int64        `json:"generation"`
+	Baseline    string       `json:"baseline"`
+	Files       []File       `json:"files"`
+	Unit        *UnitOptions `json:"unit,omitempty"`
 }
 type Result struct {
 	Reason        string `json:"reason,omitempty"`
@@ -105,8 +105,8 @@ func (b Bundle) WithoutContent() Bundle {
 // The two files of a release: the binary, which the bundle carries, and the
 // unit, which the supervisor generates from the installed one.
 const (
-	slotBinary = "AgentBinary"
-	slotUnit   = "AgentUnit"
+	slotBinary = "SwitchletBinary"
+	slotUnit   = "SwitchletUnit"
 )
 
 // destination is where a slot is installed. Nothing on the wire or in a journal
@@ -114,9 +114,9 @@ const (
 func destination(slot string) (string, fs.FileMode, error) {
 	switch slot {
 	case slotBinary:
-		return agentBinaryPath, 0755, nil
+		return switchletBinaryPath, 0755, nil
 	case slotUnit:
-		return agentUnitPath, 0644, nil
+		return switchletUnitPath, 0644, nil
 	}
 	return "", 0, fmt.Errorf("unsupported artifact slot")
 }
@@ -124,14 +124,14 @@ func destination(slot string) (string, fs.FileMode, error) {
 // Validate checks everything about a release that does not depend on the
 // switch, including its content.
 func (b Bundle) Validate() error {
-	if !b.Provisioned || b.Agent == nil || b.Agent.Switchlet == nil {
+	if !b.Provisioned || b.Unit == nil || b.Unit.Switchlet == nil {
 		return fmt.Errorf("a release is a switchlet that the switch itself requested")
 	}
 	if b.Owner == "" || len(b.Owner) > 256 || b.Target == "" || len(b.Target) > 1024 || b.Generation < 1 || b.Baseline == "" || len(b.Baseline) > 256 {
 		return fmt.Errorf("artifact ownership and baseline required")
 	}
 	if len(b.Files) != 1 || b.Files[0].Slot != slotBinary {
-		return fmt.Errorf("a switchlet bundle carries exactly the slot AgentBinary")
+		return fmt.Errorf("a switchlet bundle carries exactly the slot SwitchletBinary")
 	}
 	f := b.Files[0]
 	if !shaPattern.MatchString(f.SHA256) || len(f.Data) == 0 || Digest(f.Data) != f.SHA256 {
@@ -140,6 +140,6 @@ func (b Bundle) Validate() error {
 	if len(f.Data) > MaxBundleBytes {
 		return fmt.Errorf("artifact bundle too large")
 	}
-	_, err := AgentUnit(*b.Agent)
+	_, err := SwitchletUnit(*b.Unit)
 	return err
 }

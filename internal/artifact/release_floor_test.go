@@ -8,7 +8,7 @@ import (
 )
 
 func TestRecoverySetOfASwitchlet(t *testing.T) {
-	unit, err := AgentUnit(*switchletOptions("ABC123"))
+	unit, err := SwitchletUnit(*switchletOptions("ABC123"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,15 +20,15 @@ func TestRecoverySetOfASwitchlet(t *testing.T) {
 			{file: File{Slot: slotUnit, Data: unit}, record: savedFile{Existed: true, PreviousMode: 0644}, previous: unit},
 		}
 	}
-	if err := validateAgentPlans(accepted, set()); err != nil {
+	if err := validateSwitchletPlans(accepted, set()); err != nil {
 		t.Fatal(err)
 	}
-	other, _ := AgentUnit(*switchletOptions("OTHER"))
+	other, _ := SwitchletUnit(*switchletOptions("OTHER"))
 	for name, change := range map[string]func([]stagedPlan) []stagedPlan{
 		"empty":             func([]stagedPlan) []stagedPlan { return nil },
 		"no binary":         func(p []stagedPlan) []stagedPlan { return p[1:] },
 		"no unit":           func(p []stagedPlan) []stagedPlan { return p[:1] },
-		"another file":      func(p []stagedPlan) []stagedPlan { return append(p, stagedPlan{file: File{Slot: "AgentKey"}}) },
+		"another file":      func(p []stagedPlan) []stagedPlan { return append(p, stagedPlan{file: File{Slot: "SwitchletKey"}}) },
 		"no previous":       func(p []stagedPlan) []stagedPlan { p[0].record.Existed = false; return p },
 		"previous mode":     func(p []stagedPlan) []stagedPlan { p[0].record.PreviousMode = 0600; return p },
 		"unlisted previous": func(p []stagedPlan) []stagedPlan { p[0].previous = []byte("x"); return p },
@@ -39,11 +39,11 @@ func TestRecoverySetOfASwitchlet(t *testing.T) {
 			return p
 		},
 	} {
-		if validateAgentPlans(slices.Clone(accepted), change(set())) == nil {
+		if validateSwitchletPlans(slices.Clone(accepted), change(set())) == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if validateAgentPlans(nil, set()) == nil {
+	if validateSwitchletPlans(nil, set()) == nil {
 		t.Error("accepted without a policy")
 	}
 }

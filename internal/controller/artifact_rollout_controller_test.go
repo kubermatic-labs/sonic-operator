@@ -101,7 +101,7 @@ func rolloutTemplate(binary string) api.SwitchArtifactTemplateSpec {
 
 func newRollout(template api.SwitchArtifactTemplateSpec) *api.SwitchArtifactRollout {
 	return &api.SwitchArtifactRollout{
-		ObjectMeta: metav1.ObjectMeta{Name: "agents", Namespace: rolloutNS, Generation: 1},
+		ObjectMeta: metav1.ObjectMeta{Name: "switchlets", Namespace: rolloutNS, Generation: 1},
 		Spec: api.SwitchArtifactRolloutSpec{
 			Selector: metav1.LabelSelector{MatchLabels: map[string]string{"fleet": "yes"}},
 			Template: template, BatchSize: 1, ProgressDeadlineSeconds: 900,
@@ -113,7 +113,7 @@ func newRollout(template api.SwitchArtifactTemplateSpec) *api.SwitchArtifactRoll
 func (l *rolloutLab) step() *api.SwitchArtifactRollout {
 	l.t.Helper()
 	for range 3 {
-		res, err := l.r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: rolloutNS, Name: "agents"}})
+		res, err := l.r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: rolloutNS, Name: "switchlets"}})
 		if err != nil {
 			if len(l.broken) > 0 {
 				break
@@ -130,7 +130,7 @@ func (l *rolloutLab) step() *api.SwitchArtifactRollout {
 func (l *rolloutLab) rollout() *api.SwitchArtifactRollout {
 	l.t.Helper()
 	ro := &api.SwitchArtifactRollout{}
-	if err := l.c.Get(context.Background(), types.NamespacedName{Namespace: rolloutNS, Name: "agents"}, ro); err != nil {
+	if err := l.c.Get(context.Background(), types.NamespacedName{Namespace: rolloutNS, Name: "switchlets"}, ro); err != nil {
 		l.t.Fatal(err)
 	}
 	return ro
@@ -231,7 +231,7 @@ func TestArtifactRolloutReleasesStagesInBatchesAndWaitsForConfirmation(t *testin
 		t.Fatalf("pending %d batch %d", got.Status.PendingSwitches, got.Status.BatchNumber)
 	}
 	c := l.children()["zcanary"]
-	if c == nil || c.Name != "zcanary" || c.Labels[api.SwitchArtifactRolloutLabel] != "agents" || c.Annotations[api.SwitchArtifactRolloutRevisionAnnotation] != got.Status.Revision {
+	if c == nil || c.Name != "zcanary" || c.Labels[api.SwitchArtifactRolloutLabel] != "switchlets" || c.Annotations[api.SwitchArtifactRolloutRevisionAnnotation] != got.Status.Revision {
 		t.Fatalf("canary SwitchArtifact %+v", c)
 	}
 	if len(l.children()) != 1 {
@@ -424,7 +424,7 @@ func TestArtifactRolloutSpinesAndMLAGPairsOneAtATime(t *testing.T) {
 func TestArtifactRolloutAdoptsLabelledArtifactAndHoldsForeignOwner(t *testing.T) {
 	ro := newRollout(rolloutTemplate(binB))
 	adopted := &api.SwitchArtifact{
-		ObjectMeta: metav1.ObjectMeta{Name: "sw-1", Namespace: rolloutNS, UID: "kept", Generation: 3, Labels: map[string]string{api.SwitchArtifactRolloutLabel: "agents"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "sw-1", Namespace: rolloutNS, UID: "kept", Generation: 3, Labels: map[string]string{api.SwitchArtifactRolloutLabel: "switchlets"}},
 		Spec:       api.SwitchArtifactSpec{SwitchName: "sw-1", ManagementPolicy: "Manage", Switchlet: &api.ArtifactSwitchletRelease{URL: "https://releases.example/s", SHA256: binA}},
 	}
 	foreign := &api.SwitchArtifact{
@@ -737,7 +737,7 @@ func TestArtifactRolloutWithoutASwitchlet(t *testing.T) {
 		t.Fatalf("message %q children %d", got.Status.Message, len(l.children()))
 	}
 
-	stored := &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Name: "agents-sw-1", Namespace: "fleet", Generation: 1},
+	stored := &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Name: "switchlets-sw-1", Namespace: "fleet", Generation: 1},
 		Spec: api.SwitchArtifactSpec{SwitchName: "sw-1", ManagementPolicy: "Manage"}, Status: api.SwitchArtifactStatus{ObservedGeneration: 1, RecoveryPhase: "Staged"}}
 	spine := map[string]string{"role": "spine"}
 	l = newRolloutLab(t, newRollout(rolloutTemplate(binA)), stored, rolloutSwitch("sw-1", spine), rolloutSwitch("sw-2", map[string]string{"role": "spine"}))

@@ -12,9 +12,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/releaseinfo"
-	"github.com/kubermatic-labs/sonic-operator/internal/agent/sonic"
 	"github.com/kubermatic-labs/sonic-operator/internal/artifact"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/releaseinfo"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/sonic"
 	"github.com/kubermatic-labs/sonic-operator/internal/version"
 )
 
@@ -27,7 +27,7 @@ func main() {
 		log.Fatal("artifact supervisor requires root")
 	}
 	log.Printf("sonic-operator artifact supervisor %s", version.Get())
-	const policyPath = "/etc/sonic-operator-agent/artifact-baseline.json"
+	const policyPath = "/etc/sonic-operator-switchlet/artifact-baseline.json"
 	info, err := os.Lstat(policyPath)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
 		log.Fatal("private baseline policy required")

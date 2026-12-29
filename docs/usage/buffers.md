@@ -3,7 +3,7 @@
 Typed buffer resources describe SONiC buffer pools, buffer profiles, and the priority-group (PG) and queue bindings that reference them. Together with the `TCToPriorityGroup` QoS map type they let you declare and observe a switch's buffer configuration, and, once native qualification is available, adopt and repair it.
 
 ::: warning Native ownership is not available yet
-On the tested SONiC builds, the buffer consumers do not expose an independent configured-name-to-OID mapping or a pending-removal lifecycle acknowledgement. Without that evidence the agent cannot prove which configured object a PG or queue is bound to. It therefore returns an explicit producer-instrumentation capability error, never reports `RuntimeVerified` for buffer resources and does not enable buffer writes. Use these resources with `managementPolicy: Observe` for now.
+On the tested SONiC builds, the buffer consumers do not expose an independent configured-name-to-OID mapping or a pending-removal lifecycle acknowledgement. Without that evidence the switchlet cannot prove which configured object a PG or queue is bound to. It therefore returns an explicit producer-instrumentation capability error, never reports `RuntimeVerified` for buffer resources and does not enable buffer writes. Use these resources with `managementPolicy: Observe` for now.
 :::
 
 ## Resources
@@ -73,17 +73,17 @@ A different consumer build, dynamic buffer management, replacement native identi
 
 ## Known limitations
 
-- **PG and queue rebinding:** SONiC's BufferOrch skips a SET when its cached profile name is unchanged. Pure out-of-band ASIC binding drift with unchanged CONFIG_DB therefore cannot be repaired by rewriting the same value; the agent reports a capability failure instead of issuing an ineffective write.
+- **PG and queue rebinding:** SONiC's BufferOrch skips a SET when its cached profile name is unchanged. Pure out-of-band ASIC binding drift with unchanged CONFIG_DB therefore cannot be repaired by rewriting the same value; the switchlet reports a capability failure instead of issuing an ineffective write.
 - **Deleted rows:** if an owned CONFIG_DB or APPL_DB field is deleted, the consumed DEL may leave a referenced object pending removal or remove PG counters, and a later equal SET cannot safely cancel that. Deleted-row repair, unbind/rebind, native object recreation and daemon restarts are not supported.
 - **Hardware:** new consumer builds or buffer allocations need their own read-only qualification and hardware validation.
 
 ## Writes and recovery
 
 Writes need `managementPolicy: Manage`, and `network` and `traffic-policy` in the
-[write ceiling](agent.md#local-write-ceiling) of the switchlet. Native graph and
+[write ceiling](switchlet-reference.md#local-write-ceiling) of the switchlet. Native graph and
 consumer qualification are checked before every write, including during recovery.
 
 - Recovery uses the saved request, independent of later edits to profile, threshold or pool direction.
-- Pending repair saves keep the original request and proof across agent restarts. A successful compare-and-swap is not repeated just because saving was interrupted.
+- Pending repair saves keep the original request and proof across switchlet restarts. A successful compare-and-swap is not repeated just because saving was interrupted.
 - Deleting a declaration does not delete native configuration or transfer ownership. The switch reports what it kept as `DeleteBlocked`.
-- The journal records include native qualification evidence that older agents cannot parse. Upgrade all agents before creating buffer records, and do not roll back below a release that understands them.
+- The journal records include native qualification evidence that older switchlets cannot parse. Upgrade all switchlets before creating buffer records, and do not roll back below a release that understands them.

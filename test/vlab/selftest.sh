@@ -244,7 +244,7 @@ printf '#!/bin/bash\nexit 0\n' >"${T}/vlanbin/pkill"
 printf '#!/bin/bash\necho "${VLANMGRD:-Sl}"\n' >"${T}/vlanbin/ps"
 printf '#!/bin/bash\nexit 0\n' >"${T}/vlanbin/sleep"
 # The SwitchVLANs of the scenario and the SwitchConfig. Deleting them gives
-# generation 8, which is applied unless STUCK_GENERATION is set; the agent
+# generation 8, which is applied unless STUCK_GENERATION is set; the switchlet
 # then drops its records, unless KEEP_RECORD is set.
 cat >"${T}/vlanbin/kubectl" <<'EOF'
 #!/bin/bash
@@ -339,7 +339,7 @@ expect "042 cleanup: ... and is reported" left042 nossh 'cannot be read'
 
 mkdir -p "${T}/swbin"
 printf '#!/bin/bash\nexec "$@"\n' >"${T}/swbin/sudo"
-# switchsim NAME JOURNAL: a switch whose agent has records and JOURNAL as its
+# switchsim NAME JOURNAL: a switch whose switchlet has records and JOURNAL as its
 # transaction journal.
 switchsim() {
   SIM="${T}/f-$1"
@@ -395,30 +395,30 @@ chmod +x "${T}/swbin/"*
 SIM="${T}/installed"
 mkdir -p "${SIM}"
 : >"${SIM}/calls"
-expect "run_agent: the installed switchlet restarts with other flags" sl 'sl::run_agent "$@"' -write-ceiling=base,host --dir=/x
-expect "run_agent: ... through a drop-in that replaces ExecStart" \
-  test "$(paste -sd'|' "${SIM}/dropin/vlab.conf")" = "[Service]|ExecStart=|ExecStart=/usr/local/sbin/sonic-operator-agent -write-ceiling=base,host --dir=/x"
-expect "run_agent: ... loaded before the restart" \
+expect "run_switchlet: the installed switchlet restarts with other flags" sl 'sl::run_switchlet "$@"' -write-ceiling=base,host --dir=/x
+expect "run_switchlet: ... through a drop-in that replaces ExecStart" \
+  test "$(paste -sd'|' "${SIM}/dropin/vlab.conf")" = "[Service]|ExecStart=|ExecStart=/usr/local/sbin/sonic-operator-switchlet -write-ceiling=base,host --dir=/x"
+expect "run_switchlet: ... loaded before the restart" \
   test "$(grep -E 'daemon-reload|restart' "${SIM}/calls" | cut -d ' ' -f 2 | paste -sd,)" = "daemon-reload,restart"
 # A process whose command line is that of an installed switchlet.
-(exec -a /usr/local/sbin/sonic-operator-agent python3 -c 'import time; time.sleep(60)' \
+(exec -a /usr/local/sbin/sonic-operator-switchlet python3 -c 'import time; time.sleep(60)' \
   --switchlet --switchlet-serial-number=VLAB-x --write-ceiling=base,network --switchconfig-transactions) &
 echo "$!" >"${SIM}/pid"
 until grep -q python3 "/proc/$(cat "${SIM}/pid")/comm"; do :; done
-expect "agent_args: the flags of the running service, without those of the switchlet" \
-  test "$(sl 'sl::agent_args | tail -n 2' | paste -sd' ')" = "--write-ceiling=base,network --switchconfig-transactions"
+expect "switchlet_args: the flags of the running service, without those of the switchlet" \
+  test "$(sl 'sl::switchlet_args | tail -n 2' | paste -sd' ')" = "--write-ceiling=base,network --switchconfig-transactions"
 kill "$(cat "${SIM}/pid")"
 rm "${SIM}/pid"
 cp "${SIM}/dropin/vlab.conf" "${SIM}/before"
-unsafe() { ! sl 'sl::run_agent "$@"' '-a=$(id)' >"${SIM}/out"; }
-expect "run_agent: a flag systemd would expand is refused" unsafe
-expect "run_agent: ... and the drop-in is unchanged" cmp -s "${SIM}/before" "${SIM}/dropin/vlab.conf"
-expect "run_agent: without flags, the unit runs as it was installed" sl sl::run_agent
-expect "run_agent: ... without the drop-in" test ! -e "${SIM}/dropin"
+unsafe() { ! sl 'sl::run_switchlet "$@"' '-a=$(id)' >"${SIM}/out"; }
+expect "run_switchlet: a flag systemd would expand is refused" unsafe
+expect "run_switchlet: ... and the drop-in is unchanged" cmp -s "${SIM}/before" "${SIM}/dropin/vlab.conf"
+expect "run_switchlet: without flags, the unit runs as it was installed" sl sl::run_switchlet
+expect "run_switchlet: ... without the drop-in" test ! -e "${SIM}/dropin"
 : >"${SIM}/crashes"
-crashing() { ! sl 'sl::run_agent -a' >"${SIM}/out"; }
-expect "run_agent: a switchlet that systemd keeps restarting fails" crashing
-expect "run_agent: ... with its log" grep -q 'it ended' "${SIM}/out"
+crashing() { ! sl 'sl::run_switchlet -a' >"${SIM}/out"; }
+expect "run_switchlet: a switchlet that systemd keeps restarting fails" crashing
+expect "run_switchlet: ... with its log" grep -q 'it ended' "${SIM}/out"
 
 # installsim NAME JOURNAL: an installed switchlet with JOURNAL.
 installsim() {
@@ -442,7 +442,7 @@ expect "uninstall: a transaction in flight is refused" uninstall_refused
 expect "uninstall: ... nothing is removed" test -e "${SIM}/binary" -a -e "${SIM}/unit" -a -s "${SIM}/txn/journal.json" -a -s "${SIM}/txn/ownership.json"
 expect "uninstall: ... it says why" grep -q 'transaction is in flight' "${SIM}/out"
 expect "uninstall: ... and the switchlet and the timer run again" \
-  test "$(grep ' start ' "${SIM}/calls" | cut -d ' ' -f 3 | paste -sd,)" = "sonic-operator-agent.service,sonic-operator-host-recovery.timer,sonic-operator-artifact-supervisor.service"
+  test "$(grep ' start ' "${SIM}/calls" | cut -d ' ' -f 3 | paste -sd,)" = "sonic-operator-switchlet.service,sonic-operator-host-recovery.timer,sonic-operator-artifact-supervisor.service"
 for phase in Confirmed RolledBack Conflict; do
   installsim "un-${phase}" "{\"phase\":\"${phase}\"}"
   expect "uninstall: a supervisor at rest (${phase}) is removed" sl sl::uninstall

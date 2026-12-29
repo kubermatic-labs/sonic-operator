@@ -9,9 +9,9 @@ network switches running SONiC. This page describes what runs today.
 | --- | --- | --- |
 | Manager (`cmd/main.go`) | In the cluster, Deployment `sonic-operator-controller-manager` | Reconciles the custom resources, compiles each switch's `SwitchConfig`, and reports what the switches made of it. Serves ZTP and ONIE (the provisioning server) and switch enrollment. |
 | CSR approver (`--enable-csr-approver`) | In the cluster, its own Deployment and ServiceAccount (`config/switch-access`) | Approves switch client certificates and writes per-switch RBAC. |
-| Agent (`cmd/agent`) | On each switch | Runs as [switchlet](/usage/switchlet): it watches its own `SwitchConfig` in kube-apiserver and applies it locally. Reads and writes SONiC's Redis databases (CONFIG_DB, APPL_DB, STATE_DB, ASIC_DB) and the kernel, within its local write ceiling. It applies each `SwitchConfig` generation through its transaction engine. |
+| [Switchlet](/usage/switchlet) (`cmd/switchlet`) | On each switch | Watches its own `SwitchConfig` in kube-apiserver and applies it locally. Reads and writes SONiC's Redis databases (CONFIG_DB, APPL_DB, STATE_DB, ASIC_DB) and the kernel, within its local write ceiling. It applies each `SwitchConfig` generation through its transaction engine. |
 | Artifact supervisor (`cmd/artifact-supervisor`), optional | On each switch | Installs the switchlet version that the switch's `SwitchArtifact` declares, and restores the previous one when the new one does not prove itself. See [Switchlet upgrade](/site-artifacts#switchlet-upgrade). |
-| Rollback watchdog (`cmd/host-recovery`) | On each switch, a systemd timer, independent of the agent | Rolls back a transaction that was not confirmed before its deadline, also when the agent crashed or hangs. |
+| Rollback watchdog (`cmd/host-recovery`) | On each switch, a systemd timer, independent of the switchlet | Rolls back a transaction that was not confirmed before its deadline, also when the switchlet crashed or hangs. |
 
 ## How a switch gets its configuration
 

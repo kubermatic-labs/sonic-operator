@@ -16,10 +16,10 @@
 # and nothing else is left in it.
 #
 # At the end, also when the scenario fails, the SwitchVLANs are deleted. Once
-# the manager delivered a generation without their VLANs and the agent applied
+# the manager delivered a generation without their VLANs and the switchlet applied
 # it, the scenario's VLANs are removed by hand, the lab's addresses are put
 # back and the configuration is saved. The VLANs and routed ports in CONFIG_DB
-# and config_db.json, and the agent's VLAN records (network journal and
+# and config_db.json, and the switchlet's VLAN records (network journal and
 # ownership record), must then be those from before the scenario. If the
 # generation is not applied, nothing is removed by hand. Whatever is left is named with the manual step
 # in LEFT ON lines of scenarios/vlan-delivery-cleanup.log in the artifacts, and
@@ -50,7 +50,7 @@ V3=744
 
 sl::require_leaf
 sw="${SL_SW}" ip="${SL_IP}"
-mapfile -t agent_args < <(sl::agent_args)
+mapfile -t switchlet_args < <(sl::switchlet_args)
 
 cdb() { vlab::ssh "${ip}" "sonic-db-cli CONFIG_DB $*" | tr -d '\r'; }
 configured() { [[ "$(cdb HGET "'VLAN_MEMBER|Vlan$1|$2'" tagging_mode)" == "$3" ]]; }
@@ -93,8 +93,8 @@ member() { printf '{"interfaceName": "%s", "taggingMode": "%s"}' "$1" "$2"; }
 # The manager derives Ready from the SwitchConfig: applied, confirmed and saved.
 ready() { [[ "$(kubectl get switchvlan "${P}-$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" == "True" ]]; }
 
-journal_dir="$(sl::args_value network-journal-dir "${agent_args[@]}")" || true
-ownership_file="$(sl::args_value switchconfig-ownership-file "${agent_args[@]}")" || true
+journal_dir="$(sl::args_value network-journal-dir "${switchlet_args[@]}")" || true
+ownership_file="$(sl::args_value switchconfig-ownership-file "${switchlet_args[@]}")" || true
 [[ -n "${journal_dir}" && -n "${ownership_file}" ]] ||
   vlab::die "${sw}: the switchlet runs without -network-journal-dir or -switchconfig-ownership-file"
 
@@ -108,7 +108,7 @@ seeded=0
 # switch_state PART prints, one per line, what the scenario may change:
 #   running  the VLANs, their members and the routed ports of CONFIG_DB
 #   saved    the same of config_db.json
-#   records  the VLANs the agent has on record: the network journal's VLAN
+#   records  the VLANs the switchlet has on record: the network journal's VLAN
 #            records and the ownership record's VLAN claims
 # It fails if they cannot be read.
 switch_state() {
@@ -148,7 +148,7 @@ left() { # MESSAGE: what is left on the switch, and the manual step
   creport "LEFT ON ${sw}: $*"
 }
 # released succeeds once the SwitchVLANs are gone and the SwitchConfig, which
-# no longer declares their VLANs, is applied: the agent then holds no record
+# no longer declares their VLANs, is applied: the switchlet then holds no record
 # of them. A kubectl that fails is not taken for "gone".
 released() {
   local names sc
@@ -225,13 +225,13 @@ cleanup() {
     fi
   else
     kubectl get switchconfig -n "${SC_NAMESPACE}" "${sw}" -o yaml >&2
-    left "no generation without the scenario's VLANs was applied (SwitchConfig generation $(sc_field '{.metadata.generation}'), applied $(sc_field '{.status.appliedGeneration}'), failed $(sc_field '{.status.failedGeneration}'); SwitchVLANs left: $(kubectl get switchvlan "${P}-1" "${P}-2" "${P}-3" --ignore-not-found -o name 2>&1 | paste -sd' ')), so the agent may still hold them and nothing was removed by hand. Manual step: find out why from the SwitchConfig's status and the agent's log, delete the SwitchVLANs and wait until the generation is applied; then ${by_hand}"
+    left "no generation without the scenario's VLANs was applied (SwitchConfig generation $(sc_field '{.metadata.generation}'), applied $(sc_field '{.status.appliedGeneration}'), failed $(sc_field '{.status.failedGeneration}'); SwitchVLANs left: $(kubectl get switchvlan "${P}-1" "${P}-2" "${P}-3" --ignore-not-found -o name 2>&1 | paste -sd' ')), so the switchlet may still hold them and nothing was removed by hand. Manual step: find out why from the SwitchConfig's status and the switchlet's log, delete the SwitchVLANs and wait until the generation is applied; then ${by_hand}"
   fi
   # The switch is as before the scenario.
   if vlab::wait_for 60 5 "the VLAN records from before the scenario" unchanged records records; then
-    creport "the agent's VLAN records: as before the scenario"
+    creport "the switchlet's VLAN records: as before the scenario"
   else
-    left "the agent's VLAN records in ${journal_dir}/network.json or ${ownership_file} are not those from before the scenario (${changed}); the switchlet scenarios refuse such a switch. Manual step: do not edit the files; make the manager deliver a generation without these VLANs, or bring the lab up again"
+    left "the switchlet's VLAN records in ${journal_dir}/network.json or ${ownership_file} are not those from before the scenario (${changed}); the switchlet scenarios refuse such a switch. Manual step: do not edit the files; make the manager deliver a generation without these VLANs, or bring the lab up again"
   fi
   if unchanged running running; then
     creport "VLANs and routed ports in CONFIG_DB: as before the scenario"
@@ -270,7 +270,7 @@ while read -r key; do
 done <"${work}/interfaces"
 # What the cleanup compares with.
 switch_state running >"${work}/running" && switch_state records >"${work}/records" ||
-  vlab::die "${sw}: cannot read its VLANs, routed ports and the agent's VLAN records"
+  vlab::die "${sw}: cannot read its VLANs, routed ports and the switchlet's VLAN records"
 seeded=1
 # Addresses first, then the interfaces.
 while read -r key; do

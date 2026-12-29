@@ -20,18 +20,18 @@ network switches running [SONiC](https://sonicfoundation.dev/).
   its limits.
 - **Applies each change as a transaction.** The switch verifies a change and
   confirms it to kube-apiserver before it saves it. Without the confirmation it rolls
-  the change back, also when the agent crashed.
+  the change back, also when the switchlet crashed.
 - **Changes only what you ask for.** Objects default to `managementPolicy: Observe`,
   which leaves the switch alone, and a local write ceiling on each switch limits
   what the cluster can change.
 - **Installs switches** with ZTP scripts made from their `Switch` objects, and
   serves ONIE installers.
 - **Rolls out in batches**: configuration across a `Fabric`, and new versions of the
-  agent across the fleet.
+  switchlet across the fleet.
 
 ## How it works
 
-Every switch runs an agent, the *switchlet*. It enrolls once for a client certificate,
+Every switch runs a *switchlet*. It enrolls once for a client certificate,
 watches its own `SwitchConfig` in kube-apiserver and applies it locally, the way a
 kubelet does. The manager compiles your resources into that `SwitchConfig` and never
 connects to a switch.
