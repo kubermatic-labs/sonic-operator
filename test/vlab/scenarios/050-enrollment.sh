@@ -81,7 +81,7 @@ done
 sl::vrf_exists "${SL_IP}" "${VRF}" || vlab::die "${SL_SW}: VRF|${VRF} is not in CONFIG_DB"
 vlab::ssh "${SL_IP}" "sudo grep -q '\"${VRF}\"' /etc/sonic/config_db.json" ||
   vlab::die "${SL_SW}: ${VRF} was applied but is not in config_db.json"
-grep -q "applying SwitchConfig ${SL_NAMESPACE}/${SL_SW} generation" <<<"$(sl::switchlet_log "")" ||
+grep -q "applying SwitchConfig ${SL_NAMESPACE}/$(vlab::object_name "${SL_SW}") generation" <<<"$(sl::switchlet_log "")" ||
   vlab::die "${SL_SW}: the switchlet log does not show the switchlet applying the generation"
 vlab::log "${SL_SW}: the switchlet applied and persisted ${VRF} (driver ${driver})"
 
