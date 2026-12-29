@@ -669,22 +669,37 @@ the same names again, and a watch the deleted Switch's identity still has open
 sees them. Create it with a higher `spec.provisioningGeneration` if the old
 identity must not see them.
 
-#### Upgrading from v0.2.0-beta.1
+#### Upgrading a switch with the old agent
 
-Apply the CRDs, RBAC and admission policies of this release first, then update
-the manager, the approver and `kubectl sonic` together. Enrolled switches need
-nothing: the manager records the name of the switch for their generation, and
-their switchlet, `SwitchConfig`, Secret and Lease stay as they are. The first bump
-of `spec.provisioningGeneration` changes the names. The ZTP run that the bump
-needs also installs the switchlet of this release.
+Every switch that v0.2.0-beta.1 or earlier installed has to be [installed again
+through ONIE](#reinstall-a-switch). The agent of these releases is now called
+switchlet, and its service, files and recovery configuration have new names and
+fields. Nothing converts an old installation.
 
-- A switchlet of an earlier release does not know the new names. If it tries to
+**Do not only run the new ZTP script on such a switch.** The script does not look
+for the old service `sonic-operator-agent.service`, so the old agent would keep
+running next to the switchlet. A `SwitchArtifact` does not replace the old agent
+either.
+
+1. Apply the CRDs, RBAC and admission policies of this release first, then update
+   the manager, the approver and `kubectl sonic` together. The [install
+   profile](../installation/kustomize.md#upgrade) also needs the URLs and digests
+   of the new switchlet and watchdog.
+2. [Reinstall](#reinstall-a-switch) one switch after the other. This raises
+   `spec.provisioningGeneration`, and with it the names of the switch's objects
+   change.
+
+Until a switch is reinstalled, it keeps its configuration, and its agent works
+with the `SwitchConfig`, Secret and Lease under the name of the switch. It does
+not know what is new in this release; for example, it does not enforce a
+[pause](switch-pause.md).
+
+- An agent of an earlier release does not know the new names. If it tries to
   enroll at a generation whose objects have them, it is refused with `409`
-  before the join token is used, with the event `EnrollmentRejected`. Run ZTP on
-  the switch again.
-- A switch whose join token was issued before the upgrade and that did not
-  finish enrolling needs a new token: run ZTP again. If the token was redeemed
-  already, set `spec.enrollment.reopenWindow` to a new value first.
+  before the join token is used, with the event `EnrollmentRejected`. Reinstall
+  the switch.
+- A switch that did not finish enrolling before the upgrade has to be reinstalled
+  too, if the script of the earlier release already ran on it.
 - RBAC rules of your own that name a switch's objects in `resourceNames`
   (`switchcommands`, for example) have to follow the generation.
 - Do not go back to v0.2.0-beta.1 once a switch enrolled under a new name: that

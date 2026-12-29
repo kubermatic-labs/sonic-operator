@@ -9,6 +9,10 @@ ZTP](usage/provisioning.md#installing-the-switchlet). Other files of a site,
 such as platform packages, are part of the SONiC image or of the installation:
 they change when the switch is installed again.
 
+A switch that v0.2.0-beta.1 or earlier installed cannot be upgraded with a
+`SwitchArtifact`. Reinstall it, see [Upgrading a
+switch with the old agent](usage/provisioning.md#upgrading-a-switch-with-the-old-agent).
+
 ## Switchlet upgrade
 
 A `SwitchArtifact` can replace the switchlet of a switch. The switch goes back

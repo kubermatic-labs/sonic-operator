@@ -61,7 +61,7 @@ kinds cluster-wide, so memory grows with the number of objects. Check
 - One version for everything: the manifests, the manager image and the
   programs on the switches. Take a [release
   tag](https://github.com/kubermatic-labs/sonic-operator/releases) such as
-  `v0.2.0-beta.1`, and read the documentation of that tag. All releases so far are
+  `v0.2.0-beta.2`, and read the documentation of that tag. All releases so far are
   pre-releases, for tests on bench switches. `main` can already contain breaking
   changes that no release has.
 - The manager image
@@ -203,7 +203,10 @@ spec:
 4. Check that `kubectl sonic status` shows every switch connected, and the
    manager's log for errors.
 5. Upgrade the switchlets that already run: see
-   [Switchlet upgrade](/site-artifacts#switchlet-upgrade).
+   [Switchlet upgrade](/site-artifacts#switchlet-upgrade). Switches that
+   v0.2.0-beta.1 or earlier installed cannot be upgraded this way, nor by running
+   ZTP again. Reinstall them, see [Upgrading a
+   switch with the old agent](/usage/provisioning#upgrading-a-switch-with-the-old-agent).
 
 Switches keep their configuration while the manager is away, and a generation in
 flight does not need it.
@@ -215,7 +218,7 @@ Take these out of your manifests and overlays before you apply a new version:
 - `spec.configDelivery`, `spec.management.port` and `spec.management.credentials`
   of a `Switch`. `kubectl apply` rejects a manifest with an unknown field. The
   API server drops the fields from stored objects by itself, and a switch needs
-  no change.
+  no change for this.
 - The manager flags `--enable-switchlet-delivery`, `--deliver-switchconfig`,
   `--switchconfig-ownership`, `--switchconfig-recovery-on-switch` and
   `--allow-*` other than `--allow-switchlet-upgrades`. The manager does not start
