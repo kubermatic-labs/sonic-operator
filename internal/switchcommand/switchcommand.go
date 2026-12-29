@@ -64,6 +64,7 @@ var definitions = []Definition{
 	{Name: api.SwitchCommandDiff, Kind: Builtin, Help: "desired SwitchConfig against the running configuration"},
 	{Name: api.SwitchCommandReboot, Kind: Builtin, Writes: ceiling.Reboot, Once: true, Help: "cold reboot; needs the write ceiling group reboot on the switch"},
 	{Name: api.SwitchCommandReleaseClaims, Kind: Builtin, Claims: true, Writes: ceiling.Network, Help: "end the ownership of dropped configuration that the switch kept; the configuration stays"},
+	{Name: api.SwitchCommandImport, Kind: Builtin, Help: "running configuration as specs of the operator's kinds; kubectl sonic import prints manifests"},
 }
 
 // Definitions returns the allowlist.

@@ -20,6 +20,7 @@ SPDX-PackageDownloadLocation = "https://github.com/ironcore-dev/sonic-operator"
 	    "internal/ztp/testdata/**",
 	    "internal/artifact/testdata/**",
 	    "internal/controller/testdata/**",
+	    "internal/switchlet/sonic/importtest/*.json",
 	    "REUSE.toml",
 	    "hack/**",
 	    ".devcontainer/**",

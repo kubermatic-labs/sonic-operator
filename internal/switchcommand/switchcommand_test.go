@@ -32,12 +32,12 @@ func TestAllowlist(t *testing.T) {
 		}
 	}
 	for _, n := range []api.SwitchCommandName{api.SwitchCommandShowVersion, api.SwitchCommandShowInterfaces, api.SwitchCommandShowInterface,
-		api.SwitchCommandShowPorts, api.SwitchCommandShowBGPSummary, api.SwitchCommandShowIPRoute, api.SwitchCommandDiff, api.SwitchCommandReboot, api.SwitchCommandReleaseClaims} {
+		api.SwitchCommandShowPorts, api.SwitchCommandShowBGPSummary, api.SwitchCommandShowIPRoute, api.SwitchCommandDiff, api.SwitchCommandReboot, api.SwitchCommandReleaseClaims, api.SwitchCommandImport} {
 		if _, ok := Lookup(n); !ok {
 			t.Fatalf("%s is not on the allowlist", n)
 		}
 	}
-	if len(Definitions()) != 9 {
+	if len(Definitions()) != 10 {
 		t.Fatalf("allowlist has %d commands", len(Definitions()))
 	}
 }

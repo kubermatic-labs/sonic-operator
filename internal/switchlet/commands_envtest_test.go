@@ -585,6 +585,11 @@ func TestRebootRefusedDuringATransaction(t *testing.T) {
 			t.Fatal(err)
 		}
 		read := e.waitFor(tc.id + "-read")
+		// An import would describe what may be rolled back.
+		if err := e.issue(api.SwitchCommandRequest{ID: tc.id + "-import", Command: api.SwitchCommandImport}); err != nil {
+			t.Fatal(err)
+		}
+		imported := e.waitFor(tc.id + "-import")
 		if tc.applies {
 			s.applying.Unlock()
 		}
@@ -594,6 +599,9 @@ func TestRebootRefusedDuringATransaction(t *testing.T) {
 		}
 		if read.Phase != api.SwitchCommandSucceeded {
 			t.Fatalf("%s read: %+v", tc.id, read)
+		}
+		if imported.Phase != api.SwitchCommandRefused || imported.Reason != api.SwitchCommandReasonTransactionInFlight || !strings.Contains(imported.Message, tc.want) {
+			t.Fatalf("%s import: %+v", tc.id, imported)
 		}
 		if got := fc.runs(); strings.Join(got, ",") != tc.id+"-read" {
 			t.Fatalf("%s: ran %v", tc.id, got)

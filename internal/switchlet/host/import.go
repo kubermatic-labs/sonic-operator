@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package host
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+)
+
+// importSNMPTables are the tables whose keys and fields can be credentials.
+var importSNMPTables = []string{"SNMP", "SNMP_COMMUNITY", "SNMP_USER"}
+
+// SystemUnchanged returns nil when applying s would leave CONFIG_DB as it is
+// in db, the way a System request computes its change. The error names what
+// would change, without values and without anything of the SNMP tables.
+func SystemUnchanged(db Database, s System) error {
+	after, err := systemDatabase(db, s)
+	if errors.Is(err, ErrInvalid) {
+		return errors.New("a value is outside what a SwitchSystem accepts")
+	}
+	if err != nil {
+		return errors.New("the switchlet does not manage these settings, or has no field for one of them")
+	}
+	return unchanged(db, after, systemTables(s)...)
+}
+
+// ManagementUnchanged is SystemUnchanged for a Management request.
+func ManagementUnchanged(db Database, m Management) error {
+	after, err := managementDatabase(db, m)
+	if errors.Is(err, ErrInvalid) {
+		return errors.New("an address or gateway is outside what a SwitchManagement accepts")
+	}
+	if err != nil {
+		return errors.New("a row has a field that a SwitchManagement cannot express")
+	}
+	return unchanged(db, after, "MGMT_INTERFACE")
+}
+
+func unchanged(db, after Database, tables ...string) error {
+	if scopedEqual(db, after, tables...) {
+		return nil
+	}
+	var changes []string
+	for _, table := range tables {
+		if scopedEqual(db, after, table) {
+			continue
+		}
+		if slices.Contains(importSNMPTables, table) {
+			changes = append(changes, table)
+			continue
+		}
+		keys := map[string]bool{}
+		for key := range db[table] {
+			keys[key] = true
+		}
+		for key := range after[table] {
+			keys[key] = true
+		}
+		for _, key := range slices.Sorted(maps.Keys(keys)) {
+			fields := map[string]bool{}
+			for f, v := range db[table][key] {
+				if got, ok := after[table][key][f]; !ok || got != v {
+					fields[f] = true
+				}
+			}
+			for f, v := range after[table][key] {
+				if got, ok := db[table][key][f]; !ok || got != v {
+					fields[f] = true
+				}
+			}
+			if len(fields) > 0 {
+				changes = append(changes, fmt.Sprintf("%s|%s (%s)", table, key, strings.Join(slices.Sorted(maps.Keys(fields)), ", ")))
+			}
+		}
+	}
+	return fmt.Errorf("it would change %s", strings.Join(changes, ", "))
+}
+
+// ImportManagement returns the management interface's addresses in db.
+func ImportManagement(db Database) Management {
+	m, _ := managementFromDB(db, "")
+	return m
+}
+
+// ReadMakeStep returns what the switchlet's chrony drop-in declares, nil
+// when there is none. A drop-in it did not write itself is an error.
+func (n *Native) ReadMakeStep() (*NTPMakeStep, error) {
+	b, err := n.read(chronyStepFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s cannot be read", chronyStepFile)
+	}
+	m := &NTPMakeStep{}
+	for line := range strings.Lines(string(b)) {
+		if _, err := fmt.Sscanf(line, "makestep %d %d", &m.ThresholdSeconds, &m.Limit); err == nil {
+			break
+		}
+	}
+	if !bytes.Equal(b, chronyStepContent(m)) {
+		return nil, fmt.Errorf("%s is not as the switchlet writes it", chronyStepFile)
+	}
+	return m, nil
+}

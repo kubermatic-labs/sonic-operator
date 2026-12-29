@@ -13,7 +13,7 @@ import (
 // SwitchCommandName is one command of the fixed allowlist. Each command maps
 // to a fixed read on the switch, to a reboot, or to a release of ownership
 // records; there is no shell and no free-form command line.
-// +kubebuilder:validation:Enum=ShowVersion;ShowInterfaces;ShowInterface;ShowPorts;ShowBGPSummary;ShowIPRoute;Diff;Reboot;ReleaseClaims
+// +kubebuilder:validation:Enum=ShowVersion;ShowInterfaces;ShowInterface;ShowPorts;ShowBGPSummary;ShowIPRoute;Diff;Reboot;ReleaseClaims;Import
 type SwitchCommandName string
 
 const (
@@ -44,6 +44,11 @@ const (
 	// only the switch's ownership records and runs only if the switch's local
 	// write ceiling permits writes of the claims' kinds.
 	SwitchCommandReleaseClaims SwitchCommandName = "ReleaseClaims"
+	// SwitchCommandImport reads the running configuration and reports it as
+	// specs of the operator's kinds, with everything that no kind covers.
+	// It writes nothing and reports no secret. kubectl sonic import prints
+	// the result as manifests.
+	SwitchCommandImport SwitchCommandName = "Import"
 )
 
 // SwitchCommandPhase is the state of the request named in status.requestID.

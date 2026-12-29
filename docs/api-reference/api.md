@@ -1975,7 +1975,7 @@ to a fixed read on the switch, to a reboot, or to a release of ownership
 records; there is no shell and no free-form command line.
 
 _Validation:_
-- Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot ReleaseClaims]
+- Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot ReleaseClaims Import]
 
 _Appears in:_
 - [SwitchCommandRequest](#switchcommandrequest)
@@ -1992,6 +1992,7 @@ _Appears in:_
 | `Diff` | SwitchCommandDiff compares the switch's SwitchConfig, as the switchlet<br />translates it, with the running configuration of each entry.<br /> |
 | `Reboot` | SwitchCommandReboot cold-reboots the switch. It is a write and runs only<br />if the switch's local write ceiling includes the group "reboot".<br /> |
 | `ReleaseClaims` | SwitchCommandReleaseClaims makes the switch forget that it owns the<br />configuration of spec.request.claims, which its applied SwitchConfig<br />no longer wants and which it did not delete. The configuration itself<br />stays on the switch and is not the operator's from then on. It writes<br />only the switch's ownership records and runs only if the switch's local<br />write ceiling permits writes of the claims' kinds.<br /> |
+| `Import` | SwitchCommandImport reads the running configuration and reports it as<br />specs of the operator's kinds, with everything that no kind covers.<br />It writes nothing and reports no secret. kubectl sonic import prints<br />the result as manifests.<br /> |
 
 
 #### SwitchCommandPhase
@@ -2029,7 +2030,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `id` _string_ | ID identifies the request. The switch runs each id at most once and<br />reports it in status.requestID. For a Reboot the switch keeps a<br />durable record of the ids it started, until an hour after their<br />notAfter, and refuses an id it holds (reason AlreadyRun), also from a<br />re-created SwitchCommand or after other requests ran in between. |  | MaxLength: 63 <br />MinLength: 1 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br /> |
-| `command` _[SwitchCommandName](#switchcommandname)_ | Command is one command of the allowlist. |  | Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot ReleaseClaims] <br /> |
+| `command` _[SwitchCommandName](#switchcommandname)_ | Command is one command of the allowlist. |  | Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot ReleaseClaims Import] <br /> |
 | `interface` _string_ | Interface is the interface of ShowInterface, for example Ethernet0,<br />PortChannel1, Vlan100, Loopback0 or Ethernet0.10. |  | MaxLength: 24 <br />Pattern: `^(Ethernet\|PortChannel\|Vlan\|Loopback\|Eth\|Po)[0-9]\{1,5\}(\.[0-9]\{1,4\})?$` <br /> |
 | `vrf` _string_ | VRF selects the routing table of ShowIPRoute: default, mgmt or a VRF<br />whose name starts with Vrf. |  | MaxLength: 15 <br />Pattern: `^(default\|mgmt\|Vrf[A-Za-z0-9_-]\{1,12\})$` <br /> |
 | `claims` _string array_ | Claims are the exact claims ReleaseClaims releases, KIND/OWNER as the<br />SwitchConfig's Configured condition (reason DeleteBlocked) names them.<br />All of them are released, or none. |  | MaxItems: 16 <br />MinItems: 1 <br />items:MaxLength: 289 <br />items:Pattern: ^[A-Za-z0-9]\{1,32\}/[A-Za-z0-9._-]\{1,256\}$ <br /> |
@@ -2068,7 +2069,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `requestID` _string_ | RequestID is the id of the request this status describes. |  | MaxLength: 63 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br /> |
-| `command` _[SwitchCommandName](#switchcommandname)_ | Command is the command of that request. |  | Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot ReleaseClaims] <br /> |
+| `command` _[SwitchCommandName](#switchcommandname)_ | Command is the command of that request. |  | Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot ReleaseClaims Import] <br /> |
 | `phase` _[SwitchCommandPhase](#switchcommandphase)_ | Phase is the request's state. |  | Enum: [Running Succeeded Failed Refused] <br /> |
 | `reason` _string_ | Reason is a CamelCase reason for the phase. |  | MaxLength: 64 <br />Pattern: `^[A-Za-z][A-Za-z0-9]*$` <br /> |
 | `message` _string_ | Message explains the phase. |  | MaxLength: 4096 <br /> |

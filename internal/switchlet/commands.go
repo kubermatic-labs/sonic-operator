@@ -422,7 +422,9 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 			release()
 		}
 	}()
-	if def.Writes != "" {
+	// An import in the middle of a transaction would describe a state that
+	// may be rolled back.
+	if def.Writes != "" || def.Name == api.SwitchCommandImport {
 		var why string
 		if release, why = s.holdTransactions(ctx, heldCommand(def.Name)); why != "" {
 			finish(&st, now, api.SwitchCommandRefused, api.SwitchCommandReasonTransactionInFlight, why, nil)

@@ -101,6 +101,7 @@ spec:
                     - Diff
                     - Reboot
                     - ReleaseClaims
+                    - Import
                     type: string
                   id:
                     description: |-
@@ -199,6 +200,7 @@ spec:
                 - Diff
                 - Reboot
                 - ReleaseClaims
+                - Import
                 type: string
               completionTime:
                 description: CompletionTime is when the request finished, failed or

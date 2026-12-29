@@ -442,6 +442,7 @@ kube-apiserver and again on the switch before they are used.
 | `ShowIPRoute` | `/usr/bin/docker exec bgp vtysh -c "show ip route [vrf <vrf>] json"` | `vrf`: `default`, `mgmt` or `Vrf…` |
 | `Diff` | the SwitchConfig, translated by the switchlet, read back entry by entry | |
 | `Reboot` | a cold reboot through SONiC's host service (D-Bus `org.SONiC.HostService.reboot`) | |
+| `Import` | the running configuration, read back as specs of the operator's kinds; see [Importing the running configuration](#importing-the-running-configuration) | |
 | `ReleaseClaims` | the switchlet drops its ownership records of dropped configuration; see [Releasing kept configuration](#releasing-kept-configuration) | `claims`, 1 to 16, e.g. `BGP/switchlet-4f…` |
 
 The exec commands run their argv directly with an empty environment. They
@@ -467,10 +468,10 @@ the switchlet applies no generation, until the process ends or, if the
 switch does not go down, for 10 minutes; a second `Reboot` in that time is
 refused.
 
-A `ReleaseClaims` is refused in the same cases. While it runs, the switchlet
-applies no generation.
+A `ReleaseClaims` and an `Import` are refused in the same cases. While one runs,
+the switchlet applies no generation.
 
-Both are also `Refused` while the switch is
+`Reboot` and `ReleaseClaims` are also `Refused` while the switch is
 [paused](/usage/switch-pause), reason `SwitchPaused`, and when the switch has no
 `SwitchConfig` that would tell it whether it is paused, reason `PauseUnknown`.
 A refused request does not run after the resume; issue it again. A switchlet
@@ -493,6 +494,65 @@ values. If those do not fit either, the report is cut at an entry boundary:
 what is not listed, and `status.message` says that the report was cut.
 `kubectl sonic diff` then shows a partial diff, says so, and exits with 1.
 Raise `--switchlet-command-output-bytes` to see everything.
+
+### Importing the running configuration
+
+`kubectl sonic import SWITCH` prints manifests that describe what a switch runs,
+to bring a switch that is configured already under the operator:
+
+```sh
+kubectl sonic import leaf-01 > leaf-01-config.yaml
+```
+
+The manifests go to standard output and everything else to standard error. The
+command changes nothing on the switch and creates no object. Like every command,
+it writes its request into the `SwitchCommand`, so it needs the same rights, and
+it needs the right to list every kind below, because it has to know what exists.
+
+**What is printed.** Every object has `managementPolicy: Observe`. The switch
+checks each one before it reports it, with the code that applies it: set to
+`Manage`, the object writes nothing. Kinds: `SwitchSystem`, `SwitchManagement`,
+`SwitchInterface`, `SwitchPortChannel`, `SwitchVLAN`, `SwitchVRF`,
+`SwitchL3Interface`, `SwitchStaticRoute`, `SwitchBGP`, `SwitchBGPPeer`,
+`SwitchVXLANTunnel`, `SwitchVLANVNI`, `SwitchEVPN`, `SwitchEVPNPeer`,
+`SwitchDHCPRelay`, `SwitchMLAG`, `SwitchACLPolicy`, `SwitchACLBinding`,
+`SwitchQoSMap`, `SwitchScheduler`, `SwitchQoSBinding`, `SwitchBufferPool`,
+`SwitchBufferProfile`, `SwitchBufferPG` and `SwitchBufferQueue`. A `SwitchVLAN`
+is `Additive` with `deletionPolicy: Orphan`.
+
+**What is listed on standard error.** Configuration that is in no manifest, by
+table, key and field, with the reason and without values. The operator leaves it
+as it is. Common reasons:
+
+| Listed | Why |
+| --- | --- |
+| `PORT` rows: `admin_status` | A `SwitchInterface` sets the admin state only with the annotation `sonic.k8c.io/manage-admin-state`, which acts even with `Observe`. |
+| BGP and its peers | The operator writes its own prefix lists (`SONIC_OPERATOR_*`) with every BGP instance and peer. BGP that was configured by hand does not have them, so adopting it would change it. The same is true of EVPN peers and their route maps, and of every BGP setting outside the unified FRR mode. |
+| A port channel | It has no `min_links` or `fast_rate`; the operator would add them. |
+| A static route | Its key has no VRF, or its `distance` is `0`, as `config route add` stores it. |
+| `SNMP`, `SNMP_USER` | The switch has SNMPv3 users. Their names and passwords are not reported, so write `spec.snmp` yourself. |
+| `MCLAG_DOMAIN` | A `SwitchMLAG` names the other node: use `--mlag-peer SWITCH`. |
+
+**Secrets.** No secret leaves the switch. If it has an SNMP community, the
+`SwitchSystem` refers to the Secret `<switch>-snmp`, key `community`, in the
+namespace `--secret-namespace` (default `sonic-operator-system`), and the command
+says how to create it. Rows whose keys can be secrets are counted, not named.
+
+**Objects that exist.** What an object of the switch describes already, with any
+`managementPolicy`, is not printed again but named on standard error; the import
+does not compare it with the switch. To import it anew, delete the object first.
+The exception is a `SwitchInterface` as the manager created it: observing, without
+the annotation, and without speed, MTU or FEC. It is printed under its name, and
+applying it adds those fields.
+
+The names are `<switch>-<kind>-<what it is about>`, such as `leaf-01-vlan-10`, and
+the same in every run. kube-apiserver checks every object in a dry run; whoever may
+not create the objects gets the output with a note that it was not checked.
+
+The switchlet must report the capability `config-import`
+(`SwitchConfig.status.driver.capabilities`), which it does with
+`--switchlet-commands`. A report that does not fit
+`--switchlet-command-output-bytes`, even compressed, is refused and never cut.
 
 ### Releasing kept configuration
 
@@ -642,6 +702,7 @@ cp bin/kubectl-sonic /usr/local/bin/
 | `kubectl sonic run SWITCH COMMAND [--interface] [--vrf]` | Runs any read command of the allowlist by its name. |
 | `kubectl sonic reboot SWITCH --yes` | Cold-reboots the switch (see the warning under [Who may run commands](#who-may-run-commands)). |
 | `kubectl sonic release SWITCH CLAIM... --yes` | Ends the ownership of dropped configuration that the switch kept; the configuration stays (see [Releasing kept configuration](#releasing-kept-configuration)). |
+| `kubectl sonic import SWITCH [--mlag-peer SWITCH] [--secret-namespace NAMESPACE]` | Prints manifests for the running configuration, all with `managementPolicy: Observe`, and lists on standard error what they do not cover (see [Importing the running configuration](#importing-the-running-configuration)). It always waits for the result. |
 | `kubectl sonic result SWITCH` | Prints the last result again. |
 | `kubectl sonic cancel SWITCH` | Removes the pending request if the switch has not reported starting it (the switch does not start it after that), or if the switch finished it, and says which. A request the switch is running cannot be cancelled: `cancel` leaves it in place and exits with 2. |
 | `kubectl sonic cancel SWITCH --abandon` | Also removes a started request that the switch has not reported by its timeout plus 15 minutes after kube-apiserver recorded its start, without stopping it, and records that in an annotation (see [A request that is never reported](#a-request-that-is-never-reported)). |
@@ -688,10 +749,12 @@ valid JSON in which the encoder escapes every control character in strings
 as `\uXXXX`, C1 and bidi controls included.
 
 The plugin reads `Switch`, `SwitchConfig` and `SwitchCommand` objects and
-writes only `SwitchCommand`, with one exception: `preflight` reads other objects
+writes only `SwitchCommand`, with two exceptions: `import` lists the objects of
+every kind that configures a switch and sends the new ones to kube-apiserver as a
+dry run, which stores nothing, and `preflight` reads other objects
 of the cluster and, with `--sign-test-certificate`, creates, approves and
 deletes one CertificateSigningRequest. The plugin never connects to a switch.
-`diff`, `show`, `run` and `reboot` need a switchlet with `--switchlet-commands`,
+`diff`, `show`, `run`, `import` and `reboot` need a switchlet with `--switchlet-commands`,
 which the ZTP installation sets only when the manager runs with
 `--switchlet-commands`. For one switch only, see
 [Turn on operator commands on one switch](#turn-on-operator-commands-on-one-switch).
