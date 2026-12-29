@@ -138,6 +138,10 @@ func newTransport(ep Endpoint, creds *Credentials, conns *connSet) *http.Transpo
 		IdleConnTimeout:       90 * time.Second,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConnsPerHost:   2,
+		// Without this check a connection whose packets are lost silently
+		// stays in use until TCP gives up, and every request on it times
+		// out. The values are client-go's defaults.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second},
 	}
 }
 
