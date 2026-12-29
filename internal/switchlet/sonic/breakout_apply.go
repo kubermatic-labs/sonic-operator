@@ -180,29 +180,75 @@ func (m *SonicBackend) breakoutReplace(ctx context.Context, raw string, before, 
 	return n == 1, err
 }
 
-// breakoutRemains lists where the ports names still exist: ASIC_DB (by their
-// OIDs), APPL_DB, STATE_DB and the kernel. The host interface goes after the
-// port object. A port added again under the same name must not meet the old
+// breakoutHasPort reports whether fields, the row of a port in APPL_DB or
+// STATE_DB, mean that SONiC has the port. The key alone means nothing: xcvrd
+// writes the media settings and NPU_SI_SETTINGS_SYNC_STATUS to both rows, also
+// after portsyncd deleted them, and never deletes them. Only portsyncd writes
+// lanes (APPL_DB) and state=ok (STATE_DB).
+func breakoutHasPort(db string, fields map[string]string) bool {
+	if db == "STATE_DB" {
+		return fields["state"] == "ok"
+	}
+	return fields["lanes"] != ""
+}
+
+// breakoutOIDReused reports whether the port object fields with the number oid
+// in ASIC_DB is another port than name. Every cold start of swss flushes
+// ASIC_DB with the counter of the numbers, so a recorded OID can come back for
+// any port. The object's lanes tell. An object without them is one syncd found
+// at its start; COUNTERS_PORT_NAME_MAP has the port it became.
+func (m *SonicBackend) breakoutOIDReused(ctx context.Context, p *breakoutPlatform, name, oid string, fields map[string]string) (bool, error) {
+	if _, list, ok := strings.Cut(fields["SAI_PORT_ATTR_HW_LANE_LIST"], ":"); ok && list != "" {
+		lanes, _ := breakoutLanes(p.Lanes)
+		for lane := range strings.SplitSeq(list, ",") {
+			if lanes[lane] {
+				return false, nil
+			}
+		}
+		return true, nil
+	}
+	ports, err := m.breakoutDB("COUNTERS_DB").HGetAll(ctx, "COUNTERS_PORT_NAME_MAP").Result()
+	if err != nil {
+		return false, err
+	}
+	for other, assigned := range ports {
+		if other != name && assigned == oid {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// breakoutRemains lists where the ports names of p still exist: ASIC_DB (by
+// their OIDs), APPL_DB, STATE_DB and the kernel. The host interface goes after
+// the port object. A port added again under the same name must not meet the old
 // netdev: orchagent cannot create its host interface then, and aborts when it
 // later removes a port without one.
-func (m *SonicBackend) breakoutRemains(ctx context.Context, names []string, oids map[string][]string) ([]string, error) {
+func (m *SonicBackend) breakoutRemains(ctx context.Context, p *breakoutPlatform, names []string, oids map[string][]string) ([]string, error) {
 	var remain []string
 	for _, name := range names {
 		for _, oid := range oids[name] {
-			n, err := m.breakoutDB("ASIC_DB").Exists(ctx, "ASIC_STATE:SAI_OBJECT_TYPE_PORT:"+oid).Result()
+			fields, err := m.breakoutDB("ASIC_DB").HGetAll(ctx, "ASIC_STATE:SAI_OBJECT_TYPE_PORT:"+oid).Result()
 			if err != nil {
 				return nil, err
 			}
-			if n != 0 {
+			if len(fields) == 0 {
+				continue
+			}
+			reused, err := m.breakoutOIDReused(ctx, p, name, oid, fields)
+			if err != nil {
+				return nil, err
+			}
+			if !reused {
 				remain = append(remain, fmt.Sprintf("%s in ASIC_DB (%s)", name, oid))
 			}
 		}
 		for _, at := range []struct{ db, key string }{{"APPL_DB", "PORT_TABLE:" + name}, {"STATE_DB", "PORT_TABLE|" + name}} {
-			n, err := m.breakoutDB(at.db).Exists(ctx, at.key).Result()
+			fields, err := m.breakoutDB(at.db).HGetAll(ctx, at.key).Result()
 			if err != nil {
 				return nil, err
 			}
-			if n != 0 {
+			if breakoutHasPort(at.db, fields) {
 				remain = append(remain, fmt.Sprintf("%s in %s", name, at.db))
 			}
 		}
@@ -215,11 +261,11 @@ func (m *SonicBackend) breakoutRemains(ctx context.Context, names []string, oids
 	return remain, nil
 }
 
-// waitBreakoutRemoval waits until SONiC has removed the ports names.
-func (m *SonicBackend) waitBreakoutRemoval(ctx context.Context, names []string, oids map[string][]string, limit time.Duration) error {
+// waitBreakoutRemoval waits until SONiC has removed the ports names of p.
+func (m *SonicBackend) waitBreakoutRemoval(ctx context.Context, p *breakoutPlatform, names []string, oids map[string][]string, limit time.Duration) error {
 	var last string
 	err := m.breakoutPoll(ctx, limit, func() (bool, error) {
-		remain, err := m.breakoutRemains(ctx, names, oids)
+		remain, err := m.breakoutRemains(ctx, p, names, oids)
 		if err != nil {
 			return false, err
 		}
@@ -271,6 +317,37 @@ func (m *SonicBackend) breakoutPoll(ctx context.Context, limit time.Duration, do
 		case <-time.After(poll):
 		}
 	}
+}
+
+// breakoutWithoutLossless returns the default rows without buffermgrd's.
+func breakoutWithoutLossless(defaults vlanChangeDB) vlanChangeDB {
+	out := maps.Clone(defaults)
+	maps.DeleteFunc(out, breakoutLosslessRow)
+	return out
+}
+
+// breakoutMissingDefaults returns the rows of want (of a CABLE_LENGTH row the
+// fields) that db does not have. buffermgrd's rows do not count.
+func breakoutMissingDefaults(db, want vlanChangeDB) vlanChangeDB {
+	missing := vlanChangeDB{}
+	for key, fields := range breakoutWithoutLossless(want) {
+		if !breakoutCableRow(key) {
+			if db[key] == nil {
+				missing[key] = maps.Clone(fields)
+			}
+			continue
+		}
+		for field, value := range fields {
+			if _, ok := db[key][field]; ok {
+				continue
+			}
+			if missing[key] == nil {
+				missing[key] = map[string]string{}
+			}
+			missing[key][field] = value
+		}
+	}
+	return missing
 }
 
 // breakoutPresentDefaults lists the rows of want (of a CABLE_LENGTH row the

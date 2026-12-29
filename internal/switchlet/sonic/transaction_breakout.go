@@ -327,22 +327,24 @@ func (m *SonicBackend) breakoutDeletePorts(ctx context.Context, t *breakoutTrans
 	p := &c.Platform
 	down := breakoutShutDown(c.Before)
 	ports := breakoutPortKeys(breakoutPortNames(c.Before))
+	state := "the ports " + strings.Join(breakoutPortNames(c.Before), ", ") + " are shut down, and nothing was deleted"
 	return m.breakoutWrite(ctx, ports, func(db vlanChangeDB, journal *vlanAuthorityJournal) error {
 		network, err := loadNetworkJournal(journal)
 		if err != nil {
 			return err
 		}
 		if differ := changedKeys(breakoutTarget(db, p), down); len(differ) > 0 {
-			return fmt.Errorf("%s changed since the ports were shut down", strings.Join(differ, ", "))
+			return fmt.Errorf("%s changed since the ports were shut down; %s", strings.Join(differ, ", "), state)
 		}
 		defaults, err := breakoutDependencies(db, p, breakoutMode(c.Before, p), c.Request.Mode, breakoutOwners(network))
 		if err != nil {
-			return err
+			return fmt.Errorf("%w; %s", err, state)
 		}
-		if differ := changedKeys(defaults.Remove, c.Defaults.Remove); len(differ) > 0 {
-			return fmt.Errorf("%s changed since the transaction started", strings.Join(differ, ", "))
+		// buffermgrd may have deleted its rows when the ports went down.
+		if differ := changedKeys(breakoutWithoutLossless(defaults.Remove), breakoutWithoutLossless(c.Defaults.Remove)); len(differ) > 0 {
+			return fmt.Errorf("%s changed since the transaction started; %s", strings.Join(differ, ", "), state)
 		}
-		breakoutRemoveDefaults(db, c.Defaults.Remove)
+		breakoutRemoveDefaults(db, defaults.Remove)
 		for _, key := range ports {
 			delete(db, key)
 		}
@@ -357,7 +359,7 @@ func (m *SonicBackend) breakoutAwaitRemoval(ctx context.Context, t *breakoutTran
 	for name, oid := range t.point.Change.OIDs {
 		oids[name] = []string{oid}
 	}
-	return m.waitBreakoutRemoval(ctx, breakoutPortNames(t.point.Change.Before), oids, m.breakoutTimes().removal)
+	return m.waitBreakoutRemoval(ctx, &t.point.Change.Platform, breakoutPortNames(t.point.Change.Before), oids, m.breakoutTimes().removal)
 }
 
 // breakoutAddPorts adds the new ports, their default rows and BREAKOUT_CFG.

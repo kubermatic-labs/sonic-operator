@@ -55,7 +55,7 @@ func TestBreakoutDependenciesRoutedSwitch(t *testing.T) {
 	if err == nil {
 		t.Fatal("the routed port's own interface did not block")
 	}
-	for _, want := range []string{"INTERFACE|Ethernet0 (foreign)", "INTERFACE|Ethernet0|10.0.0.0/31 (foreign)", "nothing was changed"} {
+	for _, want := range []string{"INTERFACE|Ethernet0 (foreign)", "INTERFACE|Ethernet0|10.0.0.0/31 (foreign)"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q lacks %q", err, want)
 		}
@@ -230,6 +230,18 @@ func TestBreakoutDependenciesPartialDefaults(t *testing.T) {
 	}
 	if d.Create["CABLE_LENGTH|AZURE"]["Ethernet0"] != "5m" || len(d.Remove["CABLE_LENGTH|AZURE"]) != 4 {
 		t.Errorf("cable length: remove %v create %v", d.Remove["CABLE_LENGTH|AZURE"], d.Create["CABLE_LENGTH|AZURE"])
+	}
+
+	// buffermgrd deleted its own rows of the children that are down. The other
+	// buffer rows of the children are still the defaults of this switch.
+	for _, name := range []string{"Ethernet1", "Ethernet2", "Ethernet3"} {
+		delete(db, "BUFFER_PG|"+name+"|3-4")
+	}
+	if d, err = breakoutDependencies(db, p, "4x25G[10G]", "1x100G[40G]", nil); err != nil {
+		t.Fatal(err)
+	}
+	if d.Create["BUFFER_PG|Ethernet0|0"] == nil || d.Remove["BUFFER_PG|Ethernet1|0"] == nil {
+		t.Errorf("buffers: remove %v create %v", d.Remove, d.Create)
 	}
 
 	// No child with defaults: nothing to remove or create.

@@ -95,7 +95,7 @@ func (g *breakoutGroup) Restore(ctx context.Context, data []byte) error {
 		case breakoutBetween:
 			err = r.addOldPorts(ctx, db)
 		case breakoutOldPorts:
-			if r.shutDown(db) {
+			if r.shutDown(db) || len(breakoutMissingDefaults(db, c.Defaults.Remove)) > 0 {
 				err = r.startOldPorts(ctx)
 				break
 			}
@@ -108,17 +108,22 @@ func (g *breakoutGroup) Restore(ctx context.Context, data []byte) error {
 	return fmt.Errorf("the rollback of the breakout of %s: %w", c.Request.Port, errBreakoutConfigBusy)
 }
 
-// checkNothingWritten is the restore of a breakout that never wrote. A new
-// layout without the progress file means that the file was lost.
+// checkNothingWritten is the restore of a breakout that never wrote. What
+// somebody else changed since the snapshot is not its business. But if the
+// ports are gone or the new mode is set, the breakout did write, and the
+// progress file was lost.
 func (g *breakoutGroup) checkNothingWritten(ctx context.Context, c *breakoutChange) error {
 	db, _, err := g.m.readBreakoutDB(ctx)
 	if err != nil {
 		return err
 	}
-	if err := breakoutConfigMatches(db, &c.Platform, breakoutMode(c.Before, &c.Platform)); err != nil {
-		return fmt.Errorf("the rollback of the breakout of %s stopped: %s says nothing of a change, but the previous ports are not there: %w; nothing was changed. Put PORT and BREAKOUT_CFG of the ports %s back as they are in /etc/sonic/config_db.json; the rollback is retried", c.Request.Port, g.progress.path(), err, strings.Join(breakoutPortNames(c.Before), ", "))
+	before := breakoutPortNames(c.Before)
+	present := breakoutPortNames(breakoutTarget(db, &c.Platform))
+	cfg := "BREAKOUT_CFG|" + c.Platform.Port
+	if !reflect.DeepEqual(db[cfg], c.After[cfg]) && slices.ContainsFunc(before, func(name string) bool { return slices.Contains(present, name) }) {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("the rollback of the breakout of %s stopped: %s says nothing of a change, but %s has the mode %q and the ports in CONFIG_DB are [%s]; nothing was changed. Put the ports %s, their default rows (CABLE_LENGTH, PORT_QOS_MAP, QUEUE, PFC_WD and the BUFFER tables) and BREAKOUT_CFG back as they are in /etc/sonic/config_db.json; the rollback is retried", c.Request.Port, g.progress.path(), cfg, breakoutMode(db, &c.Platform), strings.Join(present, ", "), strings.Join(before, ", "))
 }
 
 // breakoutRestore is one attempt of Restore.
@@ -276,6 +281,12 @@ func breakoutForeignOldDefaults(db, own vlanChangeDB, c *breakoutChange) []strin
 	return breakoutPresentDefaults(rest, c.Defaults.Remove)
 }
 
+func mergeTargets(a, b vlanChangeDB) vlanChangeDB {
+	out := maps.Clone(a)
+	maps.Copy(out, b)
+	return out
+}
+
 func mergeRows(a, b map[string]string) map[string]string {
 	out := maps.Clone(a)
 	maps.Copy(out, b)
@@ -322,17 +333,18 @@ func (r *breakoutRestore) recordOIDs(ctx context.Context) error {
 	return nil
 }
 
-// addOldPorts waits until SONiC has removed every port that is not in
-// CONFIG_DB, and adds the old ports with their default rows.
+// addOldPorts waits until SONiC has removed the ports of both layouts that are
+// not in CONFIG_DB, and adds the old ports with their default rows. A port of
+// neither layout is not waited for: the breakout cannot have added it.
 func (r *breakoutRestore) addOldPorts(ctx context.Context, db vlanChangeDB) error {
 	c, p := r.c, &r.c.Platform
 	var gone []string
-	for _, name := range slices.Sorted(maps.Keys(breakoutNames(p))) {
+	for _, name := range breakoutPortNames(mergeTargets(c.Before, c.After)) {
 		if db["PORT|"+name] == nil {
 			gone = append(gone, name)
 		}
 	}
-	if err := r.m.waitBreakoutRemoval(ctx, gone, r.removedOIDs(), r.left()); err != nil {
+	if err := r.m.waitBreakoutRemoval(ctx, p, gone, r.removedOIDs(), r.left()); err != nil {
 		if now, _, rerr := r.m.readBreakoutDB(ctx); rerr == nil {
 			db = now
 		}
@@ -391,13 +403,28 @@ func (r *breakoutRestore) removalReport(db vlanChangeDB, gone []string, err erro
 	if refs = append(refs, foreign...); len(refs) > 0 {
 		hint += " and whether " + strings.Join(refs, ", ") + " holds the ports"
 	}
-	return fmt.Errorf("the rollback of the breakout of %s waits: %w; the previous ports %s can be added back only then. %s; the rollback is retried", c.Request.Port, err, strings.Join(breakoutPortNames(c.Before), ", "), hint)
+	return fmt.Errorf("the rollback of the breakout of %s waits: %w; the previous ports %s can be added back only then. %s; the rollback is retried. %s", c.Request.Port, err, strings.Join(breakoutPortNames(c.Before), ", "), hint, r.wayOut())
 }
 
-// startOldPorts gives the old ports their admin state back, and only that.
+// wayOut is what ends a wait for SONiC that does not end by itself. Both start
+// SONiC's port handling anew, with nothing left of the ports it is stuck with.
+func (r *breakoutRestore) wayOut() string {
+	p := &r.c.Platform
+	if data, err := r.m.savedConfigFile(); err == nil {
+		if saved, err := breakoutSavedRows(data); err == nil && breakoutConfigMatches(saved, p, breakoutMode(r.c.Before, p)) == nil {
+			return "If it does not go on, reboot the switch: /etc/sonic/config_db.json has the previous ports, and SONiC starts with them"
+		}
+	}
+	return "If it does not go on, restart swss (systemctl restart swss), which interrupts all traffic. Do not reboot: /etc/sonic/config_db.json does not have the previous ports or cannot be read"
+}
+
+// startOldPorts gives the old ports their admin state back, and adds the
+// default rows that are missing: somebody may have put the ports back by hand
+// while the rollback waited, without them. It changes nothing else.
 func (r *breakoutRestore) startOldPorts(ctx context.Context) error {
 	ports := breakoutPortKeys(breakoutPortNames(r.c.Before))
 	return r.write(ctx, breakoutOldPorts, ports, func(db vlanChangeDB) error {
+		breakoutAddDefaults(db, breakoutMissingDefaults(db, r.c.Defaults.Remove))
 		for _, key := range ports {
 			state, ok := r.c.Before[key]["admin_status"]
 			switch {
@@ -419,7 +446,7 @@ func (r *breakoutRestore) finish(ctx context.Context, db vlanChangeDB) error {
 		return breakoutStop(c, breakoutOldPorts, err.Error()+", as somebody else changed it", "Set it back as it is in /etc/sonic/config_db.json")
 	}
 	if err := r.m.waitBreakoutRuntime(ctx, p, breakoutTarget(db, p), r.left()); err != nil {
-		return fmt.Errorf("the rollback of the breakout of %s put the previous ports %s back in CONFIG_DB, and waits: %w. Check that swss and orchagent run (docker ps; orchagent in the syslog); the rollback is retried", c.Request.Port, strings.Join(breakoutPortNames(c.Before), ", "), err)
+		return fmt.Errorf("the rollback of the breakout of %s put the previous ports %s back in CONFIG_DB, and waits: %w. Check that swss and orchagent run (docker ps; orchagent in the syslog); the rollback is retried. %s", c.Request.Port, strings.Join(breakoutPortNames(c.Before), ", "), err, r.wayOut())
 	}
 	if err := r.store.remove(); err != nil {
 		return fmt.Errorf("the breakout of %s is rolled back, but %s could not be removed: %w", c.Request.Port, r.store.path(), err)

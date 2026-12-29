@@ -53,7 +53,7 @@ func (s breakoutProgressStore) load(id string) (breakoutProgress, error) {
 		return empty, nil
 	}
 	if err != nil {
-		return empty, fmt.Errorf("the record of how far the breakout got (%s) cannot be read, so it is not known which ports are to be put back: %w; nothing was changed. Compare PORT and BREAKOUT_CFG in CONFIG_DB with /etc/sonic/config_db.json, put the saved ports back by hand if they differ, then remove the file; the rollback is retried", s.path(), err)
+		return empty, fmt.Errorf("the record of how far the breakout got (%s) cannot be read, so it is not known which ports are to be put back: %w; nothing was changed. Compare PORT, BREAKOUT_CFG and the default rows of the ports (CABLE_LENGTH, PORT_QOS_MAP, QUEUE, PFC_WD and the BUFFER tables) in CONFIG_DB with /etc/sonic/config_db.json, put the saved rows of the parent port and its children back by hand if they differ, then remove the file; the rollback is retried", s.path(), err)
 	}
 	if p.Snapshot != id {
 		return empty, nil

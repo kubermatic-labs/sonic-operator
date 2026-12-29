@@ -91,10 +91,17 @@ func breakoutPortRows(db vlanChangeDB, table, port string) map[string]map[string
 }
 
 // breakoutRowSignature is a comparable form of a port's rows in one table:
-// the port name is replaced, lossless profiles are reduced to a marker.
-func breakoutRowSignature(rows map[string]map[string]string, port string) string {
+// the port name is replaced, lossless profiles are reduced to a marker. The
+// rows buffermgrd writes itself are left out: on Mellanox and Barefoot it
+// deletes them while a port is admin down (doSpeedUpdateTask in buffermgr.cpp
+// of sonic-swss 202511), so two ports with the same defaults can differ in
+// them.
+func breakoutRowSignature(table string, rows map[string]map[string]string, port string) string {
 	norm := map[string]map[string]string{}
 	for suffix, fields := range rows {
+		if breakoutLosslessRow(table+"|"+port+suffix, fields) {
+			continue
+		}
 		f := map[string]string{}
 		for k, v := range fields {
 			if breakoutLossless.MatchString(v) {
@@ -114,7 +121,7 @@ func breakoutDefaultTemplate(db vlanChangeDB, table string, unaffected []string)
 	counts := map[string]int{}
 	example := map[string]string{}
 	for _, port := range unaffected {
-		sig := breakoutRowSignature(breakoutPortRows(db, table, port), port)
+		sig := breakoutRowSignature(table, breakoutPortRows(db, table, port), port)
 		counts[sig]++
 		if example[sig] == "" {
 			example[sig] = port
@@ -306,7 +313,7 @@ func breakoutDependencies(db vlanChangeDB, p *breakoutPlatform, currentMode, tar
 			port, _, _ := strings.Cut(identity, "|")
 			sig, _, _ := template(table)
 			rows := breakoutPortRows(db, table, port)
-			if isDeleted[port] && sig != "" && breakoutRowSignature(rows, port) == sig {
+			if isDeleted[port] && (breakoutLosslessRow(key, fields) || sig != "" && breakoutRowSignature(table, rows, port) == sig) {
 				defaults.Remove[key] = maps.Clone(fields)
 				continue
 			}
@@ -316,9 +323,11 @@ func breakoutDependencies(db vlanChangeDB, p *breakoutPlatform, currentMode, tar
 		block(key, "foreign")
 	}
 	// Create the default rows of every table that all deleted ports carried.
+	own := breakoutWithoutLossless(defaults.Remove)
+	hasDefault := func(table, port string) bool { return len(breakoutPortRows(own, table, port)) > 0 }
 	for _, port := range deleted {
 		for table := range breakoutDefaultTables {
-			if len(breakoutPortRows(defaults.Remove, table, port)) > 0 {
+			if hasDefault(table, port) {
 				defaultTables[table]++
 			}
 		}
@@ -328,7 +337,7 @@ func breakoutDependencies(db vlanChangeDB, p *breakoutPlatform, currentMode, tar
 		if n > 0 && n < len(deleted) {
 			// Removing the rows some deleted ports carry and creating none
 			// would drop the default; refuse instead of guessing.
-			reason := partialDefault(deleted, func(port string) bool { return len(breakoutPortRows(defaults.Remove, table, port)) > 0 })
+			reason := partialDefault(deleted, func(port string) bool { return hasDefault(table, port) })
 			for _, key := range slices.Sorted(maps.Keys(defaults.Remove)) {
 				if strings.HasPrefix(key, table+"|") {
 					block(key, reason)
@@ -367,7 +376,7 @@ func breakoutDependencies(db vlanChangeDB, p *breakoutPlatform, currentMode, tar
 		if len(blocking) > len(shown) {
 			more = fmt.Sprintf(" and %d more", len(blocking)-len(shown))
 		}
-		return nil, fmt.Errorf("breakout of %s refused: CONFIG_DB entries refer to ports it deletes or creates: %s%s. Remove or move them first; the switchlet deletes no configuration it does not own; nothing was changed", p.Port, strings.Join(shown, ", "), more)
+		return nil, fmt.Errorf("breakout of %s refused: CONFIG_DB entries refer to ports it deletes or creates: %s%s. Remove or move them first; the switchlet deletes no configuration it does not own", p.Port, strings.Join(shown, ", "), more)
 	}
 	return defaults, nil
 }
