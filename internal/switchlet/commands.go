@@ -467,17 +467,7 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 	s.cfg.Logf("running SwitchCommand %s: %s", req.ID, describe(req))
 	out := &switchcommand.LimitedBuffer{Limit: s.outputLimit()}
 	runCtx, cancel := context.WithTimeout(ctx, switchcommand.Timeout(req))
-	note := ""
-	switch def.Name {
-	case api.SwitchCommandDiff:
-		note, err = s.diff(runCtx, out, out.Limit)
-	case api.SwitchCommandReleaseClaims:
-		note, err = s.releaseClaims(runCtx, req, out)
-	case api.SwitchCommandClaimVLANs:
-		note, err = s.claimVLANs(runCtx, req, out)
-	default:
-		err = s.cfg.Commander.Run(runCtx, *req, out)
-	}
+	note, err := s.runCommand(runCtx, req, out)
 	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
 	cancel()
 	if def.Name == api.SwitchCommandReboot && err == nil {
@@ -956,6 +946,19 @@ func describe(req *api.SwitchCommandRequest) string {
 		parts = append(parts, fmt.Sprintf("vlan=%d(%s)", v.VLANID, describeMembers(v.Members)))
 	}
 	return strings.Join(parts, " ")
+}
+
+// runCommand runs an admitted request and returns the message for its result.
+func (s *Switchlet) runCommand(ctx context.Context, req *api.SwitchCommandRequest, out *switchcommand.LimitedBuffer) (note string, err error) {
+	switch req.Command {
+	case api.SwitchCommandDiff:
+		return s.diff(ctx, out, out.Limit)
+	case api.SwitchCommandReleaseClaims:
+		return s.releaseClaims(ctx, req, out)
+	case api.SwitchCommandClaimVLANs:
+		return s.claimVLANs(ctx, req, out)
+	}
+	return "", s.cfg.Commander.Run(ctx, *req, out)
 }
 
 func refusalReason(err error) string {
