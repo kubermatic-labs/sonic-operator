@@ -37,7 +37,7 @@ func TestTransactionDoesNotStartDuringAnArtifactOperation(t *testing.T) {
 		t.Fatalf("transaction started during an artifact operation: %v", err)
 	}
 	store("Idle")
-	if err := g.checkOtherWriters(t.Context(), hostWriterLocks{}); err != nil {
+	if err := g.checkOtherWriters(t.Context()); err != nil {
 		t.Fatalf("a finished artifact operation still blocks: %v", err)
 	}
 }

@@ -4,12 +4,16 @@
 
 package sonic
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/redis/go-redis/v9"
+)
 
 func TestZTPState(t *testing.T) {
 	t.Parallel()
 	db := newVLANRedis(t)
-	m := &SonicBackend{redisAddr: db.Options().Addr, clientPool: breakoutRedisPool(t, db)}
+	m := &SonicBackend{redisAddr: db.Options().Addr, clientPool: map[string]*redis.Client{"CONFIG_DB": db}}
 	for _, step := range []struct {
 		cmd            []any
 		active, loaded bool

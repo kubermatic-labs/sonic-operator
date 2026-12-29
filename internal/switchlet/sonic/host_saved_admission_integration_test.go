@@ -67,8 +67,7 @@ func TestHostSavedProofRevalidatedAfterOrdinarySave(t *testing.T) {
 			// A distinct writer instance shares the real journals and saved backing,
 			// not configDirty or an in-process mutex with the host engine's switchlet.
 			saves := 0
-			setter := &SonicBackend{clientPool: f.backend.clientPool, journalDir: f.backend.journalDir,
-				breakoutJournalDir: f.backend.breakoutJournalDir, networkJournalDir: f.backend.networkJournalDir,
+			setter := &SonicBackend{clientPool: f.backend.clientPool, networkJournalDir: f.backend.networkJournalDir,
 				hostJournalDir: cfg.JournalDir, artifactStateDir: f.backend.artifactStateDir,
 				readSavedPortConfig: func() ([]byte, error) { return os.ReadFile(savedPath) },
 				saveConfig: func(context.Context) *swtypes.Status {

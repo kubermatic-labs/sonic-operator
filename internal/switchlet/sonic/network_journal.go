@@ -12,10 +12,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"syscall"
+	"time"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/artifactstate"
+	swerrors "github.com/kubermatic-labs/sonic-operator/internal/switchlet/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
-
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
 	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
@@ -68,14 +70,10 @@ func (m *SonicBackend) ConfigureNetworkJournal(dir string) error {
 		return fmt.Errorf("network journal requires an absolute persistent path")
 	}
 	dir = filepath.Clean(dir)
-	if dir == m.journalDir || dir == m.breakoutJournalDir {
-		return fmt.Errorf("network, VLAN and breakout journals require separate directories")
-	}
 	if m.networkJournalDir != "" && m.networkJournalDir != dir {
 		return fmt.Errorf("network journal already configured")
 	}
-	j := &SonicBackend{}
-	if err := j.ConfigureVLANAuthorityJournal(dir); err != nil {
+	if err := initJournalDir(dir); err != nil {
 		return err
 	}
 	m.networkJournalDir = dir
@@ -86,8 +84,7 @@ func (m *SonicBackend) lockNetworkJournal(ctx context.Context) (*vlanAuthorityJo
 	if m.networkJournalDir == "" {
 		return nil, fmt.Errorf("network journal is not configured")
 	}
-	j := &SonicBackend{journalDir: m.networkJournalDir, journalSync: m.journalSync, artifactStateDir: m.artifactStateDir}
-	return j.lockVLANAuthorityJournal(ctx)
+	return m.lockJournalDir(ctx, m.networkJournalDir)
 }
 
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
@@ -318,7 +315,28 @@ func writeNetworkJournal(j *vlanAuthorityJournal, state *networkJournalState) er
 	return j.sync()
 }
 
-// Caller holds configMutex and any VLAN/breakout locks. Hold through save.
+// lockOrdinaryConfig checks only the filesystem journal, not full CONFIG_DB.
+// Hold the locks through mutation, save and any existing setter rollback.
+// It blocks on all pending work.
+func (m *SonicBackend) lockOrdinaryConfig(ctx context.Context) (func(), *swtypes.Status) {
+	for !m.configMutex.TryLock() {
+		if err := txn.Backoff(ctx, 5*time.Millisecond); err != nil {
+			return nil, swerrors.NewErrorStatus(swerrors.SERVER_ERROR, err.Error())
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		m.configMutex.Unlock()
+		return nil, swerrors.NewErrorStatus(swerrors.SERVER_ERROR, err.Error())
+	}
+	unlock, err := m.guardNetworkWrites(ctx)
+	if err != nil {
+		m.configMutex.Unlock()
+		return nil, swerrors.NewErrorStatus(swerrors.ALREADY_EXISTS, err.Error())
+	}
+	return func() { unlock(); m.configMutex.Unlock() }, nil
+}
+
+// Caller holds configMutex. Hold through save.
 func (m *SonicBackend) guardNetworkWrites(ctx context.Context) (func(), error) {
 	_, unlock, err := m.guardNetworkWriteState(ctx)
 	return unlock, err

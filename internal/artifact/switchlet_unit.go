@@ -85,8 +85,6 @@ func SwitchletUnit(o UnitOptions) ([]byte, error) {
 		"--switchconfig-transactions",
 		"--transaction-journal-dir=" + host.FleetTransactionJournalDir,
 		"--network-journal-dir=/host/sonic-operator-network-journal",
-		"--vlan-authority-journal-dir=/host/sonic-operator-vlan-journal",
-		"--breakout-journal-dir=/host/sonic-operator-breakout-journal",
 		"--host-journal-dir=/host/sonic-operator-host-journal",
 		"--switchconfig-ownership-file=" + OwnershipFile,
 		"--sonic-container-socket=" + ContainerSocket,
@@ -135,7 +133,7 @@ func releaseSwitchletOptions(unit []byte) (UnitOptions, error) {
 	for _, name := range []string{"switchlet", "switchconfig-transactions", "artifact-reservation-v1"} {
 		f.Bool(name, false, "")
 	}
-	for _, name := range []string{"switchlet-credentials-dir", "transaction-journal-dir", "network-journal-dir", "vlan-authority-journal-dir", "breakout-journal-dir", "host-journal-dir", "switchconfig-ownership-file", "sonic-container-socket", "host-unit-dir"} {
+	for _, name := range []string{"switchlet-credentials-dir", "transaction-journal-dir", "network-journal-dir", "host-journal-dir", "switchconfig-ownership-file", "sonic-container-socket", "host-unit-dir"} {
 		f.String(name, "", "")
 	}
 	for _, line := range strings.Split(string(unit), "\n") {

@@ -232,51 +232,6 @@ func TestNetworkVLANClaimDeletionKeepsTheVLAN(t *testing.T) {
 	}
 }
 
-// An authoritative SwitchVLAN and a delivered one exclude each other.
-func TestNetworkVLANExcludesAuthoritativeOwnership(t *testing.T) {
-	b, m, _ := networkVLANFixture(t, nil)
-	m.journalDir = t.TempDir()
-	if err := os.Chmod(m.journalDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(m.journalDir, ".lock"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ctx := txn.Within(t.Context())
-	if err := networkVLANEnsure(ctx, m, networkVLANRequest(10, "Owned", "Ethernet0=untagged")); err != nil {
-		t.Fatal(err)
-	}
-	authority := &swtypes.VLANAuthorityRequest{OwnerID: "uid-other", VLAN: &swtypes.VLAN{ID: 10}, AdoptionDigest: vlanAuthorityDigest(mustRunning(t, b), 10)}
-	if _, st := m.ReconcileVLANAuthority(t.Context(), authority); st == nil || !strings.Contains(st.Message, "SwitchConfig") {
-		t.Fatalf("authoritative ownership of a delivered VLAN: %+v", st)
-	}
-	// The same SwitchVLAN changed its reconcilePolicy: its record gives way.
-	same := networkVLANRequest(10, "Owned")
-	if err := m.releaseNetworkVLANRecord(t.Context(), 10, same.OwnerID); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.releaseNetworkVLANRecord(t.Context(), 10, authority.OwnerID); err != nil {
-		t.Fatalf("the released record still refuses authoritative ownership: %v", err)
-	}
-	if len(b.row(t, "VLAN_MEMBER|Vlan10|Ethernet0")) == 0 {
-		t.Fatal("releasing the record changed the switch")
-	}
-	authority = &swtypes.VLANAuthorityRequest{OwnerID: "uid-b", VLAN: &swtypes.VLAN{ID: 11}}
-	j, err := m.lockVLANAuthorityJournal(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	owned := vlanAuthorityDesired(authority)
-	err = j.store(&vlanAuthorityRecord{Version: 1, VLANID: 11, OwnerID: "uid-b", Confirmed: owned, Fingerprint: vlanAuthorityHash(owned)})
-	j.close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := networkVLANEnsure(ctx, m, networkVLANRequest(11, "Owned")); err == nil || !strings.Contains(err.Error(), "authoritative") {
-		t.Fatalf("a delivered VLAN over an authoritative one: %v", err)
-	}
-}
-
 func mustRunning(t *testing.T, b *suiteBackend) vlanChangeDB {
 	t.Helper()
 	db, err := b.running(t.Context())

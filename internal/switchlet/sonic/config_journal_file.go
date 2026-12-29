@@ -24,29 +24,11 @@ func vlanAuthorityDigestValid(d string) bool {
 	return err == nil && len(decoded) == sha256.Size && d == strings.ToLower(d)
 }
 
-// ConfigureVLANAuthorityJournal is a startup-only backend write opt-in. The
-// directory MUST be persistent, dedicated to one CONFIG_DB and configured on
-// EVERY writer process, including additive-only instances and subsequent starts
-// after authority is disabled. Do not clear the journal flag after first use.
-// There is no implicit discovery of an arbitrary prior journal path: unconfigured
-// instances retain legacy additive behavior and cannot prove ownership absent.
-// Configured writers share configMutex locally and flock across processes.
-// Noncooperating writes can fail CAS or wedge recovery; they are not serialized.
-func (m *SonicBackend) ConfigureVLANAuthorityJournal(dir string) error {
-	m.configMutex.Lock()
-	defer m.configMutex.Unlock()
-	if dir == "" || !filepath.IsAbs(dir) {
-		return fmt.Errorf("journal directory must be an explicit absolute persistent path")
-	}
+// initJournalDir creates the private directory dir of a journal, with its
+// lock file, durably, or checks the one that is there.
+func initJournalDir(dir string) error {
 	if os.Geteuid() != 0 {
-		return fmt.Errorf("VLAN authority journal requires root")
-	}
-	dir = filepath.Clean(dir)
-	if dir == m.breakoutJournalDir || dir == m.networkJournalDir {
-		return fmt.Errorf("VLAN, breakout and network journals require separate directories")
-	}
-	if m.journalDir != "" && m.journalDir != dir {
-		return fmt.Errorf("journal directory already configured")
+		return fmt.Errorf("a journal requires root")
 	}
 	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
@@ -92,11 +74,7 @@ func (m *SonicBackend) ConfigureVLANAuthorityJournal(dir string) error {
 		return err
 	}
 	defer func() { _ = parent.Close() }()
-	if err := parent.Sync(); err != nil {
-		return err
-	}
-	m.journalDir = dir
-	return nil
+	return parent.Sync()
 }
 
 func vlanAuthoritySecure(info os.FileInfo, directory bool) error {
@@ -123,19 +101,17 @@ func (j *vlanAuthorityJournal) close() {
 	_ = j.root.Close()
 }
 
+// lockJournalDir locks the journal in dir for this process and every other.
 // Opening/locking never creates files, including on snapshot reads.
-func (m *SonicBackend) lockVLANAuthorityJournal(ctx context.Context) (*vlanAuthorityJournal, error) {
-	if m.journalDir == "" {
-		return nil, fmt.Errorf("VLAN authority journal is not configured")
-	}
-	info, err := os.Lstat(m.journalDir)
+func (m *SonicBackend) lockJournalDir(ctx context.Context, dir string) (*vlanAuthorityJournal, error) {
+	info, err := os.Lstat(dir)
 	if err != nil {
 		return nil, err
 	}
 	if err := vlanAuthoritySecure(info, true); err != nil {
 		return nil, err
 	}
-	root, err := os.OpenRoot(m.journalDir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}

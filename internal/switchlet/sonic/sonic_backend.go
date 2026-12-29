@@ -52,7 +52,6 @@ type SonicBackend struct {
 	versionInfo func() (map[string]string, error)
 	configMutex sync.Mutex
 	configDirty bool                 // A failed write/save may leave Redis and persisted config inconsistent.
-	journalDir  string               // Explicit persistent root-only VLAN authority journal.
 	journalSync func(*os.File) error // Optional directory fsync implementation.
 
 	readSavedPortConfig func() ([]byte, error) // Optional local saved-file reader for tests.
@@ -60,23 +59,6 @@ type SonicBackend struct {
 	// configSaveReady replaces the check of the save path before a
 	// transaction (checkConfigSavePath), for tests.
 	configSaveReady func(context.Context) error
-
-	verifyVLANRuntime func(context.Context, uint32, vlanChangeDB) error // Optional single APPL_DB observation, for tests.
-
-	breakoutJournalDir string
-	// breakoutDeviceRoot overrides /usr/share/sonic/device, for tests.
-	breakoutDeviceRoot    string
-	resolveBreakout       func(context.Context, string, map[string]string) (*breakoutPlatform, error)
-	breakoutSnapshot      func(context.Context) (vlanChangeDB, string, error)
-	breakoutCAS           func(context.Context, string, vlanChangeDB, vlanChangeDB) (bool, error)
-	verifyBreakoutRuntime func(context.Context, *breakoutPlatform, vlanChangeDB) error
-	// breakoutOIDs and breakoutRemoved replace the COUNTERS_DB, ASIC_DB and
-	// APPL_DB reads of the port removal wait, for tests.
-	breakoutOIDs    func(context.Context, []string) map[string]string
-	breakoutRemoved func(context.Context, []string, map[string]string) (bool, error)
-	// breakoutBusy replaces the APPL_DB and ASIC_DB reads of what still uses
-	// the ports before a transition, for tests.
-	breakoutBusy func(context.Context, []string, map[string]string) ([]string, error)
 
 	readDaemons    func(context.Context) (map[string]string, error) // Optional systemd reader, for tests.
 	daemonRestarts ownRestarts

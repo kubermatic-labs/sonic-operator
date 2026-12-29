@@ -322,16 +322,14 @@ watchdog; the steps below are for a switchlet that you install yourself.
 {
   "journalDir": "/host/sonic-operator-host-journal",
   "redisAddress": "127.0.0.1:6379",
-  "vlanJournalDir": "/host/sonic-operator-vlan-journal",
-  "breakoutJournalDir": "/host/sonic-operator-breakout-journal",
   "networkJournalDir": "/host/sonic-operator-network-journal"
 }
 ```
 
 Requirements for this configuration:
 
-- These paths must match every reader and writer. Keep all
-  cooperating journals. The switchlet also needs `"transactionJournalDir": "/host/sonic-operator-transaction-journal"`, the
+- These paths must match every reader and writer. The switchlet also needs
+  `"transactionJournalDir": "/host/sonic-operator-transaction-journal"`, the
   switchlet's transaction journal, so that the watchdog is also the independent
   rollback watchdog of SwitchConfig transactions.
 - The host journal directory must already exist as a private, root-owned directory.
@@ -352,10 +350,8 @@ Host mutation acquires locks in this order, and holds them through snapshot,
 publication and dispatch:
 
 1. config mutex
-2. VLAN journal
-3. breakout journal
-4. network journal
-5. host journal
+2. network journal
+3. host journal
 
 A read of the host settings can take seconds on a slow switch, so it does not hold
 the host journal lock meanwhile. The switchlet reads the host record, observes the
@@ -367,15 +363,15 @@ management change, a SwitchConfig transaction or an artifact operation is pendin
 and for management settings of a switch with an imported boot MAC hook. A switchlet runs
 one such observation at a time.
 
-While management has a pending transaction, other network, VLAN, breakout and
+While management has a pending transaction, other network and
 interface writers are blocked. Your deployment tooling must keep these shared guards
 in place. A writer that is already pending prevents host intent publication.
 
-For legacy state where two transactions are pending, the local watchdog may finish
-one already-recorded dependency under all locks and the host baseline/candidate
-scope, using its existing fingerprint and activation checks. It never substitutes a
-new desired operation. Multiple conflicting dependencies, or a native breakout that
-is already ambiguous, stay `RecoveryBlocked` instead of being replayed.
+If a network operation is pending as well, the local watchdog may finish that one
+already-recorded dependency under all locks and the host baseline/candidate scope,
+using its existing fingerprint and activation checks. It never substitutes a new
+desired operation. Multiple pending dependencies stay `RecoveryBlocked` instead of
+being replayed.
 
 `CheckPending(dir)` does not acquire a reverse host lock. It syncs the directory,
 reads an authenticated record while keeping its open-file identity, syncs again, and

@@ -121,41 +121,6 @@ func TestHostWatchdogResolvesLegacyDualPendingWithoutCluster(t *testing.T) {
 	}
 }
 
-func TestHostWatchdogResolvesLegacyVLANPendingWithoutCluster(t *testing.T) {
-	f, _, _ := hostNetworkFixture(t)
-	dir := filepath.Join(f.dir, "vlan")
-	_ = os.Mkdir(dir, 0700)
-	_ = os.WriteFile(filepath.Join(dir, ".lock"), nil, 0600)
-	f.backend.journalDir = dir
-	f.backend.verifyVLANRuntime = func(context.Context, uint32, vlanChangeDB) error { return nil }
-	current, st := f.backend.GetVLANAuthority(t.Context(), 100)
-	if st != nil {
-		t.Fatal(st.Message)
-	}
-	save := f.backend.saveConfig
-	f.backend.saveConfig = func(context.Context) *swtypes.Status { return &swtypes.Status{Code: 500} }
-	if _, st = f.backend.ReconcileVLANAuthority(t.Context(), &swtypes.VLANAuthorityRequest{OwnerID: "vlan-owner", VLAN: &swtypes.VLAN{ID: 100}, AdoptionDigest: current.Digest}); st == nil {
-		t.Fatal("VLAN save failure not retained")
-	}
-	f.backend.saveConfig = save
-	k := f.kernel()
-	delete(k.Routes, hostRoute("10.0.0.0/24", ""))
-	f.putKernel(k)
-	seedLegacyHostPending(t, f)
-	e, err := host.NewEngine(filepath.Join(f.dir, "journal"), f.native)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	if err = e.RecoverExpired(ctx); err != nil {
-		t.Fatal("legacy VLAN dependency did not recover", err)
-	}
-	if err = host.CheckPending(filepath.Join(f.dir, "journal")); err != nil {
-		t.Fatal(err)
-	}
-}
-
 type hostPreflightBarrier struct {
 	*host.Native
 	once   sync.Once

@@ -44,19 +44,13 @@ func NewArtifactWriterFence() (*ArtifactWriterFence, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	cfg := host.RecoveryConfig{VLANJournalDir: "/host/sonic-operator-vlan-journal", BreakoutJournalDir: "/host/sonic-operator-breakout-journal", NetworkJournalDir: "/host/sonic-operator-network-journal"}
+	cfg := host.RecoveryConfig{NetworkJournalDir: "/host/sonic-operator-network-journal"}
 	if _, err := os.Lstat(host.RecoveryConfigFile); err == nil {
 		installed, err := host.ReadRecoveryConfig()
 		if err != nil {
 			return nil, err
 		}
 		cfg.JournalDir = installed.JournalDir
-		if installed.VLANJournalDir != "" {
-			cfg.VLANJournalDir = installed.VLANJournalDir
-		}
-		if installed.BreakoutJournalDir != "" {
-			cfg.BreakoutJournalDir = installed.BreakoutJournalDir
-		}
 		if installed.NetworkJournalDir != "" {
 			cfg.NetworkJournalDir = installed.NetworkJournalDir
 		}
@@ -64,7 +58,7 @@ func NewArtifactWriterFence() (*ArtifactWriterFence, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	if err := host.ValidateJournalPaths(cfg.JournalDir, cfg.VLANJournalDir, cfg.BreakoutJournalDir, cfg.NetworkJournalDir, cfg.TransactionJournalDir, artifactstate.DefaultDir); err != nil {
+	if err := host.ValidateJournalPaths(cfg.JournalDir, cfg.NetworkJournalDir, cfg.TransactionJournalDir, artifactstate.DefaultDir); err != nil {
 		return nil, err
 	}
 	return newArtifactWriterFence(cfg)
@@ -87,12 +81,6 @@ func NewFleetArtifactWriterFence() (*ArtifactWriterFence, error) {
 
 func newArtifactWriterFence(cfg host.RecoveryConfig) (*ArtifactWriterFence, error) {
 	m := &SonicBackend{}
-	if err := m.ConfigureVLANAuthorityJournal(cfg.VLANJournalDir); err != nil {
-		return nil, err
-	}
-	if err := m.ConfigureBreakoutJournal(cfg.BreakoutJournalDir); err != nil {
-		return nil, err
-	}
 	if err := m.ConfigureNetworkJournal(cfg.NetworkJournalDir); err != nil {
 		return nil, err
 	}
@@ -128,26 +116,6 @@ func (f *ArtifactWriterFence) withLocks(ctx context.Context, dependency bool, ac
 	defer m.configMutex.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
-	}
-	vlan, err := m.lockVLANAuthorityJournal(ctx)
-	if err != nil {
-		return err
-	}
-	defer vlan.close()
-	if err := vlan.checkPendingMode(0, dependency); err != nil {
-		return err
-	}
-	breakout, err := m.lockBreakoutJournal(ctx)
-	if err != nil {
-		return err
-	}
-	defer breakout.close()
-	br, err := loadBreakoutRecord(breakout)
-	if err != nil {
-		return err
-	}
-	if br != nil && br.Pending && !dependency {
-		return fmt.Errorf("%w: breakout", artifactstate.ErrForeignPending)
 	}
 	network, err := m.lockNetworkJournal(ctx)
 	if err != nil {

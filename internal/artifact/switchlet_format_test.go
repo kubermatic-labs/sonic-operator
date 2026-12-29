@@ -12,14 +12,16 @@ import (
 
 // The three constants below, and testdata/switchlet-journals.jsonl, were
 // recorded when the agent was renamed to switchlet, which changed the names in
-// all of them. They must not change:
+// all of them. The hash of the unit was recorded again when the flags of the VLAN
+// and breakout journals were removed, before any release had the new names.
+// They must not change:
 //   - an installed unit is recognised by its exact bytes;
 //   - a generation whose identity changes is refused, and its switchlet would
 //     be restarted;
 //   - after a rollback of the supervisor the older one reads the journal, and it
 //     refuses fields it does not know.
 const (
-	recordedUnitSHA256 = "77b0e7777a4780a570fee823f4102935cdae6e2eb7dc038df46facdea2192d5c"
+	recordedUnitSHA256 = "903e70b5fb3d2c20369f086088e95565c5a908d73d9c5b9975f4049cf0713fc8"
 	recordedBundle     = `{"provisioned":true,"owner":"artifact-uid","target":"leaf-01","generation":7,"baseline":"switchlet-ztp","files":[{"slot":"SwitchletBinary","sha256":"911921efb65c921a46ce5ca47d375851ef9647663c7facf289e426e5cf288264"}],"unit":{"hostGuard":true,"bindAddress":"","port":0,"switchConfigTransactions":true,"switchConfigOwnership":true,"sonicContainerAccess":true,"writeCeiling":["base","network"],"switchlet":{"serialNumber":"ABC123"}}}`
 	recordedIdentity   = "81e0d8e3ef7943c750de52572864a4c594ec1e295bb6d3e9388362aef4bf05b9"
 	recordedJournals   = "testdata/switchlet-journals.jsonl"

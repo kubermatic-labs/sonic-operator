@@ -68,12 +68,12 @@ func NetworkDeleteRank(kind string) int {
 // NetworkClaims returns the claims ("<kind>/<owner>") of every record in the
 // network journal.
 func (m *SonicBackend) NetworkClaims(ctx context.Context) (map[string]bool, error) {
-	locks, unlock, err := (&networkGroup{m: m}).lock(ctx)
+	journal, unlock, err := (&networkGroup{m: m}).lock(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	state, err := loadNetworkJournal(locks.network)
+	state, err := loadNetworkJournal(journal)
 	if err != nil {
 		return nil, err
 	}
@@ -101,12 +101,12 @@ func (m *SonicBackend) NetworkPlannedKeys(ctx context.Context, r *swtypes.Networ
 		_, desired, err := decodeVLANVNI(r)
 		return plannedKeys(desired), err
 	}
-	locks, unlock, err := (&networkGroup{m: m}).lock(ctx)
+	journal, unlock, err := (&networkGroup{m: m}).lock(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	state, err := loadNetworkJournal(locks.network)
+	state, err := loadNetworkJournal(journal)
 	if err != nil {
 		return nil, err
 	}
@@ -518,54 +518,18 @@ func (m *SonicBackend) deleteNetworkClaim(ctx context.Context, kind, ownerID str
 	return nil
 }
 
-// lockNetworkWriters takes configMutex and the cooperating journal locks in
-// the order every writer uses, refuses while a VLAN or breakout operation
-// is pending, and returns the locked network journal.
+// lockNetworkWriters takes configMutex and the network journal lock, which
+// every writer takes, and returns the locked network journal.
 func (m *SonicBackend) lockNetworkWriters(ctx context.Context) (*vlanAuthorityJournal, func(), error) {
 	for !m.configMutex.TryLock() {
 		if err := txn.Backoff(ctx, 5*time.Millisecond); err != nil {
 			return nil, nil, err
 		}
 	}
-	var closers []func()
-	unlock := func() {
-		for i := len(closers) - 1; i >= 0; i-- {
-			closers[i]()
-		}
-		m.configMutex.Unlock()
-	}
-	fail := func(err error) (*vlanAuthorityJournal, func(), error) {
-		unlock()
-		return nil, nil, err
-	}
-	if m.journalDir != "" {
-		vj, err := m.lockVLANAuthorityJournal(ctx)
-		if err != nil {
-			return fail(err)
-		}
-		closers = append(closers, vj.close)
-		if err := vj.checkPending(0); err != nil {
-			return fail(err)
-		}
-	}
-	if m.breakoutJournalDir != "" {
-		bj, err := m.lockBreakoutJournal(ctx)
-		if err != nil {
-			return fail(err)
-		}
-		closers = append(closers, bj.close)
-		record, err := loadBreakoutRecord(bj)
-		if err != nil {
-			return fail(err)
-		}
-		if record != nil && record.Pending {
-			return fail(fmt.Errorf("pending breakout blocks network writes"))
-		}
-	}
 	nj, err := m.lockNetworkJournal(ctx)
 	if err != nil {
-		return fail(err)
+		m.configMutex.Unlock()
+		return nil, nil, err
 	}
-	closers = append(closers, nj.close)
-	return nj, unlock, nil
+	return nj, func() { nj.close(); m.configMutex.Unlock() }, nil
 }

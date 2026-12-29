@@ -29,9 +29,7 @@ var (
 	redisAddr               = flag.String("redis-addr", "127.0.0.1:6379", "The Redis address")
 	readOnly                = flag.Bool("read-only", true, "Deprecated: use --write-ceiling=observe-only. Serve only read RPCs and reject all writes, streaming and unknown RPCs. Set to false to enable the write features selected by the --allow-* flags")
 	allowAuthoritativeVLANs = flag.Bool("allow-authoritative-vlans", false, "Deprecated: use the write ceiling group authoritative-vlans. Allow authoritative VLAN reconciliation and ownership release when read-only is disabled")
-	vlanAuthorityJournalDir = flag.String("vlan-authority-journal-dir", "", "Persistent root-only VLAN authority journal directory; required for authoritative writes")
 	allowBreakout           = flag.Bool("allow-breakout", false, "Deprecated: use the write ceiling group breakout. Allow port breakout reconciliation when read-only is disabled")
-	breakoutJournalDir      = flag.String("breakout-journal-dir", "", "Private persistent absolute breakout journal directory; required for breakout writes")
 	allowNetworkConfig      = flag.Bool("allow-network-config", false, "Deprecated: use the write ceiling group network. Allow network configuration when read-only is disabled")
 	allowFRRMigration       = flag.Bool("allow-frr-migration", false, "Deprecated: use the write ceiling group frr-migration. Allow FRR migration when network configuration is enabled and read-only is disabled")
 	allowTrafficPolicy      = flag.Bool("allow-traffic-policy", false, "Deprecated: use the write ceiling group traffic-policy. Allow ACL and QoS configuration when network configuration is enabled and read-only is disabled")
@@ -340,12 +338,6 @@ func (s *proxyServer) GetInterfaceNeighbor(ctx context.Context, request *pb.GetI
 
 // requireJournalDirs ends the process when a permitted write has no journal.
 func requireJournalDirs(writes ceiling.Ceiling) {
-	if writes.Allows(ceiling.AuthoritativeVLANs) && *vlanAuthorityJournalDir == "" {
-		log.Fatal("--vlan-authority-journal-dir is required when authoritative VLANs are enabled")
-	}
-	if writes.Allows(ceiling.Breakout) && *breakoutJournalDir == "" {
-		log.Fatal("--breakout-journal-dir is required when breakout writes are enabled")
-	}
 	if writes.Allows(ceiling.Network) && *networkJournalDir == "" {
 		log.Fatal("--network-journal-dir is required when network writes are enabled")
 	}
@@ -362,8 +354,8 @@ func StartServer() {
 		log.Fatal(err)
 	}
 	log.Printf("local write ceiling: %s", writes)
-	if writes.Allows(ceiling.Artifacts) && (!*artifactReservationV1 || *vlanAuthorityJournalDir == "" || *breakoutJournalDir == "" || *networkJournalDir == "") {
-		log.Fatal("artifact writes require reservation-v1 and all cooperating journals")
+	if writes.Allows(ceiling.Artifacts) && (!*artifactReservationV1 || *networkJournalDir == "") {
+		log.Fatal("artifact writes require reservation-v1 and the network journal")
 	}
 
 	if !*switchConfigTransactions {
@@ -389,16 +381,9 @@ func StartServer() {
 		}
 	}
 	sonic.LogHostUnits(units)
-	if err := configureVLANAuthorityJournal(swBackend, *vlanAuthorityJournalDir, writes.Allows(ceiling.AuthoritativeVLANs), writes.ObserveOnly()); err != nil {
-		log.Fatalf("invalid VLAN authority journal configuration: %v", err)
-	}
-	if err := configureBreakoutJournal(swBackend, *breakoutJournalDir, writes.Allows(ceiling.Breakout), writes.ObserveOnly()); err != nil {
-		log.Fatalf("invalid breakout journal configuration: %v", err)
-	}
 	if err := configureNetworkJournal(swBackend, *networkJournalDir, writes.Allows(ceiling.Network), writes.ObserveOnly()); err != nil {
 		log.Fatalf("invalid network journal configuration: %v", err)
 	}
-	startBreakoutRecovery(swBackend, *breakoutJournalDir, writes)
 
 	server := &proxyServer{SwitchBackend: swBackend, writes: writes}
 	confirmer, confirm := newSwitchletConfirmerFor(*switchletMode)
@@ -417,50 +402,6 @@ func StartServer() {
 		server.hostEngine.Store(&resolve)
 	}
 	log.Fatalf("switchlet stopped: %v", startSwitchlet(context.Background(), server, writes, confirmer, switchletOptionsFromFlags()))
-}
-
-// startBreakoutRecovery starts recoverBreakout when the switchlet may write
-// breakouts and has a breakout journal.
-func startBreakoutRecovery(a *sonic.SonicBackend, journalDir string, writes ceiling.Ceiling) {
-	if journalDir != "" && writes.Allows(ceiling.Breakout) && !writes.ObserveOnly() {
-		go recoverBreakout(a)
-	}
-}
-
-// recoverBreakout rolls back a breakout transition the switchlet did not confirm
-// before it stopped. It retries, with backoff and without a cap, while the
-// journals, a SwitchConfig transaction or the switch hold it back: every
-// write stays frozen until the rollback finishes, so giving up would leave
-// the switch stuck until the next switchlet restart.
-func recoverBreakout(a *sonic.SonicBackend) {
-	retryBreakoutRecovery(context.Background(), a.RecoverBreakout, txn.Backoff)
-}
-
-// breakoutRecoveryBackoff returns the wait before retry attempt (from 1):
-// 10 s, doubling up to 5 min.
-func breakoutRecoveryBackoff(attempt int) time.Duration {
-	d := 10 * time.Second
-	for i := 1; i < attempt && d < 5*time.Minute; i++ {
-		d *= 2
-	}
-	return min(d, 5*time.Minute)
-}
-
-func retryBreakoutRecovery(ctx context.Context, recover func(context.Context) (bool, error), backoff func(context.Context, time.Duration) error) {
-	for attempt := 1; ctx.Err() == nil; attempt++ {
-		rolledBack, err := recover(ctx)
-		if err == nil {
-			if rolledBack {
-				log.Printf("breakout recovery: an unconfirmed breakout was rolled back; the previous layout is restored")
-			}
-			return
-		}
-		wait := breakoutRecoveryBackoff(attempt)
-		log.Printf("breakout recovery: an unconfirmed breakout is not rolled back yet (attempt %d, next in %s): %v", attempt, wait, err)
-		if backoff(ctx, wait) != nil {
-			return
-		}
-	}
 }
 
 // hostUnitsFailure is the fatal message for host units the switchlet refuses at

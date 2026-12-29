@@ -50,7 +50,7 @@ SL_DROPIN_DIR="${SL_UNIT_FILE}.d"
 # records, the drop-in, and the state of the switchlet, the watchdog and, with
 # VLAB_SWITCHLET_UPGRADE=1, the artifact supervisor.
 : "${SL_INSTALLED_FILES:=${SL_BINARY} ${SL_UNIT_FILE} ${SL_DROPIN_DIR} /usr/local/sbin/sonic-operator-host-recovery /etc/systemd/system/sonic-operator-host-recovery.service /etc/systemd/system/sonic-operator-host-recovery.timer /etc/sonic/sonic-operator-host-recovery.json ${SL_BOOTSTRAP} ${SL_CREDENTIALS_DIR} /var/lib/sonic-operator/ztp-installed /var/lib/sonic-operator/ztp-restart-switchlet /usr/local/sbin/sonic-operator-artifact-supervisor /etc/systemd/system/sonic-operator-artifact-supervisor.service /etc/sonic-operator-switchlet/artifact-baseline.json /var/lib/sonic-operator/ztp-restart-supervisor}"
-: "${SL_INSTALLED_STATE:=/host/sonic-operator-transaction-journal /host/sonic-operator-network-journal /host/sonic-operator-vlan-journal /host/sonic-operator-breakout-journal /host/sonic-operator-host-journal /host/sonic-operator-switchconfig-ownership /host/sonic-operator-artifacts}"
+: "${SL_INSTALLED_STATE:=/host/sonic-operator-transaction-journal /host/sonic-operator-network-journal /host/sonic-operator-host-journal /host/sonic-operator-switchconfig-ownership /host/sonic-operator-artifacts}"
 
 # Prints the lab serial number in place of the program SONiC-VS lacks.
 : "${SL_SERIAL_STUB:=/usr/local/bin/decode-syseeprom}"

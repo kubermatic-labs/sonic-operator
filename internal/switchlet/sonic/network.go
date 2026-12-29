@@ -579,33 +579,6 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 		return waited(fmt.Errorf("waiting for other configuration writes: %w", err))
 	}
 	defer m.configMutex.Unlock()
-	// Every cooperating writer acquires exactly this order, including recovery.
-	if m.journalDir != "" {
-		j, err := m.lockVLANAuthorityJournal(ctx)
-		if err != nil {
-			return waited(err)
-		}
-		defer j.close()
-		if write {
-			if err := j.checkPending(0); err != nil {
-				return failure(err)
-			}
-		}
-	}
-	if m.breakoutJournalDir != "" {
-		j, err := m.lockBreakoutJournal(ctx)
-		if err != nil {
-			return waited(err)
-		}
-		defer j.close()
-		record, err := loadBreakoutRecord(j)
-		if err != nil {
-			return failure(err)
-		}
-		if write && record != nil && record.Pending {
-			return failure(fmt.Errorf("pending breakout blocks network writes"))
-		}
-	}
 	state := &networkJournalState{Version: 1, Records: map[string]*networkRecord{}}
 	var journal *vlanAuthorityJournal
 	if write || m.networkJournalDir != "" {

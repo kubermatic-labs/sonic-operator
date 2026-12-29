@@ -83,7 +83,7 @@ func watchdogTransactionJournalDir() string {
 // watchdog, which then passes over an unused journal (and rolls back an
 // entry an earlier switchlet with transactions left behind).
 func fleetRecoveryConfigOfSwitchlet(installed host.RecoveryConfig) host.RecoveryConfig {
-	want := host.RecoveryConfig{JournalDir: *hostJournalDir, RedisAddress: *redisAddr, VLANJournalDir: *vlanAuthorityJournalDir, BreakoutJournalDir: *breakoutJournalDir, NetworkJournalDir: *networkJournalDir, TransactionJournalDir: watchdogTransactionJournalDir()}
+	want := host.RecoveryConfig{JournalDir: *hostJournalDir, RedisAddress: *redisAddr, NetworkJournalDir: *networkJournalDir, TransactionJournalDir: watchdogTransactionJournalDir()}
 	if !*switchConfigTransactions {
 		want.TransactionJournalDir = installed.TransactionJournalDir
 	}
@@ -137,7 +137,7 @@ func openHostEngines(backend *sonic.SonicBackend, writes bool) (*HostEngines, er
 	}
 	if writes || configErr == nil {
 		installed, err := host.ReadRecoveryConfig()
-		if err != nil || installed != (host.RecoveryConfig{JournalDir: *hostJournalDir, RedisAddress: *redisAddr, VLANJournalDir: *vlanAuthorityJournalDir, BreakoutJournalDir: *breakoutJournalDir, NetworkJournalDir: *networkJournalDir, TransactionJournalDir: watchdogTransactionJournalDir()}) {
+		if err != nil || installed != (host.RecoveryConfig{JournalDir: *hostJournalDir, RedisAddress: *redisAddr, NetworkJournalDir: *networkJournalDir, TransactionJournalDir: watchdogTransactionJournalDir()}) {
 			return nil, host.ErrStorage
 		}
 		cfg = &installed

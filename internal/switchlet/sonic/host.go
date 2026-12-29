@@ -20,7 +20,7 @@ func (m *SonicBackend) ConfigureHostJournal(dir string) error {
 	if artifactDir == "" {
 		artifactDir = artifactstate.DefaultDir
 	}
-	if err := host.ValidateJournalPaths(dir, m.journalDir, m.breakoutJournalDir, m.networkJournalDir, artifactDir); err != nil {
+	if err := host.ValidateJournalPaths(dir, m.networkJournalDir, artifactDir); err != nil {
 		return err
 	}
 	if !filepath.IsAbs(dir) {
@@ -159,8 +159,8 @@ func (m *SonicBackend) NewHostNative() *host.Native {
 	return n
 }
 func (m *SonicBackend) withHostMutation(ctx context.Context, fn func() error) error {
-	return m.withHostWriterLocks(ctx, func(locks hostWriterLocks) error {
-		if err := checkHostDependencies(locks); err != nil {
+	return m.withHostWriterLocks(ctx, func(network *vlanAuthorityJournal) error {
+		if err := m.checkHostDependencies(network); err != nil {
 			return err
 		}
 		if err := m.artifactAdmission(ctx); err != nil {
@@ -175,7 +175,7 @@ func (m *SonicBackend) withHostMutation(ctx context.Context, fn func() error) er
 // finish while a network operation that the network group restores after it
 // is pending, and the engine already checked those before its snapshot.
 func (m *SonicBackend) withHostTransactionLocks(ctx context.Context, fn func(context.Context) error) error {
-	return m.withHostWriterLocks(ctx, func(hostWriterLocks) error {
+	return m.withHostWriterLocks(ctx, func(*vlanAuthorityJournal) error {
 		return fn(context.WithValue(ctx, artifactRecoveryKey{}, true))
 	})
 }
@@ -183,8 +183,8 @@ func (m *SonicBackend) withHostTransactionLocks(ctx context.Context, fn func(con
 // Only Engine.RecoverExpired enters here; its persisted expired transaction and
 // Native Before/Candidate checks remain the replay authority.
 func (m *SonicBackend) withHostRecordedRecovery(ctx context.Context, fn func(context.Context) error) error {
-	return m.withHostWriterLocks(ctx, func(locks hostWriterLocks) error {
-		if err := checkHostDependencies(locks); err != nil {
+	return m.withHostWriterLocks(ctx, func(network *vlanAuthorityJournal) error {
+		if err := m.checkHostDependencies(network); err != nil {
 			return err
 		}
 		if err := artifactstate.CheckRecovery(m.artifactStateDir); err != nil {
@@ -194,68 +194,40 @@ func (m *SonicBackend) withHostRecordedRecovery(ctx context.Context, fn func(con
 	})
 }
 
-func checkHostDependencies(locks hostWriterLocks) error {
-	if locks.vlan != nil {
-		if err := locks.vlan.checkPending(0); err != nil {
-			return host.ErrConflict
-		}
+// checkHostDependencies refuses while another operation is unfinished. network
+// is the locked network journal, nil if none is configured.
+func (m *SonicBackend) checkHostDependencies(network *vlanAuthorityJournal) error {
+	if network == nil {
+		return nil
 	}
-	if locks.breakout != nil {
-		r, e := loadBreakoutRecord(locks.breakout)
-		if e != nil {
-			return host.ErrStorage
-		}
-		if r != nil && r.Pending {
-			return host.ErrConflict
-		}
+	r, e := loadNetworkJournal(network)
+	if e != nil {
+		return host.ErrStorage
 	}
-	if locks.network != nil {
-		r, e := loadNetworkJournal(locks.network)
-		if e != nil {
-			return host.ErrStorage
-		}
-		for _, record := range r.Records {
-			if record.Pending != nil {
-				return host.ErrConflict
-			}
+	for _, record := range r.Records {
+		if record.Pending != nil {
+			return host.ErrConflict
 		}
 	}
 	return nil
 }
 
-type hostWriterLocks struct{ vlan, breakout, network *vlanAuthorityJournal }
-
-func (m *SonicBackend) withHostWriterLocks(ctx context.Context, fn func(hostWriterLocks) error) error {
+// withHostWriterLocks runs fn with configMutex and the network journal locked,
+// which every writer locks. fn gets nil if no network journal is configured.
+func (m *SonicBackend) withHostWriterLocks(ctx context.Context, fn func(network *vlanAuthorityJournal) error) error {
 	for !m.configMutex.TryLock() {
 		if err := txn.Backoff(ctx, 5*time.Millisecond); err != nil {
 			return err
 		}
 	}
 	defer m.configMutex.Unlock()
-	var locks hostWriterLocks
-	if m.journalDir != "" {
-		j, e := m.lockVLANAuthorityJournal(ctx)
-		if e != nil {
-			return host.ErrStorage
-		}
-		defer j.close()
-		locks.vlan = j
+	if m.networkJournalDir == "" {
+		return fn(nil)
 	}
-	if m.breakoutJournalDir != "" {
-		j, e := m.lockBreakoutJournal(ctx)
-		if e != nil {
-			return host.ErrStorage
-		}
-		defer j.close()
-		locks.breakout = j
+	j, e := m.lockNetworkJournal(ctx)
+	if e != nil {
+		return host.ErrStorage
 	}
-	if m.networkJournalDir != "" {
-		j, e := m.lockNetworkJournal(ctx)
-		if e != nil {
-			return host.ErrStorage
-		}
-		defer j.close()
-		locks.network = j
-	}
-	return fn(locks)
+	defer j.close()
+	return fn(j)
 }

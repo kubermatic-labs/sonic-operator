@@ -58,8 +58,8 @@ func vlanPolicies(v *api.SwitchConfigVLAN) (api.VLANReconcilePolicy, api.VLANDel
 }
 
 // unsupportedVLANPolicies names the VLAN policies this switchlet does not
-// know. Authoritative is one of them: it goes through its own RPC
-// (ReconcileVLANAuthority), and the compiler leaves such a SwitchVLAN out.
+// know. Authoritative is one of them: only earlier releases had it, and the
+// compiler leaves such a SwitchVLAN out.
 func unsupportedVLANPolicies(spec *api.SwitchConfigSpec) []string {
 	var out []string
 	for _, v := range spec.VLANs {

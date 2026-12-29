@@ -18,10 +18,10 @@ import (
 )
 
 func TestArtifactFenceSerializesAndRejectsPendingNetworkRecovery(t *testing.T) {
-	m := &SonicBackend{journalDir: t.TempDir(), breakoutJournalDir: t.TempDir(), networkJournalDir: t.TempDir()}
+	m := &SonicBackend{networkJournalDir: t.TempDir()}
 	f := &ArtifactWriterFence{backend: m}
 	called := false
-	for _, dir := range []string{m.journalDir, m.breakoutJournalDir, m.networkJournalDir} {
+	for _, dir := range []string{m.networkJournalDir} {
 		if err := os.Chmod(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -31,16 +31,14 @@ func TestArtifactFenceSerializesAndRejectsPendingNetworkRecovery(t *testing.T) {
 	}
 	if err := f.WithMutation(t.Context(), func() error {
 		called = true
-		for _, dir := range []string{m.journalDir, m.breakoutJournalDir, m.networkJournalDir} {
-			lock, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_RDWR, 0600)
-			if err != nil {
-				t.Fatal(err)
-			}
-			err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-			_ = lock.Close()
-			if err == nil {
-				t.Fatal("cooperating writer journal was not locked")
-			}
+		lock, err := os.OpenFile(filepath.Join(m.networkJournalDir, ".lock"), os.O_RDWR, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		_ = lock.Close()
+		if err == nil {
+			t.Fatal("the network journal was not locked")
 		}
 		return nil
 	}); err != nil || !called {
@@ -102,9 +100,9 @@ func (fenceClock) Now() (txn.BootTime, error) { return txn.BootTime{ID: "boot", 
 // in flight: its reservation would refuse the next entry of the generation
 // and roll the generation back (#135).
 func TestArtifactFenceWaitsForTheTransactionInFlight(t *testing.T) {
-	m := &SonicBackend{journalDir: t.TempDir(), breakoutJournalDir: t.TempDir(), networkJournalDir: t.TempDir()}
+	m := &SonicBackend{networkJournalDir: t.TempDir()}
 	txnDir := filepath.Join(t.TempDir(), "txn")
-	for _, dir := range []string{m.journalDir, m.breakoutJournalDir, m.networkJournalDir} {
+	for _, dir := range []string{m.networkJournalDir} {
 		if err := os.Chmod(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -154,8 +152,8 @@ func TestArtifactFenceWaitsForTheTransactionInFlight(t *testing.T) {
 // bootstrapped with FleetHostV1) is no transaction, every other state is
 // checked, and one that cannot be read is a refusal.
 func TestFleetArtifactFenceChecksTheTransactionJournalWhenItExists(t *testing.T) {
-	m := &SonicBackend{journalDir: t.TempDir(), breakoutJournalDir: t.TempDir(), networkJournalDir: t.TempDir()}
-	for _, dir := range []string{m.journalDir, m.breakoutJournalDir, m.networkJournalDir} {
+	m := &SonicBackend{networkJournalDir: t.TempDir()}
+	for _, dir := range []string{m.networkJournalDir} {
 		if err := os.Chmod(dir, 0700); err != nil {
 			t.Fatal(err)
 		}

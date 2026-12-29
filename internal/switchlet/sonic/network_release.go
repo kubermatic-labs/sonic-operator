@@ -25,12 +25,12 @@ func NetworkKindDeleted(kind string) bool { return NetworkDeleteRank(kind) < len
 // the network journal, each with the CONFIG_DB keys its records cover,
 // sorted. It returns no field and no value.
 func (m *SonicBackend) NetworkClaimKeys(ctx context.Context) (map[string][]string, error) {
-	locks, unlock, err := (&networkGroup{m: m}).lock(ctx)
+	journal, unlock, err := (&networkGroup{m: m}).lock(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	state, err := loadNetworkJournal(locks.network)
+	state, err := loadNetworkJournal(journal)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func claimKeys(state *networkJournalState) map[string][]string {
 // bindings and EVPN look up the records of the objects they build on.
 func (m *SonicBackend) ReleaseNetworkClaims(ctx context.Context, claims []string) (map[string][]string, error) {
 	g := &networkGroup{m: m}
-	locks, unlock, err := g.lock(ctx)
+	journal, unlock, err := g.lock(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -69,10 +69,10 @@ func (m *SonicBackend) ReleaseNetworkClaims(ctx context.Context, claims []string
 	if err := m.checkTransactionGuard(ctx); err != nil {
 		return nil, err
 	}
-	if err := g.checkOtherWriters(ctx, locks); err != nil {
+	if err := g.checkOtherWriters(ctx); err != nil {
 		return nil, fmt.Errorf("%w: %w; finish it first", ErrReleaseRefused, err)
 	}
-	state, err := loadNetworkJournal(locks.network)
+	state, err := loadNetworkJournal(journal)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func (m *SonicBackend) ReleaseNetworkClaims(ctx context.Context, claims []string
 		}
 	}
 	state.Records = kept
-	if err := storeNetworkJournal(locks.network, state); err != nil {
+	if err := storeNetworkJournal(journal, state); err != nil {
 		return nil, fmt.Errorf("network journal update: %w", err)
 	}
 	return released, nil

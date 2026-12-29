@@ -7,34 +7,31 @@ package sonic
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 	"github.com/redis/go-redis/v9"
 )
 
-func TestVLANAuthorityInitializationMarker(t *testing.T) {
-	t.Parallel()
-	db := newVLANRedis(t)
-	authoritySeed(t, db)
-	if err := db.Set(t.Context(), "CONFIG_DB_INITIALIZED", "1", 0).Err(); err != nil {
-		t.Fatal(err)
-	}
-	m, saves := authorityBackend(t, db, "")
-	r := authorityRequest()
-	authorityApprove(t, m, r)
-	got := authorityOK(t, m, r)
-	if !reflect.DeepEqual(got.VLAN, r.VLAN) || saves.Load() != 1 {
-		t.Fatalf("reconcile=%+v saves=%d", got, saves.Load())
-	}
-	if value, err := db.Get(t.Context(), "CONFIG_DB_INITIALIZED").Result(); err != nil || value != "1" {
-		t.Fatalf("marker=%q err=%v", value, err)
-	}
-	if ttl, err := db.Do(t.Context(), "PTTL", "CONFIG_DB_INITIALIZED").Int64(); err != nil || ttl != -1 {
-		t.Fatalf("marker PTTL=%d err=%v", ttl, err)
+func scriptSeed(t *testing.T, db *redis.Client) {
+	t.Helper()
+	for key, fields := range map[string]map[string]string{
+		"VLAN|Vlan100":                  {"vlanid": "100"},
+		"VLAN_MEMBER|Vlan100|Ethernet0": {"tagging_mode": "untagged"},
+		"VLAN_MEMBER|Vlan100|Ethernet4": {"tagging_mode": "tagged"},
+		"PORT|Ethernet0":                {"alias": "keep"},
+		"PORT|Ethernet4":                {"alias": "keep"},
+		"PORT|Ethernet8":                {"alias": "keep"},
+		"SECRET|unrelated":              {"password": "never-expose-this-secret"},
+	} {
+		if err := db.HSet(t.Context(), key, fields).Err(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
-func TestVLANAuthorityInitializationMarkerRejectUnsafe(t *testing.T) {
+func TestConfigDBInitializationMarkerRejectUnsafe(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
@@ -52,7 +49,7 @@ func TestVLANAuthorityInitializationMarkerRejectUnsafe(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			db := newVLANRedis(t)
-			authoritySeed(t, db)
+			scriptSeed(t, db)
 			m := &SonicBackend{clientPool: map[string]*redis.Client{"CONFIG_DB": db}}
 			_, raw, err := m.vlanChangeSnapshot(t.Context())
 			if err != nil {
@@ -75,7 +72,7 @@ func TestVLANAuthorityInitializationMarkerRejectUnsafe(t *testing.T) {
 	}
 }
 
-func TestVLANAuthorityInitializationMarkerCAS(t *testing.T) {
+func TestConfigDBInitializationMarkerCAS(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
@@ -90,7 +87,7 @@ func TestVLANAuthorityInitializationMarkerCAS(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			db := newVLANRedis(t)
-			authoritySeed(t, db)
+			scriptSeed(t, db)
 			if err := db.Set(t.Context(), "CONFIG_DB_INITIALIZED", "1", 0).Err(); err != nil {
 				t.Fatal(err)
 			}
@@ -104,8 +101,14 @@ func TestVLANAuthorityInitializationMarkerCAS(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			from := vlanChangeTarget(snapshot, 100)
-			applied, err := m.casVLANChange(t.Context(), raw, from, vlanAuthorityDesired(authorityRequest()))
+			from := vlanChangeDB{}
+			for key, fields := range snapshot {
+				if key == "VLAN|Vlan100" || strings.HasPrefix(key, "VLAN_MEMBER|Vlan100|") {
+					from[key] = fields
+				}
+			}
+			to := vlanMembershipRows(&swtypes.VLAN{ID: 100, Members: []swtypes.VLANMember{{InterfaceName: "Ethernet4", TaggingMode: "untagged"}, {InterfaceName: "Ethernet8", TaggingMode: "tagged"}}})
+			applied, err := m.casVLANChange(t.Context(), raw, from, to)
 			if tc.command == nil {
 				if err != nil || !applied {
 					t.Fatalf("stable marker CAS applied=%v err=%v", applied, err)

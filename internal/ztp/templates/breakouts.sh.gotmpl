@@ -14,7 +14,7 @@ SAVED = "/etc/sonic/config_db.json"
 # the SKU, and the whole running configuration is saved at the end.
 FIRST_BOOT = os.environ.get("SO_FIRST_BOOT") == "yes"
 # Exist once a switchlet has run.
-JOURNALS = ("/host/sonic-operator-transaction-journal/journal.json", "/host/sonic-operator-breakout-journal/breakout.json")
+JOURNALS = ("/host/sonic-operator-transaction-journal/journal.json",)
 SWITCHLET = "sonic-operator-switchlet.service"
 NETDEVS = "/sys/class/net/"
 WAIT = 90  # seconds, for orchagent

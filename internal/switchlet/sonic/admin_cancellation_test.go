@@ -23,14 +23,14 @@ func TestAdminCanceledWaitReturnsBeforeHolderWithoutLateWrites(t *testing.T) {
 				m.configMutex.Lock()
 				release = m.configMutex.Unlock
 			} else {
-				m.journalDir = t.TempDir()
-				if err := os.Chmod(m.journalDir, 0700); err != nil {
+				m.networkJournalDir = t.TempDir()
+				if err := os.Chmod(m.networkJournalDir, 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(m.journalDir, ".lock"), nil, 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(m.networkJournalDir, ".lock"), nil, 0600); err != nil {
 					t.Fatal(err)
 				}
-				j, err := m.lockVLANAuthorityJournal(t.Context())
+				j, err := m.lockNetworkJournal(t.Context())
 				if err != nil {
 					t.Fatal(err)
 				}

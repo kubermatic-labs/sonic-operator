@@ -119,7 +119,7 @@ func TestSafeFlagDefaults(t *testing.T) {
 	for name, want := range map[string]string{
 		"read-only": "true", "allow-network-config": "false", "allow-host-config": "false", "allow-breakout": "false",
 		"allow-authoritative-vlans": "false", "allow-artifacts": "false", "switchlet": "true",
-		"vlan-authority-journal-dir": "", "network-journal-dir": "", "breakout-journal-dir": "", "host-journal-dir": "",
+		"network-journal-dir": "", "host-journal-dir": "",
 	} {
 		if f := flag.Lookup(name); f == nil || f.DefValue != want {
 			t.Errorf("--%s: %+v, want default %q", name, f, want)

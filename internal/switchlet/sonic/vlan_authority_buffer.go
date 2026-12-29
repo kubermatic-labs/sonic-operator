@@ -6,54 +6,11 @@ package sonic
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 )
-
-// vlanAuthorityBufferDependency recognizes the physical-port buffer/TC→PG
-// bindings observed on the fleet. Native sonic-buffer-{pg,queue,profile,pool},
-// sonic-port-qos-map and sonic-tc-priority-group-map YANG define these as port
-// and buffer/map references, independent of VLAN membership. This is deliberately
-// a subset: grouped/VOQ keys, NULL profiles and other QoS fields need separate
-// qualification. It permits coexistence, never writes or claims buffer ownership.
-//
-//nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
-func vlanAuthorityBufferDependency(db vlanChangeDB, key string, fields map[string]string) error {
-	parts := strings.Split(key, "|")
-	if len(parts) < 2 {
-		return fmt.Errorf("malformed buffer/QoS binding")
-	}
-	if _, valid := ethernetNumber(parts[1]); !valid || db["PORT|"+parts[1]] == nil {
-		return fmt.Errorf("buffer/QoS binding requires an existing canonical physical port")
-	}
-	if parts[0] == "PORT_QOS_MAP" {
-		if len(parts) != 2 || len(fields) != 1 || !qosNamePattern.MatchString(fields["tc_to_pg_map"]) {
-			return fmt.Errorf("unsupported PORT_QOS_MAP binding grammar or fields")
-		}
-		mapping := db["TC_TO_PRIORITY_GROUP_MAP|"+fields["tc_to_pg_map"]]
-		if len(mapping) == 0 {
-			return fmt.Errorf("missing TC_TO_PRIORITY_GROUP_MAP")
-		}
-		for tc, pg := range mapping {
-			if !vlanAuthorityBufferUint(tc, 15) || !vlanAuthorityBufferUint(pg, 7) {
-				return fmt.Errorf("invalid TC_TO_PRIORITY_GROUP_MAP entry")
-			}
-		}
-		return nil
-	}
-	if len(parts) != 3 {
-		return fmt.Errorf("unsupported buffer binding grammar or fields")
-	}
-	if err := bufferBindingRow(db, parts[0], parts[1], parts[2], fields); err != nil {
-		return err
-	}
-	// Headroom fields (xon, xoff, xon_offset) are not qualified for VLAN authority.
-	if len(db["BUFFER_PROFILE|"+fields["profile"]]) != 3 {
-		return fmt.Errorf("unsupported BUFFER_PROFILE fields")
-	}
-	return nil
-}
 
 // bufferBindingRow validates one BUFFER_PG or BUFFER_QUEUE row for one of its
 // ports, together with the profile and the pool the row refers to.
@@ -154,8 +111,10 @@ func bufferPoolRow(pool map[string]string) error {
 	return nil
 }
 
+var bufferNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
+
 func vlanAuthorityBufferName(name string) bool {
-	return len(name) <= 128 && name != "NULL" && vlanAuthorityLoggerName.MatchString(name)
+	return len(name) <= 128 && name != "NULL" && bufferNamePattern.MatchString(name)
 }
 
 func vlanAuthorityBufferUint(value string, max uint64) bool {

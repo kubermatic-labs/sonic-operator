@@ -19,8 +19,8 @@ import (
 func TestArtifactRestartBoundaryAndForeignRecoveryDependency(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "host/sonic-operator-artifacts")
-	m := &SonicBackend{journalDir: filepath.Join(root, "vlan"), breakoutJournalDir: filepath.Join(root, "breakout"), networkJournalDir: filepath.Join(root, "network"), artifactStateDir: dir}
-	for _, p := range []string{m.journalDir, m.breakoutJournalDir, m.networkJournalDir} {
+	m := &SonicBackend{networkJournalDir: filepath.Join(root, "network"), artifactStateDir: dir}
+	for _, p := range []string{m.networkJournalDir} {
 		_ = os.MkdirAll(p, 0700)
 		_ = os.WriteFile(filepath.Join(p, ".lock"), nil, 0600)
 	}

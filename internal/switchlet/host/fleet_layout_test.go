@@ -13,7 +13,7 @@ import (
 // the tests pin the layout's paths and do not derive them from the code under
 // test.
 func fleetV2ConfigForTest() RecoveryConfig {
-	return RecoveryConfig{JournalDir: "/host/sonic-operator-host-journal", RedisAddress: "127.0.0.1:6379", VLANJournalDir: "/host/sonic-operator-vlan-journal", BreakoutJournalDir: "/host/sonic-operator-breakout-journal", NetworkJournalDir: "/host/sonic-operator-network-journal", TransactionJournalDir: "/host/sonic-operator-transaction-journal"}
+	return RecoveryConfig{JournalDir: "/host/sonic-operator-host-journal", RedisAddress: "127.0.0.1:6379", NetworkJournalDir: "/host/sonic-operator-network-journal", TransactionJournalDir: "/host/sonic-operator-transaction-journal"}
 }
 
 // The fleet layouts are exactly FleetHostV1 and FleetHostV2; FleetHostV2's
@@ -43,7 +43,7 @@ func TestFleetLayoutsAreFixed(t *testing.T) {
 	if !strings.HasPrefix(v2.TransactionJournalDir, "/host/") || v2.TransactionJournalDir != FleetTransactionJournalDir {
 		t.Fatal("the fleet transaction journal must be on /host:", v2.TransactionJournalDir)
 	}
-	if err := ValidateJournalPaths(v2.JournalDir, v2.VLANJournalDir, v2.BreakoutJournalDir, v2.NetworkJournalDir, v2.TransactionJournalDir); err != nil {
+	if err := ValidateJournalPaths(v2.JournalDir, v2.NetworkJournalDir, v2.TransactionJournalDir); err != nil {
 		t.Fatal("FleetHostV2 journals overlap:", err)
 	}
 	for name, cfg := range map[string]RecoveryConfig{
