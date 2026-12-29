@@ -380,7 +380,7 @@ func (r *SwitchInterfaceReconciler) enqueueReportedInterfaces() handler.EventHan
 				return
 			}
 			if changed := changedPorts(before.Status.Interfaces, after.Status.Interfaces); len(changed) > 0 && after.Namespace == api.SwitchConfigNamespace {
-				r.enqueueInterfaces(ctx, after.Name, changed, q)
+				r.enqueueInterfaces(ctx, api.SwitchOfObject(after), changed, q)
 			}
 		},
 	}
