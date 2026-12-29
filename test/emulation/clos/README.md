@@ -75,8 +75,10 @@ jq              - JSON processor
 wraps it with [vrnetlab](https://github.com/srl-labs/vrnetlab) as described in
 the [containerlab documentation](https://containerlab.dev/manual/kinds/sonic-vm/)
 and pushes it to a local registry container (`clos-lab-registry`) on the `kind`
-Docker network. The download and build happen once; the result is cached in
-`~/.cache/sonic-operator-lab` and reused by later deployments.
+Docker network. `deploy.sh` runs the image of `SONIC_BRANCH` on every switch,
+whatever tag the topology file has. The download and build happen once per
+branch; the result is cached in `~/.cache/sonic-operator-lab` and reused by later
+deployments.
 
 ### Switchlet
 `deploy.sh` starts no switchlet on the switches. [`test/vlab/up.sh`](../../vlab/README.md)

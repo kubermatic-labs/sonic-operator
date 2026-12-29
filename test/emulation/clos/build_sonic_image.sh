@@ -58,7 +58,8 @@ fi
 DISK="${VRNETLAB_DIR}/sonic/sonic-vs-${SONIC_BRANCH}.qcow2"
 if [ ! -f "${DISK}" ]; then
   echo "Downloading the SONiC ${SONIC_BRANCH} virtual switch image (about 2 GB)..."
-  curl -fL --retry 3 -o "${CACHE_DIR}/sonic-vs.img.gz" "${IMAGE_URL}"
+  # --retry alone gives up when the server resets the connection.
+  curl -fL --retry 3 --retry-all-errors -o "${CACHE_DIR}/sonic-vs.img.gz" "${IMAGE_URL}"
   gunzip -c "${CACHE_DIR}/sonic-vs.img.gz" > "${DISK}.raw"
   rm -f "${CACHE_DIR}/sonic-vs.img.gz"
 
@@ -72,8 +73,10 @@ if [ ! -f "${DISK}" ]; then
   rm -f "${DISK}.raw"
 fi
 
+# Only this branch's disk: the cache may hold those of other branches, and make
+# builds an image from every disk it finds.
 echo "Building the vrnetlab image..."
-make -C "${VRNETLAB_DIR}/sonic" > "${CACHE_DIR}/vrnetlab-build.log" 2>&1 || {
+make -C "${VRNETLAB_DIR}/sonic" IMAGE_GLOB="$(basename "${DISK}")" > "${CACHE_DIR}/vrnetlab-build.log" 2>&1 || {
   tail -n 40 "${CACHE_DIR}/vrnetlab-build.log"
   exit 1
 }
