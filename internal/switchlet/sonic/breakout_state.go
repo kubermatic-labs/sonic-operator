@@ -114,6 +114,17 @@ func breakoutForeignLanes(db vlanChangeDB, p *breakoutPlatform) []string {
 // mode: its ports with their lanes, speed, index and subport, no other port
 // of the parent, no other port on its lanes, and the BREAKOUT_CFG row.
 func breakoutConfigMatches(db vlanChangeDB, p *breakoutPlatform, mode string) error {
+	return breakoutPortsMatch(db, p, mode, "lanes", "speed", "index", "subport")
+}
+
+// breakoutLayoutMatches is breakoutConfigMatches without the fields that a
+// generation may set on a port, such as its speed. It is for a parent port
+// that a generation leaves as it is.
+func breakoutLayoutMatches(db vlanChangeDB, p *breakoutPlatform, mode string) error {
+	return breakoutPortsMatch(db, p, mode, "lanes")
+}
+
+func breakoutPortsMatch(db vlanChangeDB, p *breakoutPlatform, mode string, compared ...string) error {
 	expected, ok := p.Modes[mode]
 	if !ok {
 		return fmt.Errorf("BREAKOUT_CFG|%s has the mode %q, which the platform files do not offer", p.Port, mode)
@@ -130,7 +141,7 @@ func breakoutConfigMatches(db vlanChangeDB, p *breakoutPlatform, mode string) er
 		case want != nil && len(row) == 0:
 			return fmt.Errorf("PORT|%s of the mode %s is missing", name, mode)
 		}
-		for _, field := range []string{"lanes", "speed", "index", "subport"} {
+		for _, field := range compared {
 			if value, present := want[field]; present && row[field] != value {
 				return fmt.Errorf("PORT|%s has %s %q, not %q of the mode %s", name, field, row[field], value, mode)
 			}
@@ -609,7 +620,11 @@ func (m *SonicBackend) changedBreakout(ctx context.Context, db vlanChangeDB, req
 		if p.Modes[r.Mode] == nil {
 			return nil, fmt.Errorf("breakout of %s refused: the platform does not offer the mode %s, only %s; nothing was changed", r.Port, r.Mode, strings.Join(slices.Sorted(maps.Keys(p.Modes)), ", "))
 		}
-		if err := breakoutConfigMatches(db, p, breakoutMode(db, p)); err != nil {
+		matches := breakoutConfigMatches
+		if breakoutMode(db, p) == r.Mode {
+			matches = breakoutLayoutMatches // This port does not change.
+		}
+		if err := matches(db, p, breakoutMode(db, p)); err != nil {
 			return nil, fmt.Errorf("breakout of %s refused: its present ports are not exactly those of a mode: %w; nothing was changed", r.Port, err)
 		}
 		if breakoutMode(db, p) != r.Mode {

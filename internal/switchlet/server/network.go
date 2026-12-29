@@ -140,8 +140,11 @@ func (s *proxyServer) generationResources(ctx context.Context, request *pb.Apply
 		return b != nil && b.done && slices.Contains(b.group.entries, i)
 	}
 	resource = func(i int) (*pb.NetworkResponse, error) {
-		if network := request.GetEntries()[i].GetNetwork(); swtypes.HostKind(network.GetKind()) {
+		switch network := request.GetEntries()[i].GetNetwork(); {
+		case swtypes.HostKind(network.GetKind()):
 			return s.hostResource(ctx, network, operation)
+		case network.GetKind() == swtypes.KindBreakout:
+			return s.breakoutResource(ctx, network)
 		}
 		b := member[i]
 		if b == nil {

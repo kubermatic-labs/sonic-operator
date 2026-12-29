@@ -190,10 +190,15 @@ func ValidateSwitchConfigDelivery(d *SwitchConfigDelivery) error {
 }
 
 // validateEntryRequest checks the request of one entry: a network request,
-// or for a host kind an owner and a JSON object, which the switchlet decodes and
+// a port breakout, or for a host kind an owner and a JSON object, which the switchlet decodes and
 // validates with the host protocol's rules.
 func validateEntryRequest(r *NetworkRequest) error {
-	if !HostKind(r.Kind) {
+	switch {
+	case r.Kind == KindBreakout:
+		if _, err := DecodePortBreakout(r.Spec); err != nil {
+			return err
+		}
+	case !HostKind(r.Kind):
 		return ValidateNetworkRequest(r, true)
 	}
 	if r.OwnerID == "" || len(r.OwnerID) > 256 {
@@ -206,8 +211,8 @@ func validateEntryRequest(r *NetworkRequest) error {
 }
 
 // validateSwitchConfigOwnership checks the ownership section: well-formed
-// unique claims that include every entry, so an entry is never written
-// while its claim is dropped, and bounded observed and shared lists.
+// unique claims that include every entry but breakouts, which have none, so an
+// entry is never written while its claim is dropped, and bounded observed and shared lists.
 func validateSwitchConfigOwnership(d *SwitchConfigDelivery) error {
 	o := d.Ownership
 	if o == nil {
@@ -231,7 +236,7 @@ func validateSwitchConfigOwnership(d *SwitchConfigDelivery) error {
 		claims[c] = true
 	}
 	for i, e := range d.Entries {
-		if !claims[ClaimID(e.Network.Kind, e.Network.OwnerID)] {
+		if e.Network.Kind != KindBreakout && !claims[ClaimID(e.Network.Kind, e.Network.OwnerID)] {
 			return fmt.Errorf("entry %d (%s): not among the claims", i, e.Source)
 		}
 	}

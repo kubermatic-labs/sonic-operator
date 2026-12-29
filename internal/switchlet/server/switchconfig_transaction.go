@@ -301,15 +301,18 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 	}
 	round := s.prepareOwnership(request)
 	var applied, verified *pb.ApplySwitchConfigResponse
-	plan := s.switchConfigPlan(request, digest, round, &applied, &verified)
+	ctx, plan, err := s.transactionPlan(ctx, request, digest, round, &applied, &verified)
+	if err != nil {
+		return switchConfigNotAttempted(request, err.Error())
+	}
 	var report txn.Report
 	if request.GetConfirmOnly() {
-		report, err = s.transactions.Confirm(withHostCandidates(ctx, request), plan, conn)
+		report, err = s.transactions.Confirm(ctx, plan, conn)
 		if errors.Is(err, txn.ErrNotInFlight) {
 			return switchConfigNotInFlight(request, fmt.Sprintf("generation %d is not in flight with these entries, and the request is confirm-only; it is not applied as a new transaction", request.GetGeneration()))
 		}
 	} else {
-		report, err = s.transactions.Apply(withHostCandidates(ctx, request), plan, conn)
+		report, err = s.transactions.Apply(ctx, plan, conn)
 	}
 	if err != nil && report.Outcome == "" {
 		out := switchConfigNotAttempted(request, "transaction: "+err.Error())
@@ -354,7 +357,11 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 func (s *proxyServer) confirmContained(ctx context.Context, request, prior *pb.ApplySwitchConfigRequest, priorDigest, conn string) (out *pb.ApplySwitchConfigResponse, confirmed bool) {
 	round := s.prepareOwnership(prior)
 	var applied, verified *pb.ApplySwitchConfigResponse
-	report, err := s.transactions.Confirm(ctx, s.switchConfigPlan(prior, priorDigest, round, &applied, &verified), conn)
+	planCtx, plan, err := s.transactionPlan(ctx, prior, priorDigest, round, &applied, &verified)
+	if err != nil {
+		return switchConfigNotAttempted(request, err.Error()), false
+	}
+	report, err := s.transactions.Confirm(planCtx, plan, conn)
 	if report.Outcome != "" && report.Outcome != txn.OutcomeAwaitingConfirmation {
 		s.inflight.clear(priorDigest)
 	}

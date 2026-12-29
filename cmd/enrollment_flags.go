@@ -70,7 +70,7 @@ func (f *enrollmentFlags) bind(fs *flag.FlagSet) {
 	fs.StringVar(&f.supervisorURL, "supervisor-artifact-url", "", "Download URL (http or https) of the artifact supervisor binary (cmd/artifact-supervisor). The generated ZTP script then installs it with the switchlet, "+
 		"with a policy under which the switch takes any switchlet release that its SwitchArtifact declares (see --allow-switchlet-upgrades). Needs --switchlet-artifact-url. Off by default.")
 	fs.StringVar(&f.supervisorDigest, "supervisor-artifact-digest", "", "Digest (sha256:<hex>) of the artifact supervisor binary. The script installs nothing whose digest differs.")
-	fs.StringVar(&f.switchletCeiling, "switchlet-write-ceiling", ztp.DefaultSwitchletWriteCeiling, "Local write ceiling (--write-ceiling) of the switchlets the generated ZTP script installs: base,network and optionally traffic-policy, redundancy, host and reboot.")
+	fs.StringVar(&f.switchletCeiling, "switchlet-write-ceiling", ztp.DefaultSwitchletWriteCeiling, "Local write ceiling (--write-ceiling) of the switchlets the generated ZTP script installs: base,network and optionally traffic-policy, redundancy, breakout, host and reboot.")
 	fs.BoolVar(&f.switchletCommands, "switchlet-commands", false, "Install the switchlets with --switchlet-commands: each runs the requests of its switch's SwitchCommand (kubectl sonic show, diff, run, release and reboot). "+
 		"Reboot also needs the group reboot in --switchlet-write-ceiling. Needs --switchlet-artifact-url. Off by default.")
 	fs.Float64Var(&f.ratePerSource, "enrollment-rate-per-source", enrollment.DefaultRatePerSource,

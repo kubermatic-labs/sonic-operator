@@ -1256,6 +1256,9 @@ func (s *Switchlet) diff(ctx context.Context, out io.Writer, limit int) (note st
 		}
 	}
 	d, err := Translate(sc, confirmedOwnership(sc), secrets)
+	if err == nil && len(sc.Spec.Breakouts) > 0 && !s.cfg.Breakouts {
+		err = errors.New(breakoutsRefused)
+	}
 	if err != nil {
 		rep.NotTranslated = truncate(err.Error(), 2048)
 	} else {
