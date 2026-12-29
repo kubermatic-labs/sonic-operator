@@ -99,6 +99,24 @@ func (m *Migration) load() (*state, error) {
 	return &st, nil
 }
 
+// settled is called with the lock held and before anything is done in the phase
+// of st. It makes sure that st, read before the lock was taken, is still the
+// state, and that a power loss cannot take it back: the run that wrote it may
+// have been killed before it synced the directories.
+func (m *Migration) settled(st *state) error {
+	now, err := m.load()
+	if err != nil {
+		return err
+	}
+	if (now == nil) != (st == nil) || now != nil && now.Phase != st.Phase {
+		return errors.New("another run of the migration ended just now, and this one changed nothing; run 'sonic-operator-switchlet migrate check' to see where it is")
+	}
+	if now == nil {
+		return nil
+	}
+	return errors.Join(syncDir(m.p(StateDir)), syncDir(m.p(filepath.Dir(StateDir))))
+}
+
 func (m *Migration) save(st *state) error {
 	if err := os.Mkdir(m.p(StateDir), 0o700); err == nil {
 		if err := syncDir(m.p(filepath.Dir(StateDir))); err != nil {

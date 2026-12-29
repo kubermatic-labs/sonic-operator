@@ -866,3 +866,74 @@ func TestPathsOfTheGuard(t *testing.T) {
 		t.Errorf("have %v", have)
 	}
 }
+
+// A run killed between renaming the state and syncing its directory leaves a
+// phase that a power loss can still take back. The next run must not remove or
+// replace a file on the strength of it.
+func TestPhaseIsDurableBeforeItIsActedOn(t *testing.T) {
+	for _, want := range []phase{phaseRemoving, phaseRestoring} {
+		t.Run(string(want), func(t *testing.T) {
+			h := newHost(t, true)
+			m := h.migration(&bytes.Buffer{})
+			run := m.Migrate
+			if want == phaseRestoring {
+				if err := m.Migrate(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				run = m.Restore
+			}
+			for n := 1; h.phase() != want; n++ {
+				if interruptAt(t, m, n, run) == "" {
+					t.Fatalf("never stopped in phase %s", want)
+				}
+			}
+			var synced []string
+			old := syncFile
+			defer func() { syncFile = old }()
+			syncFile = func(f *os.File) error {
+				synced = append(synced, f.Name())
+				return nil
+			}
+			if step := interruptAt(t, m, 1, run); step == "" {
+				t.Fatal("the run was not stopped at its first step")
+			}
+			for _, dir := range []string{h.path(StateDir), filepath.Dir(h.path(StateDir))} {
+				if !slices.Contains(synced, dir) {
+					t.Errorf("%s was not synced before the first step, only %q", dir, synced)
+				}
+			}
+		})
+	}
+}
+
+// The state is read before the lock is held. Another run may have ended in
+// between.
+func TestStateChangedBeforeTheLock(t *testing.T) {
+	for name, f := range map[string]func(*Migration) error{
+		"run":     func(m *Migration) error { return m.Migrate(t.Context()) },
+		"restore": func(m *Migration) error { return m.Restore(t.Context()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHost(t, true)
+			m := h.migration(&bytes.Buffer{})
+			if name == "restore" {
+				interruptAt(t, m, 3, m.Migrate)
+			}
+			var after map[string]string
+			var units string
+			m.locking = func() {
+				m.locking = nil
+				if err := h.migration(&bytes.Buffer{}).Migrate(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				after, units = h.tree(), h.units()
+			}
+			if err := f(m); err == nil || !strings.Contains(err.Error(), "another run") {
+				t.Errorf("got %v", err)
+			}
+			if d := differ(after, h.tree()); d != nil || h.units() != units || h.phase() != phaseMigrated {
+				t.Errorf("changed: %s, units %s, phase %s", d, h.units(), h.phase())
+			}
+		})
+	}
+}

@@ -33,6 +33,8 @@ type Migration struct {
 
 	// step is called before every change. Tests stop a run there.
 	step func(string)
+	// locking is called by tests before the lock is taken.
+	locking func()
 }
 
 // New returns a migration of this switch.
@@ -66,6 +68,9 @@ func (m *Migration) exists(path string) bool {
 // lock keeps the ZTP script and a second migration away. The script holds the
 // same lock while it installs.
 func (m *Migration) lock() (func(), error) {
+	if m.locking != nil {
+		m.locking()
+	}
 	f, err := os.OpenFile(m.p(ztpLock), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("cannot open %s: %w", ztpLock, unwrapPath(err))
@@ -137,6 +142,9 @@ func (m *Migration) Migrate(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
+	if err := m.settled(st); err != nil {
+		return err
+	}
 	if st == nil || st.Phase == phaseStopping {
 		if st, err = m.archive(ctx, st); err != nil {
 			return err
@@ -346,6 +354,9 @@ func (m *Migration) Restore(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
+	if err := m.settled(st); err != nil {
+		return err
+	}
 	if st.Phase == phaseRemoving || st.Phase == phaseMigrated || st.Phase == phaseRestoring {
 		if err := m.putBack(ctx, st); err != nil {
 			return err
