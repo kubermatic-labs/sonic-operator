@@ -20,7 +20,7 @@ func TestSwitchletUnit(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "\nExecStart=/usr/local/sbin/sonic-operator-switchlet --switchlet --switchlet-serial-number=ABC123 --switchlet-credentials-dir=/var/lib/sonic-operator/switchlet --write-ceiling=base,network --switchconfig-transactions" +
-		" --transaction-journal-dir=" + cfg.TransactionJournalDir + " --network-journal-dir=" + cfg.NetworkJournalDir + " --vlan-authority-journal-dir=" + cfg.VLANJournalDir + " --breakout-journal-dir=" + cfg.BreakoutJournalDir + " --host-journal-dir=" + cfg.JournalDir +
+		" --transaction-journal-dir=" + cfg.TransactionJournalDir + " --network-journal-dir=" + cfg.NetworkJournalDir + " --host-journal-dir=" + cfg.JournalDir +
 		" --switchconfig-ownership-file=/host/sonic-operator-switchconfig-ownership/ownership.json --sonic-container-socket=/var/run/docker.sock --host-unit-dir=/var/lib/sonic-operator-host-units --artifact-reservation-v1=true\n"
 	if !strings.Contains(string(unit), want) {
 		t.Fatalf("unit:\n%s", unit)

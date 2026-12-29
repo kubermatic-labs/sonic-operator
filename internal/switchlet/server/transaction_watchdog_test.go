@@ -97,17 +97,17 @@ func TestSwitchConfigTransactionNeedsWatchdogOfItsJournal(t *testing.T) {
 // transactions requires the watchdog to pass over exactly its transaction
 // journal; a switchlet without them runs beside either fleet layout.
 func TestFleetRecoveryConfigOfSwitchlet(t *testing.T) {
-	saved := []any{*switchConfigTransactions, *transactionJournalDir, *hostJournalDir, *redisAddr, *vlanAuthorityJournalDir, *breakoutJournalDir, *networkJournalDir}
+	saved := []any{*switchConfigTransactions, *transactionJournalDir, *hostJournalDir, *redisAddr, *networkJournalDir}
 	t.Cleanup(func() {
 		*switchConfigTransactions, *transactionJournalDir, *hostJournalDir = saved[0].(bool), saved[1].(string), saved[2].(string)
-		*redisAddr, *vlanAuthorityJournalDir, *breakoutJournalDir, *networkJournalDir = saved[3].(string), saved[4].(string), saved[5].(string), saved[6].(string)
+		*redisAddr, *networkJournalDir = saved[3].(string), saved[4].(string)
 	})
 	v1 := host.FleetRecoveryConfig()
 	v2, err := host.FleetRecoveryConfigFor(host.FleetLayoutV2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	*hostJournalDir, *redisAddr, *vlanAuthorityJournalDir, *breakoutJournalDir, *networkJournalDir = v1.JournalDir, v1.RedisAddress, v1.VLANJournalDir, v1.BreakoutJournalDir, v1.NetworkJournalDir
+	*hostJournalDir, *redisAddr, *networkJournalDir = v1.JournalDir, v1.RedisAddress, v1.NetworkJournalDir
 	for _, c := range []struct {
 		name         string
 		transactions bool

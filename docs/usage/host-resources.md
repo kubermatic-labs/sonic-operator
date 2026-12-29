@@ -311,17 +311,14 @@ watchdog; the steps below are for a switchlet that you install yourself.
 {
   "journalDir": "/host/sonic-operator-host-journal",
   "redisAddress": "127.0.0.1:6379",
-  "vlanJournalDir": "/host/sonic-operator-vlan-journal",
-  "breakoutJournalDir": "/host/sonic-operator-breakout-journal",
   "networkJournalDir": "/host/sonic-operator-network-journal"
 }
 ```
 
 Requirements for this configuration:
 
-- These paths must match every reader and writer. Nothing writes to
-  `vlanJournalDir` and `breakoutJournalDir` any more: the switchlet and the watchdog
-  only check them for unfinished records of earlier releases. Keep them configured. The switchlet also needs `"transactionJournalDir": "/host/sonic-operator-transaction-journal"`, the
+- These paths must match every reader and writer. The switchlet also needs
+  `"transactionJournalDir": "/host/sonic-operator-transaction-journal"`, the
   switchlet's transaction journal, so that the watchdog is also the independent
   rollback watchdog of SwitchConfig transactions.
 - The host journal directory must already exist as a private, root-owned directory.
@@ -363,8 +360,7 @@ If a network operation is pending as well, the local watchdog may finish that on
 already-recorded dependency under all locks and the host baseline/candidate scope,
 using its existing fingerprint and activation checks. It never substitutes a new
 desired operation. Multiple pending dependencies stay `RecoveryBlocked` instead of
-being replayed. So does an unfinished VLAN or breakout record of an earlier release,
-which no release finishes any more: [install the switch again](provisioning.md#reinstall-a-switch).
+being replayed.
 
 `CheckPending(dir)` does not acquire a reverse host lock. It syncs the directory,
 reads an authenticated record while keeping its open-file identity, syncs again, and

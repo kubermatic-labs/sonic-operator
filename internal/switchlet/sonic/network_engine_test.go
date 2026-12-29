@@ -271,26 +271,6 @@ func TestNetworkEngineOwnedPeerScalar(t *testing.T) {
 	}
 }
 
-func TestNetworkEngineLegacyRecordGuards(t *testing.T) {
-	m, db, req, saves := networkEngineFixture(t)
-	refused := func(step, name string) {
-		t.Helper()
-		_, st := m.EnsureNetworkResource(t.Context(), req)
-		if st == nil || !strings.Contains(st.Message, name) || *saves != 0 || db.Exists(t.Context(), "VRF|VrfTest").Val() != 0 {
-			t.Fatalf("%s: status %+v, %d saves", step, st, *saves)
-		}
-	}
-	m.legacyVLANDir = legacyRecordDir(t, "vlan-100.json", "vlan-unfinished.json")
-	refused("unfinished VLAN record", "vlan-100.json")
-	m.legacyVLANDir = legacyRecordDir(t, "vlan-100.json", "vlan-finished.json")
-	m.legacyBreakoutDir = legacyRecordDir(t, legacyBreakoutFile, "breakout-unfinished.json")
-	refused("unfinished breakout record", legacyBreakoutFile)
-	m.legacyBreakoutDir = legacyRecordDir(t, legacyBreakoutFile, "breakout-finished.json")
-	if _, st := m.EnsureNetworkResource(t.Context(), req); st != nil {
-		t.Fatalf("finished records block an unrelated write: %+v", st)
-	}
-}
-
 func TestNetworkEnginePlannerAllowlist(t *testing.T) {
 	t.Parallel()
 	db := lagL3Fixture()

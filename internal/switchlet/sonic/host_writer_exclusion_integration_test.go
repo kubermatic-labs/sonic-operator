@@ -4,13 +4,11 @@
 package sonic
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -120,49 +118,6 @@ func TestHostWatchdogResolvesLegacyDualPendingWithoutCluster(t *testing.T) {
 	}
 	if _, st := f.backend.RecoverNetworkResource(ctx, req); st != nil {
 		t.Fatal("network pending state remains")
-	}
-}
-
-// An unfinished record of an earlier release next to a pending host transaction
-// stops the recovery with a message that names it, and nothing is changed.
-func TestHostRecoveryStopsAtUnfinishedLegacyRecord(t *testing.T) {
-	for _, tc := range []struct{ name, file, fixture string }{
-		{"vlan", "vlan-100.json", "vlan-unfinished.json"},
-		{"breakout", legacyBreakoutFile, "breakout-unfinished.json"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f, _, _ := hostNetworkFixture(t)
-			dir := legacyRecordDir(t, tc.file, tc.fixture)
-			if tc.name == "vlan" {
-				f.backend.legacyVLANDir = dir
-			} else {
-				f.backend.legacyBreakoutDir = dir
-			}
-			seedLegacyHostPending(t, f)
-			before, err := f.fullDB()
-			if err != nil {
-				t.Fatal(err)
-			}
-			journal := filepath.Join(f.dir, "journal")
-			pending, err := os.ReadFile(filepath.Join(journal, "host.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			e, err := host.NewEngine(journal, f.native)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := e.RecoverExpired(t.Context()); !errors.Is(err, host.ErrConflict) || !strings.Contains(err.Error(), tc.file) || !strings.Contains(err.Error(), "Install the switch again") {
-				t.Fatalf("recovery next to an unfinished record of an earlier release: %v", err)
-			}
-			after, err := f.fullDB()
-			if err != nil || !bytes.Equal(before, after) {
-				t.Fatalf("stopped recovery changed CONFIG_DB: %v", err)
-			}
-			if now, err := os.ReadFile(filepath.Join(journal, "host.json")); err != nil || !bytes.Equal(pending, now) {
-				t.Fatalf("stopped recovery changed the host journal: %v", err)
-			}
-		})
 	}
 }
 

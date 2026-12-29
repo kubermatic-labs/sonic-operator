@@ -63,10 +63,6 @@ type SonicBackend struct {
 	readDaemons    func(context.Context) (map[string]string, error) // Optional systemd reader, for tests.
 	daemonRestarts ownRestarts
 
-	// legacyVLANDir and legacyBreakoutDir may hold records of earlier releases (see
-	// legacy_records.go).
-	legacyVLANDir, legacyBreakoutDir string
-
 	networkJournalDir    string
 	hostJournalDir       string
 	hostRecoverySnapshot func(context.Context) (host.Snapshot, error)

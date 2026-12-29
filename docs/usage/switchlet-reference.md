@@ -19,9 +19,7 @@ access](#sonic-container-access).
 | `--write-ceiling` | unset | Local write ceiling, fixed on the switch: `observe-only`, or a comma-separated list of table groups (see [Local write ceiling](#local-write-ceiling)). Unset: the deprecated flags below apply, which default to observe-only. |
 | `--read-only` | `true` | Deprecated; use `--write-ceiling`. Write nothing. |
 | `--allow-authoritative-vlans` | `false` | Deprecated and without effect: authoritative VLANs are gone. |
-| `--vlan-authority-journal-dir` | | Persistent, root-only journal directory of the authoritative VLANs of earlier releases. Read, so that an old record is respected. |
 | `--allow-breakout` | `false` | Deprecated and without effect. |
-| `--breakout-journal-dir` | | Private, persistent, absolute breakout journal directory of earlier releases. Read, so that an unfinished breakout is respected. |
 | `--allow-network-config` | `false` | Deprecated; ceiling group `network`. |
 | `--allow-frr-migration` | `false` | Deprecated and without effect. |
 | `--allow-traffic-policy` | `false` | Deprecated; ceiling group `traffic-policy`. |
@@ -421,9 +419,9 @@ Apply and verify must finish within the deadline minus the confirm window
 - **Writes are frozen** while a generation is in flight, from before its snapshot
   is taken: nothing outside it is written until it is confirmed or rolled back.
 - **A generation waits for unfinished operations.** While a management
-  change awaits its confirmation, or a network or artifact operation or a
-  VLAN or breakout record of an earlier release is unfinished, a generation is not attempted. It is not latched as failed; the switchlet tries it again. An artifact operation that starts
-  while a generation is being applied still fails that generation; its
+  change awaits its confirmation, or a network or artifact operation is
+  unfinished, a generation is not attempted. It is not latched as failed; the
+  switchlet tries it again. An artifact operation that starts while a generation is being applied still fails that generation; its
   rollback finishes.
 - **Outside changes are kept.** A rollback does not touch resources the
   generation did not write, also when someone changes them meanwhile.

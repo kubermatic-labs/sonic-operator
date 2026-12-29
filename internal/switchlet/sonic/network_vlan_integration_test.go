@@ -232,20 +232,6 @@ func TestNetworkVLANClaimDeletionKeepsTheVLAN(t *testing.T) {
 	}
 }
 
-// A finished record of an earlier release keeps the switchlet off its VLAN, and off
-// no other one.
-func TestNetworkVLANRespectsLegacyRecord(t *testing.T) {
-	b, m, _ := networkVLANFixture(t, nil)
-	m.legacyVLANDir = legacyRecordDir(t, "vlan-100.json", "vlan-finished.json")
-	ctx := txn.Within(t.Context())
-	if err := networkVLANEnsure(ctx, m, networkVLANRequest(100, "Owned")); err == nil || !strings.Contains(err.Error(), "vlan-100.json") || len(b.row(t, "VLAN|Vlan100")) != 0 {
-		t.Fatalf("a delivered VLAN over a recorded one: %v", err)
-	}
-	if err := networkVLANEnsure(ctx, m, networkVLANRequest(10, "Owned", "Ethernet0=untagged")); err != nil {
-		t.Fatalf("the record of Vlan100 blocks Vlan10: %v", err)
-	}
-}
-
 func mustRunning(t *testing.T, b *suiteBackend) vlanChangeDB {
 	t.Helper()
 	db, err := b.running(t.Context())

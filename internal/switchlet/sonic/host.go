@@ -3,8 +3,6 @@ package sonic
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,7 +20,7 @@ func (m *SonicBackend) ConfigureHostJournal(dir string) error {
 	if artifactDir == "" {
 		artifactDir = artifactstate.DefaultDir
 	}
-	if err := host.ValidateJournalPaths(dir, m.legacyVLANDir, m.legacyBreakoutDir, m.networkJournalDir, artifactDir); err != nil {
+	if err := host.ValidateJournalPaths(dir, m.networkJournalDir, artifactDir); err != nil {
 		return err
 	}
 	if !filepath.IsAbs(dir) {
@@ -199,12 +197,6 @@ func (m *SonicBackend) withHostRecordedRecovery(ctx context.Context, fn func(con
 // checkHostDependencies refuses while another operation is unfinished. network
 // is the locked network journal, nil if none is configured.
 func (m *SonicBackend) checkHostDependencies(network *vlanAuthorityJournal) error {
-	if err := m.checkLegacyRecords(); err != nil {
-		if errors.Is(err, artifactstate.ErrForeignPending) {
-			return fmt.Errorf("%w: %w", host.ErrConflict, err)
-		}
-		return fmt.Errorf("%w: %w", host.ErrStorage, err)
-	}
 	if network == nil {
 		return nil
 	}

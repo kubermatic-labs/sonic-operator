@@ -18,10 +18,10 @@ import (
 )
 
 func TestArtifactFenceSerializesAndRejectsPendingNetworkRecovery(t *testing.T) {
-	m := &SonicBackend{legacyVLANDir: t.TempDir(), legacyBreakoutDir: t.TempDir(), networkJournalDir: t.TempDir()}
+	m := &SonicBackend{networkJournalDir: t.TempDir()}
 	f := &ArtifactWriterFence{backend: m}
 	called := false
-	for _, dir := range []string{m.legacyVLANDir, m.legacyBreakoutDir, m.networkJournalDir} {
+	for _, dir := range []string{m.networkJournalDir} {
 		if err := os.Chmod(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -100,9 +100,9 @@ func (fenceClock) Now() (txn.BootTime, error) { return txn.BootTime{ID: "boot", 
 // in flight: its reservation would refuse the next entry of the generation
 // and roll the generation back (#135).
 func TestArtifactFenceWaitsForTheTransactionInFlight(t *testing.T) {
-	m := &SonicBackend{legacyVLANDir: t.TempDir(), legacyBreakoutDir: t.TempDir(), networkJournalDir: t.TempDir()}
+	m := &SonicBackend{networkJournalDir: t.TempDir()}
 	txnDir := filepath.Join(t.TempDir(), "txn")
-	for _, dir := range []string{m.legacyVLANDir, m.legacyBreakoutDir, m.networkJournalDir} {
+	for _, dir := range []string{m.networkJournalDir} {
 		if err := os.Chmod(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -152,8 +152,8 @@ func TestArtifactFenceWaitsForTheTransactionInFlight(t *testing.T) {
 // bootstrapped with FleetHostV1) is no transaction, every other state is
 // checked, and one that cannot be read is a refusal.
 func TestFleetArtifactFenceChecksTheTransactionJournalWhenItExists(t *testing.T) {
-	m := &SonicBackend{legacyVLANDir: t.TempDir(), legacyBreakoutDir: t.TempDir(), networkJournalDir: t.TempDir()}
-	for _, dir := range []string{m.legacyVLANDir, m.legacyBreakoutDir, m.networkJournalDir} {
+	m := &SonicBackend{networkJournalDir: t.TempDir()}
+	for _, dir := range []string{m.networkJournalDir} {
 		if err := os.Chmod(dir, 0700); err != nil {
 			t.Fatal(err)
 		}

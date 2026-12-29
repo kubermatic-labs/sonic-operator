@@ -70,9 +70,6 @@ func (m *SonicBackend) ConfigureNetworkJournal(dir string) error {
 		return fmt.Errorf("network journal requires an absolute persistent path")
 	}
 	dir = filepath.Clean(dir)
-	if dir == m.legacyVLANDir || dir == m.legacyBreakoutDir {
-		return fmt.Errorf("network, VLAN and breakout journals require separate directories")
-	}
 	if m.networkJournalDir != "" && m.networkJournalDir != dir {
 		return fmt.Errorf("network journal already configured")
 	}
@@ -330,10 +327,6 @@ func (m *SonicBackend) lockOrdinaryConfig(ctx context.Context) (func(), *swtypes
 	if err := ctx.Err(); err != nil {
 		m.configMutex.Unlock()
 		return nil, swerrors.NewErrorStatus(swerrors.SERVER_ERROR, err.Error())
-	}
-	if err := m.checkLegacyRecords(); err != nil {
-		m.configMutex.Unlock()
-		return nil, swerrors.NewErrorStatus(swerrors.ALREADY_EXISTS, err.Error())
 	}
 	unlock, err := m.guardNetworkWrites(ctx)
 	if err != nil {

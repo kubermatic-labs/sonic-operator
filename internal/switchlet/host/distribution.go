@@ -46,7 +46,7 @@ var FleetLayouts = []string{FleetLayoutV1, FleetLayoutV2}
 // FleetRecoveryConfig is the FleetLayoutV1 configuration. Its journal paths
 // are shared by every fleet layout.
 func FleetRecoveryConfig() RecoveryConfig {
-	return RecoveryConfig{JournalDir: "/host/sonic-operator-host-journal", RedisAddress: "127.0.0.1:6379", VLANJournalDir: "/host/sonic-operator-vlan-journal", BreakoutJournalDir: "/host/sonic-operator-breakout-journal", NetworkJournalDir: "/host/sonic-operator-network-journal"}
+	return RecoveryConfig{JournalDir: "/host/sonic-operator-host-journal", RedisAddress: "127.0.0.1:6379", NetworkJournalDir: "/host/sonic-operator-network-journal"}
 }
 
 // FleetRecoveryConfigFor returns the recovery configuration of a fleet

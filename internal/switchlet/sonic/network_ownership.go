@@ -512,17 +512,12 @@ func (m *SonicBackend) deleteNetworkClaim(ctx context.Context, kind, ownerID str
 }
 
 // lockNetworkWriters takes configMutex and the network journal lock, which
-// every writer takes, refuses while a record of an earlier release is unfinished,
-// and returns the locked network journal.
+// every writer takes, and returns the locked network journal.
 func (m *SonicBackend) lockNetworkWriters(ctx context.Context) (*vlanAuthorityJournal, func(), error) {
 	for !m.configMutex.TryLock() {
 		if err := txn.Backoff(ctx, 5*time.Millisecond); err != nil {
 			return nil, nil, err
 		}
-	}
-	if err := m.checkLegacyRecords(); err != nil {
-		m.configMutex.Unlock()
-		return nil, nil, err
 	}
 	nj, err := m.lockNetworkJournal(ctx)
 	if err != nil {

@@ -577,11 +577,6 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 		return waited(fmt.Errorf("waiting for other configuration writes: %w", err))
 	}
 	defer m.configMutex.Unlock()
-	if write {
-		if err := m.checkLegacyRecords(); err != nil {
-			return failure(err)
-		}
-	}
 	state := &networkJournalState{Version: 1, Records: map[string]*networkRecord{}}
 	var journal *vlanAuthorityJournal
 	if write || m.networkJournalDir != "" {

@@ -9,14 +9,9 @@ import (
 const RecoveryConfigFile = "/etc/sonic/sonic-operator-host-recovery.json"
 
 type RecoveryConfig struct {
-	JournalDir   string `json:"journalDir"`
-	RedisAddress string `json:"redisAddress"`
-	// VLANJournalDir and BreakoutJournalDir may hold records of
-	// earlier releases. They are only checked. They stay in the configuration, because
-	// a switchlet and a watchdog of different releases compare it.
-	VLANJournalDir     string `json:"vlanJournalDir,omitempty"`
-	BreakoutJournalDir string `json:"breakoutJournalDir,omitempty"`
-	NetworkJournalDir  string `json:"networkJournalDir,omitempty"`
+	JournalDir        string `json:"journalDir"`
+	RedisAddress      string `json:"redisAddress"`
+	NetworkJournalDir string `json:"networkJournalDir,omitempty"`
 	// TransactionJournalDir is the switchlet's transaction journal
 	// (--transaction-journal-dir). When set, every run is also a pass of the
 	// independent rollback watchdog for that journal. It requires
@@ -38,7 +33,7 @@ func ReadRecoveryConfig() (RecoveryConfig, error) {
 	if !filepath.IsAbs(cfg.JournalDir) || cfg.RedisAddress == "" {
 		return cfg, ErrStorage
 	}
-	for _, p := range []string{cfg.VLANJournalDir, cfg.BreakoutJournalDir, cfg.NetworkJournalDir, cfg.TransactionJournalDir} {
+	for _, p := range []string{cfg.NetworkJournalDir, cfg.TransactionJournalDir} {
 		if p != "" && !filepath.IsAbs(p) {
 			return cfg, ErrStorage
 		}

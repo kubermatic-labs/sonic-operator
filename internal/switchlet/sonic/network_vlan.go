@@ -5,7 +5,6 @@ package sonic
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -369,12 +368,6 @@ func (m *SonicBackend) planRecordedVLAN(state *networkJournalState, r *swtypes.N
 	p, err := decodeNetworkVLAN(r)
 	if err != nil {
 		return nil, swerrors.BAD_REQUEST, err
-	}
-	if err := m.checkLegacyVLAN(p.id); err != nil {
-		if errors.Is(err, errLegacyVLAN) {
-			return nil, swerrors.ALREADY_EXISTS, err
-		}
-		return nil, swerrors.SERVER_ERROR, err
 	}
 	if record := state.Records[p.identity]; record != nil && (record.OwnerID != r.OwnerID || record.Kind != r.Kind) && (write || !vlanOwnerSucceeds(record, r.OwnerID)) {
 		return nil, swerrors.ALREADY_EXISTS, fmt.Errorf("network identity owned by a different UID or kind; ownership cannot transfer")

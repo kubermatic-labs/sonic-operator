@@ -67,7 +67,7 @@ func TestStandaloneWatchdogAssemblyRecoversConfiguredLegacyDependency(t *testing
 	if err := artifactstate.Store(f.backend.artifactStateDir, artifactstate.Reservation{Version: 1, Owner: "artifact", Token: strings.Repeat("a", 32), Manifest: strings.Repeat("b", 64), Phase: "ForeignRecovery"}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := host.RecoveryConfig{JournalDir: filepath.Join(f.dir, "journal"), RedisAddress: rdb.Options().Addr, VLANJournalDir: filepath.Join(f.dir, "vlan"), BreakoutJournalDir: filepath.Join(f.dir, "breakout"), NetworkJournalDir: f.backend.networkJournalDir}
+	cfg := host.RecoveryConfig{JournalDir: filepath.Join(f.dir, "journal"), RedisAddress: rdb.Options().Addr, NetworkJournalDir: f.backend.networkJournalDir}
 	f.backend.hostJournalDir = ""
 	f.backend.networkJournalDir = ""
 	engine, err := host.NewRecoveryEngine(cfg, watchdogAssemblyFixture{SonicBackend: f.backend, native: f.native})
@@ -79,7 +79,7 @@ func TestStandaloneWatchdogAssemblyRecoversConfiguredLegacyDependency(t *testing
 	if err = engine.RecoverExpired(ctx); err != nil {
 		t.Fatal("standalone assembly skipped configured dependency recovery", err)
 	}
-	if f.backend.hostJournalDir != cfg.JournalDir || f.backend.networkJournalDir != cfg.NetworkJournalDir || f.backend.legacyVLANDir != cfg.VLANJournalDir || f.backend.legacyBreakoutDir != cfg.BreakoutJournalDir {
+	if f.backend.hostJournalDir != cfg.JournalDir || f.backend.networkJournalDir != cfg.NetworkJournalDir {
 		t.Fatal("assembly did not bind exactly the supplied RecoveryConfig")
 	}
 	if err = host.CheckPending(cfg.JournalDir); err != nil {

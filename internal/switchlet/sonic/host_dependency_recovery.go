@@ -4,7 +4,6 @@ package sonic
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/artifactstate"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
@@ -22,14 +21,6 @@ func (m *SonicBackend) recoverHostDependencies(ctx context.Context) error {
 	return m.withHostWriterLocks(ctx, func(network *vlanAuthorityJournal) error {
 		if err := artifactstate.CheckRecovery(m.artifactStateDir); err != nil {
 			return err
-		}
-		// A record of an earlier release cannot be finished any more. An unfinished
-		// one next to the pending host transaction is a conflict.
-		if err := m.checkLegacyRecords(); err != nil {
-			if errors.Is(err, artifactstate.ErrForeignPending) {
-				return fmt.Errorf("%w: %w", host.ErrConflict, err)
-			}
-			return fmt.Errorf("%w: %w", host.ErrStorage, err)
 		}
 		if network == nil {
 			return nil

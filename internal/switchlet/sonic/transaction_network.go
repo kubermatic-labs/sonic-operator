@@ -156,16 +156,12 @@ func (g *networkGroup) lock(ctx context.Context) (*vlanAuthorityJournal, func(),
 }
 
 // checkOtherWriters refuses a transaction while an operation outside the
-// engine is unfinished: a management change that awaits its confirmation, an
-// unfinished record of an earlier release, or a pending artifact operation. The
-// generation's writes would be refused then, and the generation latched as
+// engine is unfinished: a management change that awaits its confirmation,
+// or a pending artifact operation. The generation's writes would be refused then, and the generation latched as
 // failed although nothing is wrong with it.
 func (g *networkGroup) checkOtherWriters(ctx context.Context) error {
 	if err := host.CheckPending(g.m.hostJournalDir); err != nil {
 		return fmt.Errorf("a management change is unfinished: %w", err)
-	}
-	if err := g.m.checkLegacyRecords(); err != nil {
-		return err
 	}
 	return g.m.artifactAdmission(ctx)
 }

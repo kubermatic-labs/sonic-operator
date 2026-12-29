@@ -26,7 +26,7 @@ func combinedFixture(t *testing.T, f *hostDeviceFixture) host.RecoveryConfig {
 	for _, pair := range []struct {
 		field *string
 		name  string
-	}{{&m.legacyVLANDir, "vlan"}, {&m.legacyBreakoutDir, "breakout"}, {&m.networkJournalDir, "network"}} {
+	}{{&m.networkJournalDir, "network"}} {
 		if *pair.field == "" {
 			*pair.field = filepath.Join(f.dir, pair.name)
 		}
@@ -46,10 +46,10 @@ func combinedFixture(t *testing.T, f *hostDeviceFixture) host.RecoveryConfig {
 	}
 	m.hostJournalDir = hostDir
 	m.artifactStateDir = filepath.Join(f.dir, "host/sonic-operator-artifacts")
-	cfg := host.RecoveryConfig{JournalDir: hostDir, RedisAddress: "fixture", VLANJournalDir: m.legacyVLANDir, BreakoutJournalDir: m.legacyBreakoutDir, NetworkJournalDir: m.networkJournalDir}
+	cfg := host.RecoveryConfig{JournalDir: hostDir, RedisAddress: "fixture", NetworkJournalDir: m.networkJournalDir}
 	wire := cfg
 	wire.JournalDir = "/host/sonic-operator-host-journal"
-	wire.VLANJournalDir, wire.BreakoutJournalDir, wire.NetworkJournalDir = "/vlan", "/breakout", "/network"
+	wire.NetworkJournalDir = "/network"
 	raw, _ := json.Marshal(wire)
 	if err := os.MkdirAll(filepath.Join(f.dir, "etc/sonic"), 0700); err != nil {
 		t.Fatal(err)
@@ -205,7 +205,7 @@ func TestCombinedArtifactPublicationWorker(t *testing.T) {
 	if root == "" {
 		return
 	}
-	m := &SonicBackend{legacyVLANDir: filepath.Join(root, "vlan"), legacyBreakoutDir: filepath.Join(root, "breakout"), networkJournalDir: filepath.Join(root, "network"), artifactStateDir: filepath.Join(root, "host/sonic-operator-artifacts")}
+	m := &SonicBackend{networkJournalDir: filepath.Join(root, "network"), artifactStateDir: filepath.Join(root, "host/sonic-operator-artifacts")}
 	e := combinedArtifactEngine(t, root, m)
 	defer e.Close()
 	_ = os.WriteFile(filepath.Join(root, "worker-ready"), nil, 0600)

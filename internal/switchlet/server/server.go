@@ -29,9 +29,7 @@ var (
 	redisAddr               = flag.String("redis-addr", "127.0.0.1:6379", "The Redis address")
 	readOnly                = flag.Bool("read-only", true, "Deprecated: use --write-ceiling=observe-only. Serve only read RPCs and reject all writes, streaming and unknown RPCs. Set to false to enable the write features selected by the --allow-* flags")
 	allowAuthoritativeVLANs = flag.Bool("allow-authoritative-vlans", false, "Deprecated: use the write ceiling group authoritative-vlans. Allow authoritative VLAN reconciliation and ownership release when read-only is disabled")
-	vlanAuthorityJournalDir = flag.String("vlan-authority-journal-dir", "", "Directory in which earlier releases kept their records of authoritative VLANs. Only checked: an unfinished record there stops every write. The units of installed switches set it")
 	allowBreakout           = flag.Bool("allow-breakout", false, "Deprecated: use the write ceiling group breakout. Allow port breakout reconciliation when read-only is disabled")
-	breakoutJournalDir      = flag.String("breakout-journal-dir", "", "Directory in which earlier releases kept their record of a port breakout. Only checked: an unfinished record there stops every write. The units of installed switches set it")
 	allowNetworkConfig      = flag.Bool("allow-network-config", false, "Deprecated: use the write ceiling group network. Allow network configuration when read-only is disabled")
 	allowFRRMigration       = flag.Bool("allow-frr-migration", false, "Deprecated: use the write ceiling group frr-migration. Allow FRR migration when network configuration is enabled and read-only is disabled")
 	allowTrafficPolicy      = flag.Bool("allow-traffic-policy", false, "Deprecated: use the write ceiling group traffic-policy. Allow ACL and QoS configuration when network configuration is enabled and read-only is disabled")
@@ -383,9 +381,6 @@ func StartServer() {
 		}
 	}
 	sonic.LogHostUnits(units)
-	if err := swBackend.ConfigureLegacyRecords(*vlanAuthorityJournalDir, *breakoutJournalDir); err != nil {
-		log.Fatalf("invalid --vlan-authority-journal-dir or --breakout-journal-dir: %v", err)
-	}
 	if err := configureNetworkJournal(swBackend, *networkJournalDir, writes.Allows(ceiling.Network), writes.ObserveOnly()); err != nil {
 		log.Fatalf("invalid network journal configuration: %v", err)
 	}
