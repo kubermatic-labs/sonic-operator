@@ -330,6 +330,10 @@ func (g *hostGroup) Snapshot(ctx context.Context) ([]byte, error) {
 			if m, ok := ctx.Value(candidateKey{}).(Management); ok {
 				snap.Candidate = &m
 			}
+		} else if q, ok := SystemCandidate(ctx); ok {
+			if err := g.n.refuseStartLimit(locked, q); err != nil {
+				return err
+			}
 		}
 		out, err = json.Marshal(snap)
 		return err
@@ -685,6 +689,7 @@ func (g *hostGroup) restartNTP(ctx context.Context, snap *hostTxnSnapshot) error
 	if err == nil {
 		err = ErrNative
 	}
+	err = g.n.startFailure(ctx, service, err)
 	return fmt.Errorf("restart %s after the NTP restore: the service is %s. The restored settings are in place and the restart is repeated until it succeeds; if it does not, find the cause on the switch with `systemctl status %s`: %w", service, state, service, err)
 }
 
@@ -721,11 +726,14 @@ func (g *hostGroup) differs(ctx context.Context, snap *hostTxnSnapshot, tables [
 // restart is verified: the daemon persists exactly the users of the restored
 // SNMP_USER rows.
 func (g *hostGroup) restartSNMP(ctx context.Context, snap *hostTxnSnapshot) error {
-	_, command, err := g.n.prepareSNMPActivation(ctx, "snmp.service")
+	_, command, err := g.n.prepareSNMPActivation(ctx, snmpService)
 	if err != nil {
 		return fmt.Errorf("prepare the snmp restart after the SNMP restore: %w", err)
 	}
 	if _, err := g.n.run(ctx, command...); err != nil {
+		if command[0] == "systemctl" {
+			err = g.n.startFailure(ctx, snmpService, err)
+		}
 		return fmt.Errorf("restart snmp after the SNMP restore: %w", err)
 	}
 	want := slices.Sorted(maps.Keys(snap.Rows["SNMP_USER"]))
@@ -798,6 +806,9 @@ func (e *Engine) EnsureWithin(ctx context.Context, q Request) (out Result, err e
 		}
 		if q.Kind == "System" {
 			if er = e.backend.ApplySystem(locked, q); er != nil {
+				if errors.Is(er, ErrStartLimit) {
+					return fmt.Errorf("applying the system configuration failed: %w", er)
+				}
 				return fmt.Errorf("%w: applying the system configuration failed", ErrNative)
 			}
 		} else {

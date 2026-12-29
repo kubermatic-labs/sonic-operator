@@ -290,6 +290,27 @@ func TestNTPRestoreOwesTheRestart(t *testing.T) {
 	}
 }
 
+// A restore whose NTP restart systemd refuses for its start limit still owes
+// the restart, and names the limit and the manual step.
+func TestNTPRestoreReportsTheStartLimit(t *testing.T) {
+	s, snapshot, before := appliedNTP(t)
+	u := &limitedUnit{service: "chrony.service", interval: "20min", stop: func() { s.alive = false }}
+	g := s.group(t)
+	g.n.Run = u.wrap(g.n.Run)
+	err := g.Restore(t.Context(), snapshot)
+	if !errors.Is(err, txn.ErrRestartOwed) || !errors.Is(err, ErrStartLimit) || !s.marked(t) {
+		t.Fatalf("marked %v: %v", s.marked(t), err)
+	}
+	checkStartLimitText(t, err.Error(), "chrony.service")
+	u.left = 1
+	if err := g.Restore(t.Context(), snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.running(t); got != before || s.marked(t) {
+		t.Fatalf("not restored (marked %v):\n%s\nwant\n%s", s.marked(t), got, before)
+	}
+}
+
 // A crash after any step of the restore leaves a state the next restore
 // finishes, and a marker left behind costs one restart only.
 func TestNTPRestoreMarkerSurvivesACrash(t *testing.T) {

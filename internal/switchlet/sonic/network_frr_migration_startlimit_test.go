@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/nativeprog"
 )
 
 const frrMigrationStartLimitArgs = "systemctl show bgp.service -p Result -p StartLimitBurst -p StartLimitIntervalUSec -p StateChangeTimestampMonotonic"
@@ -24,7 +26,7 @@ var frrMigrationStartLimitText = regexp.MustCompile("BGPServiceStartLimitHit: sy
 // restart (kubermatic-labs/sonic-operator#188).
 func TestFRRMigrationRestartReportsTheStartLimit(t *testing.T) {
 	const wait, now, unknown = "; the switchlet does not start it or reset the limit itself: after ", "itself: systemd allows a start now, run `systemctl start bgp` on the switch", "itself: once the limit's interval has passed, run `systemctl start bgp` on the switch, or at once `systemctl reset-failed bgp` and then `systemctl start bgp`"
-	mono, ok := frrMigrationMonotonicUSec()
+	mono, ok := nativeprog.MonotonicUSec()
 	if !ok {
 		t.Fatal("no monotonic clock")
 	}
@@ -76,31 +78,19 @@ func TestFRRMigrationRestartReportsTheStartLimit(t *testing.T) {
 				t.Errorf("message %q, want %q", err, tc.want)
 			}
 			if tc.want != wait {
-				if !limit.allowedBy.IsZero() {
+				if !limit.AllowedBy.IsZero() {
 					t.Errorf("reported a time: %v", err)
 				}
 				return
 			}
 			// Never too early, and at most the rounding to the minute late.
-			if left := time.Until(limit.allowedBy); left < 19*time.Minute || left > 21*time.Minute {
-				t.Errorf("allowed by %v, in %v", limit.allowedBy, left)
+			if left := time.Until(limit.AllowedBy); left < 19*time.Minute || left > 21*time.Minute {
+				t.Errorf("allowed by %v, in %v", limit.AllowedBy, left)
 			}
-			if !frrMigrationStartLimitText.MatchString(err.Error()) || !strings.Contains(err.Error(), limit.allowedBy.UTC().Format(time.RFC3339)) {
+			if !frrMigrationStartLimitText.MatchString(err.Error()) || !strings.Contains(err.Error(), limit.AllowedBy.UTC().Format(time.RFC3339)) {
 				t.Errorf("message %q", err)
 			}
 		})
-	}
-}
-
-func TestFRRMigrationTimespan(t *testing.T) {
-	for in, want := range map[string]time.Duration{
-		"20min": 20 * time.Minute, "1h 30min": 90 * time.Minute, "1.500000s": 1500 * time.Millisecond, "10s": 10 * time.Second,
-		"infinity": 0, "0": 0, "": 0, "20 min": 0, "5x": 0, "-1s": 0,
-	} {
-		got, ok := frrMigrationTimespan(in)
-		if got != want || ok != (want > 0) {
-			t.Errorf("%q: %v %v, want %v", in, got, ok, want)
-		}
 	}
 }
 

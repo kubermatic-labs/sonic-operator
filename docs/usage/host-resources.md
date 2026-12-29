@@ -237,6 +237,35 @@ host `cfggen` from a private temporary file.
 - A failed start is retried in the next Get/Ensure cycle.
 - Unknown entrypoints, unqualified consumer bytes and malformed archives stay blocked.
 
+### Start limit of snmp.service
+
+SONiC allows `snmp.service` 3 starts in 20 minutes. Each change of a `SwitchSystem`
+with `spec.snmp`, also of its NTP settings, restarts the service, and so does its
+rollback. When systemd refuses a start, the message contains `ServiceStartLimitHit`
+and says when another start is allowed. The switchlet does not reset or bypass the
+limit.
+
+| When | What you see | What the switch runs |
+| --- | --- | --- |
+| The start is refused while a generation is applied | The generation is `RolledBack` with the message. It is not attempted again until the SwitchConfig changes. | The previous settings. The rollback starts the stopped SNMP container with `docker start`, so SNMP answers, but `snmp.service` stays `failed` (`start-limit-hit`). |
+| `snmp.service` is still failed when the next SNMP change arrives | The generation is `NotApplied` with the message. Nothing is written, and it is retried on its own. | The previous settings. |
+| The restart of a rollback is refused | `rollback incomplete, retrying`, with the message. The next attempt starts the stopped container. | The previous settings once the rollback has finished; `snmp.service` stays `failed`. |
+
+The manual step, on the switch:
+
+1. After the time in the message, run `systemctl start snmp.service`. To do it at
+   once, run `systemctl reset-failed snmp.service` first. Waiting alone is not
+   enough: nothing else starts the service.
+2. A `NotApplied` generation is then applied. After `RolledBack`, change the setting
+   again, so that there is a new generation.
+
+systemd does not report how many starts are left. The switchlet can therefore refuse
+a change in advance only after a start has been refused, not when the last allowed
+start has been used. To stay below the limit, make several SNMP changes in one step.
+
+The NTP daemon (`chrony.service` or the NTPsec service) is restarted the same way. A
+start limit there is reported with the same message, but not checked in advance.
+
 ## How it is applied
 
 `SwitchManagement` and `SwitchSystem` in `Manage` policy are part of the switch's

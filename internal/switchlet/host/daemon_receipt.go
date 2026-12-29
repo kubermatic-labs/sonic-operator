@@ -192,6 +192,9 @@ func (n *Native) activateDaemon(ctx context.Context, q Request, p NativeProfile,
 		}
 	}
 	if _, err = n.run(ctx, command...); err != nil {
+		if command[0] == "systemctl" {
+			return n.startFailure(ctx, service, err)
+		}
 		return err
 	}
 	if mode == "snmp" {
@@ -254,7 +257,9 @@ func (n *Native) prepareSNMPActivation(ctx context.Context, service string) (snm
 		return container, nil, err
 	}
 	if err = n.scrubSNMPPersistent(ctx, container); err != nil {
-		return container, nil, err
+		// systemd stops nothing when the service is failed already, so a
+		// container that runs without it still runs here.
+		return container, nil, n.startFailure(ctx, service, err)
 	}
 	return container, []string{"systemctl", "start", service}, nil
 }

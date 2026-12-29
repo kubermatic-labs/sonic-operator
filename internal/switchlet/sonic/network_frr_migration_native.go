@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/nativeprog"
 )
 
 type frrMigrationCommand int
@@ -33,7 +35,7 @@ func frrMigrationArgv(command frrMigrationCommand) []string {
 	case frrMigrationRestart:
 		argv = []string{"systemctl", "restart", "bgp.service"}
 	case frrMigrationStartLimitProbe:
-		argv = []string{"systemctl", "show", "bgp.service", "-p", "Result", "-p", "StartLimitBurst", "-p", "StartLimitIntervalUSec", "-p", "StateChangeTimestampMonotonic"}
+		argv = nativeprog.StartLimitArgs("bgp.service")
 	}
 	return argv
 }
