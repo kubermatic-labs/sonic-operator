@@ -68,6 +68,9 @@ func (a *switchletApplier) ClaimVLANs(ctx context.Context, c switchlet.VLANClaim
 		if errors.Is(err, sonic.ErrClaimRefused) {
 			return fmt.Errorf("%w: %w; nothing was recorded", switchcommand.ErrNotClaimable, err)
 		}
+		if errors.Is(err, sonic.ErrClaimUncertain) {
+			return fmt.Errorf("%w: %w", switchcommand.ErrClaimUncertain, err)
+		}
 		if err != nil {
 			return err
 		}

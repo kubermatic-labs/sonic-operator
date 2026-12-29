@@ -25,7 +25,8 @@ type VLANClaimer interface {
 	// (switchcommand.ErrOutsideWriteCeiling), and unless c.Generation is the
 	// applied one and CONFIG_DB has every VLAN with exactly its members
 	// (switchcommand.ErrNotClaimable). A VLAN that is owned already stays as
-	// it is.
+	// it is. After switchcommand.ErrClaimUncertain the VLANs are, or may be,
+	// owned.
 	ClaimVLANs(ctx context.Context, c VLANClaim) ([]ClaimedVLAN, error)
 }
 
@@ -75,8 +76,8 @@ func sortedMembers(members []api.SwitchCommandVLANMember) []api.SwitchCommandVLA
 
 // vlanClaimItems returns what a request claims under sc's generation: the
 // named VLANs with the owners the generation gives them. It refuses a VLAN
-// that the generation does not manage for a SwitchVLAN, or manages with
-// other members than the request names.
+// that the generation does not manage for a SwitchVLAN, manages for another
+// one than the request names, or manages with other members.
 func vlanClaimItems(sc *api.SwitchConfig, vlans []api.SwitchCommandVLAN) ([]VLANClaimItem, error) {
 	requests, err := vlanRequests(&sc.Spec)
 	if err != nil {
@@ -92,6 +93,10 @@ func vlanClaimItems(sc *api.SwitchConfig, vlans []api.SwitchCommandVLAN) ([]VLAN
 	for _, v := range vlans {
 		if owners[v.VLANID] == "" {
 			return nil, fmt.Errorf("%w: generation %d manages no VLAN %d for a SwitchVLAN; nothing was recorded. Set managementPolicy: Manage on its SwitchVLAN, wait until it is Ready and issue the claim again", switchcommand.ErrNotClaimable, sc.Generation, v.VLANID)
+		}
+		if owners[v.VLANID] != v.SwitchVLANUID {
+			return nil, fmt.Errorf("%w: the claim is for the SwitchVLAN with the UID %s, but generation %d has VLAN %d for the one with the UID %s; nothing was recorded. If the SwitchVLAN was deleted and created again, check it and issue a new claim",
+				switchcommand.ErrNotClaimable, v.SwitchVLANUID, sc.Generation, v.VLANID, owners[v.VLANID])
 		}
 		var members []api.SwitchCommandVLANMember
 		for _, r := range requests {

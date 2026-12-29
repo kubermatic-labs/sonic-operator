@@ -490,6 +490,9 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 	switch {
 	case err == nil:
 		finish(&st, end, api.SwitchCommandSucceeded, api.SwitchCommandReasonCompleted, note, out)
+	case errors.Is(err, switchcommand.ErrClaimUncertain):
+		// Also after a timeout: the message says what is owned now.
+		finish(&st, end, api.SwitchCommandFailed, api.SwitchCommandReasonCommandFailed, err.Error(), out)
 	case timedOut:
 		finish(&st, end, api.SwitchCommandFailed, api.SwitchCommandReasonTimeout, fmt.Sprintf("the command did not finish within %s", switchcommand.Timeout(req)), out)
 	case errors.Is(err, switchcommand.ErrInvalid), errors.Is(err, switchcommand.ErrOutsideWriteCeiling), errors.Is(err, switchcommand.ErrNotSupported),

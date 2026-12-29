@@ -214,6 +214,14 @@ type SwitchCommandVLAN struct {
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=4094
 	VLANID uint32 `json:"vlanID"`
+	// SwitchVLANUID is the UID of the SwitchVLAN that is to own the VLAN. The
+	// switch refuses the claim if its applied SwitchConfig has the VLAN for
+	// another one, such as a SwitchVLAN that was created again since.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9-]+$`
+	SwitchVLANUID string `json:"switchVLANUID"`
 	// Members are all members of the VLAN. The switch refuses the claim if it
 	// has another one, lacks one, or has one with another tagging mode; only
 	// the members named here can become owned. Empty: the VLAN has none.

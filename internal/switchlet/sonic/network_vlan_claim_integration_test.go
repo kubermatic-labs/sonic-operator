@@ -6,6 +6,7 @@ package sonic
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/artifactstate"
@@ -95,6 +97,25 @@ func ownedRows(t *testing.T, m *SonicBackend, identity string) []string {
 	return slices.Sorted(maps.Keys(state.Records[identity].Owned))
 }
 
+// changeRecords changes the network journal as another part of the operator
+// would.
+func changeRecords(t *testing.T, m *SonicBackend, change func(*networkJournalState)) {
+	t.Helper()
+	j, err := m.lockNetworkJournal(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.close()
+	state, err := loadNetworkJournal(j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change(state)
+	if err := storeNetworkJournal(j, state); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // An adopted VLAN and its members stay when Kubernetes drops them. Once they
 // are claimed, a dropped member and then the VLAN are removed (#354).
 func TestClaimedVLANIsRemovedLikeOneTheOperatorAdded(t *testing.T) {
@@ -148,6 +169,15 @@ func TestClaimOfAVLANThatDiffersIsRefused(t *testing.T) {
 		"a claim with another tagging mode": {claim: vlanClaim(10, "a", "Ethernet0=untagged", "Ethernet4=untagged"), text: "other rows than the claim names: " + claimMember4},
 		"another SwitchVLAN":                {claim: vlanClaim(10, "b", "Ethernet0=untagged", "Ethernet4=tagged"), text: "no record of Vlan10"},
 		"a VLAN the operator does not have": {claim: vlanClaim(30, "a"), text: "no record of Vlan30"},
+		"a pending network operation": {claim: adoptedClaim(), text: "network operation VRF|VrfTest is pending", change: func(t *testing.T, _ *suiteBackend, m *SonicBackend) {
+			fields := vlanChangeDB{"VRF|VrfTest": {"NULL": "NULL"}}
+			changeRecords(t, m, func(state *networkJournalState) {
+				state.Records["VRF|VrfTest"] = &networkRecord{Kind: "VRF", OwnerID: "uid-1", Pending: &networkPending{
+					Request:    swtypes.NetworkRequest{Kind: "VRF", OwnerID: "uid-1", Spec: json.RawMessage(`{"name":"VrfTest"}`)},
+					Activation: "Prepared", Before: vlanChangeDB{}, After: fields, Owned: fields, PreHash: strings.Repeat("a", 64), PostHash: strings.Repeat("b", 64),
+				}}
+			})
+		}},
 		"a pending artifact operation": {claim: adoptedClaim(), text: "finish it first", change: func(t *testing.T, _ *suiteBackend, m *SonicBackend) {
 			m.artifactStateDir = filepath.Join(t.TempDir(), "artifact")
 			if err := os.Mkdir(m.artifactStateDir, 0o700); err != nil {
@@ -286,11 +316,67 @@ func TestClaimCutOffBeforeTheRecordIsReplaced(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "network.json.tmp", "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := claimVLANs(t, b, m, adoptedClaim()); err == nil || errors.Is(err, ErrClaimRefused) {
+	if _, err := claimVLANs(t, b, m, adoptedClaim()); err == nil || errors.Is(err, ErrClaimRefused) || errors.Is(err, ErrClaimUncertain) || !strings.Contains(err.Error(), "nothing was recorded") {
 		t.Fatalf("a failed write: %v", err)
 	}
 	if now, err := os.ReadFile(filepath.Join(dir, "network.json")); err != nil || string(now) != string(old) {
 		t.Fatalf("the failed write changed the journal: %v", err)
+	}
+}
+
+// The journal is replaced by a rename, and the sync of its directory after it
+// can still fail. The claim is in effect then, and its error says so. When the
+// journal cannot be read back either, the error says that nobody knows. A
+// repeated claim syncs first, and then finds the VLAN owned.
+func TestClaimWhoseSyncFailsSaysThatItTookEffect(t *testing.T) {
+	for name, tt := range map[string]struct {
+		unreadable bool
+		text       string
+	}{
+		"readable":   {false, "the VLANs are recorded as the operator's"},
+		"unreadable": {true, "may be the operator's already"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, m := adoptedVLAN(t)
+			file := filepath.Join(m.networkJournalDir, "network.json")
+			old, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.journalSync = func(*os.File) error {
+				now, err := os.ReadFile(file)
+				if err != nil || string(now) == string(old) {
+					return err // the sync that comes with the lock
+				}
+				if tt.unreadable {
+					if err := os.Chmod(file, 0o644); err != nil { // refused as insecure
+						return err
+					}
+				}
+				return syscall.EIO
+			}
+			_, err = claimVLANs(t, b, m, adoptedClaim())
+			if !errors.Is(err, ErrClaimUncertain) || !errors.Is(err, syscall.EIO) || !strings.Contains(err.Error(), tt.text) || !strings.Contains(err.Error(), "repeating it is safe") {
+				t.Fatalf("got %v, want %q", err, tt.text)
+			}
+			if err := os.Chmod(file, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// As long as the directory cannot be synced, a repeat does not
+			// report success.
+			if _, err := claimVLANs(t, b, m, adoptedClaim()); !errors.Is(err, syscall.EIO) {
+				t.Fatalf("a repeat without a sync: %v", err)
+			}
+			if err := os.Chmod(file, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			m.journalSync = nil
+			if added := mustClaim(t, b, m, adoptedClaim()); len(added[10]) != 0 {
+				t.Fatalf("the repeated claim added %v", added)
+			}
+			mustGeneration(t, m)
+			wantRows(t, b, map[string]bool{claimVLANRow: false, claimMember0: false, claimMember4: false})
+		})
 	}
 }
 
@@ -299,27 +385,25 @@ func TestClaimCutOffBeforeTheRecordIsReplaced(t *testing.T) {
 // delete until that object is gone.
 func TestClaimOfAVLANWithARelayOfTheOperator(t *testing.T) {
 	b, m := adoptedVLAN(t)
-	if err := b.db.HSet(t.Context(), claimVLANRow, "dhcp_servers@", "10.0.0.1").Err(); err != nil {
-		t.Fatal(err)
-	}
-	j, err := m.lockNetworkJournal(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	state, err := loadNetworkJournal(j)
-	if err == nil {
+	changeRecords(t, m, func(state *networkJournalState) {
 		// The kind does not matter here; a VLANs-only journal keeps it simple.
 		other := *state.Records["VLAN|10"]
 		other.Kind, other.OwnerID = "DHCPRelay", "relay"
 		other.DeletionPolicy = ""
 		other.Fields, other.Owned = vlanChangeDB{claimVLANRow: {"dhcp_servers@": "10.0.0.1"}}, vlanChangeDB{}
 		state.Records["DHCPRelay|Vlan10"] = &other
-		err = storeNetworkJournal(j, state)
+	})
+	set := func(servers string) {
+		if err := b.db.HSet(t.Context(), claimVLANRow, "dhcp_servers@", servers).Err(); err != nil {
+			t.Fatal(err)
+		}
 	}
-	j.close()
-	if err != nil {
-		t.Fatal(err)
+	// Somebody changed the relay's value: that is not the operator's.
+	set("10.0.0.2")
+	if _, err := claimVLANs(t, b, m, adoptedClaim()); !errors.Is(err, ErrClaimRefused) || !strings.Contains(err.Error(), "has the field dhcp_servers@") {
+		t.Fatalf("another value than the relay's: %v", err)
 	}
+	set("10.0.0.1")
 	mustClaim(t, b, m, adoptedClaim())
 	if err := m.DeleteNetworkClaim(txn.Within(t.Context()), networkKindVLAN, adoptedClaim().Owner); !IsDeleteBlocked(err) {
 		t.Fatalf("delete with the relay: %v", err)

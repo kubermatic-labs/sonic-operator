@@ -5,11 +5,13 @@ package switchlet
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchcommand"
@@ -17,10 +19,18 @@ import (
 	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
-type fakeClaimer struct{ got []VLANClaim }
+type fakeClaimer struct {
+	got []VLANClaim
+	run func(context.Context) error
+}
 
-func (f *fakeClaimer) ClaimVLANs(_ context.Context, c VLANClaim) ([]ClaimedVLAN, error) {
+func (f *fakeClaimer) ClaimVLANs(ctx context.Context, c VLANClaim) ([]ClaimedVLAN, error) {
 	f.got = append(f.got, c)
+	if f.run != nil {
+		if err := f.run(ctx); err != nil {
+			return nil, err
+		}
+	}
 	return []ClaimedVLAN{{VLANID: c.VLANs[0].ID, Keys: []string{"VLAN|Vlan10"}, Added: []string{"VLAN|Vlan10"}}}, nil
 }
 
@@ -47,7 +57,7 @@ func members(pairs ...string) []api.SwitchCommandVLANMember {
 // members must be those of the generation.
 func TestVLANClaimItems(t *testing.T) {
 	sc := &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Name: "leaf", Generation: 7}, Spec: claimSpec()}
-	items, err := vlanClaimItems(sc, []api.SwitchCommandVLAN{{VLANID: 10, Members: members("Ethernet4=tagged", "Ethernet0=untagged")}})
+	items, err := vlanClaimItems(sc, []api.SwitchCommandVLAN{{VLANID: 10, SwitchVLANUID: "uid-a", Members: members("Ethernet4=tagged", "Ethernet0=untagged")}})
 	if err != nil || len(items) != 1 || items[0].ID != 10 || items[0].Owner != swtypes.SwitchletVLANOwnerID(10, "uid-a") || len(items[0].Members) != 2 {
 		t.Fatalf("items %+v: %v", items, err)
 	}
@@ -55,13 +65,15 @@ func TestVLANClaimItems(t *testing.T) {
 		vlan api.SwitchCommandVLAN
 		text string
 	}{
-		"a member that the generation lacks":    {api.SwitchCommandVLAN{VLANID: 10, Members: members("Ethernet0=untagged", "Ethernet4=tagged", "Ethernet8=tagged")}, "Ethernet8 tagged"},
-		"a member that the claim lacks":         {api.SwitchCommandVLAN{VLANID: 10, Members: members("Ethernet0=untagged")}, "generation 7 has it with Ethernet0 untagged, Ethernet4 tagged"},
-		"another tagging mode":                  {api.SwitchCommandVLAN{VLANID: 10, Members: members("Ethernet0=tagged", "Ethernet4=tagged")}, "Ethernet0 tagged"},
-		"no members named":                      {api.SwitchCommandVLAN{VLANID: 10}, "with no members"},
-		"a VLAN without an owner (old manager)": {api.SwitchCommandVLAN{VLANID: 20}, "manages no VLAN 20"},
-		"an observed VLAN":                      {api.SwitchCommandVLAN{VLANID: 30}, "manages no VLAN 30"},
-		"a VLAN the generation does not have":   {api.SwitchCommandVLAN{VLANID: 40}, "manages no VLAN 40"},
+		"a member that the generation lacks":    {api.SwitchCommandVLAN{VLANID: 10, SwitchVLANUID: "uid-a", Members: members("Ethernet0=untagged", "Ethernet4=tagged", "Ethernet8=tagged")}, "Ethernet8 tagged"},
+		"a member that the claim lacks":         {api.SwitchCommandVLAN{VLANID: 10, SwitchVLANUID: "uid-a", Members: members("Ethernet0=untagged")}, "generation 7 has it with Ethernet0 untagged, Ethernet4 tagged"},
+		"another tagging mode":                  {api.SwitchCommandVLAN{VLANID: 10, SwitchVLANUID: "uid-a", Members: members("Ethernet0=tagged", "Ethernet4=tagged")}, "Ethernet0 tagged"},
+		"no members named":                      {api.SwitchCommandVLAN{VLANID: 10, SwitchVLANUID: "uid-a"}, "with no members"},
+		"another SwitchVLAN":                    {api.SwitchCommandVLAN{VLANID: 10, SwitchVLANUID: "uid-b", Members: members("Ethernet0=untagged", "Ethernet4=tagged")}, "generation 7 has VLAN 10 for the one with the UID uid-a"},
+		"no SwitchVLAN named":                   {api.SwitchCommandVLAN{VLANID: 10, Members: members("Ethernet0=untagged", "Ethernet4=tagged")}, "for the SwitchVLAN with the UID "},
+		"a VLAN without an owner (old manager)": {api.SwitchCommandVLAN{VLANID: 20, SwitchVLANUID: "uid-c"}, "manages no VLAN 20"},
+		"an observed VLAN":                      {api.SwitchCommandVLAN{VLANID: 30, SwitchVLANUID: "uid-c"}, "manages no VLAN 30"},
+		"a VLAN the generation does not have":   {api.SwitchCommandVLAN{VLANID: 40, SwitchVLANUID: "uid-c"}, "manages no VLAN 40"},
 	} {
 		if _, err := vlanClaimItems(sc, []api.SwitchCommandVLAN{tt.vlan}); !errors.Is(err, switchcommand.ErrNotClaimable) || !strings.Contains(err.Error(), tt.text) {
 			t.Errorf("%s: %v", name, err)
@@ -106,14 +118,15 @@ func TestClaimVLANsCommand(t *testing.T) {
 	claim := func(id string, vlans ...api.SwitchCommandVLAN) api.SwitchCommandRequest {
 		return api.SwitchCommandRequest{ID: id, Command: api.SwitchCommandClaimVLANs, VLANs: vlans}
 	}
-	good := api.SwitchCommandVLAN{VLANID: 10, Members: members("Ethernet0=untagged", "Ethernet4=tagged")}
+	good := api.SwitchCommandVLAN{VLANID: 10, SwitchVLANUID: "uid-a", Members: members("Ethernet0=untagged", "Ethernet4=tagged")}
 	for _, r := range []api.SwitchCommandRequest{
 		valid(claim("b1")),
 		claim("b2", good),
+		valid(claim("b8", api.SwitchCommandVLAN{VLANID: 10, Members: good.Members})),
 		valid(claim("b3", good, good)),
-		valid(claim("b4", api.SwitchCommandVLAN{VLANID: 10, Members: members("Ethernet00=tagged")})),
-		valid(claim("b5", api.SwitchCommandVLAN{VLANID: 10, Members: members("Ethernet0=tagged", "Ethernet0=untagged")})),
-		valid(claim("b6", api.SwitchCommandVLAN{VLANID: 4095})),
+		valid(claim("b4", api.SwitchCommandVLAN{VLANID: 10, SwitchVLANUID: "uid-a", Members: members("Ethernet00=tagged")})),
+		valid(claim("b5", api.SwitchCommandVLAN{VLANID: 10, SwitchVLANUID: "uid-a", Members: members("Ethernet0=tagged", "Ethernet0=untagged")})),
+		valid(claim("b6", api.SwitchCommandVLAN{VLANID: 4095, SwitchVLANUID: "uid-c"})),
 		valid(api.SwitchCommandRequest{ID: "b7", Command: api.SwitchCommandDiff, VLANs: []api.SwitchCommandVLAN{good}}),
 	} {
 		if err := e.issue(r); err == nil {
@@ -131,7 +144,7 @@ func TestClaimVLANsCommand(t *testing.T) {
 	}{
 		{"r1", inFlightApplier{entry: &txn.Entry{ID: "t1", Phase: txn.PhaseVerified}}, claimer, good, api.SwitchCommandRefused, api.SwitchCommandReasonTransactionInFlight},
 		{"r2", nopApplier{}, nil, good, api.SwitchCommandRefused, api.SwitchCommandReasonNotSupported},
-		{"r3", nopApplier{}, claimer, api.SwitchCommandVLAN{VLANID: 10}, api.SwitchCommandRefused, api.SwitchCommandReasonNotClaimable},
+		{"r3", nopApplier{}, claimer, api.SwitchCommandVLAN{VLANID: 10, SwitchVLANUID: "uid-a"}, api.SwitchCommandRefused, api.SwitchCommandReasonNotClaimable},
 		{"r4", nopApplier{}, claimer, good, api.SwitchCommandSucceeded, api.SwitchCommandReasonCompleted},
 	} {
 		s, stop := e.startConfig(&fakeCommander{}, tt.applier, func(c *Config) { c.Claimer = tt.claimer })
@@ -149,5 +162,85 @@ func TestClaimVLANsCommand(t *testing.T) {
 	sc := getSwitchConfig(t, e.admin)
 	if len(claimer.got) != 1 || claimer.got[0].Generation != sc.Generation || claimer.got[0].SwitchConfigUID != string(sc.UID) || claimer.got[0].VLANs[0].Owner != swtypes.SwitchletVLANOwnerID(10, "uid-a") {
 		t.Fatalf("claimed %+v", claimer.got)
+	}
+}
+
+// claimEnv is a switch whose SwitchConfig has claimSpec, and a claim for it.
+func claimEnv(t *testing.T) (*commandEnv, api.SwitchCommandVLAN) {
+	t.Helper()
+	e := newCommandEnv(t)
+	for _, o := range []client.Object{
+		&api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: "leaf"}, Spec: claimSpec()},
+		&api.SwitchCommand{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: "leaf", OwnerReferences: owner(switchUID)}},
+	} {
+		if err := e.admin.Create(t.Context(), o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e, api.SwitchCommandVLAN{VLANID: 10, SwitchVLANUID: "uid-a", Members: members("Ethernet0=untagged", "Ethernet4=tagged")}
+}
+
+// runClaim issues a claim and returns its result. The switchlet sees the
+// SwitchConfig seen.
+func (e *commandEnv) runClaim(seen *api.SwitchConfig, claimer VLANClaimer, r api.SwitchCommandRequest) api.SwitchCommandStatus {
+	e.t.Helper()
+	_, stop := e.startPrepared(&fakeCommander{}, nopApplier{}, func(c *Config) { c.Claimer = claimer }, func(s *Switchlet) {
+		if err := s.informer.GetStore().Add(seen); err != nil {
+			e.t.Fatal(err)
+		}
+	})
+	defer stop()
+	if err := e.issue(valid(r)); err != nil {
+		e.t.Fatal(err)
+	}
+	return e.waitFor(r.ID)
+}
+
+// A switchlet whose watch is behind has a generation that kube-apiserver no
+// longer has. The claim is refused, also when it fits that generation.
+func TestClaimAgainstAnOutdatedGenerationIsRefused(t *testing.T) {
+	e, vlan := claimEnv(t)
+	seen := getSwitchConfig(t, e.admin)
+	e.changeConfig(func(sc *api.SwitchConfig) { sc.Spec.VLANs[0].OwnerID = "uid-b" })
+	claimer := &fakeClaimer{}
+	st := e.runClaim(seen, claimer, api.SwitchCommandRequest{ID: "r1", Command: api.SwitchCommandClaimVLANs, VLANs: []api.SwitchCommandVLAN{vlan}})
+	if st.Phase != api.SwitchCommandRefused || st.Reason != api.SwitchCommandReasonNotClaimable || !strings.Contains(st.Message, "changed to generation 2") || len(claimer.got) != 0 {
+		t.Fatalf("%+v, claimed %+v", st, claimer.got)
+	}
+}
+
+// A claim names one SwitchVLAN. When it is replaced by another one with the
+// same VLAN and members, a request that is issued again while it is still valid
+// does not claim the VLAN for the new one.
+func TestClaimIsNotTakenOverByAnotherSwitchVLAN(t *testing.T) {
+	e, vlan := claimEnv(t)
+	request := valid(api.SwitchCommandRequest{ID: "r1", Command: api.SwitchCommandClaimVLANs, VLANs: []api.SwitchCommandVLAN{vlan}})
+	claimer := &fakeClaimer{}
+	if st := e.runClaim(getSwitchConfig(t, e.admin), claimer, request); st.Phase != api.SwitchCommandSucceeded {
+		t.Fatalf("the claim: %+v", st)
+	}
+	e.changeConfig(func(sc *api.SwitchConfig) { sc.Spec.VLANs[0].OwnerID = "uid-b" })
+	if err := e.admin.Delete(t.Context(), e.get()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.admin.Create(t.Context(), &api.SwitchCommand{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: "leaf", OwnerReferences: owner(switchUID)}}); err != nil {
+		t.Fatal(err)
+	}
+	st := e.runClaim(getSwitchConfig(t, e.admin), claimer, request)
+	if st.Phase != api.SwitchCommandRefused || st.Reason != api.SwitchCommandReasonNotClaimable || !strings.Contains(st.Message, "UID uid-b") || len(claimer.got) != 1 {
+		t.Fatalf("%+v, claimed %+v", st, claimer.got)
+	}
+}
+
+// What a failed write left is reported, also when the claim took longer than
+// its timeout: the VLANs may be owned now.
+func TestClaimReportsAnUncertainOutcome(t *testing.T) {
+	e, vlan := claimEnv(t)
+	st := e.runClaim(getSwitchConfig(t, e.admin), &fakeClaimer{run: func(ctx context.Context) error {
+		<-ctx.Done()
+		return fmt.Errorf("%w: recorded, not synced", switchcommand.ErrClaimUncertain)
+	}}, api.SwitchCommandRequest{ID: "r1", Command: api.SwitchCommandClaimVLANs, TimeoutSeconds: 1, VLANs: []api.SwitchCommandVLAN{vlan}})
+	if st.Phase != api.SwitchCommandFailed || st.Reason != api.SwitchCommandReasonCommandFailed || !strings.Contains(st.Message, "recorded, not synced") {
+		t.Fatalf("%+v", st)
 	}
 }

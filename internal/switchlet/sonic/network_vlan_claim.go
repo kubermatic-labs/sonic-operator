@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -16,6 +17,10 @@ import (
 // ErrClaimRefused marks a claim of VLANs that the switch refused; nothing was
 // changed.
 var ErrClaimRefused = errors.New("claim refused")
+
+// ErrClaimUncertain marks a claim whose write failed although the record may
+// have been, or was, replaced.
+var ErrClaimUncertain = errors.New("claim not completed cleanly")
 
 // NetworkVLANClaim names a VLAN that its owner takes over, with all of its
 // members.
@@ -38,7 +43,9 @@ type NetworkVLANClaim struct {
 // removed either, because a removal compares it with the record.
 //
 // The journal is replaced by one rename, so a stop at any point leaves the old
-// record or the new one.
+// record or the new one. An error after the rename (ErrClaimUncertain) means
+// that the VLANs are owned now, or may be. A repeated claim settles it: taking
+// the journal's lock syncs the directory before anything is read.
 func (m *SonicBackend) ClaimNetworkVLANs(ctx context.Context, claims []NetworkVLANClaim) (map[uint32][]string, error) {
 	g := &networkGroup{m: m}
 	journal, unlock, err := g.lock(ctx)
@@ -99,9 +106,28 @@ func (m *SonicBackend) ClaimNetworkVLANs(ctx context.Context, claims []NetworkVL
 		return added, nil
 	}
 	if err := storeNetworkJournal(journal, &next); err != nil {
-		return nil, fmt.Errorf("network journal: %w", err)
+		return nil, vlanClaimStoreError(journal, &next, claims, err)
 	}
 	return added, nil
+}
+
+// vlanClaimStoreError says what the journal holds after storing next failed
+// with err. The journal's lock is still held, so what it reads is what this
+// claim left.
+func vlanClaimStoreError(journal *vlanAuthorityJournal, next *networkJournalState, claims []NetworkVLANClaim, err error) error {
+	const repeat = "Check the switch's storage and issue the claim again: repeating it is safe"
+	now, readErr := loadNetworkJournal(journal)
+	if readErr != nil {
+		return fmt.Errorf("%w: writing the network journal failed (%w) and it cannot be read back (%w), so the VLANs may be the operator's already. %s", ErrClaimUncertain, err, readErr, repeat)
+	}
+	for _, c := range claims {
+		identity := fmt.Sprintf("VLAN|%d", c.ID)
+		if !reflect.DeepEqual(now.Records[identity], next.Records[identity]) {
+			// One rename replaces the journal: none of it is in place.
+			return fmt.Errorf("network journal: %w; nothing was recorded", err)
+		}
+	}
+	return fmt.Errorf("%w: the VLANs are recorded as the operator's, so reconcilePolicy Owned and deletionPolicy Delete apply to them, but the network journal could not be synced to disk (%w), so a power loss may undo that. %s", ErrClaimUncertain, err, repeat)
 }
 
 // vlanClaimMatches refuses unless db has VLAN id with exactly rows. The one

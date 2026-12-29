@@ -249,7 +249,7 @@ func TestPauseRefusesCommands(t *testing.T) {
 	if st := run("release", api.SwitchCommandRequest{Command: api.SwitchCommandReleaseClaims, Claims: []string{"VRF/x"}}); st.Phase != api.SwitchCommandRefused || st.Reason != api.SwitchCommandReasonPaused {
 		t.Fatalf("ReleaseClaims: %+v", st)
 	}
-	if st := run("claim", api.SwitchCommandRequest{Command: api.SwitchCommandClaimVLANs, VLANs: []api.SwitchCommandVLAN{{VLANID: 10}}}); st.Phase != api.SwitchCommandRefused || st.Reason != api.SwitchCommandReasonPaused {
+	if st := run("claim", api.SwitchCommandRequest{Command: api.SwitchCommandClaimVLANs, VLANs: []api.SwitchCommandVLAN{{VLANID: 10, SwitchVLANUID: "uid-a"}}}); st.Phase != api.SwitchCommandRefused || st.Reason != api.SwitchCommandReasonPaused {
 		t.Fatalf("ClaimVLANs: %+v", st)
 	}
 	if st := run("read", api.SwitchCommandRequest{Command: api.SwitchCommandShowVersion}); st.Phase != api.SwitchCommandSucceeded {

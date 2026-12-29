@@ -12,6 +12,10 @@ package v1alpha1
 type SwitchCommandVLANApplyConfiguration struct {
 	// VLANID is the VLAN of the SwitchVLAN that is to own it.
 	VLANID *uint32 `json:"vlanID,omitempty"`
+	// SwitchVLANUID is the UID of the SwitchVLAN that is to own the VLAN. The
+	// switch refuses the claim if its applied SwitchConfig has the VLAN for
+	// another one, such as a SwitchVLAN that was created again since.
+	SwitchVLANUID *string `json:"switchVLANUID,omitempty"`
 	// Members are all members of the VLAN. The switch refuses the claim if it
 	// has another one, lacks one, or has one with another tagging mode; only
 	// the members named here can become owned. Empty: the VLAN has none.
@@ -29,6 +33,14 @@ func SwitchCommandVLAN() *SwitchCommandVLANApplyConfiguration {
 // If called multiple times, the VLANID field is set to the value of the last call.
 func (b *SwitchCommandVLANApplyConfiguration) WithVLANID(value uint32) *SwitchCommandVLANApplyConfiguration {
 	b.VLANID = &value
+	return b
+}
+
+// WithSwitchVLANUID sets the SwitchVLANUID field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the SwitchVLANUID field is set to the value of the last call.
+func (b *SwitchCommandVLANApplyConfiguration) WithSwitchVLANUID(value string) *SwitchCommandVLANApplyConfiguration {
+	b.SwitchVLANUID = &value
 	return b
 }
 

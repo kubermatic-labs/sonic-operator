@@ -31,12 +31,14 @@ The configuration is not changed: the switch only records the VLAN and its
 members as the operator's. From then on the SwitchVLAN's reconcilePolicy Owned
 and deletionPolicy Delete apply to them as if the operator had added them.
 
-The claim names the members of the SwitchVLAN. The switch refuses it unless its
+The claim names the SwitchVLAN and its members. The switch refuses it unless its
 applied configuration and its CONFIG_DB have exactly these, so a member that
 someone added by hand never becomes the operator's. It also refuses it while a
 SwitchConfig transaction is in flight. A claim can be repeated.
 
-Without --yes, it prints what would be claimed and issues nothing.`,
+Without --yes, it prints what would be claimed and issues nothing. With --yes,
+it reads the SwitchVLANs again and prints what it claims: a change since an
+earlier call without --yes is included, not refused.`,
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := o.client()
@@ -110,7 +112,7 @@ func vlansToClaim(ctx context.Context, c client.Reader, namespace, switchName st
 		if v.DeletionTimestamp != nil || v.Spec.ManagementPolicy != api.VLANManagementPolicyManage {
 			return nil, "", fmt.Errorf("SwitchVLAN %s does not manage VLAN %d (managementPolicy Observe, or it is being deleted); set managementPolicy: Manage and wait until it is Ready", v.Name, id)
 		}
-		item := api.SwitchCommandVLAN{VLANID: uint32(id)}
+		item := api.SwitchCommandVLAN{VLANID: uint32(id), SwitchVLANUID: string(v.UID)}
 		names := []string{}
 		for _, m := range v.Spec.Members {
 			item.Members = append(item.Members, api.SwitchCommandVLANMember(m))

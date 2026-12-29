@@ -2097,6 +2097,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `vlanID` _integer_ | VLANID is the VLAN of the SwitchVLAN that is to own it. |  | Maximum: 4094 <br />Minimum: 1 <br /> |
+| `switchVLANUID` _string_ | SwitchVLANUID is the UID of the SwitchVLAN that is to own the VLAN. The<br />switch refuses the claim if its applied SwitchConfig has the VLAN for<br />another one, such as a SwitchVLAN that was created again since. |  | MaxLength: 128 <br />MinLength: 1 <br />Pattern: `^[A-Za-z0-9-]+$` <br /> |
 | `members` _[SwitchCommandVLANMember](#switchcommandvlanmember) array_ | Members are all members of the VLAN. The switch refuses the claim if it<br />has another one, lacks one, or has one with another tagging mode; only<br />the members named here can become owned. Empty: the VLAN has none. |  | MaxItems: 512 <br /> |
 
 

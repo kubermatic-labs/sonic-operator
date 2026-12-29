@@ -88,6 +88,7 @@ var (
 	interfacePattern = regexp.MustCompile(`^(Ethernet|PortChannel|Vlan|Loopback|Eth|Po)[0-9]{1,5}(\.[0-9]{1,4})?$`)
 	vrfPattern       = regexp.MustCompile(`^(default|mgmt|Vrf[A-Za-z0-9_-]{1,12})$`)
 	memberPattern    = regexp.MustCompile(`^(Ethernet(0|[1-9][0-9]*)|PortChannel(0|[1-9][0-9]{0,3}))$`)
+	uidPattern       = regexp.MustCompile(`^[A-Za-z0-9-]{1,128}$`)
 	claimPattern     = regexp.MustCompile(`^[A-Za-z0-9]{1,32}/[A-Za-z0-9._-]{1,256}$`)
 )
 
@@ -119,6 +120,10 @@ var ErrNotReleasable = errors.New("the claims cannot be released")
 // ErrNotClaimable marks a ClaimVLANs request the switch refused because of
 // what it holds or applies; nothing was changed.
 var ErrNotClaimable = errors.New("the VLANs cannot be claimed")
+
+// ErrClaimUncertain marks a ClaimVLANs request whose record was, or may have
+// been, written although the write failed.
+var ErrClaimUncertain = errors.New("the claim was not completed cleanly")
 
 // ErrNotSupported marks a command the switch cannot run.
 var ErrNotSupported = errors.New("command not supported by this switch")
@@ -185,6 +190,8 @@ func validateVLANs(d Definition, vlans []api.SwitchCommandVLAN) error {
 			return invalid("VLAN %d: the ID must be in 1-4094", v.VLANID)
 		case ids[v.VLANID]:
 			return invalid("VLAN %d is named twice", v.VLANID)
+		case !uidPattern.MatchString(v.SwitchVLANUID):
+			return invalid("VLAN %d: %q is not the UID of a SwitchVLAN", v.VLANID, v.SwitchVLANUID)
 		case len(v.Members) > MaxVLANMembers:
 			return invalid("VLAN %d has %d members; at most %d in one request", v.VLANID, len(v.Members), MaxVLANMembers)
 		}

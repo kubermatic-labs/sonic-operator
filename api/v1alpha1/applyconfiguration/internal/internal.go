@@ -1366,6 +1366,9 @@ var schemaYAML = typed.YAMLObject(`types:
           elementRelationship: associative
           keys:
           - interfaceName
+    - name: switchVLANUID
+      type:
+        scalar: string
     - name: vlanID
       type:
         scalar: numeric

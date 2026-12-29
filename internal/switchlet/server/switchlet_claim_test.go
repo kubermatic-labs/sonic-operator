@@ -14,7 +14,11 @@ import (
 	"testing"
 	"time"
 
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/yaml"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	"github.com/kubermatic-labs/sonic-operator/internal/kubectlsonic"
@@ -30,6 +34,7 @@ import (
 type claimBackend struct {
 	*vlanOwnerBackend
 	claims map[string]int
+	fail   error // after the claims are recorded
 }
 
 func (b *claimBackend) ClaimNetworkVLANs(ctx context.Context, claims []sonic.NetworkVLANClaim) (map[uint32][]string, error) {
@@ -49,6 +54,9 @@ func (b *claimBackend) ClaimNetworkVLANs(ctx context.Context, claims []sonic.Net
 	}
 	for _, c := range claims {
 		b.claims[c.Owner]++
+	}
+	if b.fail != nil {
+		return nil, b.fail
 	}
 	return added, nil
 }
@@ -124,6 +132,10 @@ func TestClaimVLANs(t *testing.T) {
 			t.Fatalf("claim %d: %+v %v", i, got, err)
 		}
 	}
+	b.fail = fmt.Errorf("%w: not synced", sonic.ErrClaimUncertain)
+	if _, err := claim(2, owner, "Ethernet0"); !errors.Is(err, switchcommand.ErrClaimUncertain) || errors.Is(err, switchcommand.ErrNotClaimable) || !strings.Contains(err.Error(), "not synced") {
+		t.Fatalf("a failed write: %v", err)
+	}
 	if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, record) {
 		t.Fatalf("the ownership record changed: %s %v", now, err)
 	}
@@ -176,6 +188,43 @@ func TestClaimThroughKubeAPIServer(t *testing.T) {
 	if err := claim(); err == nil || !strings.Contains(err.Error(), api.SwitchCommandReasonNotClaimable) || !strings.Contains(err.Error(), "differs") {
 		t.Fatalf("a claim that differs: %v", err)
 	}
+	// Switch and SwitchVLAN are cluster-scoped: a RoleBinding of the editor
+	// role in sonic-switches does not grant reading them. The binding of the
+	// docs does, and the claim gets to the switch.
+	u, err := e.env.AddUser(envtest.User{Name: "carol"}, e.restConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	carol, err := client.New(u.Config(), client.Options{Scheme: e.admin.Scheme()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	carolClaims := func() string {
+		cmd := kubectlsonic.NewCommand(&kubectlsonic.Options{Client: carol, Out: &bytes.Buffer{}, PollInterval: 50 * time.Millisecond})
+		cmd.SetArgs([]string{"claim", name, "10", "--yes"})
+		if err := cmd.ExecuteContext(ctx); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	documented := documentedClaimAccess(t, "carol")
+	for _, o := range documented[:1] { // the RoleBinding
+		if err := e.admin.Create(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(time.Second) // the authorizer's watch
+	if got := carolClaims(); !strings.Contains(got, "forbidden") || !strings.Contains(got, "read Switch") {
+		t.Fatalf("a claim with the RoleBinding only: %q", got)
+	}
+	for _, o := range documented[1:] {
+		if err := e.admin.Create(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventually(t, "carol's claim reaches the switch", func() bool {
+		return strings.Contains(carolClaims(), api.SwitchCommandReasonNotClaimable)
+	})
 	installCommandPolicy(t, e, "switchcommand-claim")
 	eventually(t, "the claim policy refuses alice", func() bool {
 		err := claim()
@@ -199,4 +248,27 @@ func TestClaimThroughKubeAPIServer(t *testing.T) {
 	if err := claim(); err != nil || !strings.Contains(out.String(), "already owned") {
 		t.Fatalf("a repeated claim: %v\n%s", err, out.String())
 	}
+}
+
+// documentedClaimAccess is what docs/usage/switchcommand.md applies for a user
+// who may claim: a RoleBinding, a ClusterRole and a ClusterRoleBinding.
+func documentedClaimAccess(t *testing.T, user string) []client.Object {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "usage", "switchcommand.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, block, ok := strings.Cut(string(data), "<!-- claim-access -->\n```yaml\n")
+	block, _, end := strings.Cut(block, "```")
+	parts := strings.Split(strings.ReplaceAll(block, "alice", user), "---\n")
+	if !ok || !end || len(parts) != 3 {
+		t.Fatalf("the docs do not have the three objects: %q", block)
+	}
+	out := []client.Object{&rbacv1.RoleBinding{}, &rbacv1.ClusterRole{}, &rbacv1.ClusterRoleBinding{}}
+	for i, o := range out {
+		if err := yaml.UnmarshalStrict([]byte(parts[i]), o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out
 }

@@ -245,12 +245,13 @@ claim itself is possible with any policy, and has no effect on the switch while
 the policies are `Additive` and `Orphan`. Without a claim, nothing changes for
 adopted VLANs.
 
-The claim names the members that the `SwitchVLAN` lists. The switch refuses it,
-with the reason `NotClaimable`, and records nothing, unless all of these agree at
-the moment it writes the record:
+The claim names the `SwitchVLAN` by its UID, and the members it lists. The switch
+refuses it, with the reason `NotClaimable`, and records nothing, unless all of
+these agree at the moment it writes the record:
 
 - the members in the claim,
-- the generation of the `SwitchConfig` that the switch applied last,
+- the generation of the `SwitchConfig` that the switch applied last, which must
+  have the VLAN for this same `SwitchVLAN`, not for one created again since,
 - the VLAN and its members in CONFIG_DB, with their tagging modes and with no
   other field. A VLAN whose row has, for example, `dhcp_servers` cannot be
   claimed, unless another object of the operator manages that field.
@@ -262,6 +263,10 @@ agree, wait for `Ready=True` and claim again.
   not removed, and it blocks the delete of the VLAN. To take it over too, add it
   to the `SwitchVLAN` and claim the VLAN again.
 - A claim can be repeated. It says so if everything is owned already.
+- The call without `--yes` and the one with it are independent. With `--yes`, the
+  command reads the `SwitchVLAN` again, prints it and claims what it lists then,
+  so a change in between is not refused. Compare the two outputs if others may
+  edit the `SwitchVLAN`.
 - Several VLANs in one command are claimed together, or none of them is.
 - There is no command that undoes a claim. To give the VLAN up without removing
   it, set `reconcilePolicy: Additive` and `deletionPolicy: Orphan`, wait for
