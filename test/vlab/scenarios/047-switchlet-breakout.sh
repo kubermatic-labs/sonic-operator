@@ -19,12 +19,15 @@
 # 3. it merges the port again and gets the rows from before;
 # 4. it splits the port and is killed after it deleted the old port and before
 #    it added the new ones (swss is paused meanwhile, so it waits for
-#    orchagent). The rollback watchdog restores the port without the switchlet,
+#    orchagent). STATE_DB then gets rows for the old and a new port as xcvrd
+#    writes them for a port that is gone (SONiC-VS runs no xcvrd). The rollback watchdog restores the port without the switchlet,
 #    and config_db.json does not change. The switchlet reports the generation as
 #    failed when it is back;
 # 5. it splits the port and the leaf is reset without a shutdown (sysrq) between
 #    the verification and the confirmation. The leaf boots with the old port, the
-#    transaction is rolled back, and the generation is then applied and saved.
+#    transaction is rolled back, and the generation is then applied and saved;
+# 6. swss restarts, and the new ports are back. The log says which of their OIDs
+#    from before now belong to another port.
 #
 # A watcher on the switch logs what happens to the port's rows in CONFIG_DB,
 # APPL_DB, STATE_DB, COUNTERS_DB and ASIC_DB.
@@ -282,6 +285,7 @@ snap=/root/vlab-047-config.json
 patterns=("PORT|${children[0]}" "PORT|${children[1]}" "PORT|${children[2]}" "PORT|${children[3]}" "BREAKOUT_CFG|*" "INTERFACE|${port}" "INTERFACE|${port}|*")
 installed=""
 paused=""
+stale=""
 unclean=""
 REPORT="${VLAB_ARTIFACTS_DIR}/scenarios/switchlet-breakout-cleanup.log"
 mkdir -p "${REPORT%/*}"
@@ -326,6 +330,7 @@ cleanup() {
   [[ -z "${paused}" ]] || vlab::ssh "${ip}" "docker unpause swss" >/dev/null 2>&1
   kubectl patch switch "${sw}" --type=json -p '[{"op": "remove", "path": "/spec/baseConfiguration"}]' >/dev/null 2>&1
   switchlet_start
+  [[ -z "${stale}" ]] || db STATE_DB HDEL "'PORT_TABLE|${children[1]}'" NPU_SI_SETTINGS_SYNC_STATUS >/dev/null 2>&1
   undo
   if ! sl::restore_switchlet || ! vlab::wait_for 600 5 "${sw}: its SwitchConfig" settled; then
     left "a switchlet that does not apply its SwitchConfig. Manual step: read the switchlet's log, and enroll the leaf again with 050"
@@ -476,6 +481,12 @@ paused=""
 start=${SECONDS}
 evidence="$(vlab::ssh "${ip}" "cat ${KILL_LOG}" | tr -d '\r')"
 [[ "${evidence}" == 'killed parent 0 child 0 "phase":"Applying"' ]] || fail "4. the switchlet was not killed between the ports: ${evidence}"
+unlisted() { [[ "$(db STATE_DB EXISTS "'PORT_TABLE|${port}'")" == 0 ]]; }
+vlab::wait_for 60 2 "SONiC to remove ${port}" unlisted || fail "4. SONiC did not remove ${port}"
+stale=yes
+for c in "${port}" "${children[1]}"; do
+  db STATE_DB HSET "'PORT_TABLE|${c}'" NPU_SI_SETTINGS_SYNC_STATUS NPU_SI_SETTINGS_DEFAULT >/dev/null
+done
 restored() { [[ "$(cdb EXISTS "'PORT|${port}'")" == 1 ]] && idle; }
 vlab::wait_for 420 3 "the watchdog to restore ${port}" restored || fail "4. the watchdog did not restore ${port}"
 vlab::log "4. ${sw}: the watchdog restored ${port} $((SECONDS - start))s after the switchlet was killed"
@@ -484,6 +495,9 @@ vlab::ssh "${ip}" "sudo journalctl -o cat --no-pager -u sonic-operator-host-reco
 [[ "$(rows "${children[@]}")" == "${before}" && "$(cdb HGET "'BREAKOUT_CFG|${port}'" brkout_mode)" == "${one}" ]] || fail "4. the rollback did not bring the rows of ${port} back: $(rows "${children[@]}")"
 vlab::check_saved_config "${ip}" "${saved}" || fail "4. config_db.json changed"
 vlab::wait_for 60 3 "${port} in APPL_DB, STATE_DB and the kernel" ports_up || fail "4. SONiC does not run ${port} after the rollback"
+[[ "$(db STATE_DB EXISTS "'PORT_TABLE|${children[1]}'")" == 1 ]] || fail "4. the row of ${children[1]} in STATE_DB is gone; the rollback did not have to ignore it"
+db STATE_DB HDEL "'PORT_TABLE|${children[1]}'" NPU_SI_SETTINGS_SYNC_STATUS >/dev/null
+stale=""
 watch_print rollback
 switchlet_start || true
 vlab::wait_for 120 3 "the switchlet on ${sw}" sl::switchlet_ok || fail "4. the switchlet did not come back"
@@ -528,5 +542,17 @@ vlab::wait_for 420 3 "the rollback of generation ${gen}" rolled_back || fail "5.
 boot_log | grep -iE 'roll|breakout' | head -n 20 || true
 vlab::wait_for 900 5 "${sw} to split ${port} after the reset" has_layout "${four}" || fail "5. ${port} was not split after the reset: $(sc_message)"
 check_split "5."
+
+# 6.
+oids() { db COUNTERS_DB HGETALL COUNTERS_PORT_NAME_MAP | python3 -c 'import ast, sys
+for n, o in sorted(ast.literal_eval(sys.stdin.read()).items()): print(o, n)' | sort; }
+oids_before="$(oids)"
+restart_swss || fail "6. swss did not bring the ports of ${port} back"
+sl_back() { settled && sl::switchlet_ok; }
+vlab::wait_for 300 5 "the switchlet on ${sw}" sl_back || fail "6. the switchlet is not back after the restart of swss"
+check_split "6."
+vlab::log "6. ${sw}: OIDs that another port has after the restart of swss (OID, port before, port after):"
+join <(echo "${oids_before}") <(oids) | awk '$2 != $3' | sed 's/^/  /'
+vlab::log "6. ${sw}: OIDs of ${port} before: $(grep -E " ($(IFS='|'; echo "${children[*]}"))\$" <<<"${oids_before}" | paste -sd, -); after: $(oids | grep -E " ($(IFS='|'; echo "${children[*]}"))\$" | paste -sd, -)"
 
 vlab::log "PASS: the switchlet of ${sw} refused, split, merged and rolled back the breakout of ${port}"
