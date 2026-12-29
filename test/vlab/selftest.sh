@@ -92,6 +92,15 @@ for r in "${ranges[@]}"; do
   ((next < 0)) || next=$((10#${r#*-} + 1))
 done
 expect "vlab.yml: its ranges cover every scenario number once" test "${next}" = 1000
+# 070 and 099 skip themselves without these settings, and a skip is no failure.
+# lab_of NUMBER prints the workflow's settings of the lab that runs it.
+lab_of() {
+  awk -v n="$1" '/^            [a-z0-9-]+\)/ { block = "" } { block = block $0 "\n" }
+    match($0, /scenarios="[0-9][0-9][0-9]-[0-9][0-9][0-9]"/) { r = substr($0, RSTART + 11, 7); hit = (n + 0 >= substr(r, 1, 3) + 0 && n + 0 <= substr(r, 5, 3) + 0) }
+    /;;/ { if (hit) printf "%s", block; hit = 0; block = "" }' "${VLAB_DIR}/../../.github/workflows/vlab.yml"
+}
+if grep -q 'scenarios=' <<<"$(lab_of 70)" && ! grep -q VLAB_CERT_LIFETIME <<<"$(lab_of 70)"; then ok "vlab.yml: 070 runs with the short certificates"; else fail "vlab.yml: 070 runs with the short certificates"; fi
+expect "vlab.yml: 099 runs with the artifact supervisor" grep -q 'VLAB_SWITCHLET_UPGRADE=1' <<<"$(lab_of 99)"
 
 d="${T}/afterkill"
 lab "${d}"

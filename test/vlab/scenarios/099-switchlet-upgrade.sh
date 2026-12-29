@@ -22,7 +22,7 @@
 # spine and MLAG gate.
 #
 # The leaf stays delivered by its switchlet, upgraded to the build of step 1:
-# run this scenario alone, on a lab that is torn down afterwards. Needs
+# run this scenario last, on a lab that is torn down afterwards. Needs
 # VLAB_SWITCHLET_UPGRADE=1 for up.sh and run.sh; skipped otherwise.
 #
 # vlab-scenario-timeout: 2700

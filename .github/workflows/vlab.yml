@@ -9,12 +9,16 @@ name: VLAB
 # Every lab runs once per SONiC release branch (202511 and 202611). Each is a job
 # of its own, and they run in parallel:
 #
-# - switchlet-1 and switchlet-2: every scenario except 099, on switches that run
-#   the switchlet their generated ZTP script installed. switchlet-1 runs the
-#   scenarios up to 064, switchlet-2 those from 065: about the same time each;
-# - upgrade: 099 alone, on switches that also run the artifact supervisor
-#   (VLAB_SWITCHLET_UPGRADE=1). It leaves a leaf on another build of the
-#   switchlet.
+# - switchlet-1 and switchlet-2: the scenarios up to 057 and those from 058 to
+#   069, on switches that run the switchlet their generated ZTP script installed.
+#   Their client certificates outlive the job, so that no scenario waits for a
+#   renewal;
+# - upgrade: the scenarios from 070, on switches that also run the artifact
+#   supervisor (VLAB_SWITCHLET_UPGRADE=1), which 099 needs, with the short
+#   certificates that 070 needs. 099 runs last: it leaves a leaf on another build
+#   of the switchlet.
+#
+# The scenarios of each take about the same time.
 #
 # Nightly: GitHub runs a schedule only from the workflow files of the default
 # branch (main). A failed nightly run fails, and the report job opens an
@@ -54,7 +58,7 @@ on:
         default: ''
         type: string
       lab:
-        description: 'The lab to run. switchlet: every scenario but 099, in two jobs, or the named ones in one. upgrade: 099, ignores scenarios. all: both, or only switchlet if scenarios are named.'
+        description: 'The lab to run. switchlet: the scenarios up to 069, in two jobs, or the named ones in one. upgrade: those from 070, ignores scenarios. all: both, or only switchlet if scenarios are named.'
         required: false
         default: 'all'
         type: choice
@@ -174,15 +178,23 @@ jobs:
             *) echo "unknown topology ${TOPOLOGY}"; exit 1 ;;
           esac
           case "${LAB}" in
-            # The settings of these labs are the defaults in test/vlab/lib.sh.
-            # The two ranges cover every number, so that a new scenario runs in
-            # one of them. Move the boundary if one job takes much longer.
-            switchlet-1) scenarios="000-064" ;;
-            switchlet-2) scenarios="065-999" ;;
-            # The scenarios a dispatch names; run.sh validates each name.
+            # The three ranges cover every number, so that a new scenario runs
+            # in one of them. Move a boundary if one job takes much longer, but
+            # keep 070 and 099 in "upgrade": they skip themselves elsewhere.
+            # The certificates outlive the job's timeout-minutes.
+            switchlet-1)
+              scenarios="000-057"
+              echo "VLAB_CERT_LIFETIME=6h" >> "${GITHUB_ENV}"
+              ;;
+            switchlet-2)
+              scenarios="058-069"
+              echo "VLAB_CERT_LIFETIME=6h" >> "${GITHUB_ENV}"
+              ;;
+            # The scenarios a dispatch names, with the defaults in
+            # test/vlab/lib.sh; run.sh validates each name.
             switchlet) scenarios="$(tr '\n' ' ' <<< "${NAMED_SCENARIOS}")" ;;
             upgrade)
-              scenarios="099-switchlet-upgrade"
+              scenarios="070-999"
               echo "VLAB_SWITCHLET_UPGRADE=1" >> "${GITHUB_ENV}"
               ;;
             *) echo "unknown lab ${LAB}"; exit 1 ;;
