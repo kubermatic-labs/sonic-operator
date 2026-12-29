@@ -456,7 +456,10 @@ sl::open_window() {
     '{spec: {macAddress: $mac, serialNumber: $serial, hostname: $host, ztp: {sourceAddress: $src}, provisioningGeneration: $gen}}')"
   kubectl patch switch "${SL_SW}" --type=merge -p "${patch}" >/dev/null
   # shellcheck disable=SC2329 # called by vlab::wait_for
-  window_open() { [[ "$(sl::condition "${SL_SW}" ProvisioningWindowOpen status)" == "True" ]]; }
+  window_open() { # the condition can still be that of the generation before
+    [[ "$(sl::switch_field "${SL_SW}" '{.status.enrollment.provisioningGeneration}')" == "${next}" &&
+      "$(sl::condition "${SL_SW}" ProvisioningWindowOpen status)" == "True" ]]
+  }
   if ! vlab::wait_for 120 2 "the provisioning window of ${SL_SW}" window_open >&2; then
     # Whether the manager opened it (status.enrollment, "Opened provisioning
     # window") and the condition was lost, or it never got that far.
