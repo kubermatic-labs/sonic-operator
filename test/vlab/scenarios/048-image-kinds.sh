@@ -15,7 +15,9 @@
 # A SwitchStaticRoute, whose checks need the bgp container (FRR's route
 # state) but whose preflight does not, is refused before anything is written:
 # its generation fails, and STATIC_ROUTE never gets the route
-# (kubermatic-labs/sonic-operator#159).
+# (kubermatic-labs/sonic-operator#159). With the installed switchlet, which has
+# container access, a route through the neighbor of an interface that is up is
+# applied, active in FRR and saved, and deleted with its object.
 #
 # MLAG needs two leaves and EVPN needs FRR in unified mode (frrcfgd) and
 # container access. The small topology has one leaf, this scenario takes the
@@ -41,7 +43,9 @@ LO="Loopback45"
 LO_ADDR="198.51.100.45/32"
 ROUTE="203.0.113.48/32"
 ROUTE_VIA="198.51.100.48"
+ROUTE_KEY="STATIC_ROUTE|default|${ROUTE}"
 
+vlab::require jq
 sl::require_leaf
 sw="${SL_SW}" ip="${SL_IP}"
 mapfile -t switchlet_args < <(sl::switchlet_args)
@@ -68,6 +72,21 @@ wait_applied() { # GEN WHAT
 applied() { # KIND NAME
   [[ "$(kubectl get "$1" "$2" -o jsonpath='{.status.conditions[?(@.type=="Applied")].status}')" == "True" ]]
 }
+apply_route() { # NEXTHOP
+  kubectl apply -f - >/dev/null <<EOF
+apiVersion: sonic.k8c.io/v1alpha1
+kind: SwitchStaticRoute
+metadata:
+  name: ${P}-route
+spec:
+  switchRef:
+    name: ${sw}
+  managementPolicy: Manage
+  prefix: ${ROUTE}
+  nextHops:
+    - address: $1
+EOF
+}
 key_exists() { [[ "$(cdb EXISTS "'$1'")" == "1" ]]; }
 
 work="$(mktemp -d)"
@@ -81,7 +100,7 @@ cleanup() {
   if ((route_created)); then
     kubectl delete switchstaticroute "${P}-route" --ignore-not-found >/dev/null 2>&1
     sleep 20
-    cdb DEL "'STATIC_ROUTE|default|${ROUTE}'" >/dev/null
+    cdb DEL "'${ROUTE_KEY}'" >/dev/null
   fi
   if ((created)); then
     kubectl delete switchportchannel "${P}-lag" --ignore-not-found >/dev/null 2>&1
@@ -205,24 +224,11 @@ vlab::log "${sw}: ${LAG} and ${LO} were applied without SONiC container access a
 
 # 5. A static route needs the bgp container for its checks. Without
 # container access its generation is refused before anything is written.
-route_key="STATIC_ROUTE|default|${ROUTE}"
-! key_exists "${route_key}" || vlab::die "${sw}: ${route_key} exists before the scenario"
+! key_exists "${ROUTE_KEY}" || vlab::die "${sw}: ${ROUTE_KEY} exists before the scenario"
 saved_before="$(vlab::ssh "${ip}" "sha256sum /etc/sonic/config_db.json" | tr -d '\r')"
 generation="$(sc_field '{.metadata.generation}')"
 route_created=1
-kubectl apply -f - >/dev/null <<EOF
-apiVersion: sonic.k8c.io/v1alpha1
-kind: SwitchStaticRoute
-metadata:
-  name: ${P}-route
-spec:
-  switchRef:
-    name: ${sw}
-  managementPolicy: Manage
-  prefix: ${ROUTE}
-  nextHops:
-    - address: ${ROUTE_VIA}
-EOF
+apply_route "${ROUTE_VIA}"
 route_generation=""
 route_failed() {
   local g
@@ -239,12 +245,61 @@ vlab::wait_for 300 5 "the static route's generation to fail" route_failed || { d
 vlab::log "${sw}: generation ${route_generation}: $(sc_field '{.status.conditions[?(@.type=="Configured")].message}')"
 [[ "$(sc_field '{.status.appliedGeneration}')" != "${route_generation}" ]] ||
   vlab::die "${sw}: the generation with the static route is reported applied"
-! key_exists "${route_key}" || vlab::die "${sw}: ${route_key} was written without container access"
+! key_exists "${ROUTE_KEY}" || vlab::die "${sw}: ${ROUTE_KEY} was written without container access"
 [[ "$(vlab::ssh "${ip}" "sha256sum /etc/sonic/config_db.json" | tr -d '\r')" == "${saved_before}" ]] ||
   vlab::die "${sw}: the saved configuration changed for the refused static route"
 vlab::log "${sw}: generation ${route_generation} with ${ROUTE} was refused before anything was written and not saved"
 generation="$(sc_field '{.metadata.generation}')"
 kubectl delete switchstaticroute "${P}-route" >/dev/null
 wait_applied "${generation}" "the generation without ${P}-route"
-! key_exists "${route_key}" || vlab::die "${sw}: ${route_key} is configured after its object was deleted"
+! key_exists "${ROUTE_KEY}" || vlab::die "${sw}: ${ROUTE_KEY} is configured after its object was deleted"
 route_created=0
+
+# 6. The same route with container access, through the neighbor of an
+# interface that is up, so that FRR can resolve it.
+sl::restore_switchlet || vlab::die "${sw}: the switchlet did not come back with SONiC container access"
+restarted=0
+sl::has_flag sonic-container-socket || vlab::die "${sw}: the installed switchlet has no access to the SONiC containers"
+via="$(vlab::ssh "${ip}" "sudo python3 -" <<'EOF' | tr -d '\r'
+import ipaddress, json, subprocess
+run = lambda *a: subprocess.run(a, capture_output=True, text=True, check=True).stdout
+for link in json.loads(run("ip", "-j", "-4", "address", "show", "up")):
+    # The operstate of SONiC-VS's ports is UNKNOWN.
+    if not link.get("ifname", "").startswith("Ethernet") or "LOWER_UP" not in link["flags"]:
+        continue
+    for a in link["addr_info"]:
+        own = ipaddress.ip_interface("%s/%s" % (a["local"], a["prefixlen"]))
+        for host in own.network.hosts():
+            if host != own.ip:
+                print(host)
+                raise SystemExit
+EOF
+)"
+[[ -n "${via}" ]] || vlab::die "${sw}: no front-panel port that is up has an IPv4 address"
+frr_route() { # prints "PROTOCOL NEXTHOP" of the route FRR installed, if any
+  vlab::ssh "${ip}" "docker exec bgp vtysh -c 'show ip route ${ROUTE} json'" </dev/null |
+    jq -r --arg p "${ROUTE}" '.[$p][]? | select(.selected and .installed) | "\(.protocol) \([.nexthops[] | select(.active) | .ip] | join(","))"'
+}
+frr_before="$(frr_route)" || vlab::die "${sw}: cannot read FRR's routes"
+[[ -z "${frr_before}" ]] || vlab::die "${sw}: FRR has a route to ${ROUTE} before the scenario"
+generation="$(sc_field '{.metadata.generation}')"
+route_created=1
+apply_route "${via}"
+wait_applied "${generation}" "${ROUTE} via ${via}"
+vlab::wait_for 60 2 "Applied on ${P}-route" applied switchstaticroute "${P}-route" || { dump; vlab::die "${P}-route is not Applied"; }
+[[ "$(cdb HGET "'${ROUTE_KEY}'" nexthop)" == "${via}" ]] || vlab::die "${sw}: ${ROUTE_KEY} has another next hop than ${via}"
+[[ "$(frr_route)" == "static ${via}" ]] || vlab::die "${sw}: FRR does not use ${ROUTE} via ${via}: $(frr_route)"
+# route_saved prints yes or no.
+route_saved() { vlab::ssh "${ip}" "sudo python3 -c 'import json, sys; print(\"yes\" if sys.argv[1] in json.load(open(\"/etc/sonic/config_db.json\")).get(\"STATIC_ROUTE\", {}) else \"no\")' 'default|${ROUTE}'" | tr -d '\r'; }
+[[ "$(route_saved)" == yes ]] || vlab::die "${sw}: ${ROUTE} is not in the saved configuration"
+generation="$(sc_field '{.metadata.generation}')"
+kubectl delete switchstaticroute "${P}-route" >/dev/null
+wait_applied "${generation}" "the generation without ${ROUTE}"
+route_gone() {
+  local now
+  ! key_exists "${ROUTE_KEY}" && now="$(frr_route)" && [[ -z "${now}" ]]
+}
+vlab::wait_for 60 2 "${ROUTE} to go from ${sw}" route_gone || { dump; vlab::die "${sw}: ${ROUTE} is still there after its object was deleted"; }
+[[ "$(route_saved)" == no ]] || vlab::die "${sw}: ${ROUTE} is still in the saved configuration"
+route_created=0
+vlab::log "PASS: ${sw}: ${ROUTE} via ${via} was applied, used by FRR and saved, and deleted with its object"
