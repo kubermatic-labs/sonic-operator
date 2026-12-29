@@ -72,8 +72,10 @@ if [ ! -f "${DISK}" ]; then
   rm -f "${DISK}.raw"
 fi
 
+# Only this branch's disk: the cache may hold those of other branches, and make
+# builds an image from every disk it finds.
 echo "Building the vrnetlab image..."
-make -C "${VRNETLAB_DIR}/sonic" > "${CACHE_DIR}/vrnetlab-build.log" 2>&1 || {
+make -C "${VRNETLAB_DIR}/sonic" IMAGE_GLOB="$(basename "${DISK}")" > "${CACHE_DIR}/vrnetlab-build.log" 2>&1 || {
   tail -n 40 "${CACHE_DIR}/vrnetlab-build.log"
   exit 1
 }

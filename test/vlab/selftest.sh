@@ -70,6 +70,29 @@ expect "run.sh: the killed scenario's cleanup report is printed" grep -q '^    s
 expect "run.sh: no scenario starts after a kill" row "${d}" after 'fail (not started: killed was killed, lab state unknown)'
 expect "run.sh: the summary is printed" grep -q '^passed 1, failed 2, skipped 0' "${d}/out"
 
+# A range of numbers, as the workflow splits the scenarios. 008 and 064 are not octal.
+d="${T}/range"
+lab "${d}"
+for n in 008-first 064-last 065-next 099-end; do scenario "${d}" "${n}" '' 'true'; done
+# ran DIR: the names of the scenarios that passed, in order.
+ran() { sed -n 's/^| \([a-z]*\) | pass |.*/\1/p' "$1/out" | paste -sd ' '; }
+rangesh() { (cd "${d}" && env VLAB_WORK_DIR="${d}/work" bash vlab/run.sh "$@" >"${d}/out" 2>&1); }
+rangesh 000-064 || true
+expect "run.sh: a range runs the scenarios up to its end" test "$(ran "${d}")" = "first last"
+rangesh 065-999 || true
+expect "run.sh: ... and the next range the others" test "$(ran "${d}")" = "next end"
+rangesh 065-999 first || true
+expect "run.sh: a range and a name are combined" test "$(ran "${d}")" = "next end first"
+if rangesh 010-020; then fail "run.sh: a range without scenarios is refused"; else expect "run.sh: a range without scenarios is refused" grep -q 'no scenario has a number from 010 to 020' "${d}/out"; fi
+# The workflow's ranges leave out no scenario.
+mapfile -t ranges < <(sed -n 's/.*scenarios="\([0-9]\{3\}-[0-9]\{3\}\)".*/\1/p' "${VLAB_DIR}/../../.github/workflows/vlab.yml")
+next=0
+for r in "${ranges[@]}"; do
+  ((10#${r%-*} == next)) || next=-1
+  ((next < 0)) || next=$((10#${r#*-} + 1))
+done
+expect "vlab.yml: its ranges cover every scenario number once" test "${next}" = 1000
+
 d="${T}/afterkill"
 lab "${d}"
 scenario "${d}" 010-killed '# vlab-scenario-kill-after: 1

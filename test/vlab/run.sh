@@ -8,6 +8,8 @@
 #   run.sh                 run every scenario in scenarios/, in name order
 #   run.sh convergence     run the named scenarios only (file name without
 #                          the numeric prefix and .sh, or the full file name)
+#   run.sh 000-064         run the scenarios with these numbers, both ends
+#                          included; the workflow splits the scenarios this way
 #
 # A scenario exits 0 on pass, 77 on skip and anything else on failure. The
 # run fails if any scenario fails. Every scenario runs under a timeout of
@@ -100,6 +102,20 @@ else
   for want in "$@"; do
     [[ "${want}" =~ ^[A-Za-z0-9._-]+$ ]] || vlab::die "invalid scenario name: ${want}"
     found=""
+    if [[ "${want}" =~ ^([0-9]{3})-([0-9]{3})$ ]]; then
+      first="${BASH_REMATCH[1]}" last="${BASH_REMATCH[2]}"
+      for f in "${all[@]}"; do
+        number="$(basename -- "${f}")"
+        number="${number:0:3}"
+        # 10#: 010 is not octal.
+        if ((10#${number} >= 10#${first} && 10#${number} <= 10#${last})); then
+          selected+=("${f}")
+          found=yes
+        fi
+      done
+      [[ -n "${found}" ]] || vlab::die "no scenario has a number from ${first} to ${last}"
+      continue
+    fi
     for f in "${all[@]}"; do
       if [[ "$(scenario_name "${f}")" == "${want}" || "$(basename -- "${f}")" == "${want}" || "$(basename -- "${f}" .sh)" == "${want}" ]]; then
         found="${f}"

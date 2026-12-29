@@ -45,6 +45,15 @@ fi
 
 SCRIPT_DIR=$(readlink -f "$(dirname "$0")")
 
+# The SONiC release branch whose virtual switch image the switches run. It
+# replaces the image tag in the topology file.
+export SONIC_BRANCH="${SONIC_BRANCH:-202511}"
+if [[ ! "${SONIC_BRANCH}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+  echo "Invalid SONIC_BRANCH: ${SONIC_BRANCH}"
+  exit 1
+fi
+echo "SONiC release branch: ${SONIC_BRANCH}"
+
 # Build the SONiC image (unless the local registry already has it) and work out
 # where the cluster reaches that registry.
 "${SCRIPT_DIR}/build_sonic_image.sh"
@@ -122,7 +131,7 @@ kubectl create secret generic launcher-docker-daemon --namespace c9s-clos \
   --dry-run=client -o yaml | kubectl apply -f -
 
 CONFIG=$($CLABVERTER --topologyFile "${CLOS_TOPOLOGY}" --stdout --naming non-prefixed --insecureRegistries "${REGISTRY}" | sed \
-  -e "s#image: vrnetlab/sonic_sonic-vs:#image: ${REGISTRY}/vrnetlab/sonic_sonic-vs:#" \
+  -e "s#image: vrnetlab/sonic_sonic-vs:[A-Za-z0-9._-]*#image: ${REGISTRY}/vrnetlab/sonic_sonic-vs:${SONIC_BRANCH}#" \
   -e "s#^  imagePull:\$#  imagePull:\n    pullThroughOverride: never\n    dockerDaemonConfig: launcher-docker-daemon#")
 
 if echo "$CONFIG" | kubectl diff -f - > /dev/null 2>&1; then
