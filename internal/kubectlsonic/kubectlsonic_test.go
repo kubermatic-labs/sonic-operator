@@ -267,6 +267,29 @@ func TestStatusShowsPause(t *testing.T) {
 	}
 }
 
+// The status of a paused Switch says whether its switchlet enforces the pause.
+func TestStatusShowsWhetherThePauseIsEnforced(t *testing.T) {
+	sw := leaf()
+	sw.Spec.Paused = true
+	for want, mod := range map[string]func(*api.SwitchConfig){
+		"yes: it starts no generation":            func(*api.SwitchConfig) {},
+		"no: its switchlet does not support":      func(sc *api.SwitchConfig) { sc.Status.Driver.Capabilities = nil },
+		"no: the SwitchConfig does not carry the": func(sc *api.SwitchConfig) { sc.Annotations = nil },
+		"unknown: the switchlet has not reported": func(sc *api.SwitchConfig) { sc.Status.Driver = nil },
+	} {
+		sc := &api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "leaf", Annotations: map[string]string{api.SwitchConfigAnnotationPaused: "true"}},
+			Status: api.SwitchConfigStatus{Driver: &api.SwitchConfigDriverStatus{Capabilities: []string{api.SwitchConfigCapabilityPause}}}}
+		mod(sc)
+		var out bytes.Buffer
+		if err := SwitchStatus(t.Context(), fakeClient(t, sw, sc), ns, "leaf", &out); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "Pause enforced by the switch:") || !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q in:\n%s", want, out.String())
+		}
+	}
+}
+
 // plugin runs kubectl sonic against c and returns its output.
 func plugin(ctx context.Context, c client.Client, now time.Time, terminal bool, args ...string) (string, error) {
 	var out bytes.Buffer

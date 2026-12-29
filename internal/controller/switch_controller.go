@@ -123,7 +123,7 @@ func (r *SwitchReconciler) reconcile(ctx context.Context, log logr.Logger, s *ne
 		}
 	}()
 
-	setPausedCondition(s)
+	r.reportPause(ctx, s)
 
 	// The manager never dials a switch. The heartbeat of its switchlet is its
 	// Lease, and the state follows it.
@@ -221,7 +221,7 @@ func (r *SwitchReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				return nil
 			}
 			return []ctrl.Request{switchObjectRequest(obj)}
-		}), builder.WithPredicates(switchletFactsChanged)).
+		}), builder.WithPredicates(predicate.Or(switchletFactsChanged, pauseEnforcementChanged))).
 		Complete(r)
 }
 

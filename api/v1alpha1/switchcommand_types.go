@@ -108,6 +108,14 @@ const (
 	// because its clock and kube-apiserver's disagree by more than the
 	// clock skew it tolerates, or kube-apiserver's clock could not be read.
 	SwitchCommandReasonClockMismatch = "ClockMismatch"
+	// SwitchCommandReasonPaused: the switch did not run a Reboot or
+	// ReleaseClaims because it is paused (Switch spec.paused). The request
+	// does not run after the resume either.
+	SwitchCommandReasonPaused = SwitchReasonPaused
+	// SwitchCommandReasonPauseUnknown: the switch did not run a Reboot or
+	// ReleaseClaims because it has no SwitchConfig, which would tell it
+	// whether it is paused.
+	SwitchCommandReasonPauseUnknown = "PauseUnknown"
 )
 
 // SwitchCommandMaxValidity bounds spec.request.notAfter - issuedAt.

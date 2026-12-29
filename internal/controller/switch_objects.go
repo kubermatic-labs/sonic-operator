@@ -253,6 +253,13 @@ func (r *SwitchConfigReconciler) copySwitchObjects(ctx context.Context, sw *api.
 		}
 		next.Annotations[switchDriverAnnotation] = string(data)
 	}
+	// Created with the pause: the switchlet of the new generation may start what
+	// it finds before a later write could add it.
+	pause, err := r.livePauseMark(ctx, sw)
+	if err != nil {
+		return nil, err
+	}
+	pause.annotate(next)
 	if err := r.Create(ctx, next); err != nil {
 		return nil, fmt.Errorf("create SwitchConfig %s: %w", key, err)
 	}

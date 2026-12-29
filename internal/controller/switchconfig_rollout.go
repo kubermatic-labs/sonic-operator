@@ -189,6 +189,7 @@ func (r *SwitchConfigReconciler) holdBack(ctx context.Context, sw *api.Switch, s
 	}
 	held := rolloutSummary(fabric, revision)
 	errs := []error{
+		r.resumeWithoutWrite(ctx, sw, current),
 		r.setSwitchRollout(ctx, sw, fabric, switchConfigRevision(&current.Spec), inputs, pending),
 		r.setSwitchCompiled(ctx, sw, metav1.ConditionTrue, compiledReasonRolloutPending,
 			fmt.Sprintf("The %s; SwitchConfig %s/%s keeps generation %d", held, current.Namespace, current.Name, current.Generation)),
@@ -212,8 +213,8 @@ func (r *SwitchConfigReconciler) holdBack(ctx context.Context, sw *api.Switch, s
 // desired because the switch is paused (spec.paused), or "". It asks only
 // when desired would be a new generation: a new SwitchConfig, or a spec
 // that differs from the current one. The Switch is read without the cache,
-// so that a pause set just before is honoured: the switchlet applies whatever
-// generation is written.
+// so that a pause set just before is honoured: the switchlet does not know it
+// yet, and would apply whatever generation is written.
 func (r *SwitchConfigReconciler) pauseHolds(ctx context.Context, sw *api.Switch, current *api.SwitchConfig, exists bool, desired *api.SwitchConfig) (string, error) {
 	if exists && specEqual(&current.Spec, &desired.Spec) {
 		return "", nil

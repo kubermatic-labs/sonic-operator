@@ -267,7 +267,8 @@ func SwitchIdentityUsername(switchName string, uid types.UID, provisioningGenera
 const SwitchConditionSwitchletConnected = "SwitchletConnected"
 
 // SwitchConditionPaused is True while spec.paused is set: the manager starts
-// no new write to the switch.
+// no new write to the switch. Its message says whether the switchlet enforces
+// the pause too.
 const SwitchConditionPaused = "Paused"
 
 // SwitchReasonPaused is the reason of the Paused condition while the switch
@@ -372,15 +373,14 @@ type SwitchSpec struct {
 	// +optional
 	Enrollment *SwitchEnrollment `json:"enrollment,omitempty"`
 
-	// Paused stops the manager from starting any new write to this switch:
-	// no new SwitchConfig generation is written or sent, and no per-kind
-	// write, recovery, VLAN authority change, breakout, host configuration
-	// or artifact stage reaches the switch. Reads continue. A SwitchConfig
-	// generation, host transaction or artifact candidate the switch already
-	// applied is still confirmed, or rolled back by the switch at its
-	// deadline. Deletions of the switch's objects are held: their
-	// finalizers stay until the switch is resumed. The Switch reports the
-	// pause in its Paused condition, and every held object in its
+	// Paused stops every new write to this switch. The manager writes no new
+	// SwitchConfig generation and releases no SwitchArtifact. The switchlet
+	// starts no generation that was written before the pause, and refuses a
+	// SwitchCommand that changes the switch, such as Reboot, with reason
+	// SwitchPaused; commands that only read still run. A generation or
+	// release that the switch already started is finished: confirmed, or
+	// rolled back. The Switch reports the pause, and whether its switchlet
+	// enforces it, in its Paused condition, and every held object in its
 	// conditions with reason SwitchPaused. Set it to false to resume.
 	// +optional
 	Paused bool `json:"paused,omitempty"`

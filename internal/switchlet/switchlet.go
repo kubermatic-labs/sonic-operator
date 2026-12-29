@@ -87,6 +87,7 @@ const (
 	ReasonNotSupportedBySwitchlet = "NotSupportedBySwitchlet"
 	ReasonInvalidSpec             = "InvalidSpec"
 	ReasonSecretMissing           = "SecretMissing"
+	ReasonSwitchPaused            = api.SwitchConfigReasonPaused
 	ReasonForeignJournalRecords   = "ForeignJournalRecords"
 	ReasonRoutingModeMismatch     = "RoutingModeMismatch"
 	ReasonNotApplied              = "NotApplied"
@@ -98,8 +99,8 @@ const (
 var Driver = api.SwitchConfigDriverStatus{
 	Name: "sonic-community",
 	// The sections of a SwitchConfig this switchlet applies, and
-	// commit-confirm of every generation.
-	Capabilities: []string{"bgp", "bgp-peer", "commit-confirm", "l3-interface", "management", api.SwitchConfigCapabilityMLAG, "port", "port-channel", "static-route", "system", "vrf"},
+	// commit-confirm of every generation, and that it enforces a pause.
+	Capabilities: []string{"bgp", "bgp-peer", "commit-confirm", "l3-interface", "management", api.SwitchConfigCapabilityMLAG, api.SwitchConfigCapabilityPause, "port", "port-channel", "static-route", "system", "vrf"},
 }
 
 // Config configures a switchlet.
@@ -513,10 +514,12 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 		markNotApplied(st, gen, ReasonUnsupportedSchema, fmt.Sprintf("spec.schemaVersion %d is not supported; supported: %v", sc.Spec.SchemaVersion, SupportedSchemaVersions))
 		return s.write(ctx, sc, st, 0)
 	}
-	claims, err := s.cfg.Applier.Claims(ctx)
+	// What is reported above needs no write to the switch. From here on a
+	// transaction would start; one that is in flight already is finished by
+	// the engine and the watchdog, which know no pause.
+	claims, err := s.claimsUnlessPaused(ctx, sc)
 	if err != nil {
-		s.cfg.Logf("reading the switch's claims: %v", err)
-		return retryBackoff
+		return s.notStarted(ctx, sc, st, err, notApplied)
 	}
 	if foreign := ForeignClaims(claims); len(foreign) > 0 {
 		notApplied(ReasonForeignJournalRecords, fmt.Sprintf("the journals of the switch hold records that no switchlet wrote (%s); the switchlet does not take their configuration over. Install SONiC on the switch again through ONIE, which clears the journals", truncate(fmt.Sprint(foreign), 512)))
@@ -553,8 +556,7 @@ func (s *Switchlet) Sync(ctx context.Context) time.Duration {
 	// is reachable now: commit-confirm needs a status write within the
 	// deadline, and an outage would roll the generation back.
 	if err := s.probe(ctx, sc); err != nil {
-		s.cfg.Logf("not applying generation %d: %v; keeping the last applied configuration", gen, err)
-		return retryBackoff
+		return s.notStarted(ctx, sc, st, err, notApplied)
 	}
 	if !s.reportInconclusive(ctx, sc, st, notApplied) {
 		return retryBackoff
@@ -846,7 +848,8 @@ func patchStatusVersion(ctx context.Context, k *kubeClients, namespace, name str
 }
 
 // probe reads the SwitchConfig over a new connection and checks that the
-// generation is still the current one.
+// generation is still the current one and that the switch is not paused by now
+// (errSwitchPaused).
 func (s *Switchlet) probe(ctx context.Context, sc *api.SwitchConfig) error {
 	k, err := newKubeClients(s.cfg.Endpoint, s.cfg.Credentials, s.cfg.RequestTimeout)
 	if err != nil {
@@ -860,7 +863,7 @@ func (s *Switchlet) probe(ctx context.Context, sc *api.SwitchConfig) error {
 	if got.UID != sc.UID || got.Generation != sc.Generation {
 		return fmt.Errorf("SwitchConfig changed to generation %d while it was being prepared", got.Generation)
 	}
-	return nil
+	return pausedBy(got)
 }
 
 // Confirm is the transaction engine's confirmation of generation g: it writes

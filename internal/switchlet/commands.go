@@ -374,6 +374,9 @@ func (s *Switchlet) currentCommand() *api.SwitchCommand {
 // while the first one handles it (see executedRecord.claim); one that does
 // not share it would take the first one's Running request for an
 // interrupted one.
+//
+// A command that changes the switch is refused while the switch is paused
+// (see checkPause), and with the refusal reported it never runs.
 func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 	if s.commands == nil {
 		return 0
@@ -400,9 +403,9 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 		return s.reportFoundRunning(ctx, cmd, now)
 	}
 	st := api.SwitchCommandStatus{RequestID: req.ID, Command: req.Command, StartTime: &now, ExecutedBy: s.Username()}
-	def, verified, reason, err := s.admitCommand(ctx, cmd, now.Time)
+	def, verified, reason, err := s.admitUnlessPaused(ctx, cmd, now.Time)
 	switch {
-	case errors.Is(err, errServerTimeUnavailable), errors.Is(err, errRecordLocked):
+	case errors.Is(err, errServerTimeUnavailable), errors.Is(err, errRecordLocked), errors.Is(err, errPauseUnread):
 		// Both pass: the request is tried again, and refused as Expired if
 		// it is no longer valid by then.
 		s.cfg.Logf("not running SwitchCommand %s yet: %v", req.ID, err)
@@ -695,7 +698,8 @@ func (s *Switchlet) finishStaleRunning(ctx context.Context, cmd *api.SwitchComma
 
 // admitCommand checks a new request before anything about it is written:
 // the owner, the switch's record of executed requests, the allowlist, the
-// validity, the write ceiling, and for a destructive request
+// validity, the write ceiling, the pause of the switch, and for a destructive
+// request
 // kube-apiserver's clock and a record that exists, did not lose history the
 // request may be part of, and can take the request. It returns the refusal
 // reason with an error, or errServerTimeUnavailable when the check is to be
@@ -732,6 +736,9 @@ func (s *Switchlet) admitCommand(ctx context.Context, cmd *api.SwitchCommand, no
 	}
 	if err != nil {
 		return def, time.Time{}, refusalReason(err), err
+	}
+	if reason, err := s.pauseRefuses(ctx, def); err != nil {
+		return def, time.Time{}, reason, err
 	}
 	if !def.Once {
 		if recordErr != nil && !rebuild {
@@ -945,6 +952,10 @@ func describe(req *api.SwitchCommandRequest) string {
 
 func refusalReason(err error) string {
 	switch {
+	case errors.Is(err, errSwitchPaused):
+		return api.SwitchCommandReasonPaused
+	case errors.Is(err, errPauseUnknown):
+		return api.SwitchCommandReasonPauseUnknown
 	case errors.Is(err, switchcommand.ErrOutsideWriteCeiling):
 		return api.SwitchCommandReasonOutsideWriteCeiling
 	case errors.Is(err, switchcommand.ErrNotSupported):

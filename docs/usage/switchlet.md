@@ -214,7 +214,7 @@ read `Ready` and `observedGeneration` work.
 | `True` | `Applied` | See above. |
 | `Unknown` | `Pending` | The switchlet has not finished the generation yet. |
 | `False` | `RolledBack` | The switch rolled the generation back. The switchlet's message names the entry that failed: the object of that entry says that it failed, the others name that object. If it names none (a deadline passed, for example), every object has the whole message. |
-| `False` | a reason of the SwitchConfig, such as `SecretMissing`, `InvalidSpec`, `NotSupportedBySwitchlet` or `ForeignJournalRecords` | The switchlet does not apply the generation. |
+| `False` | a reason of the SwitchConfig, such as `SecretMissing`, `InvalidSpec`, `NotSupportedBySwitchlet`, `ForeignJournalRecords` or `SwitchPaused` | The switchlet does not apply the generation. |
 | `False` | the reason of `Compiled`, such as `InvalidConfiguration`, `ConflictingClaim` or `NotRepresentable` | The object is not in the SwitchConfig. |
 | `False` | `SwitchPaused`, `RolloutPending`, `SwitchConfigTooLarge` and other reasons of a held SwitchConfig | The object as it is declared now is held back. Objects that the hold does not touch keep the status of the generation the switch has. |
 | `Unknown` | `ObserveNotReported` | The object has `managementPolicy: Observe`. The switchlet leaves its configuration alone and does not report it, so the object is neither written nor observed. This is not an error. |
@@ -326,6 +326,8 @@ The write ceiling and the per-kind gates limit what the switchlet writes; see
    last applied generation and retries with backoff (2 seconds to 5
    minutes). It never reverts a confirmed configuration because the API is
    unreachable.
+   While its Switch is [paused](/usage/switch-pause), the switchlet starts no
+   generation either, and reports one it holds with reason `SwitchPaused`.
 8. **Rotation.** At two thirds of the certificate's lifetime (from its
    notBefore and notAfter), the switchlet renews the certificate with a new
    key through the CSR API, authenticated with its current certificate:
