@@ -42,7 +42,7 @@ func importGap(r *switchcommand.ImportReport, key, field string) []string {
 func TestImportFixturesHoldEveryKind(t *testing.T) {
 	seen := map[string]bool{}
 	for _, f := range importtest.Fixtures {
-		for _, o := range ImportSnapshot(importtest.Load(f), nil, nil).Objects {
+		for _, o := range ImportSnapshot(importtest.Load(f), ImportHost{}).Objects {
 			seen[o.Kind] = true
 		}
 	}
@@ -60,7 +60,7 @@ func TestImportAccountsForEveryField(t *testing.T) {
 		db["UNKNOWN_TABLE|row"] = map[string]string{"field": "value"}
 		db["UNKNOWN_TABLE|empty"] = map[string]string{"NULL": "NULL"}
 		db["SINGLE_KEY"] = map[string]string{"field": "value"}
-		r := ImportSnapshot(db, nil, nil)
+		r := ImportSnapshot(db, ImportHost{})
 		covered, withheld := map[string][]string{}, map[string]int{}
 		for _, o := range r.Objects {
 			for _, row := range o.Rows {
@@ -132,7 +132,7 @@ func TestImportReportsNoSecret(t *testing.T) {
 	delete(odd, "SNMP_COMMUNITY|example-community-1")
 	secrets = append(secrets, "planted-community-2", "$odd")
 	for name, snapshot := range map[string]vlanChangeDB{"leaf": db, "mlag": mlag, "two": two, "read-write": readWrite, "odd": odd} {
-		raw, err := json.Marshal(ImportSnapshot(snapshot, nil, nil))
+		raw, err := json.Marshal(ImportSnapshot(snapshot, ImportHost{}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,7 +143,7 @@ func TestImportReportsNoSecret(t *testing.T) {
 		}
 	}
 	// The rows are counted.
-	for _, g := range ImportSnapshot(mlag, nil, nil).Gaps {
+	for _, g := range ImportSnapshot(mlag, ImportHost{}).Gaps {
 		if g.Table == "SNMP_USER" && (g.Withheld != 1 || len(g.Keys) > 0) {
 			t.Fatalf("%+v", g)
 		}
@@ -160,9 +160,9 @@ func TestImportReportsNoSecret(t *testing.T) {
 // The report does not depend on the order of a map.
 func TestImportIsDeterministic(t *testing.T) {
 	for _, f := range importtest.Fixtures {
-		want := ImportSnapshot(importtest.Load(f), nil, nil)
+		want := ImportSnapshot(importtest.Load(f), ImportHost{})
 		for range 10 {
-			if got := ImportSnapshot(importtest.Load(f), nil, nil); !reflect.DeepEqual(got, want) {
+			if got := ImportSnapshot(importtest.Load(f), ImportHost{}); !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s: two imports differ", f)
 			}
 		}
@@ -173,7 +173,7 @@ func TestImportIsDeterministic(t *testing.T) {
 func TestImportLeavesTheSnapshot(t *testing.T) {
 	for _, f := range importtest.Fixtures {
 		db := importtest.Load(f)
-		ImportSnapshot(db, nil, nil)
+		ImportSnapshot(db, ImportHost{})
 		if !reflect.DeepEqual(db, importtest.Load(f)) {
 			t.Fatalf("%s: the snapshot changed", f)
 		}
@@ -186,7 +186,7 @@ func TestImportRefusesWhatItCannotExpress(t *testing.T) {
 	leaf := func(change func(db vlanChangeDB)) *switchcommand.ImportReport {
 		db := vlanChangeDB(importtest.Load("leaf"))
 		change(db)
-		return ImportSnapshot(db, nil, nil)
+		return ImportSnapshot(db, ImportHost{})
 	}
 	for _, tc := range []struct {
 		name       string
@@ -236,11 +236,11 @@ func TestImportRefusesWhatItCannotExpress(t *testing.T) {
 // and NTP is not imported while the file cannot be read, because the object
 // would remove it.
 func TestImportNTPMakeStep(t *testing.T) {
-	r := ImportSnapshot(importtest.Load("leaf"), &host.NTPMakeStep{ThresholdSeconds: 1, Limit: 3}, nil)
+	r := ImportSnapshot(importtest.Load("leaf"), ImportHost{MakeStep: &host.NTPMakeStep{ThresholdSeconds: 1, Limit: 3}})
 	if got := importObjects(r, "System"); len(got) != 1 || !strings.Contains(got[0], `"makeStep":{"thresholdSeconds":1,"limit":3}`) {
 		t.Fatalf("%q", got)
 	}
-	r = ImportSnapshot(importtest.Load("leaf"), nil, errors.New("not as the switchlet writes it"))
+	r = ImportSnapshot(importtest.Load("leaf"), ImportHost{MakeStepErr: errors.New("not as the switchlet writes it")})
 	if got := importObjects(r, "System"); len(got) != 1 || strings.Contains(got[0], "ntp") || !strings.Contains(got[0], "snmp") {
 		t.Fatalf("%q", got)
 	}
@@ -249,12 +249,45 @@ func TestImportNTPMakeStep(t *testing.T) {
 	}
 }
 
+// Host settings that the switch would refuse are listed with its reason: in
+// Manage they would roll back the generation with every other object.
+func TestImportListsHostSettingsTheSwitchRefuses(t *testing.T) {
+	accepts := func(refuse func(host.Request) bool) ImportHost {
+		return ImportHost{Accepts: func(q host.Request) error {
+			if refuse(q) {
+				return errors.New("the switch would refuse it")
+			}
+			return nil
+		}}
+	}
+	r := ImportSnapshot(importtest.Load("leaf"), accepts(func(q host.Request) bool { return q.System != nil && q.System.SNMP != nil }))
+	if got := importObjects(r, "System"); len(got) != 1 || !strings.Contains(got[0], "ntp") || strings.Contains(got[0], "snmp") {
+		t.Errorf("without SNMP: %q", got)
+	}
+	if got := importGap(r, "SNMP|LOCATION", "Location"); len(got) != 1 || !strings.Contains(got[0], "the switch would refuse it") {
+		t.Errorf("SNMP: %q", got)
+	}
+	if len(importObjects(r, "Management")) != 1 {
+		t.Error("the management interface is not imported")
+	}
+	r = ImportSnapshot(importtest.Load("leaf"), accepts(func(host.Request) bool { return true }))
+	if got := append(importObjects(r, "System"), importObjects(r, "Management")...); len(got) != 0 {
+		t.Errorf("refused, but imported: %q", got)
+	}
+	if got := importGap(r, "NTP_SERVER|192.0.2.123", ""); len(got) != 1 || !strings.Contains(got[0], "the switch would refuse it") {
+		t.Errorf("NTP: %q", got)
+	}
+	if len(importObjects(r, "VLAN")) == 0 {
+		t.Error("the network configuration is not imported")
+	}
+}
+
 // An empty switch and one with only unknown tables give no object.
 func TestImportWithoutConfiguration(t *testing.T) {
-	if r := ImportSnapshot(nil, nil, nil); len(r.Objects)+len(r.Gaps) != 0 {
+	if r := ImportSnapshot(nil, ImportHost{}); len(r.Objects)+len(r.Gaps) != 0 {
 		t.Fatalf("%+v", r)
 	}
-	r := ImportSnapshot(vlanChangeDB{"X|a": {"f": "v"}, "X|b": {"f": "v"}}, nil, nil)
+	r := ImportSnapshot(vlanChangeDB{"X|a": {"f": "v"}, "X|b": {"f": "v"}}, ImportHost{})
 	if len(r.Objects) != 0 || len(r.Gaps) != 1 || !slices.Equal(r.Gaps[0].Keys, []string{"a", "b"}) || r.Gaps[0].Reason != importNoTable {
 		t.Fatalf("%+v", r)
 	}

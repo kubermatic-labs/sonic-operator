@@ -583,6 +583,12 @@ func (n *Native) Validate(ctx context.Context, q Request) error {
 			return fmt.Errorf("%w: %w", ErrFrozen, err)
 		}
 	}
+	return n.validateState(ctx, q)
+}
+
+// validateState checks q against the host profile, the templates and the
+// state of the switch. It changes nothing.
+func (n *Native) validateState(ctx context.Context, q Request) error {
 	p, e := n.profile(ctx, q.Kind)
 	if e != nil {
 		return e

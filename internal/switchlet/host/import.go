@@ -4,6 +4,7 @@ package host
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -79,6 +80,28 @@ func unchanged(db, after Database, tables ...string) error {
 		}
 	}
 	return fmt.Errorf("it would change %s", strings.Join(changes, ", "))
+}
+
+// Accepts returns nil when the switch would accept the settings of q, by the
+// checks of Validate that change nothing: the programs, the host profile, the
+// templates and the current state. CONFIG_DB alone does not tell, and one
+// refused host setting rolls back the whole generation. The error carries no
+// value.
+func (n *Native) Accepts(ctx context.Context, q Request) error {
+	if _, err := n.read(profileFile); errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the switch would refuse it, because it has no host profile (%s)", profileFile)
+	}
+	need, snmp := n.neededPrograms(q.Kind, q.System)
+	if err := n.requirePrograms(ctx, need, snmp); err != nil {
+		if errors.Is(err, ErrProgramsMissing) {
+			return fmt.Errorf("the switch would refuse it: %w", err)
+		}
+		return errors.New("the switch would refuse it: the switchlet cannot check which programs the switch has")
+	}
+	if n.validateState(ctx, q) != nil {
+		return fmt.Errorf("the switch would refuse it: its host profile (%s) does not cover these settings, or the image, the templates or the current state do not match it", profileFile)
+	}
+	return nil
 }
 
 // ImportManagement returns the management interface's addresses in db.

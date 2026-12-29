@@ -531,6 +531,7 @@ as it is. Common reasons:
 | A port channel | It has no `min_links` or `fast_rate`; the operator would add them. |
 | A static route | Its key has no VRF, or its `distance` is `0`, as `config route add` stores it. |
 | `SNMP`, `SNMP_USER` | The switch has SNMPv3 users. Their names and passwords are not reported, so write `spec.snmp` yourself. |
+| `NTP`, `SNMP` or `MGMT_INTERFACE` | The switch would refuse the settings: it has no [host profile](/usage/host-resources), or one that does not cover them. One refused object rolls back the whole generation, so install the profile and import again. |
 | `MCLAG_DOMAIN` | A `SwitchMLAG` names the other node: use `--mlag-peer SWITCH`. |
 
 **Secrets.** No secret leaves the switch. If it has an SNMP community, the

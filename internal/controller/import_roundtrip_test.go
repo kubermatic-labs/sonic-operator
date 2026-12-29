@@ -81,7 +81,7 @@ var _ = Describe("kubectl sonic import", Ordered, func() {
 					continue
 				}
 				Expect(cmd.Spec.Request.Command).To(Equal(api.SwitchCommandImport))
-				out, err := switchcommand.EncodeImport(sonic.ImportSnapshot(db, nil, nil), switchlet.DefaultCommandOutput)
+				out, err := switchcommand.EncodeImport(sonic.ImportSnapshot(db, sonic.ImportHost{}), switchlet.DefaultCommandOutput)
 				Expect(err).NotTo(HaveOccurred())
 				now := metav1.Now()
 				cmd.Status = api.SwitchCommandStatus{RequestID: cmd.Spec.Request.ID, Command: cmd.Spec.Request.Command, Phase: api.SwitchCommandSucceeded, StartTime: &now, CompletionTime: &now, Output: string(out), OutputBytes: int64(len(out))}
@@ -195,7 +195,7 @@ var _ = Describe("kubectl sonic import", Ordered, func() {
 			Expect(stdout).NotTo(ContainSubstring("manage-admin-state"))
 
 			objects := decode(stdout)
-			report := sonic.ImportSnapshot(db, nil, nil)
+			report := sonic.ImportSnapshot(db, sonic.ImportHost{})
 			Expect(objects).To(HaveLen(len(report.Objects)), stderr)
 			names := map[string]bool{}
 			for _, u := range objects {

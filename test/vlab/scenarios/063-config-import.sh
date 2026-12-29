@@ -267,6 +267,14 @@ expect SwitchVLAN ".vlanID == ${VLAN} and (.members | length) == 2"
 expect SwitchL3Interface ".name == \"Vlan${VLAN}\""
 expect SwitchL3Interface ".name == \"${LOOPBACK}\" and (.addresses | length) == 2"
 expect SwitchSystem ".ntp.servers | index(\"${NTP_SERVER}\")"
+vlab::log "SwitchSystem: $(jq -c '.items[] | select(.kind == "SwitchSystem") | .spec' "${work}/import.json")"
+if ((profile_installed)); then
+  # This profile does not cover SNMP: the switch would refuse it, and roll back
+  # the generation with everything else.
+  expect SwitchSystem "has(\"snmp\") | not"
+  [[ "$(cdb "KEYS 'SNMP*'")" != *SNMP* ]] || grep -qF "the switch would refuse it: its host profile" "${work}/import.err" ||
+    vlab::die "SNMP, which the host profile does not cover, is not listed with that reason"
+fi
 ((total == $(grep -c '^kind: ' "${work}/import.yaml"))) || vlab::die "the output was not read as a whole"
 vlab::log "$(jq -r '[.items[].kind] | group_by(.) | map("\(length) \(.[0])") | join(", ")' "${work}/import.json")"
 

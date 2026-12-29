@@ -103,14 +103,26 @@ func (m *SonicBackend) ImportConfig(ctx context.Context) (*switchcommand.ImportR
 		// The cause could carry a row.
 		return nil, errors.New("CONFIG_DB could not be read as one consistent snapshot; run the import again")
 	}
-	step, err := m.NewHostNative().ReadMakeStep()
-	return ImportSnapshot(db, step, err), nil
+	native := m.NewHostNative()
+	h := ImportHost{Accepts: func(q host.Request) error { return native.Accepts(ctx, q) }}
+	h.MakeStep, h.MakeStepErr = native.ReadMakeStep()
+	return ImportSnapshot(db, h), nil
 }
 
-// ImportSnapshot imports a snapshot of CONFIG_DB, keyed TABLE|key, with the
-// switchlet's chrony setting makeStep, or makeStepErr when it is unknown.
-func ImportSnapshot(db map[string]map[string]string, makeStep *host.NTPMakeStep, makeStepErr error) *switchcommand.ImportReport {
-	i := &importer{db: db, vlanMembers: newNetworkVLANMembers(db), makeStep: makeStep, makeStepErr: makeStepErr, report: &switchcommand.ImportReport{},
+// ImportHost is what an import knows of the switch besides CONFIG_DB.
+type ImportHost struct {
+	// MakeStep is the switchlet's chrony setting; MakeStepErr says why it is
+	// unknown.
+	MakeStep    *host.NTPMakeStep
+	MakeStepErr error
+	// Accepts says why the switch would refuse host settings although they
+	// are those in CONFIG_DB. Nil when there is no switch to ask.
+	Accepts func(host.Request) error
+}
+
+// ImportSnapshot imports a snapshot of CONFIG_DB, keyed TABLE|key.
+func ImportSnapshot(db map[string]map[string]string, h ImportHost) *switchcommand.ImportReport {
+	i := &importer{db: db, vlanMembers: newNetworkVLANMembers(db), host: h, report: &switchcommand.ImportReport{},
 		covered: vlanChangeDB{}, why: vlanChangeDB{}, count: map[string]int{}, accepted: map[string]bool{}, bgpPeerSpecs: map[string]*api.SwitchBGPPeerSpec{}}
 	for _, s := range importSteps() {
 		s.run(i)
@@ -125,8 +137,7 @@ type importer struct {
 	index map[string][]string
 	// vlanMembers answers for every VLAN from one pass over db.
 	vlanMembers *networkVLANMembers
-	makeStep    *host.NTPMakeStep
-	makeStepErr error
+	host        ImportHost
 	report      *switchcommand.ImportReport
 	// covered are the fields that the reported objects hold.
 	covered vlanChangeDB
@@ -490,21 +501,21 @@ func (i *importer) system() {
 	spec := &api.SwitchSystemSpec{}
 	rows, communitySet := vlanChangeDB{}, false
 	if len(db["NTP"]) > 0 || len(db["NTP_SERVER"]) > 0 {
-		s := &host.NTP{Servers: slices.SortedFunc(maps.Keys(db["NTP_SERVER"]), importCompare), MakeStep: i.makeStep}
+		s := &host.NTP{Servers: slices.SortedFunc(maps.Keys(db["NTP_SERVER"]), importCompare), MakeStep: i.host.MakeStep}
 		if s.Servers == nil {
 			s.Servers = []string{}
 		}
-		err := i.makeStepErr
+		err := i.host.MakeStepErr
 		if err != nil {
 			err = fmt.Errorf("whether chronyd may step the clock is not known: %w", err)
 		} else {
-			err = host.SystemUnchanged(db, host.System{NTP: s})
+			err = i.systemUnchanged(db, host.System{NTP: s})
 		}
 		if err != nil {
 			i.refuseHost("SwitchSystem (ntp)", err, "NTP|", "NTP_SERVER|")
 		} else {
 			spec.NTP = &api.SystemNTP{Servers: s.Servers, AdminState: "enabled", DHCP: "enabled", ServerRole: "disabled", SourceInterface: "eth0"}
-			if m := i.makeStep; m != nil {
+			if m := i.host.MakeStep; m != nil {
 				spec.NTP.MakeStep = &api.NTPMakeStep{ThresholdSeconds: m.ThresholdSeconds, Limit: m.Limit}
 			}
 			for _, f := range []string{"admin_state", "dhcp", "server_role", "src_intf", "vrf", "authentication"} {
@@ -518,7 +529,7 @@ func (i *importer) system() {
 	if len(db["SNMP"]) > 0 || len(db["SNMP_COMMUNITY"]) > 0 || len(db["SNMP_USER"]) > 0 {
 		s, err := importSNMP(db)
 		if err == nil {
-			err = host.SystemUnchanged(db, host.System{SNMP: s})
+			err = i.systemUnchanged(db, host.System{SNMP: s})
 		}
 		if err != nil {
 			i.refuseHost("SwitchSystem (snmp)", err, "SNMP|", "SNMP_COMMUNITY|", "SNMP_USER|")
@@ -580,6 +591,22 @@ func importSNMP(db host.Database) (*host.SNMP, error) {
 	return out, nil
 }
 
+// systemUnchanged returns nil when s is what db holds and the switch would
+// accept it.
+func (i *importer) systemUnchanged(db host.Database, s host.System) error {
+	if err := host.SystemUnchanged(db, s); err != nil {
+		return err
+	}
+	return i.hostAccepts(host.Request{Kind: "System", System: &s})
+}
+
+func (i *importer) hostAccepts(q host.Request) error {
+	if i.host.Accepts == nil {
+		return nil
+	}
+	return i.host.Accepts(q)
+}
+
 // refuseHost is refuse for host settings, whose rows no planner names.
 func (i *importer) refuseHost(what string, err error, prefixes ...string) {
 	for key, row := range i.db {
@@ -598,7 +625,11 @@ func (i *importer) management() {
 	if len(m.Addresses) == 0 {
 		return
 	}
-	if err := host.ManagementUnchanged(db, m); err != nil {
+	err := host.ManagementUnchanged(db, m)
+	if err == nil {
+		err = i.hostAccepts(host.Request{Kind: "Management", Management: &m})
+	}
+	if err != nil {
 		i.refuseHost("SwitchManagement", err, "MGMT_INTERFACE|eth0|")
 		return
 	}
