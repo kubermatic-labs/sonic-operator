@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,7 +50,6 @@ type SonicBackend struct {
 	saveConfig  func(context.Context) *swtypes.Status
 	versionInfo func() (map[string]string, error)
 	configMutex sync.Mutex
-	configDirty bool                 // A failed write/save may leave Redis and persisted config inconsistent.
 	journalSync func(*os.File) error // Optional directory fsync implementation.
 
 	readSavedPortConfig func() ([]byte, error) // Optional local saved-file reader for tests.
@@ -376,20 +374,6 @@ func (m *SonicBackend) ListInterfaces(ctx context.Context) (*swtypes.InterfaceLi
 	}, nil
 }
 
-func (m *SonicBackend) SaveConfig(ctx context.Context) *swtypes.Status {
-	unlock, status := m.lockOrdinaryConfig(ctx)
-	if status != nil {
-		return status
-	}
-	defer unlock()
-	m.configDirty = true
-	if status := m.saveConfigLocked(ctx); status != nil && status.Code != 0 {
-		return status
-	}
-	m.configDirty = false
-	return nil
-}
-
 // saveConfigLocked is for callers already holding configMutex and, when
 // configured, the journal lock. Authority recovery intentionally bypasses the
 // ordinary pending guard while persisting its own recorded operation.
@@ -436,16 +420,6 @@ func saveConfigViaDBus(ctx context.Context, callWithContext func(context.Context
 
 	log.Printf("Config saved successfully via D-Bus")
 	return nil
-}
-
-func (m *SonicBackend) SetInterfaceAdminStatus(ctx context.Context, iface *swtypes.Interface) (*swtypes.Interface, *swtypes.Status) {
-	if iface == nil {
-		return nil, errors.NewErrorStatus(errors.BAD_REQUEST, "interface cannot be nil")
-	}
-	if _, err := swtypes.ValidateDeviceStatusStr(string(iface.AdminStatus)); err != nil {
-		return nil, errors.NewErrorStatus(errors.BAD_REQUEST, err.Error())
-	}
-	return m.setInterfaceField(ctx, iface, "admin_status", string(iface.AdminStatus))
 }
 
 func (m *SonicBackend) GetInterface(ctx context.Context, iface *swtypes.Interface) (*swtypes.Interface, *swtypes.Status) {
@@ -722,134 +696,5 @@ func (m *SonicBackend) ListPorts(ctx context.Context) (*swtypes.PortList, *swtyp
 		},
 		Items:  ports,
 		Status: swtypes.Status{Code: 0, Message: "ok"},
-	}, nil
-}
-
-func (m *SonicBackend) SetInterfaceAliasName(ctx context.Context, iface *swtypes.Interface) (*swtypes.Interface, *swtypes.Status) {
-	if iface == nil {
-		return nil, errors.NewErrorStatus(errors.BAD_REQUEST, "interface cannot be nil")
-	}
-	return m.setInterfaceField(ctx, iface, "alias", iface.AliasName)
-}
-
-// Both setters validate against the same CONFIG_DB snapshot and write only a
-// changed field. Admin persistence is also independently checked on no-op calls.
-// In particular, an admin update never writes an alias.
-//
-//nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
-func (m *SonicBackend) setInterfaceField(ctx context.Context, iface *swtypes.Interface, field, desired string) (*swtypes.Interface, *swtypes.Status) {
-	var ifaceName string
-	var err error
-
-	if iface == nil || iface.Name == "" {
-		return nil, errors.NewErrorStatus(errors.BAD_REQUEST, "interface name cannot be empty")
-	}
-	if !strings.HasPrefix(iface.Name, "Ethernet") && !strings.HasPrefix(iface.Name, "eth") {
-		return nil, errors.NewErrorStatus(errors.BAD_REQUEST, "invalid interface name. Must start with 'Ethernet' or 'eth'")
-	}
-	if strings.HasPrefix(iface.Name, "eth") {
-		ifaceName, err = swtypes.AbstractNameToNativeName(iface.Name)
-		if err != nil {
-			return nil, errors.NewErrorStatus(errors.BAD_REQUEST, fmt.Sprintf("failed to convert abstract name to native name: %v", err))
-		}
-	} else {
-		ifaceName = iface.Name
-	}
-	if _, valid := ethernetNumber(ifaceName); !valid {
-		return nil, errors.NewErrorStatus(errors.BAD_REQUEST, "invalid native interface name")
-	}
-	abstractName, err := swtypes.NativeNameToAbstractName(ifaceName)
-	if err != nil || (strings.HasPrefix(iface.Name, "eth") && abstractName != iface.Name) {
-		return nil, errors.NewErrorStatus(errors.BAD_REQUEST, "invalid abstract interface name")
-	}
-	if iface.NativeName != "" && iface.NativeName != ifaceName {
-		return nil, errors.NewErrorStatus(errors.BAD_REQUEST, "interface native identity mismatch")
-	}
-	// SaveConfig persists the whole DB, so serialize setters and retain uncertain
-	// persistence across requests rather than treating matching Redis values as saved.
-	unlock, status := m.lockOrdinaryConfig(ctx)
-	if status != nil {
-		return nil, status
-	}
-	defer unlock()
-
-	configDB, err := m.Connect("CONFIG_DB")
-	if err != nil {
-		return nil, errors.NewErrorStatus(errors.BAD_REQUEST, fmt.Sprintf("failed to connect to CONFIG_DB: %v", err))
-	}
-
-	portKey := fmt.Sprintf("PORT|%s", ifaceName)
-	fields, err := configDB.HGetAll(ctx, portKey).Result()
-	if err != nil {
-		return nil, errors.NewErrorStatus(errors.REDIS_KEY_CHECK_FAIL, fmt.Sprintf("failed to get current interface config: %v", err))
-	}
-	if len(fields) == 0 {
-		return nil, errors.NewErrorStatus(errors.NOT_FOUND, fmt.Sprintf("interface %s not found", ifaceName))
-	}
-	current, existed := fields[field]
-	changed := current != desired
-	if changed {
-		m.configDirty = true
-		err = configDB.HSet(ctx, portKey, field, desired).Err()
-		if err != nil {
-			return nil, errors.NewErrorStatus(errors.REDIS_HSET_FAIL, fmt.Sprintf("failed to set %s: %v", field, err))
-		}
-	}
-	if field == "admin_status" && !m.adminPersisted(ifaceName, desired) {
-		m.configDirty = true
-	}
-	if m.configDirty {
-		if status := m.saveConfigLocked(ctx); status != nil && status.Code != 0 {
-			if changed {
-				// Request cancellation must not prevent restoring the pre-write value.
-				rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RedisDefaultTimeout)
-				if existed {
-					err = configDB.HSet(rollbackCtx, portKey, field, current).Err()
-				} else {
-					err = configDB.HDel(rollbackCtx, portKey, field).Err()
-				}
-				cancel()
-				if err != nil {
-					return nil, errors.NewErrorStatus(errors.REDIS_HSET_FAIL, fmt.Sprintf("%s; failed to rollback %s: %v", status.Message, field, err))
-				}
-			}
-			return nil, status
-		}
-		m.configDirty = false
-	}
-	if changed {
-		fields[field] = desired
-	}
-	if field == "admin_status" {
-		// A matching Redis value after a restart cannot hide an interrupted save.
-		// Also reject concurrent target changes rather than returning our old read.
-		persisted := m.adminPersisted(ifaceName, desired)
-		latest, err := configDB.HGetAll(ctx, portKey).Result()
-		if err != nil || !reflect.DeepEqual(latest, fields) || !persisted {
-			m.configDirty = true
-			return nil, errors.NewErrorStatus(errors.SERVER_ERROR, "admin state live/saved verification failed; retry persistence")
-		}
-	}
-
-	applDB, err := m.Connect("APPL_DB")
-	if err != nil {
-		return nil, errors.NewErrorStatus(errors.BAD_REQUEST, fmt.Sprintf("failed to connect to APPL_DB: %v", err))
-	}
-	applKey := fmt.Sprintf("PORT_TABLE:%s", ifaceName)
-	applFields, err := applDB.HGetAll(ctx, applKey).Result()
-	if err != nil {
-		// If state info is not available, use default values
-		applFields = make(map[string]string)
-	}
-
-	return &swtypes.Interface{
-		TypeMeta:                 swtypes.TypeMeta{Kind: swtypes.InterfaceKind},
-		Name:                     abstractName,
-		NativeName:               ifaceName,
-		AliasName:                fields["alias"],
-		AdminStatus:              parseDeviceStatus(fields["admin_status"]),
-		OperationStatus:          parseDeviceStatus(applFields["oper_status"]),
-		AdminPersistenceVerified: field == "admin_status",
-		Status:                   swtypes.Status{Code: 0, Message: "ok"},
 	}, nil
 }

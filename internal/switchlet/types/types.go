@@ -31,28 +31,6 @@ type TypeMeta struct {
 	Kind string `json:"kind"`
 }
 
-func (m *TypeMeta) GetKind() string {
-	return m.Kind
-}
-
-type Object interface {
-	GetKind() string
-	GetName() string
-	GetStatus() Status
-}
-
-type List interface {
-	GetItems() []Object
-	GetStatus() Status
-}
-
-type DeviceMeta struct {
-	LocalMacAddress string `json:"local_mac_address"`
-	Hwsku           string `json:"hwsku"`
-	SonicOSVersion  string `json:"sonic_os_version"`
-	AsicType        string `json:"asic_type"`
-}
-
 type DeviceStatus string
 
 const (
@@ -66,10 +44,6 @@ const (
 	StatusReady
 )
 
-type DeviceSpec struct {
-	Readiness uint32 `json:"readiness"`
-}
-
 type SwitchDevice struct {
 	TypeMeta `json:",inline"`
 
@@ -82,14 +56,6 @@ type SwitchDevice struct {
 	Status Status `json:"status"`
 }
 
-func (d *SwitchDevice) GetName() string {
-	return fmt.Sprintf("%s-%s", "switch", d.LocalMacAddress)
-}
-
-func (d *SwitchDevice) GetStatus() Status {
-	return d.Status
-}
-
 type Interface struct {
 	TypeMeta `json:",inline"`
 
@@ -100,41 +66,14 @@ type Interface struct {
 	MacAddress      string       `json:"mac_address"`
 	OperationStatus DeviceStatus `json:"operation_status"`
 	AdminStatus     DeviceStatus `json:"admin_status"`
-	// AdminPersistenceVerified is response-only evidence from the admin setter's
-	// independent live and saved PORT readback. Observations do not imply ownership.
-	AdminPersistenceVerified bool `json:"admin_persistence_verified,omitempty"`
 
 	Status Status `json:"status"`
-}
-
-func (i *Interface) GetName() string {
-	return i.Name
-}
-
-func (i *Interface) GetNativeName() string {
-	return i.NativeName
-}
-
-func (i *Interface) GetStatus() Status {
-	return i.Status
 }
 
 type InterfaceList struct {
 	TypeMeta `json:",inline"`
 	Items    []Interface `json:"items"`
 	Status   Status      `json:"status"`
-}
-
-func (l *InterfaceList) GetItems() []Object {
-	items := make([]Object, len(l.Items))
-	for i, item := range l.Items {
-		items[i] = &item
-	}
-	return items
-}
-
-func (l *InterfaceList) GetStatus() Status {
-	return l.Status
 }
 
 type InterfaceNeighbor struct {
@@ -148,14 +87,6 @@ type InterfaceNeighbor struct {
 	Status Status `json:"status"`
 }
 
-func (n *InterfaceNeighbor) GetName() string {
-	return n.Name
-}
-
-func (n *InterfaceNeighbor) GetStatus() Status {
-	return n.Status
-}
-
 type Port struct {
 	TypeMeta `json:",inline"`
 	Name     string `json:"name"`
@@ -164,30 +95,10 @@ type Port struct {
 	Status Status `json:"status"`
 }
 
-func (p *Port) GetName() string {
-	return p.Name
-}
-
-func (p *Port) GetStatus() Status {
-	return p.Status
-}
-
 type PortList struct {
 	TypeMeta `json:",inline"`
 	Items    []Port `json:"items"`
 	Status   Status `json:"status"`
-}
-
-func (l *PortList) GetItems() []Object {
-	items := make([]Object, len(l.Items))
-	for i, item := range l.Items {
-		items[i] = &item
-	}
-	return items
-}
-
-func (l *PortList) GetStatus() Status {
-	return l.Status
 }
 
 var (

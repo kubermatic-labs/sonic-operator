@@ -34,9 +34,8 @@ func (b *pausedHostProof) Observe(ctx context.Context, q host.Request) (host.Res
 	}
 }
 
-func TestHealthyHostEnsureAllowsAdminDuringNativeProof(t *testing.T) {
-	f, rdb, _ := hostNetworkFixture(t)
-	f.backend.clientPool["APPL_DB"] = rdb
+func TestHealthyHostEnsureAllowsNetworkWriteDuringNativeProof(t *testing.T) {
+	f, _, request := hostNetworkFixture(t)
 	he, err := host.NewEngine(f.backend.hostJournalDir, f.native)
 	if err != nil {
 		t.Fatal(err)
@@ -53,10 +52,6 @@ func TestHealthyHostEnsureAllowsAdminDuringNativeProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := rdb.HSet(t.Context(), "PORT|Ethernet0", "admin_status", "up").Err(); err != nil {
-		t.Fatal(err)
-	}
-	f.backend.readSavedPortConfig = func() ([]byte, error) { return []byte(`{"PORT":{"Ethernet0":{"admin_status":"up"}}}`), nil }
 	done := make(chan error, 1)
 	go func() {
 		got, err := he.Ensure(t.Context(), q, "repeat")
@@ -68,13 +63,13 @@ func TestHealthyHostEnsureAllowsAdminDuringNativeProof(t *testing.T) {
 	<-barrier.entered
 	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
-	got, st := f.backend.SetInterfaceAdminStatus(ctx, &swtypes.Interface{Name: "Ethernet0", AdminStatus: swtypes.StatusUp})
+	got, st := f.backend.EnsureNetworkResource(ctx, request)
 	close(barrier.release)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if st != nil || got == nil || !got.AdminPersistenceVerified || ctx.Err() != nil {
-		t.Fatalf("healthy Ensure blocked admin during native proof: %+v %+v", got, st)
+	if st != nil || got == nil || !got.PersistenceVerified || ctx.Err() != nil {
+		t.Fatalf("healthy Ensure blocked a network write during native proof: %+v %+v", got, st)
 	}
 	after, _ := os.Stat(path)
 	latest, _ := os.ReadFile(path)
@@ -138,11 +133,10 @@ func (f *signaledWriterFence) WithMutation(ctx context.Context, fn func() error)
 	})
 }
 
-func TestSlowHostGetSupervisorAllowsAdmin(t *testing.T) {
+func TestSlowHostGetSupervisorAllowsNetworkWrite(t *testing.T) {
 	for _, operation := range []string{"tick", "boot"} {
 		t.Run(operation, func(t *testing.T) {
-			f, rdb, _ := hostNetworkFixture(t)
-			f.backend.clientPool["APPL_DB"] = rdb
+			f, _, request := hostNetworkFixture(t)
 			cfg := combinedFixture(t, f)
 			reader := &slowHostReader{Backend: f.native, entered: make(chan struct{}), release: make(chan struct{})}
 			he, err := host.NewEngine(cfg.JournalDir, reader)
@@ -177,15 +171,11 @@ func TestSlowHostGetSupervisorAllowsAdmin(t *testing.T) {
 			}()
 			defer func() { <-supervisorDone }()
 			<-fence.entered
-			if err := rdb.HSet(t.Context(), "PORT|Ethernet0", "admin_status", "up").Err(); err != nil {
-				t.Fatal(err)
-			}
-			f.backend.readSavedPortConfig = func() ([]byte, error) { return []byte(`{"PORT":{"Ethernet0":{"admin_status":"up"}}}`), nil }
 			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 			defer cancel()
-			got, st := f.backend.SetInterfaceAdminStatus(ctx, &swtypes.Interface{Name: "Ethernet0", AdminStatus: swtypes.StatusUp})
-			if st != nil || got == nil || !got.AdminPersistenceVerified || ctx.Err() != nil {
-				t.Fatalf("supervisor waiting on host Get blocked admin: %+v %+v %v", got, st, ctx.Err())
+			got, st := f.backend.EnsureNetworkResource(ctx, request)
+			if st != nil || got == nil || !got.PersistenceVerified || ctx.Err() != nil {
+				t.Fatalf("supervisor waiting on host Get blocked a network write: %+v %+v %v", got, st, ctx.Err())
 			}
 			if _, err := os.Stat(filepath.Join(cfg.JournalDir, "host.json")); !os.IsNotExist(err) {
 				t.Fatal("read-only probe published host state")
@@ -197,8 +187,7 @@ func TestSlowHostGetSupervisorAllowsAdmin(t *testing.T) {
 // The reader's own fence: a Get of an idle switch leaves the host record lock
 // to the supervisor, whose tick neither waits nor fails the Get.
 func TestHostGetLeavesRecordLockToSupervisor(t *testing.T) {
-	f, rdb, _ := hostNetworkFixture(t)
-	f.backend.clientPool["APPL_DB"] = rdb
+	f, _, _ := hostNetworkFixture(t)
 	cfg := combinedFixture(t, f)
 	reader := &pausedHostProof{Backend: f.native, entered: make(chan struct{}), release: make(chan struct{})}
 	he, err := host.NewEngine(cfg.JournalDir, reader)

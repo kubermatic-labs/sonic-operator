@@ -36,6 +36,27 @@ func networkEngineFixture(t *testing.T) (*SonicBackend, *redis.Client, *swtypes.
 	return m, db, &swtypes.NetworkRequest{Kind: "VRF", OwnerID: "uid-1", Spec: json.RawMessage(`{"name":"VrfTest"}`)}, &saves
 }
 
+// hasPendingNetwork reports whether the network journal holds a change whose
+// persistence is not confirmed.
+func hasPendingNetwork(t *testing.T, m *SonicBackend) bool {
+	t.Helper()
+	j, err := m.lockNetworkJournal(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.close()
+	state, err := loadNetworkJournal(j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range state.Records {
+		if r.Pending != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func TestNetworkEngineReadAndPreservation(t *testing.T) {
 	m, db, req, saves := networkEngineFixture(t)
 	if err := db.HSet(t.Context(), "VRF|VrfTest", "unmanaged_secret", "never-journal-this").Err(); err != nil {
@@ -82,11 +103,8 @@ func TestNetworkEnginePendingRestartAndGuards(t *testing.T) {
 	if st == nil || !got.ConfigurationVerified || got.PersistenceVerified {
 		t.Fatalf("save failure: %+v %+v", got, st)
 	}
-	if st := m.SaveConfig(t.Context()); st == nil {
-		t.Fatal("ordinary save bypassed pending network")
-	}
-	if _, st := m.SetInterfaceAliasName(t.Context(), &swtypes.Interface{Name: "Ethernet0", AliasName: "x"}); st == nil {
-		t.Fatal("setter bypassed pending network")
+	if !hasPendingNetwork(t, m) {
+		t.Fatal("failed save cleared pending network")
 	}
 	restarted := &SonicBackend{networkJournalDir: m.networkJournalDir, clientPool: map[string]*redis.Client{"CONFIG_DB": db}, planNetwork: m.planNetwork, saveConfig: func(context.Context) *swtypes.Status { return nil }}
 	got, st = restarted.GetNetworkResource(t.Context(), req)
@@ -96,6 +114,30 @@ func TestNetworkEnginePendingRestartAndGuards(t *testing.T) {
 	got, st = restarted.EnsureNetworkResource(t.Context(), req)
 	if st != nil || !got.PersistenceVerified {
 		t.Fatalf("recovery: %+v %+v", got, st)
+	}
+}
+
+func TestHostPendingBlocksNetworkWrites(t *testing.T) {
+	m, db, req, saves := networkEngineFixture(t)
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pending := filepath.Join(dir, "host.json")
+	if err := os.WriteFile(pending, []byte(`{"pending":{"id":"pending"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ConfigureHostJournal(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, st := m.EnsureNetworkResource(t.Context(), req); st == nil || *saves != 0 || db.DBSize(t.Context()).Val() != 0 {
+		t.Fatalf("network writer can strand management rollback behind new network work: %+v saves=%d", st, *saves)
+	}
+	if err := os.Remove(pending); err != nil {
+		t.Fatal(err)
+	}
+	if _, st := m.EnsureNetworkResource(t.Context(), req); st != nil || *saves != 1 {
+		t.Fatalf("network write refused without pending host work: %+v saves=%d", st, *saves)
 	}
 }
 
@@ -159,11 +201,9 @@ func TestNetworkEngineCASRejection(t *testing.T) {
 	if db.Exists(t.Context(), "VRF|VrfTest").Val() != 0 {
 		t.Fatal("CAS applied despite unrelated write")
 	}
-	unlock, err := m.guardNetworkWrites(t.Context())
-	if err != nil {
-		t.Fatalf("definite CAS rejection wedged journal: %v", err)
+	if hasPendingNetwork(t, m) {
+		t.Fatal("definite CAS rejection wedged journal")
 	}
-	unlock()
 }
 
 func TestNetworkEngineForeignReadAndProbeError(t *testing.T) {

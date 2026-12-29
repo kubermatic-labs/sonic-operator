@@ -42,13 +42,6 @@ func SwitchConfigOwnershipFromProto(o *pb.SwitchConfigOwnership) *SwitchConfigOw
 	return out
 }
 
-func ValidateDeviceStatusStr(status string) (string, error) {
-	if status != "up" && status != "down" {
-		return "", fmt.Errorf("invalid device status: %s, it has to be 'up' or 'down'", status)
-	}
-	return status, nil
-}
-
 func DeviceStatusToAPIAdminState(deviceStatus DeviceStatus) (api.AdminState, error) {
 	switch deviceStatus {
 	case StatusUp:

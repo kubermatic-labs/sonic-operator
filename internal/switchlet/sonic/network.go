@@ -1122,7 +1122,6 @@ func (m *SonicBackend) finishNetwork(ctx context.Context, j *vlanAuthorityJourna
 		if err := m.networkPreflight(ctx, plan); err != nil {
 			return fail("network preflight failed: " + err.Error())
 		}
-		m.configDirty = true
 		from := p.Before
 		if p.BufferReapply {
 			// Force an HSET notification for every qualified owned field. The
@@ -1241,7 +1240,6 @@ func (m *SonicBackend) finishNetwork(ctx context.Context, j *vlanAuthorityJourna
 			m.txnPersistChecks = append(m.txnPersistChecks, plan.Persisted)
 		}
 	} else {
-		m.configDirty = true
 		if st := m.saveConfigLocked(ctx); st != nil && st.Code != 0 {
 			return fail("network persistence pending; save failed or outcome uncertain")
 		}
@@ -1282,6 +1280,5 @@ func (m *SonicBackend) finishNetwork(ctx context.Context, j *vlanAuthorityJourna
 		r.EVPNMappings = oldMappings
 		return fail("network save acknowledged but completion durability uncertain; retry")
 	}
-	m.configDirty = false
 	return m.observeNetwork(written(ctx), db, plan, r)
 }

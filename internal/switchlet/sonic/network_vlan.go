@@ -446,7 +446,6 @@ func (m *SonicBackend) writeNetworkVLANs(ctx context.Context, j *vlanAuthorityJo
 		if reflect.DeepEqual(from, to) {
 			return -1, nil
 		}
-		m.configDirty = true
 		// The rows the records owned before cover a move whose removal was
 		// written in an earlier attempt.
 		covered := vlanChangeDB{}
@@ -851,7 +850,6 @@ func (m *SonicBackend) deleteNetworkVLANClaim(ctx context.Context, j *vlanAuthor
 		return fmt.Errorf("network journal update before delete: %w", err)
 	}
 	if len(members) > 0 {
-		m.configDirty = true
 		applied, err := m.casVLANChange(ctx, raw, members, vlanChangeDB{})
 		if err != nil {
 			return fmt.Errorf("remove VLAN members: write outcome uncertain: %w", err)
@@ -866,7 +864,6 @@ func (m *SonicBackend) deleteNetworkVLANClaim(ctx context.Context, j *vlanAuthor
 		}
 	}
 	if len(vlans) > 0 {
-		m.configDirty = true
 		current, raw, err := m.vlanChangeSnapshot(ctx)
 		if err != nil {
 			return err
