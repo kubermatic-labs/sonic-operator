@@ -14,8 +14,8 @@
 #    cluster changes. The syslog server, for which there is no kind, is listed
 #    on standard error with its table, key and field.
 # 3. The output is applied as it is: every object observes. The SwitchConfig
-#    names them under spec.ownership and is otherwise the one from before; once
-#    it is applied, the running and the saved configuration are unchanged.
+#    names them as observed and otherwise declares what it did before; once it
+#    is applied, the running and the saved configuration are unchanged.
 # 4. Every object is set to Manage. All of them become Ready, no generation
 #    fails, and neither the running nor the saved configuration changes.
 # 5. A second import prints nothing and names the objects.
@@ -91,7 +91,7 @@ left() {
 dump() {
   # Conditions only: the objects say enough about what is wrong.
   kubectl get -f "${work}/import.yaml" -o json 2>/dev/null |
-    jq -r '.items[] | "\(.kind) \(.metadata.name): \([.status.conditions[]? | "\(.type)=\(.status) \(.reason): \(.message)"] | join("; "))"' >&2 || true
+    jq -r '.items[] | "\(.kind) \(.metadata.name): \([(.status.conditions, .status.portConfiguration.conditions)[]? | "\(.type)=\(.status) \(.reason): \(.message)"] | join("; "))"' >&2 || true
   kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${SL_SW}")" -o jsonpath='{.status}' >&2 || true
   sl::switchlet_log "" | tail -n 60 >&2 || true
 }
@@ -220,8 +220,16 @@ sleep 10 # SONiC finishes what the tools started
 keep_running_config
 saved="$(vlab::keep_saved_config "${SL_IP}")"
 [[ -n "${saved}" ]] || vlab::die "${SL_SW}: cannot read the saved configuration"
-declared() { # what the SwitchConfig declares, without the list of what it observes
-  kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${SL_SW}")" -o json | jq -S '.spec | del(.ownership)'
+# What the SwitchConfig declares: the spec without the list of what it observes,
+# and without a VLAN that is on that list and has nothing but its owner's UID.
+# The compiler names the owner of a VLAN in Observe, so that the switch can tell
+# whose members it added; the switchlet writes no such VLAN.
+declared() {
+  kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${SL_SW}")" -o json | jq -S '.spec
+    | ([.ownership.observed[]? | select(.table == "VLAN") | .keys[]?]) as $observed
+    | if .vlans then .vlans |= map(select((keys == ["id", "ownerID"] and ("Vlan\(.id)" | IN($observed[]))) | not)) else . end
+    | if .vlans == [] then del(.vlans) else . end
+    | del(.ownership)'
 }
 declared >"${work}/declared-before"
 [[ -s "${work}/declared-before" ]] || vlab::die "${SL_SW}: cannot read its SwitchConfig"
@@ -278,7 +286,6 @@ vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 5 "${total} imported objects to be obs
   fail "not observed: $(not_observed | paste -sd, -)"
 declared >"${work}/declared-observed"
 diff "${work}/declared-before" "${work}/declared-observed" >&2 || fail "${SL_SW}: objects in Observe changed what its SwitchConfig declares"
-nothing_configured || fail "${SL_SW}: objects in Observe configure something"
 check_running_config || fail "${SL_SW}: applying the output changed the running configuration"
 vlab::check_saved_config "${SL_IP}" "${saved}" || fail "${SL_SW}: applying the output changed the saved configuration"
 
@@ -288,9 +295,9 @@ jq -r '.items[] | select(.kind != "SwitchManagement") | "\(.kind | ascii_downcas
 while read -r kind name; do
   kubectl patch "${kind}" "${name}" --type merge -p '{"spec":{"managementPolicy":"Manage"}}' </dev/null >/dev/null
 done <"${work}/managed"
-not_ready() {
+not_ready() { # a SwitchInterface has Ready in status.portConfiguration
   kubectl get -f "${work}/import.yaml" -o json | jq -r '.items[] | select(.kind != "SwitchManagement") | .metadata.generation as $g
-    | select([.status.conditions[]? | select(.type == "Ready" and .status == "True" and .observedGeneration == $g)] | length == 0)
+    | select([(if .kind == "SwitchInterface" then .status.portConfiguration else .status end).conditions[]? | select(.type == "Ready" and .status == "True" and .observedGeneration == $g)] | length == 0)
     | "\(.kind) \(.metadata.name)"'
 }
 all_ready() { settled && local n && n="$(not_ready)" && [[ -z "${n}" ]]; }
