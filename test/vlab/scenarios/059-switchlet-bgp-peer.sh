@@ -2,31 +2,35 @@
 
 # SPDX-License-Identifier: Apache-2.0
 
-# Scenario: a BGP peer that is Up in the first generation of a switchlet.
+# Scenario: the FRR mode of the base configuration, set by the generated ZTP
+# script, and a BGP peer that is Up in the first generation of a switchlet.
 #
 # On the switchlet leaf from 050 (enrolled first if it is not) and the first
 # spine, which share a link on their first front-panel port:
 #
-# 1. The leaf gets what a base configuration with frrMode Unified leaves: FRR
-#    in unified mode and no BGP configuration. The lab starts the switches in
-#    traditional mode, with the image's preset peers. This takes a config
-#    reload. The spine gets an address on the link and, in vtysh, the leaf as
-#    neighbor. Its FRR mode stays as it is.
-# 2. While the leaf's switchlet is stopped, a SwitchL3Interface, a SwitchBGP with
-#    a prefix and a SwitchBGPPeer with adminState Up are compiled into its
-#    SwitchConfig. Then the leaf boots for the first time (sl::first_boot),
-#    with SONiC container access for the FRR checks, as its ZTP script installs
-#    the switchlet.
+# 1. The leaf loses its routing configuration, as a switch that is installed
+#    without a routing preset: the image's presets are what the ZTP script
+#    refuses to change the FRR mode over. This takes a config reload. FRR stays
+#    in traditional mode, in which the lab starts the switches. The spine gets
+#    an address on the link and, in vtysh, the leaf as neighbor. Its FRR mode
+#    stays as it is.
+# 2. The leaf gets spec.baseConfiguration.frrMode Unified. While its switchlet
+#    is stopped, a SwitchL3Interface, a SwitchBGP with a prefix and a
+#    SwitchBGPPeer with adminState Up are compiled into its SwitchConfig. Then
+#    the leaf boots for the first time (sl::first_boot): its ZTP script
+#    switches FRR to unified mode, running and saved, and installs the
+#    switchlet, with SONiC container access for the FRR checks.
 # 3. That generation is applied at the first try: no failed generation, the
 #    peer is enabled in CONFIG_DB and config_db.json, FRR has its filter and
 #    its prefix limit, and the session to the spine is established.
 #
 # EVPN peers are not covered: the lab has no hardware evidence for an L2VNI.
 #
-# At the end, also on failure, the objects are deleted, the leaf's
-# config_db.json from before the scenario is reloaded and the leaf enrolls
-# once more, so 060 finds it as 050 left it. The spine's neighbor and address are removed. What cannot be cleaned up is named
-# in LEFT ON lines of scenarios/switchlet-bgp-peer-cleanup.log in the
+# At the end, also on failure, the objects and the base configuration are
+# deleted, the leaf's config_db.json from before the scenario is reloaded and
+# the leaf enrolls once more, so 060 finds it as 050 left it. The spine's
+# neighbor and address are removed. What cannot be cleaned up is named in
+# LEFT ON lines of scenarios/switchlet-bgp-peer-cleanup.log in the
 # artifacts, and the scenario exits VLAB_UNCLEAN_CODE.
 # vlab-scenario-kill-after: 1800
 
@@ -82,7 +86,7 @@ fail() {
 }
 
 # reload_config MODE: with the switchlet stopped, loads the leaf's configuration:
-# "unified" is config_db.json in unified mode without BGP configuration,
+# "bare" is config_db.json in traditional mode without routing configuration,
 # "backup" the copy from before the scenario. A transaction that is in flight
 # is rolled back first, by the rollback watchdog.
 reload_config() {
@@ -107,12 +111,15 @@ import json, os, sys
 path = sys.argv[1]
 with open(path) as f:
     db = json.load(f)
-for table in [t for t in db if t.startswith(("BGP", "ROUTE_MAP", "PREFIX"))]:
+# What the ZTP script counts as routing configuration (frr-mode-check).
+routing = ("BGP", "STATIC_ROUTE", "VRF", "VXLAN", "ROUTE", "PREFIX", "INTERFACE", "LOOPBACK_INTERFACE",
+           "VLAN_INTERFACE", "PORTCHANNEL_INTERFACE", "VLAN_SUB_INTERFACE")
+for table in [t for t in db if t.startswith(routing)]:
     del db[table]
 db["BGP_DEVICE_GLOBAL"] = {"STATE": {"idf_isolation_state": "unisolated", "tsa_enabled": "false", "wcmp_enabled": "false"}}
 meta = db["DEVICE_METADATA"]["localhost"]
-meta.pop("bgp_asn", None)
-meta.update(frr_mgmt_framework_config="true", docker_routing_config_mode="unified")
+for field in ("bgp_asn", "frr_mgmt_framework_config", "docker_routing_config_mode"):
+    meta.pop(field, None)
 with open(path + ".vlab", "w") as f:
     json.dump(db, f, indent=4, sort_keys=True)
 os.replace(path + ".vlab", path)
@@ -139,6 +146,22 @@ main "$@"
 EOF
 }
 daemon_runs() { grep -qE "^$1 +RUNNING" <<<"$(vlab::ssh "${SL_IP}" "docker exec bgp supervisorctl status" 2>/dev/null </dev/null | tr -d '\r')"; }
+# frr_mode prints the two fields of the FRR mode, running and saved.
+frr_mode() {
+  vlab::ssh "${SL_IP}" "sudo python3 -" <<'EOF' | tr -d '\r'
+import json, subprocess
+live = json.loads(subprocess.check_output(["sonic-cfggen", "-d", "--print-data"], stderr=subprocess.DEVNULL))
+with open("/etc/sonic/config_db.json") as f:
+    saved = json.load(f)
+for name, db in (("running", live), ("saved", saved)):
+    meta = db["DEVICE_METADATA"]["localhost"]
+    print(name, meta.get("frr_mgmt_framework_config"), meta.get("docker_routing_config_mode"), end=" ")
+EOF
+}
+remove_base() { # the lab's switches have no base configuration
+  [[ -z "$(sl::switch_field "${SL_SW}" '{.spec.baseConfiguration}')" ]] ||
+    kubectl patch switch "${SL_SW}" --type=json -p '[{"op": "remove", "path": "/spec/baseConfiguration"}]' >/dev/null
+}
 port_up() { [[ "$(vlab::ssh "${SL_IP}" "sonic-db-cli APPL_DB HGET 'PORT_TABLE:${port}' oper_status" </dev/null | tr -d '\r')" == up ]]; }
 
 REPORT="${VLAB_ARTIFACTS_DIR}/scenarios/switchlet-bgp-peer-cleanup.log"
@@ -172,9 +195,10 @@ cleanup() {
     kubectl delete switchbgppeer/"${P}" switchbgp/"${P}" switchl3interface/"${P}" --ignore-not-found --wait=false >/dev/null
     vlab::wait_for 120 5 "the scenario's objects to go" objects_gone ||
       left "${SL_SW}" "the objects ${P} in the cluster. Manual step: find out what holds their finalizers and delete switchbgppeer, switchbgp and switchl3interface ${P}"
+    remove_base || left "${SL_SW}" "spec.baseConfiguration of its Switch object. Manual step: remove it"
     restore="Manual step: on the switch, stop ${SL_UNIT}, wait until its transaction journal has no \"entry\", copy ${BACKUP} to /etc/sonic/config_db.json, run 'sudo config reload -y' and remove ${BACKUP}; then enroll the leaf again with 050"
     if ! reload_config backup; then
-      left "${SL_SW}" "the configuration of the scenario (unified FRR mode, no preset BGP). ${restore}"
+      left "${SL_SW}" "the configuration of the scenario (no preset routing, perhaps unified FRR mode). ${restore}"
     elif ! vlab::wait_for 300 10 "bgpcfgd on ${SL_SW}" daemon_runs bgpcfgd; then
       left "${SL_SW}" "bgp does not run bgpcfgd after the configuration was put back. ${restore}"
     # sl::first_boot exits on failure.
@@ -213,6 +237,7 @@ spine_port="$(first_port "${SPINE_IP}")"
 [[ "$(vlab::ssh "${SL_IP}" "sudo test -e ${BACKUP} && echo yes || echo no" | tr -d '\r')" == no ]] ||
   vlab::die "${SL_SW}: ${BACKUP} is left from an earlier run that could not restore the leaf; restore it first"
 objects_gone || vlab::die "objects ${P} exist before the scenario"
+[[ -z "$(sl::switch_field "${SL_SW}" '{.spec.baseConfiguration}')" ]] || vlab::die "${SL_SW}: it has a base configuration before the scenario"
 [[ -z "$(sc '{.spec.bgp[*].localASN}')" ]] || vlab::die "${SL_SW}: its SwitchConfig has BGP before the scenario"
 
 # The FRR checks need the container access of the ZTP script's flags.
@@ -232,13 +257,17 @@ spine_neighbor=yes
 vtysh_on "${SPINE_IP}" "configure terminal" "router bgp ${spine_asn}" "neighbor ${LEAF_ADDR} remote-as ${LEAF_ASN}" \
   "address-family ipv4 unicast" "neighbor ${LEAF_ADDR} activate" >&2
 
-vlab::log "1. ${SL_SW}: unified FRR mode without BGP configuration (config reload)"
+vlab::log "1. ${SL_SW}: traditional FRR mode without routing configuration (config reload)"
 leaf_changed=yes
-reload_config unified || vlab::die "${SL_SW}: loading the base configuration failed"
-vlab::wait_for 300 10 "frrcfgd on ${SL_SW}" daemon_runs frrcfgd || vlab::die "${SL_SW}: bgp does not run frrcfgd in unified mode"
+reload_config bare || vlab::die "${SL_SW}: loading the configuration without routing failed"
+vlab::wait_for 300 10 "bgpcfgd on ${SL_SW}" daemon_runs bgpcfgd || vlab::die "${SL_SW}: bgp does not run bgpcfgd in traditional mode"
+! daemon_runs frrcfgd || vlab::die "${SL_SW}: bgp runs frrcfgd before the ZTP script; the scenario proves nothing"
+mode="$(frr_mode)"
+[[ "${mode}" =~ ^running\ (None|false)\ (None|separated)\ saved\ (None|false)\ (None|separated)\ $ ]] || vlab::die "${SL_SW}: FRR is not in traditional mode before the ZTP script: ${mode}"
 vlab::wait_for 180 5 "${SL_SW}: ${port} up" port_up || vlab::die "${SL_SW}: ${port} is not up after the reload"
 
 # 2. The first generation, complete before the switch reads it.
+kubectl patch switch "${SL_SW}" --type=merge -p '{"spec": {"baseConfiguration": {"frrMode": "Unified"}}}' >/dev/null
 kubectl apply -f - >/dev/null <<EOF
 apiVersion: sonic.k8c.io/v1alpha1
 kind: SwitchL3Interface
@@ -285,11 +314,16 @@ spec:
 EOF
 compiled() {
   [[ "$(sc '{.spec.bgpPeers[*].address} {.spec.bgpPeers[*].adminState} {.spec.bgp[*].prefixes[*]}')" == "${SPINE_ADDR} Up 192.0.2.0/30" &&
-    "$(sc '{.spec.l3Interfaces[*].addresses[*]}')" == *"${LEAF_ADDR}/30"* ]]
+    "$(sc '{.spec.l3Interfaces[*].addresses[*]}')" == *"${LEAF_ADDR}/30"* && "$(sc '{.spec.system.frrMode}')" == Unified ]]
 }
 vlab::wait_for 120 3 "a SwitchConfig of ${SL_SW} with the peer Up" compiled || fail "${SL_SW}: the SwitchConfig does not have the peer"
 vlab::log "2. ${SL_SW}: first boot with generation $(sc '{.metadata.generation}'), which has the peer ${SPINE_ADDR} Up"
 sl::first_boot
+mode="$(frr_mode)"
+[[ "${mode}" == "running true unified saved true unified " ]] || fail "${SL_SW}: the ZTP script did not set the FRR mode: ${mode}"
+daemon_runs frrcfgd || fail "${SL_SW}: bgp does not run frrcfgd after the ZTP script"
+! daemon_runs bgpcfgd || fail "${SL_SW}: bgp still runs bgpcfgd after the ZTP script"
+vlab::log "2. ${SL_SW}: its ZTP script switched FRR to unified mode"
 # The new provisioning generation has a new SwitchConfig.
 sl::wait_applied "${SL_SW}" "" "${SL_SW}: the first generation, with the peer Up"
 
@@ -308,4 +342,4 @@ established() {
 }
 vlab::wait_for 180 5 "${SL_SW}: the session to ${SPINE_ADDR}" established || fail "${SL_SW}: the BGP session to ${SPINE} is not established"
 
-vlab::log "PASS: ${SL_SW}: the first generation of its switchlet created the BGP peer ${SPINE_ADDR} with its policy and enabled it, and the session to ${SPINE} is established"
+vlab::log "PASS: ${SL_SW}: its ZTP script set FRR mode Unified; the first generation of its switchlet created the BGP peer ${SPINE_ADDR} with its policy and enabled it, and the session to ${SPINE} is established"

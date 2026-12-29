@@ -17,8 +17,8 @@
 #
 # The leaf is not reinstalled: it keeps its configuration, and a stub prints
 # the lab serial number SONiC-VS does not have (decode-syseeprom). The base
-# configuration (spec.baseConfiguration) is not covered: the lab's switches
-# carry the image's preset routing, which it refuses.
+# configuration (spec.baseConfiguration) is covered by 049 (breakouts) and 059
+# (FRR mode).
 
 set -euo pipefail
 
