@@ -80,7 +80,7 @@ redact() { sed -f <(printf 's#%s#(credential)#g\n' "${patterns[@]}"); }
 sc() { sl::sc_field "${SL_SW}" "$1"; }
 dump() {
   {
-    kubectl get switchconfig -n "${SL_NAMESPACE}" "${SL_SW}" -o yaml
+    kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${SL_SW}")" -o yaml
     kubectl get switchsystem "${P}" -o yaml
     sl::switchlet_log "" | tail -n 60
   } 2>&1 | redact >&2 || true
@@ -292,7 +292,7 @@ no_objects() {
   names="$(kubectl get switchsystem "${P}" --ignore-not-found -o name 2>/dev/null)" && [[ -z "${names}" ]] || return 1
   g="$(sc '{.metadata.generation}')"
   [[ -n "${g}" && "$(sc '{.status.appliedGeneration}')" == "${g}" && -z "$(sc '{.spec.system.snmp}')" ]] || return 1
-  keys="$(kubectl get secret -n "${SL_NAMESPACE}" "${SL_SW}" --ignore-not-found -o json | jq -r '.data // {} | keys[]')" || return 1
+  keys="$(kubectl get secret -n "${SL_NAMESPACE}" "$(vlab::object_name "${SL_SW}")" --ignore-not-found -o json | jq -r '.data // {} | keys[]')" || return 1
   [[ "${keys}" != *snmp-* ]]
 }
 cleanup() {
@@ -360,7 +360,7 @@ found="$(credentials_in "${new[@]}")"
 vlab::log "1. ${SL_SW}: snmpd answers SNMPv2c and SNMPv3 GETs with the first credentials, and not with others"
 
 # 2. Only the values change.
-before="$(kubectl get switchconfig -n "${SL_NAMESPACE}" "${SL_SW}" -o json)"
+before="$(kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${SL_SW}")" -o json)"
 gen="$(jq -r .metadata.generation <<<"${before}")"
 revision="$(jq -r '.spec.secretRevision // 0' <<<"${before}")"
 ((revision > 0)) || fail "spec.secretRevision is not set with SNMP credentials"
@@ -369,7 +369,7 @@ secret_object "${new[@]}" | kubectl apply -f - >/dev/null
 vlab::log "2. Secret ${P} has other values; generation ${gen}, secretRevision ${revision} until now"
 sl::wait_applied "${SL_SW}" "${gen}" "2. ${SL_SW}: the changed SNMP credentials"
 check_applied "the changed credentials"
-after="$(kubectl get switchconfig -n "${SL_NAMESPACE}" "${SL_SW}" -o json)"
+after="$(kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${SL_SW}")" -o json)"
 got="$(jq -r '"\(.metadata.generation) \(.spec.secretRevision)"' <<<"${after}")"
 [[ "${got}" == "$((gen + 1)) $((revision + 1))" ]] ||
   fail "generation and secretRevision are ${got}, want $((gen + 1)) $((revision + 1))"
@@ -385,7 +385,7 @@ vlab::log "2. ${SL_SW}: generation $((gen + 1)), secretRevision $((revision + 1)
 # 3. Where they must not be.
 has_credential <<<"$(kubectl get secret -n "${SECRET_NAMESPACE}" "${P}" -o json)" || vlab::die "the search does not find the credentials in their own Secret"
 switchlet_log="$(sl::switchlet_log "")"
-grep -q "applying SwitchConfig ${SL_NAMESPACE}/${SL_SW} generation $((gen + 1))" <<<"${switchlet_log}" ||
+grep -q "applying SwitchConfig ${SL_NAMESPACE}/$(vlab::object_name "${SL_SW}") generation $((gen + 1))" <<<"${switchlet_log}" ||
   fail "the switchlet log does not show generation $((gen + 1))"
 kinds="$(kubectl api-resources --api-group=sonic.k8c.io --verbs=list -o name | paste -sd,)"
 [[ "${kinds}" == *switchconfigs* && "${kinds}" == *switchsystems* ]] || vlab::die "cannot list the kinds of the operator: ${kinds}"
