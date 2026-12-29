@@ -61,6 +61,7 @@ watchdog, manager) prints the release capabilities and the source commit.
    gh run view <id> --repo kubermatic-labs/sonic-operator --log | cut -f3- | cut -c30- | grep -E '^passed '
    ```
 
+   There is one `passed` line per lab and SONiC release branch, six in all.
    Every scenario must pass. Do not release over a red or flaky lab run
    without an issue that explains the failure.
 2. **CI is green on that commit**: tests, integration tests, lint, codegen.

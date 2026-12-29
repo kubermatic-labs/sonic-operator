@@ -77,6 +77,7 @@ vCPUs; plan for about 25 GB of free disk for the first deployment.
 make vlab-up
 make vlab-test                            # all scenarios
 make vlab-test VLAB_SCENARIOS=convergence
+make vlab-test VLAB_SCENARIOS=065-999     # by number, both ends included
 make vlab-collect
 make vlab-down
 ```
@@ -84,6 +85,7 @@ make vlab-down
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `VLAB_TOPOLOGY` | `clos.clab.yml` | Topology in `test/emulation/clos`. `clos-small.clab.yml` runs one spine and one leaf |
+| `SONIC_BRANCH` | `202511` | SONiC release branch whose virtual switch image the switches run. CI tests `202511` and `202611`. Tear the lab down before you change it |
 | `VLAB_WORK_DIR` | `$TMPDIR/sonic-vlab` or `/tmp/sonic-vlab` | Manager binary, kubeconfig and log, artifacts |
 | `VLAB_MANAGER_ARGS` | `--observe-only=false --enable-switchconfig-compiler --switchconfig-staged-rollout` | Manager flags; those of enrollment and the provisioning server are added |
 | `VLAB_CONVERGE_TIMEOUT` | `600` | Seconds a scenario waits for a switch to converge |
@@ -234,7 +236,7 @@ against `main`, and on pull requests to `main` that are ready for review.
 Draft pull requests are skipped, and so are pull requests that change only
 Markdown files or `docs/`. A new push cancels the run for the older head. It
 is not a required check. The inputs select the ref to test (empty: the ref the workflow
-runs on), the lab, scenarios, the topology and a runner label, and whether a failure
+runs on), the lab, the SONiC release branch, scenarios, the topology and a runner label, and whether a failure
 opens or updates the nightly failure issue. The ref must match
 `^[A-Za-z0-9._/-]+$`, and the runner is a choice (only `ubuntu-latest` for
 now). The checkout does not keep the token (`persist-credentials: false`), so
@@ -252,9 +254,16 @@ topology needs a larger runner. Artifacts are uploaded on every run, including
 failed ones.
 
 Each lab is a job of its own on its own runner, so the run takes as long as the
-longest of them:
+longest of them. Each runs once per SONiC release branch (`202511` and
+`202611`), so a pull request takes six runners:
 
 | Job | Lab | Runs |
 | --- | --- | --- |
-| `switchlet` | The defaults of `lib.sh` | Every scenario; `099` skips itself |
+| `switchlet-1` | The defaults of `lib.sh` | The scenarios `000` to `064` |
+| `switchlet-2` | The defaults of `lib.sh` | The scenarios `065` to `999`; `099` skips itself |
 | `upgrade` | `VLAB_SWITCHLET_UPGRADE=1` | `099` alone |
+
+A new scenario runs in the job its number falls into. Every `switchlet` scenario
+must also pass on a fresh lab, without the ones before it: `switchlet-2` starts
+with `065`. A dispatch that names scenarios runs them in one `switchlet` job per
+release branch.

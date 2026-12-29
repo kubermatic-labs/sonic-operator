@@ -107,8 +107,9 @@ Every switch runs the switchlet its generated ZTP script installed.
 - every night on `main`;
 - on demand.
 
-Two labs run as parallel jobs: `switchlet` with all scenarios, and `upgrade` with
-`099-switchlet-upgrade` alone.
+Three labs run as parallel jobs, each on SONiC 202511 and on 202611:
+`switchlet-1` with the scenarios up to `064`, `switchlet-2` with those from
+`065`, and `upgrade` with `099-switchlet-upgrade` alone.
 
 - Read the result from the log, not from the artifacts:
   `gh run view <id> --log | cut -f3- | cut -c30- | grep -E '^passed '`.
