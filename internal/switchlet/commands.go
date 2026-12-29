@@ -473,6 +473,8 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 		note, err = s.diff(runCtx, out, out.Limit)
 	case api.SwitchCommandReleaseClaims:
 		note, err = s.releaseClaims(runCtx, req, out)
+	case api.SwitchCommandClaimVLANs:
+		note, err = s.claimVLANs(runCtx, req, out)
 	default:
 		err = s.cfg.Commander.Run(runCtx, *req, out)
 	}
@@ -491,7 +493,7 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 	case timedOut:
 		finish(&st, end, api.SwitchCommandFailed, api.SwitchCommandReasonTimeout, fmt.Sprintf("the command did not finish within %s", switchcommand.Timeout(req)), out)
 	case errors.Is(err, switchcommand.ErrInvalid), errors.Is(err, switchcommand.ErrOutsideWriteCeiling), errors.Is(err, switchcommand.ErrNotSupported),
-		errors.Is(err, switchcommand.ErrTransactionInFlight), errors.Is(err, switchcommand.ErrNotReleasable):
+		errors.Is(err, switchcommand.ErrTransactionInFlight), errors.Is(err, switchcommand.ErrNotReleasable), errors.Is(err, switchcommand.ErrNotClaimable):
 		finish(&st, end, api.SwitchCommandRefused, refusalReason(err), err.Error(), out)
 	default:
 		finish(&st, end, api.SwitchCommandFailed, api.SwitchCommandReasonCommandFailed, err.Error(), out)
@@ -947,6 +949,9 @@ func describe(req *api.SwitchCommandRequest) string {
 	if len(req.Claims) > 0 {
 		parts = append(parts, "claims="+strings.Join(req.Claims, ","))
 	}
+	for _, v := range req.VLANs {
+		parts = append(parts, fmt.Sprintf("vlan=%d(%s)", v.VLANID, describeMembers(v.Members)))
+	}
 	return strings.Join(parts, " ")
 }
 
@@ -968,6 +973,8 @@ func refusalReason(err error) string {
 		return api.SwitchCommandReasonTransactionInFlight
 	case errors.Is(err, switchcommand.ErrNotReleasable):
 		return api.SwitchCommandReasonNotReleasable
+	case errors.Is(err, switchcommand.ErrNotClaimable):
+		return api.SwitchCommandReasonNotClaimable
 	case errors.Is(err, switchcommand.ErrClockMismatch):
 		return api.SwitchCommandReasonClockMismatch
 	}

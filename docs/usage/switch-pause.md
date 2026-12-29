@@ -50,8 +50,8 @@ again.
   resume.
 - **A written generation.** The switchlet does not start a generation that was
   written before the pause and not started yet.
-- **SwitchCommand.** The switchlet refuses `Reboot` and `ReleaseClaims`
-  (`Refused`, reason `SwitchPaused`). Commands that only read, such as
+- **SwitchCommand.** The switchlet refuses `Reboot`, `ReleaseClaims` and
+  `ClaimVLANs` (`Refused`, reason `SwitchPaused`). Commands that only read, such as
   `ShowVersion` and `Diff`, still run.
 - **Artifacts**: no new version of the switchlet is requested, and one that was
   released but not taken up is not started. A request that the switch already
@@ -88,8 +88,8 @@ that changes the switch, so the pause holds from the moment it is in the
   a restart of the switchlet or the switch. The pause is not stored on the
   switch; the switchlet reads it again when it is connected.
 - **A switch without a `SwitchConfig`**, such as one that was created paused,
-  cannot tell whether it is paused. It refuses `Reboot` and `ReleaseClaims`
-  with reason `PauseUnknown`. It does take up a release of the switchlet: the
+  cannot tell whether it is paused. It refuses `Reboot`,
+  `ReleaseClaims` and `ClaimVLANs` with reason `PauseUnknown`. It does take up a release of the switchlet: the
   manager releases none for a paused switch.
 - **A switch that enrolls again** while it is paused, because its
   `spec.provisioningGeneration` was raised, gets a new `SwitchConfig` that

@@ -91,6 +91,7 @@ generation is rolled back.
 
 - A member that was on the switch before the operator managed the VLAN, or that
   someone else added, is never removed, also when the spec listed it for a while.
+  To let the operator remove it, [claim the VLAN](#claiming-an-adopted-vlan).
 - A member whose tagging mode someone changed on the switch is no longer the
   operator's and stays.
 - To change a tagging mode, first remove the member, wait for `Ready=True`,
@@ -183,8 +184,9 @@ carries, for example to the spec of any device object delivered to that
 switch: the manager compiles a new generation, and its transaction tries the
 delete again.
 
-A VLAN that was there before the operator managed it is never deleted; only the
-members the operator added to it go.
+A VLAN that was there before the operator managed it is not deleted; only the
+members the operator added to it go. [Claim the VLAN](#claiming-an-adopted-vlan)
+to have it deleted too.
 
 Before it writes anything, the switchlet also checks that SONiC has caught up with
 the VLAN: if APPL_DB still holds a member of it that CONFIG_DB no longer lists,
@@ -225,6 +227,54 @@ The `SwitchVLAN` itself is gone at once (it has no finalizer for this); the
 switch removes the VLAN with the generation after that. With `Additive`,
 `deletionPolicy: Delete` has no effect.
 
+### Claiming an adopted VLAN
+
+A VLAN that was on the switch before its `SwitchVLAN` is adopted: the operator
+checks it, but removes neither the VLAN nor the members that were there. To
+remove them through Kubernetes later, take full ownership once:
+
+```sh
+kubectl sonic claim switch-sample 100         # prints what would be claimed
+kubectl sonic claim switch-sample 100 --yes
+```
+
+The claim changes no configuration. The switch records the VLAN and all of its
+members as owned by the `SwitchVLAN`. From then on `reconcilePolicy: Owned` and
+`deletionPolicy: Delete` apply to them as if the operator had added them. The
+claim itself is possible with any policy, and has no effect on the switch while
+the policies are `Additive` and `Orphan`. Without a claim, nothing changes for
+adopted VLANs.
+
+The claim names the members that the `SwitchVLAN` lists. The switch refuses it,
+with the reason `NotClaimable`, and records nothing, unless all of these agree at
+the moment it writes the record:
+
+- the members in the claim,
+- the generation of the `SwitchConfig` that the switch applied last,
+- the VLAN and its members in CONFIG_DB, with their tagging modes and with no
+  other field. A VLAN whose row has, for example, `dhcp_servers` cannot be
+  claimed, unless another object of the operator manages that field.
+
+The message names what differs. Change the `SwitchVLAN` or the switch until they
+agree, wait for `Ready=True` and claim again.
+
+- A member that someone adds by hand after the claim is not the operator's. It is
+  not removed, and it blocks the delete of the VLAN. To take it over too, add it
+  to the `SwitchVLAN` and claim the VLAN again.
+- A claim can be repeated. It says so if everything is owned already.
+- Several VLANs in one command are claimed together, or none of them is.
+- There is no command that undoes a claim. To give the VLAN up without removing
+  it, set `reconcilePolicy: Additive` and `deletionPolicy: Orphan`, wait for
+  `Ready=True`, and then delete the `SwitchVLAN`.
+- Ownership ends as described above when a claimed row is deleted on the switch.
+- The switchlet must report the capability `vlan-claim`: it runs with
+  `--switchlet-commands` and `--switchconfig-ownership-file`. `kubectl sonic claim`
+  issues nothing for a switchlet that does not.
+
+Only VLANs can be claimed, not VLAN interfaces or static routes. See
+[Claiming adopted VLANs](switchcommand.md#claiming-adopted-vlans) for the command
+and who may run it.
+
 ### Downgrading the switchlet
 
 A switchlet older than `deletionPolicy` cannot read a network journal or a
@@ -252,4 +302,5 @@ later switch to Manage.
 Under the `Additive` policy there is no pruning and no cleanup when the object is
 deleted. Removing a member from spec stops requiring it; it does **not** remove
 that member from SONiC. Deleting the object leaves the VLAN and all memberships
-intact. Use `Owned` to remove what the operator added.
+intact. Use `Owned` to remove what the operator added, and a
+[claim](#claiming-an-adopted-vlan) to include what was there before.

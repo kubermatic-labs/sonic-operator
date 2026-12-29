@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# Optional: a ClaimVLANs through SwitchCommand needs its own permission,
+# switchcommand-claim-role (config/rbac), on top of
+# switchcommand-editor-role. Needs Kubernetes 1.30 or later. Apply it next to
+# config/default:
+#
+#   kubectl apply -k config/switchcommand-claim
+#
+# Without it, whoever may write a switch's SwitchCommand may also claim adopted
+# VLANs, whose members and rows a SwitchVLAN can then remove.
+resources:
+- policy.yaml
+- binding.yaml

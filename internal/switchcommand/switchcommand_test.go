@@ -22,22 +22,26 @@ func req(command api.SwitchCommandName) *api.SwitchCommandRequest {
 	return &api.SwitchCommandRequest{ID: "r1", Command: command}
 }
 
-// Every command in the CRD's enum is on the allowlist. Only Reboot and
-// ReleaseClaims write; they need the reboot and the network group.
+func claimOf(vlans ...api.SwitchCommandVLAN) *api.SwitchCommandRequest {
+	return &api.SwitchCommandRequest{ID: "r1", Command: api.SwitchCommandClaimVLANs, VLANs: vlans}
+}
+
+// Every command in the CRD's enum is on the allowlist. Only Reboot,
+// ReleaseClaims and ClaimVLANs write; they need the reboot and the network group.
 func TestAllowlist(t *testing.T) {
 	for _, d := range Definitions() {
-		want := map[api.SwitchCommandName]ceiling.Group{api.SwitchCommandReboot: ceiling.Reboot, api.SwitchCommandReleaseClaims: ceiling.Network}[d.Name]
+		want := map[api.SwitchCommandName]ceiling.Group{api.SwitchCommandReboot: ceiling.Reboot, api.SwitchCommandReleaseClaims: ceiling.Network, api.SwitchCommandClaimVLANs: ceiling.Network}[d.Name]
 		if d.Writes != want || d.Once != (d.Name == api.SwitchCommandReboot) {
 			t.Fatalf("%s writes %q, once %t", d.Name, d.Writes, d.Once)
 		}
 	}
 	for _, n := range []api.SwitchCommandName{api.SwitchCommandShowVersion, api.SwitchCommandShowInterfaces, api.SwitchCommandShowInterface,
-		api.SwitchCommandShowPorts, api.SwitchCommandShowBGPSummary, api.SwitchCommandShowIPRoute, api.SwitchCommandDiff, api.SwitchCommandReboot, api.SwitchCommandReleaseClaims} {
+		api.SwitchCommandShowPorts, api.SwitchCommandShowBGPSummary, api.SwitchCommandShowIPRoute, api.SwitchCommandDiff, api.SwitchCommandReboot, api.SwitchCommandReleaseClaims, api.SwitchCommandClaimVLANs} {
 		if _, ok := Lookup(n); !ok {
 			t.Fatalf("%s is not on the allowlist", n)
 		}
 	}
-	if len(Definitions()) != 9 {
+	if len(Definitions()) != 10 {
 		t.Fatalf("allowlist has %d commands", len(Definitions()))
 	}
 }
@@ -55,6 +59,7 @@ func TestValidateRefusesInjection(t *testing.T) {
 		{ID: "a-5", Command: api.SwitchCommandShowIPRoute, VRF: "default"},
 		{ID: "a-6", Command: api.SwitchCommandDiff, TimeoutSeconds: 300},
 		{ID: "a-7", Command: api.SwitchCommandReleaseClaims, Claims: []string{"BGP/switchlet-0a1b", "MLAG/8f5c1d1e-0000-4000-8000-000000000001"}},
+		{ID: "a-8", Command: api.SwitchCommandClaimVLANs, VLANs: []api.SwitchCommandVLAN{{VLANID: 100, Members: []api.SwitchCommandVLANMember{{InterfaceName: "Ethernet0", TaggingMode: "untagged"}, {InterfaceName: "PortChannel1", TaggingMode: "tagged"}}}, {VLANID: 4094}}},
 	}
 	for _, r := range ok {
 		if _, err := Validate(r); err != nil {
@@ -99,6 +104,17 @@ func TestValidateRefusesInjection(t *testing.T) {
 		{ID: "r1", Command: api.SwitchCommandReleaseClaims, Claims: []string{"BGP/a b"}},
 		{ID: "r1", Command: api.SwitchCommandReleaseClaims, Claims: []string{"BGP/a", "BGP/a"}},
 		{ID: "r1", Command: api.SwitchCommandReleaseClaims, Claims: strings.Split(strings.Repeat("BGP/a,", MaxClaims)+"BGP/a", ",")},
+		{ID: "r1", Command: api.SwitchCommandDiff, VLANs: []api.SwitchCommandVLAN{{VLANID: 1}}},
+		{ID: "r1", Command: api.SwitchCommandClaimVLANs},
+		claimOf(api.SwitchCommandVLAN{VLANID: 0}),
+		claimOf(api.SwitchCommandVLAN{VLANID: 4095}),
+		claimOf(api.SwitchCommandVLAN{VLANID: 1}, api.SwitchCommandVLAN{VLANID: 1}),
+		claimOf(make([]api.SwitchCommandVLAN, MaxVLANs+1)...),
+		claimOf(api.SwitchCommandVLAN{VLANID: 1, Members: make([]api.SwitchCommandVLANMember, MaxVLANMembers+1)}),
+		claimOf(api.SwitchCommandVLAN{VLANID: 1, Members: []api.SwitchCommandVLANMember{{InterfaceName: "Ethernet00", TaggingMode: "tagged"}}}),
+		claimOf(api.SwitchCommandVLAN{VLANID: 1, Members: []api.SwitchCommandVLANMember{{InterfaceName: "Ethernet0|x", TaggingMode: "tagged"}}}),
+		claimOf(api.SwitchCommandVLAN{VLANID: 1, Members: []api.SwitchCommandVLANMember{{InterfaceName: "Ethernet0", TaggingMode: ""}}}),
+		claimOf(api.SwitchCommandVLAN{VLANID: 1, Members: []api.SwitchCommandVLANMember{{InterfaceName: "Ethernet0", TaggingMode: "tagged"}, {InterfaceName: "Ethernet0", TaggingMode: "untagged"}}}),
 		{ID: "r1", Command: api.SwitchCommandDiff, TimeoutSeconds: 301},
 		{ID: "r1", Command: api.SwitchCommandDiff, TimeoutSeconds: -1},
 	}
