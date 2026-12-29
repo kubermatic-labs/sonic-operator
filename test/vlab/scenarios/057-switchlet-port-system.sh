@@ -234,6 +234,19 @@ host=$((base + 1))
 ((host != last)) || host=$((base + 2))
 cut_addr="${api%.*}.${host}/30"
 
+# Up to three generations with the cut are rolled back, the last one in the
+# cleanup: about six minutes with hardly any connection. The lab's certificates
+# are valid for ten minutes, and one that expires meanwhile needs a new
+# provisioning window. So the cut waits for the renewal if it is due soon.
+certificate_lasts() {
+  local end
+  end="$(sl::cert_field -enddate | sed 's/^[^=]*=//')"
+  [[ -n "${end}" ]] && (($(date -u -d "${end}" +%s) - $(date +%s) >= 420))
+}
+vlab::wait_for 240 5 "the client certificate of ${SL_SW} to be valid for another 7 minutes" certificate_lasts ||
+  { dump; vlab::die "${SL_SW}: the client certificate ends too soon and was not renewed: $(sl::cert_field -enddate)"; }
+vlab::wait_for 60 3 "${SL_SW}: the switchlet to be connected before the cut" connected || { dump; vlab::die "${SL_SW}: the switchlet is not connected"; }
+
 keep_running_config
 saved="$(vlab::keep_saved_config "${SL_IP}")"
 [[ -n "${saved}" ]] || vlab::die "${SL_SW}: cannot read the saved configuration"
