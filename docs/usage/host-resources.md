@@ -266,6 +266,17 @@ directory private (0700).
   restarts the NTP or SNMP daemon when it changed, and restores the object's claim
   in the host record. Rows of other interfaces and every other table stay as they
   are. Nothing is saved to `config_db.json` before the generation is confirmed.
+- **A rollback that is interrupted.** Before its first write, the rollback records
+  under `native-runtime/` what it still owes: the restart of the NTP or SNMP daemon, or
+  the management interface. When it is repeated, also after a crash or a reboot, it
+  does that work even though the settings are restored already. It is done only when
+  the NTP daemon runs (unless the restored settings disable NTP) and snmpd runs the
+  restored users.
+- **A daemon that does not restart.** The rollback restores everything else, the
+  management interface and the network settings included, but it stays incomplete:
+  `rollback incomplete, retrying` names the service, and other writes stay frozen. Find
+  the cause on the switch, for example with `systemctl status chrony.service`. The
+  restart is repeated and the rollback then finishes on its own.
 - **Address moves.** A change after which the switch still reaches kube-apiserver is
   kept, any other is rolled back. Nothing else needs the management address: update
   what you use to reach the switch.

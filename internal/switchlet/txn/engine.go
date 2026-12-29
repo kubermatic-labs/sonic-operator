@@ -52,6 +52,12 @@ var (
 	// failed apply, but latched only once this has happened MaxNotReady
 	// times, so that the next delivery applies it again.
 	ErrNotReady = errors.New("the switch is not ready for the generation yet")
+	// ErrRestartOwed marks a Restore that put back and verified the group's
+	// configuration, but still owes the restart of a daemon. The rollback
+	// restores the other groups before it reports the error, so that a
+	// daemon that does not start cannot hold up the restore of the
+	// management path. The rollback stays incomplete and is repeated.
+	ErrRestartOwed = errors.New("the configuration is restored, but a daemon restart is still owed")
 )
 
 // DefaultDeadline is the commit-confirm deadline of a generation whose table
@@ -540,6 +546,7 @@ func (e *Engine) rollback(ctx context.Context, st *state, reason string, latch b
 		}
 		e.opts.Logf("transaction %s for generation %s: rolling back: %s", ent.ID, ent.Generation, ent.Reason)
 	}
+	var owed error
 	for i := len(ent.Snapshots) - 1; i >= 0; i-- {
 		ref := ent.Snapshots[i]
 		data, err := e.store.readSnapshot(ref)
@@ -547,8 +554,15 @@ func (e *Engine) rollback(ctx context.Context, st *state, reason string, latch b
 			return err
 		}
 		if err := e.groups[ref.Group].Restore(ctx, data); err != nil {
-			return fmt.Errorf("restore table group %s: %w", ref.Group, err)
+			err = fmt.Errorf("restore table group %s: %w", ref.Group, err)
+			if !errors.Is(err, ErrRestartOwed) {
+				return errors.Join(owed, err)
+			}
+			owed = errors.Join(owed, err)
 		}
+	}
+	if owed != nil {
+		return owed
 	}
 	e.judge(ctx, ent)
 	if ent.Latch {

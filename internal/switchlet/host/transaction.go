@@ -391,6 +391,12 @@ func (g *hostGroup) Restore(ctx context.Context, data []byte) error {
 		} else {
 			err = g.restoreSystem(locked, &snap)
 		}
+		// An owed restart is reported last: the settings are back, which
+		// the checks below verify.
+		var owed error
+		if errors.Is(err, txn.ErrRestartOwed) {
+			owed, err = err, nil
+		}
 		if err != nil {
 			return err
 		}
@@ -417,20 +423,22 @@ func (g *hostGroup) Restore(ctx context.Context, data []byte) error {
 		}
 		if changed {
 			g.e.proof = proof{}
-			return g.e.save(r)
+			if err := g.e.save(r); err != nil {
+				return err
+			}
 		}
-		return nil
+		return owed
 	})
 }
 
 // restoreRows writes the snapshot's writable rows of tables back.
-func (g *hostGroup) restoreRows(ctx context.Context, want Database, tables []string) (bool, error) {
+func (g *hostGroup) restoreRows(ctx context.Context, want Database, tables []string) error {
 	db, err := g.n.Load(ctx)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if rowsEqual(db, want, tables) {
-		return false, nil
+		return nil
 	}
 	after := cloneDB(db)
 	for _, table := range tables {
@@ -447,9 +455,9 @@ func (g *hostGroup) restoreRows(ctx context.Context, want Database, tables []str
 		}
 	}
 	if err := g.n.CAS(ctx, db, after); err != nil {
-		return true, fmt.Errorf("restore the %s rows: %w", g.Name(), err)
+		return fmt.Errorf("restore the %s rows: %w", g.Name(), err)
 	}
-	return true, nil
+	return nil
 }
 
 func (g *hostGroup) restoreManagement(ctx context.Context, snap *hostTxnSnapshot) error {
@@ -472,13 +480,36 @@ func (g *hostGroup) restoreManagement(ctx context.Context, snap *hostTxnSnapshot
 	if err := g.n.requireRestoreDestinations(snap.Files, managementFiles); err != nil {
 		return fmt.Errorf("restore the management interface: %w", err)
 	}
-	if !rowsEqual(db, snap.Rows, managementTables) || !managementEqual(current.Management, snap.Runtime.Management) || current.ActiveMAC != snap.Runtime.ActiveMAC {
+	// The rows are written before the kernel state and the files before the
+	// systemd reload, and current holds what the rows and the boot file say,
+	// not the kernel's addresses. A restore that stopped in between finds
+	// rows and files restored already; the marker makes it start over.
+	owed, err := g.n.runtimeMarked(managementRestoreOwed)
+	if err != nil {
+		return err
+	}
+	files, err := g.n.readFiles(managementFiles)
+	if err != nil {
+		return err
+	}
+	restore := owed || !rowsEqual(db, snap.Rows, managementTables) || !managementEqual(current.Management, snap.Runtime.Management) || current.ActiveMAC != snap.Runtime.ActiveMAC
+	if restore {
 		// The restore renders and writes the kernel state with the
 		// switch's programs. Without one it stops here, before the CAS
 		// and every write, and says which.
 		if err := g.n.missingPrograms(ctx, "Management", nil); err != nil {
 			return fmt.Errorf("restore the management interface: %w", err)
 		}
+	}
+	if !restore && filesEqual(files, snap.Files) {
+		return nil
+	}
+	if !owed {
+		if err := g.n.writeRuntime(managementRestoreOwed, struct{}{}); err != nil {
+			return fmt.Errorf("record the owed management restore: %w", err)
+		}
+	}
+	if restore {
 		candidate := snap.Runtime.Management
 		if snap.Candidate != nil {
 			candidate = *snap.Candidate
@@ -493,13 +524,20 @@ func (g *hostGroup) restoreManagement(ctx context.Context, snap *hostTxnSnapshot
 	if err != nil {
 		return err
 	}
-	if slices.Contains(changed, macDropIn) {
+	if owed || slices.Contains(changed, macDropIn) {
 		if _, err := g.n.run(ctx, "systemctl", "daemon-reload"); err != nil {
 			return fmt.Errorf("reload systemd after restoring %s: %w", macDropIn, err)
 		}
 	}
+	if err := g.n.removeRuntime(managementRestoreOwed); err != nil {
+		return fmt.Errorf("clear the owed management restore: %w", err)
+	}
 	return nil
 }
+
+// managementRestoreOwed marks, in the native runtime state, a management
+// restore that has not completed.
+const managementRestoreOwed = "management.restore-owed.json"
 
 func (g *hostGroup) restoreSystem(ctx context.Context, snap *hostTxnSnapshot) error {
 	// A file it would put back in a directory the switchlet cannot write stops
@@ -508,9 +546,20 @@ func (g *hostGroup) restoreSystem(ctx context.Context, snap *hostTxnSnapshot) er
 	if err := g.n.requireRestoreDestinations(snap.Files, g.files()); err != nil {
 		return fmt.Errorf("restore the system settings: %w", err)
 	}
-	// The SNMP daemon restart is owed from the moment the SNMP rows or files
-	// are put back until it has run: a retried restore finds them restored
-	// already and would skip it. A durable marker records it first.
+	// A daemon restart is owed from the moment the rows or files of the
+	// daemon are put back until it has run: a retried restore finds them
+	// restored already and would skip it. A durable marker records it first.
+	// A marker that is left behind only repeats a restart.
+	ntpOwed, err := g.n.runtimeMarked(ntpRestartOwed)
+	if err != nil {
+		return err
+	}
+	ntpDiffers := false
+	if !ntpOwed {
+		if ntpDiffers, err = g.differs(ctx, snap, ntpTables, ntpFiles); err != nil {
+			return err
+		}
+	}
 	snmpOwed, err := g.n.runtimeMarked(snmpRestartOwed)
 	if err != nil {
 		return err
@@ -522,7 +571,7 @@ func (g *hostGroup) restoreSystem(ctx context.Context, snap *hostTxnSnapshot) er
 			return fmt.Errorf("restore SNMP: %w", err)
 		}
 	} else {
-		differs, err := g.snmpDiffers(ctx, snap)
+		differs, err := g.differs(ctx, snap, snmpTables, snmpFiles)
 		if err != nil {
 			return err
 		}
@@ -539,56 +588,121 @@ func (g *hostGroup) restoreSystem(ctx context.Context, snap *hostTxnSnapshot) er
 			snmpOwed = true
 		}
 	}
-	ntpRows, err := g.restoreRows(ctx, snap.Rows, ntpTables)
-	if err != nil {
+	if ntpDiffers {
+		if err := g.n.writeRuntime(ntpRestartOwed, struct{}{}); err != nil {
+			return fmt.Errorf("record the owed NTP restart: %w", err)
+		}
+		ntpOwed = true
+	}
+	if err := g.restoreRows(ctx, snap.Rows, ntpTables); err != nil {
 		return err
 	}
-	if _, err := g.restoreRows(ctx, snap.Rows, snmpTables); err != nil {
+	if err := g.restoreRows(ctx, snap.Rows, snmpTables); err != nil {
 		return err
 	}
-	ntpChanged, err := g.n.restoreFiles(snap.Files, ntpFiles)
-	if err != nil {
+	if _, err := g.n.restoreFiles(snap.Files, ntpFiles); err != nil {
 		return err
 	}
 	if _, err := g.n.restoreFiles(snap.Files, snmpFiles); err != nil {
 		return err
 	}
-	if ntpRows || len(ntpChanged) > 0 {
-		service := "chrony.service"
-		if p, err := g.n.profile(ctx, "System"); err == nil {
-			if profile, err := g.n.ntpProfile(p); err == nil {
-				service = profile.service
-			}
-		}
-		if _, err := g.n.run(ctx, "systemctl", "restart", service); err != nil {
-			return fmt.Errorf("restart %s after the NTP restore: %w", service, err)
-		}
+	// The settings are back. A daemon that does not restart holds up neither
+	// the other one nor the other table groups.
+	var failed error
+	if ntpOwed {
+		failed = g.restartOwed(ctx, snap, ntpRestartOwed, g.restartNTP)
 	}
 	if snmpOwed {
-		if err := g.restartSNMP(ctx, snap); err != nil {
-			return err
-		}
-		if err := g.n.removeRuntime(snmpRestartOwed); err != nil {
-			return fmt.Errorf("clear the owed SNMP restart: %w", err)
-		}
+		failed = errors.Join(failed, g.restartOwed(ctx, snap, snmpRestartOwed, g.restartSNMP))
+	}
+	if failed != nil {
+		return fmt.Errorf("%w: %w", txn.ErrRestartOwed, failed)
 	}
 	return nil
+}
+
+// restartOwed runs an owed restart and clears its marker once it succeeded.
+func (g *hostGroup) restartOwed(ctx context.Context, snap *hostTxnSnapshot, marker string, restart func(context.Context, *hostTxnSnapshot) error) error {
+	if err := restart(ctx, snap); err != nil {
+		return err
+	}
+	if err := g.n.removeRuntime(marker); err != nil {
+		return fmt.Errorf("clear the owed restart %s: %w", marker, err)
+	}
+	return nil
+}
+
+// ntpRestartOwed is the marker of an NTP restore, as snmpRestartOwed. An
+// switchlet or watchdog that does not know it ignores it.
+const ntpRestartOwed = "ntp.restore-restart.json"
+
+// ntpRestartTimeout bounds one restart of the NTP daemon in a restore, whose
+// start can render the configuration with sonic-cfggen. With a deadline (a
+// watchdog pass has 40 seconds) it takes at most half of the time left, so
+// that a start that hangs leaves time to restore the other table groups.
+func ntpRestartTimeout(ctx context.Context) time.Duration {
+	limit := time.Minute
+	if deadline, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(deadline)/2)
+	}
+	return limit
+}
+
+// restoredNTPService is the NTP service of the switch, from the installed
+// host profile. The profile is not checked against the image, as an apply
+// does: a restore must also restart the right daemon after the image changed.
+func (g *hostGroup) restoredNTPService(snap *hostTxnSnapshot) string {
+	backend := g.n.ntpBackend()
+	if backend == "ntpsec" || (backend == "" && snap.Files["/etc/chrony/chrony.conf"] == nil && snap.Files["/etc/ntpsec/ntp.conf"] != nil) {
+		return "ntpsec.service"
+	}
+	return "chrony.service"
+}
+
+// restartNTP restarts the NTP daemon on the restored configuration and checks
+// that systemd runs it: a restart can also end without an error and without a
+// daemon. Restored settings that disable NTP do not need a running daemon.
+func (g *hostGroup) restartNTP(ctx context.Context, snap *hostTxnSnapshot) error {
+	service := g.restoredNTPService(snap)
+	restart, cancel := context.WithTimeout(ctx, ntpRestartTimeout(ctx))
+	defer cancel()
+	_, err := g.n.run(restart, "systemctl", "restart", service)
+	out, stateErr := g.n.run(ctx, "systemctl", "show", "--property=ActiveState", "--value", service)
+	state := strings.TrimSpace(string(out))
+	switch {
+	case stateErr != nil:
+		state = "in an unknown state"
+		if err == nil {
+			err = stateErr
+		}
+	case err == nil && state == "active":
+		return nil
+	case snap.Rows["NTP"]["global"]["admin_state"] == "disabled" && (state == "inactive" || state == "failed"):
+		return nil
+	case !slices.Contains([]string{"active", "reloading", "inactive", "failed", "activating", "deactivating", "maintenance"}, state):
+		state = "in an unknown state"
+	}
+	if err == nil {
+		err = ErrNative
+	}
+	return fmt.Errorf("restart %s after the NTP restore: the service is %s. The restored settings are in place and the restart is repeated until it succeeds; if it does not, find the cause on the switch with `systemctl status %s`: %w", service, state, service, err)
 }
 
 // snmpRestartOwed marks, in the native runtime state, an SNMP restore whose
 // daemon restart has not completed.
 const snmpRestartOwed = "snmp.restore-restart.json"
 
-// snmpDiffers reports whether the SNMP rows or files differ from snap.
-func (g *hostGroup) snmpDiffers(ctx context.Context, snap *hostTxnSnapshot) (bool, error) {
+// differs reports whether the writable rows of tables or the files of paths
+// differ from snap.
+func (g *hostGroup) differs(ctx context.Context, snap *hostTxnSnapshot, tables []string, paths map[string]os.FileMode) (bool, error) {
 	db, err := g.n.Load(ctx)
 	if err != nil {
 		return false, err
 	}
-	if !rowsEqual(db, snap.Rows, snmpTables) {
+	if !rowsEqual(db, snap.Rows, tables) {
 		return true, nil
 	}
-	files, err := g.n.readFiles(snmpFiles)
+	files, err := g.n.readFiles(paths)
 	if err != nil {
 		return false, err
 	}
