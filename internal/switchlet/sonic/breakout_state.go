@@ -536,16 +536,12 @@ type breakoutChange struct {
 	OIDs map[string]string `json:"oids"`
 }
 
-// planPortBreakout checks requests against the switch and returns the one
-// change they need. It only reads. It refuses, naming the rows and the manual
+// planPortBreakout checks requests against the switch, with db as the whole
+// CONFIG_DB, and returns the one change they need. It only reads. It refuses, naming the rows and the manual
 // step, unless exactly one parent changes its mode and nothing but SONiC's
 // per-port defaults refers to its ports. A refusal because SONiC is not ready
 // yet is txn.ErrNotReady. network is the network journal.
-func (m *SonicBackend) planPortBreakout(ctx context.Context, requests []swtypes.PortBreakoutRequest, network *networkJournalState) (*breakoutChange, error) {
-	db, _, err := m.readBreakoutDB(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (m *SonicBackend) planPortBreakout(ctx context.Context, db vlanChangeDB, requests []swtypes.PortBreakoutRequest, network *networkJournalState) (*breakoutChange, error) {
 	change, err := m.changedBreakout(ctx, db, requests)
 	if err != nil {
 		return nil, err

@@ -102,6 +102,16 @@ func readonlyBreakout(t *testing.T, p *breakoutPlatform, db vlanChangeDB) *Sonic
 	}
 }
 
+// planBreakout plans requests on the CONFIG_DB m reads, as a snapshot does.
+func planBreakout(t *testing.T, m *SonicBackend, requests []swtypes.PortBreakoutRequest, network *networkJournalState) (*breakoutChange, error) {
+	t.Helper()
+	db, _, err := m.readBreakoutDB(t.Context())
+	if err != nil {
+		return nil, err
+	}
+	return m.planPortBreakout(t.Context(), db, requests, network)
+}
+
 func splitEthernet0() []swtypes.PortBreakoutRequest {
 	return []swtypes.PortBreakoutRequest{{Port: "Ethernet0", Mode: breakoutSplit, ChildAdminState: "down"}}
 }
@@ -109,7 +119,7 @@ func splitEthernet0() []swtypes.PortBreakoutRequest {
 func TestPlanPortBreakoutSplit(t *testing.T) {
 	db := breakoutTestDB()
 	m := readonlyBreakout(t, breakoutTestPlatform(), db)
-	got, err := m.planPortBreakout(t.Context(), splitEthernet0(), nil)
+	got, err := planBreakout(t, m, splitEthernet0(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +178,7 @@ func TestPlanPortBreakoutMerge(t *testing.T) {
 		db := splitDB()
 		db["PORT|Ethernet0"]["alias"] = tc.alias
 		m := readonlyBreakout(t, breakoutTestPlatform(), db)
-		got, err := m.planPortBreakout(t.Context(), []swtypes.PortBreakoutRequest{{Port: "Ethernet0", Mode: breakoutWhole, ChildAdminState: "up"}}, nil)
+		got, err := planBreakout(t, m, []swtypes.PortBreakoutRequest{{Port: "Ethernet0", Mode: breakoutWhole, ChildAdminState: "up"}}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -223,7 +233,7 @@ func TestPlanPortBreakoutForeignReferences(t *testing.T) {
 		t.Run(row.key, func(t *testing.T) {
 			db := breakoutTestDB()
 			db[row.key] = row.fields
-			got, err := readonlyBreakout(t, breakoutTestPlatform(), db).planPortBreakout(t.Context(), splitEthernet0(), nil)
+			got, err := planBreakout(t, readonlyBreakout(t, breakoutTestPlatform(), db), splitEthernet0(), nil)
 			if err == nil || !strings.Contains(err.Error(), row.key) || !strings.Contains(err.Error(), "nothing was changed") {
 				t.Fatalf("plan %+v, error %v", got, err)
 			}
@@ -306,7 +316,7 @@ func TestPlanPortBreakoutRefusals(t *testing.T) {
 			if requests == nil {
 				requests = split
 			}
-			got, err := m.planPortBreakout(t.Context(), requests, tc.network)
+			got, err := planBreakout(t, m, requests, tc.network)
 			if err == nil {
 				t.Fatalf("accepted: %+v", got)
 			}
@@ -326,7 +336,7 @@ func TestPlanPortBreakoutRefusals(t *testing.T) {
 func TestPlanPortBreakoutDifferentMTUs(t *testing.T) {
 	db := splitDB()
 	db["PORT|Ethernet2"]["mtu"] = "1500"
-	_, err := readonlyBreakout(t, breakoutTestPlatform(), db).planPortBreakout(t.Context(), []swtypes.PortBreakoutRequest{{Port: "Ethernet0", Mode: breakoutWhole, ChildAdminState: "up"}}, nil)
+	_, err := planBreakout(t, readonlyBreakout(t, breakoutTestPlatform(), db), []swtypes.PortBreakoutRequest{{Port: "Ethernet0", Mode: breakoutWhole, ChildAdminState: "up"}}, nil)
 	if err == nil || !strings.Contains(err.Error(), `PORT|Ethernet2 mtu "1500"`) {
 		t.Fatal(err)
 	}
