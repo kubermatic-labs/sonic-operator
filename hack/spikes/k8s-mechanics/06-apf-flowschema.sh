@@ -8,6 +8,7 @@
 
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+require_own_cluster
 
 FLOOD="${FLOOD:-3000}"
 PARALLEL="${PARALLEL:-300}"
@@ -120,7 +121,7 @@ run metrics "sonic-operator-switches"
 
 section "Q6 long-running watches do not hold seats"
 pids=()
-for i in $(seq 1 50); do
+for _ in $(seq 1 50); do
   curl -s -N --cacert "${WORK}/ca.crt" --cert "${WORK}/sw1.crt" --key "${WORK}/sw1.key" -o /dev/null \
     "${API}/api/v1/namespaces/${NS}/secrets?fieldSelector=metadata.name%3Dsw1&watch=1&timeoutSeconds=60" &
   pids+=("$!")

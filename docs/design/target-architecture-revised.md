@@ -203,10 +203,10 @@ The operator is meant to run on any cluster that meets these requirements. `docs
 | Signs `kubernetes.io/kube-apiserver-client` CSRs, with `--cluster-signing-duration` of at least the 30-day lifetime | Required: without it no switch can enroll | Measured on kind and on a kubeadm v1.36 cluster |
 | The `CertificateSubjectRestriction` admission plugin is enabled (the Kubernetes default). It blocks `system:masters` | Required | Blocked `system:masters` on kind; confirmed as enabled on the kubeadm cluster |
 | `system:authenticated` has no bindings beyond the Kubernetes defaults (`system:basic-user`, `system:discovery`, `system:public-info-viewer`). Addons, installed operators or the distribution may add some, and a revoked switch keeps them | Required | Confirmed on kind and on the kubeadm cluster |
-| `nominalConcurrencyShares` of the switch priority level fits the number of switches | To be sized per cluster | 10 shares give 24 of 600 seats with the default inflight limits (measured on kind). A load test for 500 switches is missing |
+| `nominalConcurrencyShares` of the switch priority level fits the number of switches | To be sized per cluster: `switches / 5 × request time in seconds` seats per replica | 10 shares give 24 of 600 seats with the default inflight limits. Enough for 500 switches up to 208 ms per request in a load test on kind ([Q7](spikes/k8s-mechanics.md)) |
 | The switch-facing endpoint enforces a maximum connection age | Recommended (see Revocation) | Not tested. kube-apiserver has no setting for it, so it needs a proxy or load balancer in front |
 
-One property is not a requirement but has to be measured once: how long an RBAC change takes to reach all kube-apiserver replicas. So far only clusters with one replica were tested.
+An RBAC change reached all replicas of a kind cluster with three kube-apiservers within milliseconds. A replica that is cut off from etcd keeps the old rules until it catches up ([Q8](spikes/k8s-mechanics.md)).
 
 The API address is written into each switch at first boot. It should be a DNS name that is in the serving certificate, so that a proxy or more replicas can be added later without running ZTP on every switch again. With a single kube-apiserver, each of its restarts is an API outage for every switch (see Switch-side safety).
 
@@ -380,7 +380,6 @@ When this plan was made, the manager's push delivery already sent ports, managem
 
 **Before the first production switch.** Needed for production, but it does not hold up M1 or M2:
 - The provisioning generation in the object names, so that a revoked switch sees no new configuration, with or without a maximum connection age.
-- The load test for 500 switches and the RBAC delay across several kube-apiserver replicas.
 - A pause that the switch itself enforces, and watchdog upgrades without running ZTP again.
 - Container identities, and with them the removal of `injectControlKubeconfig`. Until then a captured ZTP script can contain a cluster credential if a container asks for one.
 

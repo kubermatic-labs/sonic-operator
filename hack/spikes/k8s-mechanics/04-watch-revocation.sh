@@ -20,6 +20,7 @@
 
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+require_own_cluster
 
 OBSERVE_SECONDS="${OBSERVE_SECONDS:-300}"
 PART_B="${PART_B:-1}"
@@ -46,6 +47,7 @@ start_watch() {
     "${API}${path}" >"${WORK}/watch-${name}.status" 2>&1 &
   echo "$!"
 }
+apiserver_command() { k -n kube-system get pod "kube-apiserver-${NODE}" -o jsonpath='{.spec.containers[0].command}' 2>/dev/null || true; }
 alive() { kill -0 "$1" 2>/dev/null && echo open || echo closed; }
 
 CR="/apis/${CRD_GROUP}/v1alpha1/namespaces/${NS}/switchconfigs"
@@ -135,7 +137,7 @@ docker exec "${NODE}" sed -i 's/^    - kube-apiserver$/    - kube-apiserver\n   
 run docker exec "${NODE}" grep -n -- '--min-request-timeout' "${MANIFEST}"
 note "waiting for kube-apiserver to restart with the new flag"
 for _ in $(seq 1 90); do
-  if k -n kube-system get pod "kube-apiserver-${NODE}" -o jsonpath='{.spec.containers[0].command}' 2>/dev/null | grep -q min-request-timeout=60 &&
+  if [[ "$(apiserver_command)" == *min-request-timeout=60* ]] &&
     k get --raw /readyz >/dev/null 2>&1; then
     break
   fi
@@ -192,7 +194,7 @@ section "Q4 part B: restore kube-apiserver manifest"
 docker exec "${NODE}" cp /root/kube-apiserver.yaml.orig "${MANIFEST}"
 docker exec "${NODE}" rm -f /root/kube-apiserver.yaml.orig
 for _ in $(seq 1 90); do
-  if ! k -n kube-system get pod "kube-apiserver-${NODE}" -o jsonpath='{.spec.containers[0].command}' 2>/dev/null | grep -q min-request-timeout &&
+  if [[ "$(apiserver_command)" != *min-request-timeout* ]] &&
     k get --raw /readyz >/dev/null 2>&1; then
     break
   fi

@@ -940,11 +940,41 @@ kubectl get --raw /metrics |
   grep 'apiserver_flowcontrol_nominal_limit_seats{priority_level="sonic-operator-switches"}'
 ```
 
-The default of 10 shares gives 24 seats with the default inflight limits. A
-switch sends two requests every 10 seconds to renew its Lease, so 500 switches
-send about 100 per second. That fits as long as a request takes less than 240 ms
-on average. Many switches reconnecting at once after an outage need more; this
-has not been load tested.
+A switch sends two requests every 10 seconds to renew its Lease, and each
+occupies a seat until it is answered. Each kube-apiserver replica therefore
+needs at least
+
+```text
+seats = switches / 5 × average request time in seconds
+```
+
+If you do not know the request time, use 200 ms, as preflight does. That is one
+seat per 25 switches:
+
+| Switches | Seats for 200 ms | `nominalConcurrencyShares` |
+|----------|------------------|----------------------------|
+| up to 500 | 20 | 10 (default, gives 24 seats) |
+| 1000 | 40 | 18 |
+| 2000 | 80 | 38 |
+
+The shares are for the default inflight limits (600 requests in total) and no
+other added priority levels. In general,
+`shares = 245 × seats / (inflight limit - seats)`, rounded up; check the result
+with the command above.
+
+- Size every replica for all switches: when one fails, another may get them all.
+- With too few seats, renewals first wait and come later. At about twice too few
+  seats kube-apiserver answers some requests with 429, and at about three to four
+  times too few, switches are reported as `LeaseExpired` although they run.
+- Reconnecting after an outage needs no extra seats. In the test all switches
+  renewed their Leases again within about 10 seconds of kube-apiserver being
+  back. Their watches took up to 107 seconds, so a configuration change can
+  arrive later than the switch shows as connected.
+
+This was tested with 500 switchlets against one kube-apiserver v1.34 on one
+machine, with request times up to 208 ms. The rows above 500 switches are
+calculated. A rollout to all switches at once was not tested. See
+`docs/design/spikes/k8s-mechanics.md`, Q7.
 
 **API address.** `--enrollment-apiserver-url` is written into each switch at
 first boot. Use a DNS name that is in the serving certificate of kube-apiserver,
