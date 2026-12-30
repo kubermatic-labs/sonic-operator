@@ -162,7 +162,7 @@ enrolls.`,
 	root.PersistentFlags().BoolVar(&o.RawOutput, "raw-output", o.RawOutput,
 		"Print a command's output as the switch reported it, control characters included, when standard output is not a terminal (by default it is escaped like everything else)")
 	root.SetOut(o.out())
-	root.AddCommand(statusCommand(o), diffCommand(o), runCommand(o), showCommand(o), rebootCommand(o), releaseCommand(o), claimCommand(o), resultCommand(o), cancelCommand(o), preflightCommand(o))
+	root.AddCommand(statusCommand(o), diffCommand(o), runCommand(o), showCommand(o), rebootCommand(o), releaseCommand(o), claimCommand(o), importCommand(o), resultCommand(o), cancelCommand(o), preflightCommand(o))
 	// Every error a command returns embeds what it read from the cluster;
 	// it is escaped in one place (see escape.go).
 	for _, c := range root.Commands() {
@@ -218,9 +218,14 @@ func (f *runFlags) add(cmd *cobra.Command, args bool) {
 		cmd.Flags().StringVar(&f.iface, "interface", "", "Interface of ShowInterface, e.g. Ethernet0")
 		cmd.Flags().StringVar(&f.vrf, "vrf", "", "VRF of ShowIPRoute")
 	}
+	f.addWaiting(cmd)
+	cmd.Flags().BoolVar(&f.noWait, "no-wait", false, "Issue the command and return without waiting for the result")
+}
+
+// addWaiting adds the flags of a command that always waits for its result.
+func (f *runFlags) addWaiting(cmd *cobra.Command) {
 	cmd.Flags().DurationVar(&f.timeout, "timeout", switchcommand.DefaultTimeout, "Run time limit of the command on the switch (1s to 5m)")
 	cmd.Flags().DurationVar(&f.wait, "wait", 0, "How long to wait for the result; default the timeout plus 30s")
-	cmd.Flags().BoolVar(&f.noWait, "no-wait", false, "Issue the command and return without waiting for the result")
 	cmd.Flags().DurationVar(&f.validFor, "valid-for", switchcommand.DefaultValidity,
 		"How long the switch may still start the command after it was issued (1s to 1h); a switch that comes to it later refuses it as Expired")
 }
@@ -344,6 +349,9 @@ func runCommand(o *Options) *cobra.Command {
 			}
 			if req.Command == api.SwitchCommandClaimVLANs {
 				return errors.New("use kubectl sonic claim to claim VLANs")
+			}
+			if req.Command == api.SwitchCommandImport {
+				return errors.New("use kubectl sonic import to import the running configuration")
 			}
 			st, err := o.execute(cmd.Context(), args[0], req, f)
 			if err != nil || st == nil {

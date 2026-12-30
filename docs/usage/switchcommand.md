@@ -443,6 +443,7 @@ used.
 | `ShowIPRoute` | `/usr/bin/docker exec bgp vtysh -c "show ip route [vrf <vrf>] json"` | `vrf`: `default`, `mgmt` or `Vrf…` |
 | `Diff` | the SwitchConfig, translated by the switchlet, read back entry by entry | |
 | `Reboot` | a cold reboot through SONiC's host service (D-Bus `org.SONiC.HostService.reboot`) | |
+| `Import` | the running configuration, read back as specs of the operator's kinds; see [Importing the running configuration](#importing-the-running-configuration) | |
 | `ReleaseClaims` | the switchlet drops its ownership records of dropped configuration; see [Releasing kept configuration](#releasing-kept-configuration) | `claims`, 1 to 16, e.g. `BGP/switchlet-4f…` |
 | `ClaimVLANs` | the switchlet records adopted VLANs and their members as the operator's; see [Claiming adopted VLANs](#claiming-adopted-vlans) | `vlans`, 1 to 16, each with its `vlanID`, the `switchVLANUID` of its `SwitchVLAN` and all of its `members` |
 
@@ -470,10 +471,11 @@ the switchlet applies no generation, until the process ends or, if the
 switch does not go down, for 10 minutes; a second `Reboot` in that time is
 refused.
 
-`ReleaseClaims` and `ClaimVLANs` are refused in the same cases. While one runs,
-the switchlet applies no generation.
+`ReleaseClaims`, `ClaimVLANs` and `Import` are refused in the same cases. While one
+runs, the switchlet applies no generation; an `Import` holds them up only while it
+reads the configuration, not while it works on what it read.
 
-All three are also `Refused` while the switch is
+`Reboot`, `ReleaseClaims` and `ClaimVLANs` are also `Refused` while the switch is
 [paused](/usage/switch-pause), reason `SwitchPaused`, and when the switch has no
 `SwitchConfig` that would tell it whether it is paused, reason `PauseUnknown`.
 A refused request does not run after the resume; issue it again. A switchlet
@@ -496,6 +498,90 @@ values. If those do not fit either, the report is cut at an entry boundary:
 what is not listed, and `status.message` says that the report was cut.
 `kubectl sonic diff` then shows a partial diff, says so, and exits with 1.
 Raise `--switchlet-command-output-bytes` to see everything.
+
+### Importing the running configuration
+
+`kubectl sonic import SWITCH` prints manifests that describe what a switch runs,
+to bring a switch that is configured already under the operator:
+
+```sh
+kubectl sonic import leaf-01 > leaf-01-config.yaml
+```
+
+The manifests go to standard output and everything else to standard error. The
+command changes nothing on the switch and creates no object. Like every command,
+it writes its request into the `SwitchCommand`, so it needs the same rights, and
+it needs the right to list every kind below, because it has to know what exists.
+Those kinds are cluster-scoped, so that right takes a ClusterRoleBinding, as in
+[Access for claims](#access-for-claims).
+
+**What is printed.** Every object has `managementPolicy: Observe`. The switch
+checks each one before it reports it, with the code that applies it: set to
+`Manage`, the object writes nothing to CONFIG_DB. Outside CONFIG_DB, a managed
+`SwitchSystem` can rewrite the files of the daemons, such as
+`/etc/sonic/snmp.yml` for SNMP and the chrony or NTPsec configuration for NTP, and
+restart them. Kinds: `SwitchSystem`, `SwitchManagement`,
+`SwitchInterface`, `SwitchPortChannel`, `SwitchVLAN`, `SwitchVRF`,
+`SwitchL3Interface`, `SwitchStaticRoute`, `SwitchBGP`, `SwitchBGPPeer`,
+`SwitchVXLANTunnel`, `SwitchVLANVNI`, `SwitchEVPN`, `SwitchEVPNPeer`,
+`SwitchDHCPRelay`, `SwitchMLAG`, `SwitchACLPolicy`, `SwitchACLBinding`,
+`SwitchQoSMap`, `SwitchScheduler`, `SwitchQoSBinding`, `SwitchBufferPool`,
+`SwitchBufferProfile`, `SwitchBufferPG` and `SwitchBufferQueue`. A `SwitchVLAN`
+is `Additive` with `deletionPolicy: Orphan`. For the operator to remove an imported
+VLAN or its members later, [claim it](#claiming-adopted-vlans) once it is managed.
+
+**What is listed on standard error.** Configuration that is in no manifest, by
+table, key and field, with the reason and without values. The operator leaves it
+as it is. Common reasons:
+
+| Listed | Why |
+| --- | --- |
+| `PORT` rows: `admin_status` | A `SwitchInterface` sets the admin state only with the annotation `sonic.k8c.io/manage-admin-state`, which acts even with `Observe`. |
+| BGP and its peers | The operator writes its own prefix lists (`SONIC_OPERATOR_*`) with every BGP instance and peer. BGP that was configured by hand does not have them, so adopting it would change it. The same is true of EVPN peers and their route maps, and of every BGP setting outside the unified FRR mode. |
+| A port channel | It has no `min_links` or `fast_rate`; the operator would add them. |
+| A static route | Its key has no VRF, or its `distance` is `0`, as `config route add` stores it. |
+| `SNMP`, `SNMP_USER` | The switch has SNMPv3 users. Their names and passwords are not reported, so write `spec.snmp` yourself. |
+| `NTP`, `SNMP` or `MGMT_INTERFACE` | The switch would refuse the settings: it has no [host profile](/usage/host-resources), or one that does not cover them. One refused object rolls back the whole generation, so install the profile and import again. |
+| `MCLAG_DOMAIN` | A `SwitchMLAG` names the other node: use `--mlag-peer SWITCH`. |
+| A table with a number of rows, `keys withheld` | The table holds credentials, or it is neither the operator's nor one of SONiC's that the switchlet knows. On the switch, `sudo sonic-db-cli CONFIG_DB KEYS 'TABLE\|*'` lists its rows. |
+
+**Secrets.** SNMP communities and users, passwords and keys do not leave the
+switch. If it has an SNMP community, the `SwitchSystem` refers to the Secret
+`<switch>-snmp`, key `community`, in the namespace `--secret-namespace` (default
+`sonic-operator-system`), and the command says how to create it. For what is in no
+manifest, no value is shown, and a reason that would name one is withheld. The keys
+and field names are shown for the operator's and SONiC's tables; in any other table,
+and in tables for credentials, the rows are only counted. The names of tables are
+always shown. What somebody wrote into a free text of a manifest, such as the SNMP
+location, is in the manifest.
+
+**Objects that exist.** Configuration that an object of the switch is about
+already, with any `managementPolicy`, is not printed again. Standard error names the
+object and the fields in which it differs from the switch, without values: another
+value on the switch, only on the switch, or only in the object. A community, the `mac` of a `SwitchManagement`, and the
+mappings that a `mappingSelector` selects are listed as `not compared`: that is not a
+difference. To import the
+configuration anew, delete the object first.
+The exception is a `SwitchInterface` as the manager created it: observing, without
+the annotation, and without speed, MTU or FEC. It is printed under its name, and
+applying it adds those fields.
+
+**Before you set a `SwitchSystem` or `SwitchManagement` to `Manage`,** import again
+and compare: they hold whole sets, and the switch [refuses them with
+`ForeignConflict`](/installation/existing-switch#ntp-snmp-and-the-management-interface),
+or replaces its settings if it applied such an object before, when it has something
+that they do not.
+
+The names are `<switch>-<kind>-<what it is about>`, such as `leaf-01-vlan-10`, and
+the same in every run. Applying the output changes no setting of the switch, but it
+makes a new `SwitchConfig` generation, and the switchlet saves the whole running
+configuration with it, unsaved changes by hand included. kube-apiserver checks every object in a dry run; whoever may
+not create the objects gets the output with a note that it was not checked.
+
+The switchlet must report the capability `config-import`
+(`SwitchConfig.status.driver.capabilities`), which it does with
+`--switchlet-commands`. A report that does not fit
+`--switchlet-command-output-bytes`, even compressed, is refused and never cut.
 
 ### Releasing kept configuration
 
@@ -763,6 +849,7 @@ cp bin/kubectl-sonic /usr/local/bin/
 | `kubectl sonic reboot SWITCH --yes` | Cold-reboots the switch (see the warning under [Who may run commands](#who-may-run-commands)). |
 | `kubectl sonic release SWITCH CLAIM... --yes` | Ends the ownership of dropped configuration that the switch kept; the configuration stays (see [Releasing kept configuration](#releasing-kept-configuration)). |
 | `kubectl sonic claim SWITCH VLAN... --yes` | Takes full ownership of adopted VLANs and their members, so that Kubernetes can remove them; the configuration does not change. Without `--yes` it prints what would be claimed (see [Claiming adopted VLANs](#claiming-adopted-vlans)). |
+| `kubectl sonic import SWITCH [--mlag-peer SWITCH] [--secret-namespace NAMESPACE]` | Prints manifests for the running configuration, all with `managementPolicy: Observe`, and lists on standard error what they do not cover (see [Importing the running configuration](#importing-the-running-configuration)). It always waits for the result. |
 | `kubectl sonic result SWITCH` | Prints the last result again. |
 | `kubectl sonic cancel SWITCH` | Removes the pending request if the switch has not reported starting it (the switch does not start it after that), or if the switch finished it, and says which. A request the switch is running cannot be cancelled: `cancel` leaves it in place and exits with 2. |
 | `kubectl sonic cancel SWITCH --abandon` | Also removes a started request that the switch has not reported by its timeout plus 15 minutes after kube-apiserver recorded its start, without stopping it, and records that in an annotation (see [A request that is never reported](#a-request-that-is-never-reported)). |
@@ -809,10 +896,12 @@ valid JSON in which the encoder escapes every control character in strings
 as `\uXXXX`, C1 and bidi controls included.
 
 The plugin reads `Switch`, `SwitchConfig`, `SwitchVLAN` and `SwitchCommand` objects and
-writes only `SwitchCommand`, with one exception: `preflight` reads other objects
+writes only `SwitchCommand`, with two exceptions: `import` lists the objects of
+every kind that configures a switch and sends the new ones to kube-apiserver as a
+dry run, which stores nothing, and `preflight` reads other objects
 of the cluster and, with `--sign-test-certificate`, creates, approves and
 deletes one CertificateSigningRequest. The plugin never connects to a switch.
-`diff`, `show`, `run`, `release`, `claim` and `reboot` need a switchlet with `--switchlet-commands`,
+`diff`, `show`, `run`, `release`, `claim`, `import` and `reboot` need a switchlet with `--switchlet-commands`,
 which the ZTP installation sets only when the manager runs with
 `--switchlet-commands`. For one switch only, see
 [Turn on operator commands on one switch](#turn-on-operator-commands-on-one-switch).
