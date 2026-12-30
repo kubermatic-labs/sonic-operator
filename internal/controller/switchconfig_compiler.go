@@ -424,16 +424,16 @@ func toInt64(v *uint64) *int64 {
 
 func ptrTo[T any](v T) *T { return &v }
 
-// compilePort compiles the owned fields of a SwitchInterface. Speed, MTU and
-// FEC are owned under managementPolicy Manage; the admin state is owned only
-// with the manage-admin-state annotation, as for the SwitchInterface
-// reconciler. Every owned PORT field is listed as a shared-key field.
+// compilePort compiles the owned fields of a SwitchInterface. Nothing is owned
+// under managementPolicy Observe. Under Manage, speed, MTU and FEC are owned if
+// set, and the admin state only with the manage-admin-state annotation (see
+// portAdminManaged). Every owned PORT field is listed as a shared-key field.
 func (c *compiler) compilePort(i *api.SwitchInterface) (compileOutcome, error) {
 	id := sourceID("Port", i.Name)
 	if i.Spec.SwitchRef == nil {
 		return compileOutcome{}, nil
 	}
-	manageAdmin := i.Annotations[interfaceManageAdminAnnotation] == "true"
+	manageAdmin := portAdminManaged(i)
 	hasFields := i.Spec.Speed != nil || i.Spec.MTU != nil || i.Spec.FEC != ""
 	if !manageAdmin && !hasFields {
 		return compileOutcome{}, nil

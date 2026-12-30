@@ -234,7 +234,9 @@ The other conditions and fields:
 - A `SwitchVLAN` lists in `status.members` the members that the switchlet read
   back for the applied generation, and has no `exists` when it reported none.
 - A `SwitchInterface` has these conditions in `status.portConfiguration`.
-  `AdminPersistenceReady` stays `False`.
+  `AdminPersistenceReady` is outside it and never `True`: it is `Unknown` while the
+  admin state is managed, and `False` with the reason in its message otherwise. See
+  [Port admin state](network-resources.md#port-admin-state).
 
 The FRR mode and port breakouts are set when the switch is installed, see
 [Base configuration](provisioning.md#base-configuration). The switchlet does not
@@ -526,7 +528,8 @@ A port with `adminState`, `speed`, `mtu` or `fec` becomes one request:
 - `speed`, `mtu` and `fec` are **adopted, not changed**. They must equal what
   the switch is configured with. Another value rolls the generation back.
 - `adminState` is **set** on the switch. A SwitchConfig holds it only for a
-  `SwitchInterface` with the annotation `sonic.k8c.io/manage-admin-state`.
+  `SwitchInterface` with `managementPolicy: Manage` and the annotation
+  `sonic.k8c.io/manage-admin-state: "true"`.
   Shutting down the port that carries the switch's path to kube-apiserver
   makes the generation unconfirmable, so it is rolled back.
 

@@ -308,8 +308,9 @@ type portRequest struct {
 	NativeName              string `json:"nativeName"`
 	// ManagedAdminState is "up" or "down", and set only when the generation
 	// manages the admin state. The compiler puts adminState into a
-	// SwitchConfig only for a SwitchInterface with the annotation
-	// sonic.k8c.io/manage-admin-state, so its presence is that decision.
+	// SwitchConfig only for a SwitchInterface with managementPolicy Manage and
+	// the annotation sonic.k8c.io/manage-admin-state, so its presence is that
+	// decision.
 	ManagedAdminState string  `json:"managedAdminState,omitempty"`
 	Speed             *uint32 `json:"speed,omitempty"`
 	MTU               *uint32 `json:"mtu,omitempty"`
