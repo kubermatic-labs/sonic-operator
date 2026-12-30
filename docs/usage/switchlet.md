@@ -439,9 +439,13 @@ group, the list applies:
 Compare the entries with `show interfaces breakout current-mode` on the switch, and
 correct the list first.
 
-**Breakouts have not been tested on real hardware yet.** Try them on an unused
-port of a switch with console access first. A breakout interrupts the traffic
-of the parent port and all its child ports.
+**Breakouts have been tested on one hardware switch, on a port without a cable.**
+Splitting it into four 25G ports and changing it back, a rollback by the restarted
+switchlet and by the watchdog alone, and a reboot worked, and the other ports stayed up.
+A change took about 23 seconds. Not tested on hardware: the link and traffic of the new
+ports, a port that was in use shortly before, which can take longer, and ports with buffer
+or QoS settings. Try it on an unused port of a switch with console access first. A
+breakout interrupts the traffic of the parent port and all its child ports.
 
 A generation can break out one parent port, and must change nothing else. Take
 these steps, one generation at a time:
@@ -451,6 +455,8 @@ these steps, one generation at a time:
    managed fields of its `SwitchInterface`.
 2. Change the breakout.
 3. Configure the new ports.
+4. Delete the `SwitchInterface` objects of ports that are gone. The operator never
+   deletes them; they stay with the state `Failed`.
 
 New ports are admin down (`childAdminState: Down`) until a `SwitchInterface`
 sets them up. The port that keeps its
@@ -477,7 +483,8 @@ The switchlet refuses the breakout, changes nothing and tries again later if:
   exactly those of a mode;
 - SONiC does not run the present ports, or still uses one of them, for example
   as a router interface;
-- SONiC has not finished its start: `APPL_DB` has no `PORT_TABLE:PortInitDone`,
+- SONiC has not finished its start, which can take about two minutes after a reboot:
+  `APPL_DB` has no `PORT_TABLE:PortInitDone`,
   `portmgrd` has not set the ports up yet, or, if all are down, not their MTU. If
   `mtu` was removed from a port in CONFIG_DB, set it again: `portmgrd` keeps the
   previous one. If somebody set a port down with `ip link`, run
@@ -485,14 +492,19 @@ The switchlet refuses the breakout, changes nothing and tries again later if:
 
 **Until the reason is gone, the whole generation waits**, with reason
 `NotApplied`, and so does every later one with the same breakout. Take the
-breakout back if something else is urgent.
+breakout back if something else is urgent. The `Switch` stays `Ready` meanwhile, because
+it runs its last configuration: `kubectl get switches` then shows different values under
+CONFIG and APPLIED.
 
 The switchlet shuts the old ports down, waits up to 20 seconds until SONiC has
 done that, deletes them, waits until SONiC has removed them, adds the new ones and checks that SONiC runs them. Only then is
 the generation confirmed and saved. The transaction has 150 seconds. If something fails
 or the deadline passes, the switchlet or the rollback watchdog puts
 the previous ports back. If SONiC does not shut the ports down, nothing is
-deleted, and they are only set up again. The watchdog must know the group `breakout`: a switch
+deleted, and they are only set up again. A breakout whose deadline passed, for example
+because only the watchdog was left to put the ports back, is not tried again until the
+`SwitchConfig` changes. If the switchlet restarts before the deadline, it puts the ports
+back and tries the breakout again, until it was interrupted twice. The watchdog must know the group `breakout`: a switch
 installed with an earlier release gets the new watchdog, and the new ceiling, only from another
 run of its ZTP script or a reinstallation. Until then the switchlet refuses the breakout.
 
