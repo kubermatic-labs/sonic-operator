@@ -210,7 +210,7 @@ sudo systemctl restart bgp
 
 The restart ends every BGP session of the switch and withdraws the routes they brought until they are established again. On the virtual switch the daemons were back after 8 to 17 seconds.
 
-> **Do not restart the container on a switch whose EVPN peers are configured**, unless you can take it out of service. On SONiC 202511 the configuration that the container generates at its start has the EVPN route maps on the IPv4 sessions, and FRR then drops the routes of the underlay. A reboot starts the container in the same way.
+> **EVPN peers that an older switchlet configured do not survive a restart of the container or a reboot.** Their row `BGP_NEIGHBOR_AF|default|ADDRESS|l2vpn_evpn` has the field `send_community`. SONiC 202511 turns it into a line of the start-up configuration that FRR does not know in the EVPN address family. The EVPN route maps then end up on the IPv4 session, and FRR drops the routes of the underlay. This switchlet does not set the field, but keeps it in existing rows.
 
 ## Not supported
 
