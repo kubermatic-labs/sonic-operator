@@ -237,6 +237,16 @@ func TestEVPNNativeAndUnderlay(t *testing.T) {
 			}
 		})
 	}
+	// Another release: the reviewed file is not where 202511 has it. A read
+	// that fails otherwise says nothing about the release.
+	for code, unreviewed := range map[int]bool{1: true, 126: false} {
+		ctx := evpnTestCommands(t, evpnTestFRR, func(cmd *exec.Cmd) ([]byte, error, bool) {
+			return nil, &containerExitError{code: code}, strings.Contains(strings.Join(cmd.Args, " "), "sha256sum")
+		})
+		if err := evpnNative(ctx); err == nil || strings.Contains(err.Error(), "not reviewed for EVPN") != unreviewed {
+			t.Errorf("exit status %d: %v", code, err)
+		}
+	}
 	route := func(edit func(*netlink.Route)) func(*fakeKernel) {
 		return func(k *fakeKernel) {
 			r := k.routes["192.0.2.2 from 192.0.2.1"]
@@ -294,6 +304,10 @@ func TestEVPNFRRIsolationAndVNIScope(t *testing.T) {
 				t.Fatal("unsafe FRR state accepted")
 			}
 		})
+	}
+	err := evpnFRRVNI([]byte(evpnTestFRR+strings.Replace(evpnTestVNI, "rd 65001:100", "rd 65001:200", 1)), "65001", s, true)
+	if err == nil || !strings.Contains(err.Error(), "FRR has [rd 65001:200, ") || !strings.Contains(err.Error(), "the configuration has [rd 65001:100, ") {
+		t.Fatalf("the refusal does not name both sides: %v", err)
 	}
 	for _, tc := range []struct{ name, config string }{
 		{"wrong VNI", evpnTestFRR + strings.Replace(evpnTestVNI, "vni 100", "vni 200", 1)},

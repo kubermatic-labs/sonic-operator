@@ -19,9 +19,9 @@ type peerBackend struct {
 	*txBackend
 	state *swtypes.BGPState
 	log   []string
-	// notInEffect is the kind that never takes effect, and failWrite the
-	// write that fails.
-	notInEffect, failWrite string
+	// notInEffect is the kind that never takes effect, unreadable the kind
+	// whose runtime cannot be observed, and failWrite the write that fails.
+	notInEffect, unreadable, failWrite string
 }
 
 func (b *peerBackend) BGPState(context.Context) (*swtypes.BGPState, error) { return b.state, nil }
@@ -41,6 +41,10 @@ func (b *peerBackend) GetNetworkResource(ctx context.Context, r *swtypes.Network
 	out, st := b.txBackend.GetNetworkResource(ctx, r)
 	if r.Kind == b.notInEffect {
 		out.RuntimeVerified, out.Observed = false, json.RawMessage(`{"reason":"no hardware map"}`)
+	}
+	if r.Kind == b.unreadable {
+		out.RuntimeVerified = false
+		return out, swerrors.NewErrorStatus(swerrors.SERVER_ERROR, "runtime observation failed: test")
 	}
 	return out, st
 }
@@ -139,6 +143,28 @@ func TestSwitchletEnablesNoPeerAfterFailure(t *testing.T) {
 				t.Fatalf("not rolled back: %v, saved %v", b.applied, b.saved)
 			}
 		})
+	}
+}
+
+// The refusal names every entry that is not in effect, not only the first.
+func TestSwitchletNamesAllEntriesNotInEffect(t *testing.T) {
+	s, b, request := peerServer(t, emptyBGPState())
+	b.unreadable, b.notInEffect = "BGPPeer", "EVPN"
+	out := applyLocal(t, s, request)
+	want := "BGPPeer/x: runtime observation failed: test; EVPN/x: configured, but not in effect on the switch: no hardware map"
+	if out.GetStatus().GetCode() != swerrors.ROLLED_BACK || !strings.Contains(out.GetStatus().GetMessage(), want) {
+		t.Fatalf("%v", out.GetStatus())
+	}
+
+	response := &pb.ApplySwitchConfigResponse{}
+	var entries []int
+	for i := range maxNotInEffect + 2 {
+		response.Results = append(response.Results, &pb.SwitchConfigEntryResult{Source: "VLANVNI/x"})
+		entries = append(entries, i)
+	}
+	err := requireInEffect(response, entries)
+	if err == nil || strings.Count(err.Error(), "VLANVNI/x") != maxNotInEffect || !strings.HasSuffix(err.Error(), "; and 2 more") {
+		t.Fatalf("%v", err)
 	}
 }
 
