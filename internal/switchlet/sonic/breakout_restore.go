@@ -67,7 +67,7 @@ func (g *breakoutGroup) Restore(ctx context.Context, data []byte) error {
 	m.txnBreakout = nil // Whatever happens, this breakout is not applied again.
 	m.configMutex.Unlock()
 	if !progress.Started {
-		return g.checkNothingWritten(ctx, c)
+		return g.checkNothingWritten(ctx, c, progress.Snapshot == "")
 	}
 	boot, err := m.breakoutBootID()
 	if err != nil {
@@ -95,7 +95,7 @@ func (g *breakoutGroup) Restore(ctx context.Context, data []byte) error {
 		case breakoutBetween:
 			err = r.addOldPorts(ctx, db)
 		case breakoutOldPorts:
-			if r.shutDown(db) || len(breakoutMissingDefaults(db, c.Defaults.Remove)) > 0 {
+			if r.shutDown(db) || len(breakoutMissingDefaults(db, c.Defaults.Remove, c.Defaults.Lossless)) > 0 {
 				err = r.startOldPorts(ctx)
 				break
 			}
@@ -110,9 +110,10 @@ func (g *breakoutGroup) Restore(ctx context.Context, data []byte) error {
 
 // checkNothingWritten is the restore of a breakout that never wrote. What
 // somebody else changed since the snapshot is not its business. But if the
-// ports are gone or the new mode is set, the breakout did write, and the
-// progress file was lost.
-func (g *breakoutGroup) checkNothingWritten(ctx context.Context, c *breakoutChange) error {
+// ports are gone or the new mode is set, the breakout did write. If the
+// progress file was lost, a port that is down now and was up at the snapshot
+// may have been shut down by the breakout, so that is reported too.
+func (g *breakoutGroup) checkNothingWritten(ctx context.Context, c *breakoutChange, lost bool) error {
 	db, _, err := g.m.readBreakoutDB(ctx)
 	if err != nil {
 		return err
@@ -121,6 +122,19 @@ func (g *breakoutGroup) checkNothingWritten(ctx context.Context, c *breakoutChan
 	present := breakoutPortNames(breakoutTarget(db, &c.Platform))
 	cfg := "BREAKOUT_CFG|" + c.Platform.Port
 	if !reflect.DeepEqual(db[cfg], c.After[cfg]) && slices.ContainsFunc(before, func(name string) bool { return slices.Contains(present, name) }) {
+		var down []string
+		for _, name := range breakoutPortsUp(c.Before) {
+			if row := db["PORT|"+name]; row != nil && row["admin_status"] != "up" {
+				down = append(down, "PORT|"+name)
+			}
+		}
+		if lost && len(down) > 0 {
+			ports := strings.Join(down, ", ")
+			return fmt.Errorf("the rollback of the breakout of %s stopped: %s is lost, so it is not known whether the breakout shut ports down; %s was admin up before it and is not now; nothing was changed. Set admin_status of %s to up; the rollback is retried", c.Request.Port, g.progress.path(), ports, ports)
+		}
+		if err := g.progress.remove(); err != nil {
+			return fmt.Errorf("the breakout of %s changed nothing, but %s could not be removed: %w", c.Request.Port, g.progress.path(), err)
+		}
 		return nil
 	}
 	return fmt.Errorf("the rollback of the breakout of %s stopped: %s says nothing of a change, but %s has the mode %q and the ports in CONFIG_DB are [%s]; nothing was changed. Put the ports %s, their default rows (CABLE_LENGTH, PORT_QOS_MAP, QUEUE, PFC_WD and the BUFFER tables) and BREAKOUT_CFG back as they are in /etc/sonic/config_db.json; the rollback is retried", c.Request.Port, g.progress.path(), cfg, breakoutMode(db, &c.Platform), strings.Join(present, ", "), strings.Join(before, ", "))
@@ -239,7 +253,7 @@ func (r *breakoutRestore) deleteNewPorts(ctx context.Context) error {
 func (r *breakoutRestore) ownRows(db vlanChangeDB) (vlanChangeDB, error) {
 	c, p := r.c, &r.c.Platform
 	names := breakoutPortNames(c.After)
-	own, found := breakoutOwnDefaults(breakoutDefaultScope(db, p), names, c.Defaults.Create)
+	own, found := breakoutOwnDefaults(breakoutDefaultScope(db, p), names, c.Defaults.Create, c.Defaults.Lossless)
 	found = append(found, breakoutReferences(db, p, names, breakoutAliases(c.After, breakoutTarget(db, p)))...)
 	if len(found) > 0 {
 		return nil, breakoutStop(c, breakoutNewPorts, strings.Join(found, ", ")+" belongs to a port the rollback has to delete, and the breakout did not write it", "Remove or move it")
@@ -278,7 +292,7 @@ func (r *breakoutRestore) ownRows(db vlanChangeDB) (vlanChangeDB, error) {
 func breakoutForeignOldDefaults(db, own vlanChangeDB, c *breakoutChange) []string {
 	rest := cloneVLANChangeDB(db)
 	breakoutRemoveDefaults(rest, own)
-	return breakoutPresentDefaults(rest, c.Defaults.Remove)
+	return breakoutPresentDefaults(rest, c.Defaults.Remove, c.Defaults.Lossless)
 }
 
 func mergeTargets(a, b vlanChangeDB) vlanChangeDB {
@@ -351,7 +365,7 @@ func (r *breakoutRestore) addOldPorts(ctx context.Context, db vlanChangeDB) erro
 		return r.removalReport(db, gone, err)
 	}
 	return r.write(ctx, breakoutBetween, breakoutAddOrder(c.Before, c.Defaults.Remove), func(db vlanChangeDB) error {
-		if found := breakoutPresentDefaults(db, c.Defaults.Remove); len(found) > 0 {
+		if found := breakoutPresentDefaults(db, c.Defaults.Remove, c.Defaults.Lossless); len(found) > 0 {
 			return breakoutStop(c, breakoutBetween, strings.Join(found, ", ")+" has other content than before the breakout", "Remove it")
 		}
 		// buffermgrd may have written rows for ports that are gone.
@@ -361,7 +375,7 @@ func (r *breakoutRestore) addOldPorts(ctx context.Context, db vlanChangeDB) erro
 				others = append(others, name)
 			}
 		}
-		leftover, _ := breakoutOwnDefaults(breakoutDefaultScope(db, p), others, nil)
+		leftover, _ := breakoutOwnDefaults(breakoutDefaultScope(db, p), others, nil, c.Defaults.Lossless)
 		breakoutRemoveDefaults(db, leftover)
 		breakoutAddDefaults(db, c.Defaults.Remove)
 		for _, name := range breakoutPortNames(c.Before) {
@@ -398,7 +412,7 @@ func (r *breakoutRestore) removedOIDs() map[string][]string {
 func (r *breakoutRestore) removalReport(db vlanChangeDB, gone []string, err error) error {
 	c, p := r.c, &r.c.Platform
 	refs := breakoutReferences(db, p, gone, breakoutAliases(c.Before, c.After))
-	_, foreign := breakoutOwnDefaults(breakoutDefaultScope(db, p), gone, nil)
+	_, foreign := breakoutOwnDefaults(breakoutDefaultScope(db, p), gone, nil, c.Defaults.Lossless)
 	hint := "Check that swss and orchagent run (docker ps; orchagent in the syslog)"
 	if refs = append(refs, foreign...); len(refs) > 0 {
 		hint += " and whether " + strings.Join(refs, ", ") + " holds the ports"
@@ -412,7 +426,7 @@ func (r *breakoutRestore) wayOut() string {
 	p := &r.c.Platform
 	if data, err := r.m.savedConfigFile(); err == nil {
 		if saved, err := breakoutSavedRows(data); err == nil && breakoutConfigMatches(saved, p, breakoutMode(r.c.Before, p)) == nil {
-			return "If it does not go on, reboot the switch: /etc/sonic/config_db.json has the previous ports, and SONiC starts with them"
+			return "If it does not go on, reboot the switch: /etc/sonic/config_db.json has the previous ports, and SONiC starts with them. A reboot also drops every other change of CONFIG_DB on the switch that is not saved: compare CONFIG_DB with that file first, and do not run config save, which would save the unfinished breakout"
 		}
 	}
 	return "If it does not go on, restart swss (systemctl restart swss), which interrupts all traffic. Do not reboot: /etc/sonic/config_db.json does not have the previous ports or cannot be read"
@@ -424,7 +438,7 @@ func (r *breakoutRestore) wayOut() string {
 func (r *breakoutRestore) startOldPorts(ctx context.Context) error {
 	ports := breakoutPortKeys(breakoutPortNames(r.c.Before))
 	return r.write(ctx, breakoutOldPorts, ports, func(db vlanChangeDB) error {
-		breakoutAddDefaults(db, breakoutMissingDefaults(db, r.c.Defaults.Remove))
+		breakoutAddDefaults(db, breakoutMissingDefaults(db, r.c.Defaults.Remove, r.c.Defaults.Lossless))
 		for _, key := range ports {
 			state, ok := r.c.Before[key]["admin_status"]
 			switch {

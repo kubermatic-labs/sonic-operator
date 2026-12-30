@@ -244,14 +244,6 @@ func breakoutDefaultScope(db vlanChangeDB, p *breakoutPlatform) vlanChangeDB {
 	return out
 }
 
-// breakoutLosslessRow reports a row buffermgrd writes itself: a BUFFER_PG
-// row whose only field is profile, naming a lossless priority-group profile.
-// A row with any other field, or in another table, is not buffermgrd's, even
-// if one of its values looks like a lossless profile.
-func breakoutLosslessRow(key string, fields map[string]string) bool {
-	return strings.HasPrefix(key, "BUFFER_PG|") && len(fields) == 1 && breakoutLossless.MatchString(fields["profile"])
-}
-
 // breakoutSavedRows decodes the rows of the saved configuration
 // (config_db.json) that a breakout changes. Other tables are not decoded.
 // Values are converted to their CONFIG_DB form: a list is the field "name@",
@@ -298,11 +290,11 @@ func breakoutSavedRows(data []byte) (vlanChangeDB, error) {
 // breakoutSavedDiffers lists the rows of the parent (its PORT, BREAKOUT_CFG
 // and per-port default rows) that differ between CONFIG_DB and the saved
 // configuration. Rows buffermgrd writes itself do not count.
-func breakoutSavedDiffers(running, saved vlanChangeDB, p *breakoutPlatform) []string {
+func breakoutSavedDiffers(running, saved vlanChangeDB, p *breakoutPlatform, lossless breakoutLosslessGroups) []string {
 	rows := func(db vlanChangeDB) vlanChangeDB {
 		out := breakoutTarget(db, p)
 		for key, fields := range breakoutDefaultScope(db, p) {
-			if !breakoutLosslessRow(key, fields) {
+			if !lossless.row(key, fields) {
 				out[key] = fields
 			}
 		}
@@ -580,7 +572,7 @@ func (m *SonicBackend) planPortBreakout(ctx context.Context, db vlanChangeDB, re
 	}
 	// A reboot during the change must bring back the old layout, and the
 	// rollback must recognise it.
-	if differ := breakoutSavedDiffers(db, saved, p); len(differ) > 0 {
+	if differ := breakoutSavedDiffers(db, saved, p, defaults.Lossless); len(differ) > 0 {
 		return nil, fmt.Errorf("breakout of %s refused: %s differ between CONFIG_DB and the saved configuration, so a reboot would not bring back the present ports; save the configuration (config save) or undo the unsaved change first; nothing was changed", p.Port, strings.Join(differ, ", "))
 	}
 	notReady := func(err error) error {
@@ -588,6 +580,9 @@ func (m *SonicBackend) planPortBreakout(ctx context.Context, db vlanChangeDB, re
 	}
 	if err := m.checkBreakoutRuntime(ctx, p, change.Before); err != nil {
 		return nil, notReady(fmt.Errorf("SONiC does not run the present ports as configured: %w", err))
+	}
+	if err := m.checkBreakoutStarted(ctx, change.Before); err != nil {
+		return nil, notReady(err)
 	}
 	old := slices.Sorted(maps.Keys(p.Modes[breakoutMode(db, p)]))
 	if change.OIDs, err = m.breakoutRequireOIDs(ctx, old); err != nil {
