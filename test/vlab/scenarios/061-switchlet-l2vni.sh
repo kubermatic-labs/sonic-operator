@@ -91,9 +91,32 @@ cdb() { sl::cdb "${IP[$1]}" "$2"; }             # SWITCH COMMAND
 sc() { sl::sc_field "$1" "$2"; }                # SWITCH JSONPATH
 on() { vlab::ssh "${IP[$1]}" "$2" </dev/null | tr -d '\r'; } # SWITCH COMMAND
 vtysh_on() { on "$1" "docker exec bgp vtysh -c $(printf '%q' "$2")"; } # SWITCH COMMAND
+# record SWITCH writes every state of FRR's EVPN configuration and of its rows in
+# CONFIG_DB to a file while a generation is applied: after a rollback neither
+# is left.
+declare -A RECORDER RECORD
+record() {
+  local command
+  # shellcheck disable=SC2016 # expanded on the switch
+  command='last=""; end=$((SECONDS + 420)); while [ "$SECONDS" -lt "$end" ]; do
+    now="$(docker exec bgp vtysh -c "show running-config" 2>&1 | sed -n "/^router bgp/,/^exit$/p"
+      sonic-db-cli CONFIG_DB KEYS "BGP_GLOBALS*" | sort
+      sonic-db-cli CONFIG_DB KEYS "VXLAN_*" | sort)"
+    if [ "$now" != "$last" ]; then echo "== $(date -u +%T.%N)"; echo "$now"; last="$now"; fi
+    sleep 0.5; done'
+  RECORD["$1"]="${VLAB_ARTIFACTS_DIR}/scenarios/switchlet-l2vni-frr-$1.log"
+  on "$1" "${command}" >"${RECORD[$1]}" 2>&1 &
+  RECORDER["$1"]=$!
+}
 dump() {
   local s
   for s in "${SWITCHES[@]}"; do
+    if [[ -n "${RECORD[${s}]:-}" ]]; then
+      vlab::log "${s}: FRR's BGP configuration and the EVPN rows while the generation was applied"
+      cat "${RECORD[${s}]}" >&2 || true
+    fi
+    vlab::log "${s}: frrcfgd in the syslog"
+    on "${s}" "sudo grep -E 'frrcfgd|bgpd\\[' /var/log/syslog | tail -n 150" >&2 || true
     kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${s}")" -o yaml >&2 || true
     sl::use "${s}"
     sl::switchlet_log "" | tail -n 40 >&2 || true
@@ -161,6 +184,7 @@ cleanup() {
   local rc=$? s
   trap '' TERM INT HUP PIPE
   set +e
+  for s in "${!RECORDER[@]}"; do kill "${RECORDER[${s}]}" 2>/dev/null; done
   if [[ -n "${card_down}" ]] && ! on "${LEAF}" "sudo ip link set eth1 up"; then
     left "${LEAF}" "its network card eth1 is down. Manual step: sudo ip link set eth1 up"
   fi
@@ -309,6 +333,7 @@ start() { # SWITCH: its switchlet, with redundancy in the write ceiling
   sl::use "$1"
   mapfile -t args <<<"${ARGS[$1]}"
   vlab::log "2. $1: starting its switchlet with redundancy in the write ceiling and generation $(sc "$1" '{.metadata.generation}')"
+  record "$1"
   sl::run_own "${args[@]}" || fail "$1: the switchlet did not come back with redundancy in its write ceiling"
 }
 no_overlay() { # SWITCH: neither running nor saved
