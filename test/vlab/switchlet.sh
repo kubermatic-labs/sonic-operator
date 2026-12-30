@@ -531,6 +531,14 @@ if journal.get("phase", "Confirmed") not in ("Confirmed", "RolledBack", "Conflic
     sys.exit("an upgrade is in flight in %s (%s); nothing was removed" % (sys.argv[1], journal["phase"]))
 PY
   fi
+  if [ -e "${dir}/watchdog/journal.json" ]; then
+    python3 - "${dir}/watchdog/journal.json" <<'PY'
+import json, sys
+journal = json.load(open(sys.argv[1]))
+if not journal.get("released"):
+    sys.exit("an upgrade of the rollback watchdog is in flight in %s (%s); nothing was removed" % (sys.argv[1], journal["phase"]))
+PY
+  fi
 done
 cleared=1
 systemctl disable "${unit}" "${timer}" "${supervisor}" >/dev/null 2>&1 || true

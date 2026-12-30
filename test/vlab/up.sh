@@ -166,13 +166,16 @@ nohup python3 -m http.server --bind "${gateway}" --directory "${artifacts}" "${V
 echo $! >"${VLAB_ARTIFACT_PID}"
 binaries=(switchlet watchdog)
 if [[ "${VLAB_SWITCHLET_UPGRADE}" == 1 ]]; then
-  vlab::log "building the artifact supervisor and two releases of the switchlet, one that does not work"
+  vlab::log "building the artifact supervisor and two releases each of the switchlet and the watchdog, one of them broken"
   binaries+=(supervisor)
   (cd "${REPO_ROOT}" &&
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/supervisor" ./cmd/artifact-supervisor &&
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-X github.com/kubermatic-labs/sonic-operator/internal/version.version=vlab-next" \
       -o "${artifacts}/switchlet-next" ./cmd/switchlet &&
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/switchlet-bad" ./test/vlab/badswitchlet)
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/switchlet-bad" ./test/vlab/badswitchlet &&
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-X github.com/kubermatic-labs/sonic-operator/internal/version.version=vlab-next" \
+      -o "${artifacts}/watchdog-next" ./cmd/host-recovery &&
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${artifacts}/watchdog-bad" ./test/vlab/badwatchdog)
 fi
 for a in "${binaries[@]}"; do
   manager_args+=(
@@ -181,7 +184,7 @@ for a in "${binaries[@]}"; do
   )
 done
 if [[ "${VLAB_SWITCHLET_UPGRADE}" == 1 ]]; then
-  manager_args+=(--allow-switchlet-upgrades)
+  manager_args+=(--allow-switchlet-upgrades --allow-watchdog-upgrades)
 fi
 {
   echo "VLAB_PROVISIONING_URL=http://${gateway}:${VLAB_PROVISIONING_PORT}"
