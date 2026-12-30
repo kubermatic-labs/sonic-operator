@@ -426,6 +426,19 @@ For a switch without the capability the list stays a setting of the [first
 boot](provisioning.md#port-breakouts). A `SwitchConfig` with `breakouts` for a switchlet without
 the group is not applied at all, with reason `NotSupportedBySwitchlet`.
 
+**Compare the list with the switch before you add `breakout` to the write
+ceiling.** Until then a change of the list has no effect after the
+installation, so the list can be out of date. As soon as the switchlet has the
+group, the list applies:
+
+- if one port differs from its entry and nothing uses it, it is broken out, which
+  interrupts its traffic;
+- if two or more ports differ, every generation is held back, also changes that
+  have nothing to do with breakouts, until the list is corrected.
+
+Compare the entries with `show interfaces breakout current-mode` on the switch, and
+correct the list first.
+
 **Breakouts have not been tested on real hardware yet.** Try them on an unused
 port of a switch with console access first. A breakout interrupts the traffic
 of the parent port and all its child ports.
