@@ -39,6 +39,10 @@ access](#sonic-container-access).
 
 The `--switchlet` flags are described in [Flags](switchlet.md#flags).
 
+`sonic-operator-switchlet migrate check|run|restore` starts no switchlet. It moves a
+switch from the agent of v0.2.0-beta.1, see [Upgrading a switch with the old
+agent](provisioning.md#upgrading-a-switch-with-the-old-agent).
+
 Keep journal directories across switchlet restarts. They are used to recover
 interrupted operations and to track ownership; never delete them to force
 recovery.
@@ -338,7 +342,8 @@ operator's confirmation.
   same way. Management and system configuration stays without a report. A dropped Port claim only removes the switchlet's record; the
   port stays as it is. So does a dropped VLAN claim, unless its `SwitchVLAN`
   had `reconcilePolicy: Owned` with `deletionPolicy: Delete`: then the members
-  and the VLAN that the operator added are removed. A delete of a VLAN that
+  and the VLAN that the operator added, or that were
+  [claimed](vlans.md#claiming-an-adopted-vlan), are removed. A delete of a VLAN that
   still has other members or is still referenced (a VLAN interface, an L2VNI
   mapping, a DHCP relay, an ACL rule, ...) is blocked (`DeleteBlocked`): nothing
   is written, the claim stays, and it is tried again with later generations

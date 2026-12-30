@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	swerrors "github.com/kubermatic-labs/sonic-operator/internal/switchlet/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/peerstaging"
@@ -51,10 +53,10 @@ func (s *proxyServer) applyGeneration(ctx context.Context, request *pb.ApplySwit
 	for i, spec := range plan.Staged {
 		staged.GetEntries()[i].Network.SpecJson = spec
 	}
-	if _, err := s.verifyGeneration(ctx, staged, baseline, func(verified *pb.ApplySwitchConfigResponse) error {
+	if verified, err := s.verifyGeneration(ctx, staged, baseline, func(verified *pb.ApplySwitchConfigResponse) error {
 		return requireInEffect(verified, plan.InEffect)
 	}); err != nil {
-		out.Status = &pb.Status{Code: swerrors.SERVER_ERROR, Message: "no BGP or EVPN peer was enabled, because the rest of the generation is not in effect: " + err.Error()}
+		out.Status = &pb.Status{Code: swerrors.SERVER_ERROR, Message: "no BGP or EVPN peer was enabled, because the rest of the generation is not in effect: " + notInEffect(verified, plan.InEffect, err).Error()}
 		return out
 	}
 	for _, run := range plan.Enable {
@@ -103,24 +105,50 @@ func (s *proxyServer) dispatchSteps(ctx context.Context, request *pb.ApplySwitch
 	return out.GetStatus().GetCode() == 0
 }
 
+// maxNotInEffect bounds the entries notInEffect names: the message ends up in
+// the status of the SwitchConfig.
+const maxNotInEffect = 10
+
 // requireInEffect fails unless the entries are in effect at runtime: FRR
 // runs the peers shut down with their complete policy, and the L2VNIs are in
 // FRR and in hardware.
 func requireInEffect(response *pb.ApplySwitchConfigResponse, entries []int) error {
-	for _, i := range entries {
-		r := response.GetResults()[i]
-		if r.GetNetwork().GetRuntimeVerified() {
-			continue
+	return notInEffect(response, entries, nil)
+}
+
+// notInEffect names every entry whose verification failed, and those of
+// entries that are not in effect at runtime. If there is none, it returns
+// other. The number and names of several entries come first: the status cuts
+// a long message at its end.
+func notInEffect(response *pb.ApplySwitchConfigResponse, entries []int, other error) error {
+	var problems, names []string
+	for i, r := range response.GetResults() {
+		switch {
+		case r.GetStatus().GetCode() != 0:
+			names = append(names, r.GetSource())
+			problems = append(problems, r.GetSource()+": "+r.GetStatus().GetMessage())
+		case slices.Contains(entries, i) && !r.GetNetwork().GetRuntimeVerified():
+			message := r.GetSource() + ": configured, but not in effect on the switch"
+			if why := r.GetNetwork().GetMessage(); why != "" {
+				message += ": " + why
+			} else if why := observedReason(r.GetNetwork().GetObservedJson()); why != "" {
+				message += ": " + why
+			}
+			names = append(names, r.GetSource())
+			problems = append(problems, message)
 		}
-		message := r.GetSource() + ": configured, but not in effect on the switch"
-		if why := r.GetNetwork().GetMessage(); why != "" {
-			message += ": " + why
-		} else if why := observedReason(r.GetNetwork().GetObservedJson()); why != "" {
-			message += ": " + why
-		}
-		return errors.New(message)
 	}
-	return nil
+	n := len(problems)
+	switch {
+	case n == 0:
+		return other
+	case n == 1:
+		return errors.New(problems[0])
+	case n > maxNotInEffect:
+		names = append(names[:maxNotInEffect], fmt.Sprintf("and %d more", n-maxNotInEffect))
+		problems = problems[:maxNotInEffect]
+	}
+	return fmt.Errorf("%d entries (%s): %s", n, strings.Join(names, ", "), strings.Join(problems, "; "))
 }
 
 // observedReason returns the reason an EVPN observation gives.

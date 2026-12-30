@@ -11,9 +11,9 @@ import (
 )
 
 // SwitchCommandName is one command of the fixed allowlist. Each command maps
-// to a fixed read on the switch, to a reboot, or to a release of ownership
+// to a fixed read on the switch, to a reboot, or to a change of ownership
 // records; there is no shell and no free-form command line.
-// +kubebuilder:validation:Enum=ShowVersion;ShowInterfaces;ShowInterface;ShowPorts;ShowBGPSummary;ShowIPRoute;Diff;Reboot;ReleaseClaims
+// +kubebuilder:validation:Enum=ShowVersion;ShowInterfaces;ShowInterface;ShowPorts;ShowBGPSummary;ShowIPRoute;Diff;Reboot;ReleaseClaims;ClaimVLANs
 type SwitchCommandName string
 
 const (
@@ -44,6 +44,13 @@ const (
 	// only the switch's ownership records and runs only if the switch's local
 	// write ceiling permits writes of the claims' kinds.
 	SwitchCommandReleaseClaims SwitchCommandName = "ReleaseClaims"
+	// SwitchCommandClaimVLANs makes the switch record the VLANs of
+	// spec.request.vlans and the members named there as owned by their
+	// SwitchVLANs, as if the operator had added them. Nothing is recorded
+	// unless the applied SwitchConfig and the switch both have exactly these
+	// members. It writes only the switch's ownership records and needs the
+	// same write ceiling as a SwitchVLAN.
+	SwitchCommandClaimVLANs SwitchCommandName = "ClaimVLANs"
 )
 
 // SwitchCommandPhase is the state of the request named in status.requestID.
@@ -77,8 +84,8 @@ const (
 	// SwitchCommandReasonRebooted: a Reboot found running after the
 	// switchlet restarted, and the switch booted after the request started.
 	SwitchCommandReasonRebooted = "Rebooted"
-	// SwitchCommandReasonTransactionInFlight: a Reboot or ReleaseClaims was
-	// refused because a SwitchConfig transaction or its confirmation window
+	// SwitchCommandReasonTransactionInFlight: a Reboot, ReleaseClaims or
+	// ClaimVLANs was refused because a SwitchConfig transaction or its confirmation window
 	// was in flight.
 	SwitchCommandReasonTransactionInFlight = "TransactionInFlight"
 	// SwitchCommandReasonNotReleasable: ReleaseClaims changed nothing: a
@@ -86,6 +93,11 @@ const (
 	// generation is not applied, the switch lost its ownership record, or
 	// another record needs the claim's.
 	SwitchCommandReasonNotReleasable = "NotReleasable"
+	// SwitchCommandReasonNotClaimable: ClaimVLANs changed nothing: the named
+	// members, those of the current SwitchConfig generation and those on the
+	// switch are not the same, that generation is not applied, or the switch
+	// lost its ownership record.
+	SwitchCommandReasonNotClaimable = "NotClaimable"
 	// SwitchCommandReasonExpired: the switch did not run the request because
 	// its clock was past spec.request.notAfter when it first saw the request,
 	// or because a Reboot carried no validity.
@@ -108,12 +120,12 @@ const (
 	// because its clock and kube-apiserver's disagree by more than the
 	// clock skew it tolerates, or kube-apiserver's clock could not be read.
 	SwitchCommandReasonClockMismatch = "ClockMismatch"
-	// SwitchCommandReasonPaused: the switch did not run a Reboot or
-	// ReleaseClaims because it is paused (Switch spec.paused). The request
+	// SwitchCommandReasonPaused: the switch did not run a Reboot,
+	// ReleaseClaims or ClaimVLANs because it is paused (Switch spec.paused). The request
 	// does not run after the resume either.
 	SwitchCommandReasonPaused = SwitchReasonPaused
-	// SwitchCommandReasonPauseUnknown: the switch did not run a Reboot or
-	// ReleaseClaims because it has no SwitchConfig, which would tell it
+	// SwitchCommandReasonPauseUnknown: the switch did not run a Reboot,
+	// ReleaseClaims or ClaimVLANs because it has no SwitchConfig, which would tell it
 	// whether it is paused.
 	SwitchCommandReasonPauseUnknown = "PauseUnknown"
 )
@@ -130,6 +142,8 @@ const SwitchCommandMaxValidity = time.Hour
 // +kubebuilder:validation:XValidation:rule="self.command != 'Reboot' || has(self.notAfter)",message="a Reboot needs issuedAt and notAfter, so that it cannot run at an unplanned time"
 // +kubebuilder:validation:XValidation:rule="(self.command == 'ReleaseClaims') == has(self.claims)",message="claims is required for ReleaseClaims and not allowed for any other command"
 // +kubebuilder:validation:XValidation:rule="self.command != 'ReleaseClaims' || has(self.notAfter)",message="a ReleaseClaims needs issuedAt and notAfter, so that it cannot run at an unplanned time"
+// +kubebuilder:validation:XValidation:rule="(self.command == 'ClaimVLANs') == has(self.vlans)",message="vlans is required for ClaimVLANs and not allowed for any other command"
+// +kubebuilder:validation:XValidation:rule="self.command != 'ClaimVLANs' || has(self.notAfter)",message="a ClaimVLANs needs issuedAt and notAfter, so that it cannot run at an unplanned time"
 type SwitchCommandRequest struct {
 	// ID identifies the request. The switch runs each id at most once and
 	// reports it in status.requestID. For a Reboot the switch keeps a
@@ -166,6 +180,14 @@ type SwitchCommandRequest struct {
 	// +listType=set
 	// +optional
 	Claims []string `json:"claims,omitempty"`
+	// VLANs are the VLANs ClaimVLANs claims, each with all of its members.
+	// All of them are claimed, or none.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	// +listType=map
+	// +listMapKey=vlanID
+	// +optional
+	VLANs []SwitchCommandVLAN `json:"vlans,omitempty"`
 	// TimeoutSeconds bounds the run of the command on the switch.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=300
@@ -179,10 +201,48 @@ type SwitchCommandRequest struct {
 	IssuedAt *metav1.Time `json:"issuedAt,omitempty"`
 	// NotAfter is the last time the switch may start the request: a request
 	// the switch first sees later is refused (reason Expired) and never
-	// runs. At most 1h after issuedAt. Required for Reboot and
-	// ReleaseClaims; a request of another command without it is valid until it is removed.
+	// runs. At most 1h after issuedAt. Required for Reboot,
+	// ReleaseClaims and ClaimVLANs; a request of another command without it is valid until it is removed.
 	// +optional
 	NotAfter *metav1.Time `json:"notAfter,omitempty"`
+}
+
+// SwitchCommandVLAN names a VLAN to claim and what the issuer saw in it.
+type SwitchCommandVLAN struct {
+	// VLANID is the VLAN of the SwitchVLAN that is to own it.
+	// +required
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=4094
+	VLANID uint32 `json:"vlanID"`
+	// SwitchVLANUID is the UID of the SwitchVLAN that is to own the VLAN. The
+	// switch refuses the claim if its applied SwitchConfig has the VLAN for
+	// another one, such as a SwitchVLAN that was created again since.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9-]+$`
+	SwitchVLANUID string `json:"switchVLANUID"`
+	// Members are all members of the VLAN. The switch refuses the claim if it
+	// has another one, lacks one, or has one with another tagging mode; only
+	// the members named here can become owned. Empty: the VLAN has none.
+	// +optional
+	// +kubebuilder:validation:MaxItems=512
+	// +listType=map
+	// +listMapKey=interfaceName
+	Members []SwitchCommandVLANMember `json:"members,omitempty"`
+}
+
+// SwitchCommandVLANMember is one member of a VLAN to claim.
+type SwitchCommandVLANMember struct {
+	// InterfaceName is the canonical SONiC Ethernet or PortChannel name.
+	// +required
+	// +kubebuilder:validation:MaxLength=24
+	// +kubebuilder:validation:Pattern=`^(Ethernet(0|[1-9][0-9]*)|PortChannel(0|[1-9][0-9]{0,3}))$`
+	InterfaceName string `json:"interfaceName"`
+	// TaggingMode is the tagging mode of the member.
+	// +required
+	// +kubebuilder:validation:Enum=tagged;untagged
+	TaggingMode string `json:"taggingMode"`
 }
 
 // SwitchCommandSpec holds at most one pending request.

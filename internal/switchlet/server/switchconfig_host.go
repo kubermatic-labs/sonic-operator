@@ -57,7 +57,11 @@ func (s *proxyServer) hostResource(ctx context.Context, network *pb.NetworkReque
 		cancel()
 	}
 	if err != nil {
-		return &pb.NetworkResponse{Status: &pb.Status{Code: swerrors.SERVER_ERROR, Message: hostEntryError(q, err)}}, nil
+		code := uint32(swerrors.SERVER_ERROR)
+		if errors.Is(err, host.ErrForeign) {
+			code = swerrors.ALREADY_EXISTS
+		}
+		return &pb.NetworkResponse{Status: &pb.Status{Code: code, Message: hostEntryError(q, err)}}, nil
 	}
 	return &pb.NetworkResponse{Status: &pb.Status{}, Result: hostNetworkResult(q, out)}, nil
 }
@@ -81,7 +85,7 @@ func hostEntryError(q host.Request, err error) string {
 		return err.Error()
 	case errors.Is(err, host.ErrInvalid):
 		return fmt.Sprintf("invalid %s request", kind)
-	case errors.Is(err, host.ErrConflict), errors.Is(err, host.ErrNative):
+	case errors.Is(err, host.ErrConflict), errors.Is(err, host.ErrNative), errors.Is(err, host.ErrForeign):
 		return err.Error()
 	case errors.Is(err, host.ErrStorage):
 		return "the host record is not usable (--host-journal-dir)"

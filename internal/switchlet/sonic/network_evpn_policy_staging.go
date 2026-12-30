@@ -120,7 +120,7 @@ func planNetworkEVPNPolicyPeer(db vlanChangeDB, r *swtypes.NetworkRequest, s evp
 			return fmt.Errorf("disable EVPN AF before policy changes")
 		}
 		if !networkSubset(current, policy.Rows) && !strings.Contains(string(config), " neighbor "+s.Address+" shutdown\n") {
-			return fmt.Errorf("native parent must be shutdown before policy staging")
+			return fmt.Errorf("native parent must be shutdown before policy staging: FRR does not have the neighbor, or has it enabled; %s", evpnStaleHint)
 		}
 		return evpnUnderlay(ctx, qosRedisRead{m}, current, s.LocalAddress, s.Address)
 	}

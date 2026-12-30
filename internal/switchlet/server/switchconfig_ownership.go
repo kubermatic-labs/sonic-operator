@@ -19,6 +19,7 @@ import (
 	"syscall"
 
 	swerrors "github.com/kubermatic-labs/sonic-operator/internal/switchlet/errors"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/sonic"
 	pb "github.com/kubermatic-labs/sonic-operator/internal/switchlet/switchletpb"
 	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
@@ -329,7 +330,7 @@ func (s *proxyServer) ownershipRefusal(ctx context.Context, o *pb.SwitchConfigOw
 
 // entryReason classifies a backend refusal.
 func entryReason(st *pb.Status) string {
-	if st.GetCode() == swerrors.ALREADY_EXISTS && strings.HasPrefix(st.GetMessage(), sonic.ConflictingFieldMessage) {
+	if st.GetCode() == swerrors.ALREADY_EXISTS && (strings.HasPrefix(st.GetMessage(), sonic.ConflictingFieldMessage) || strings.HasPrefix(st.GetMessage(), host.ErrForeign.Error())) {
 		return swtypes.EntryReasonForeignConflict
 	}
 	return ""
