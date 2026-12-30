@@ -3,17 +3,20 @@
 package controller
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strconv"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
@@ -179,6 +182,45 @@ var _ = Describe("A deleted Subnet whose ports the switchlet removes", func() {
 		Expect(metav1.GetControllerOf(v)).To(BeNil(), "released")
 		Expect(v.Spec.Members).To(Equal([]api.SwitchVLANMember{{InterfaceName: "Ethernet2", TaggingMode: "untagged"}}), "the released SwitchVLAN holds the port")
 		Expect(v.Annotations[IntentReleasedAnnotation]).NotTo(BeEmpty())
+	})
+
+	It("keeps waiting while a Secret of the switch cannot be read", func() {
+		e := setup(5)
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: e.sw + "-snmp", Namespace: "default"}, Data: map[string][]byte{"community": []byte("marker")}}
+		Expect(k8sClient.Create(ctx, secret)).To(Succeed())
+		Expect(k8sClient.Create(ctx, &api.SwitchSystem{ObjectMeta: metav1.ObjectMeta{Name: e.sw + "-system"}, Spec: api.SwitchSystemSpec{
+			NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: e.sw}, ManagementPolicy: api.NetworkManagementPolicyManage},
+			SNMP:                &api.SystemSNMP{CommunitySecretRef: &api.HostSecretKeyReference{Namespace: "default", Name: secret.Name, Key: "community"}},
+		}})).To(Succeed())
+		e.switchlet.apply()
+		Expect(k8sClient.Delete(ctx, subnet(e.subnet))).To(Succeed())
+		Expect(e.reconcile().RequeueAfter).To(BeNumerically(">", 0))
+		Expect(e.get().Spec.Members).To(BeEmpty())
+
+		By("compiling the emptied SwitchVLAN while the Secret cannot be read")
+		reader := interceptor.NewClient(watchClient(), interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1.Secret); ok && key.Name == secret.Name {
+				return context.DeadlineExceeded
+			}
+			return c.Get(ctx, key, obj, opts...)
+		}})
+		_, err := (&SwitchConfigReconciler{Client: k8sClient, APIReader: reader}).Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: e.sw}})
+		Expect(err).To(HaveOccurred())
+		v := e.get()
+		Expect(meta.FindStatusCondition(v.Status.Conditions, ConditionCompiled)).To(And(
+			HaveField("Reason", compiledReasonSecretReadFailed), HaveField("ObservedGeneration", v.Generation)))
+		Expect(e.reconcile().RequeueAfter).To(BeNumerically(">", 0), "the Subnet waits")
+		v = e.get()
+		Expect(v.Spec.Members).To(BeEmpty(), "the port is not put back")
+		Expect(metav1.GetControllerOf(v)).NotTo(BeNil(), "not released")
+		Expect(recordedVLANMembers(subnet(e.subnet))[e.sw]).To(HaveLen(1), "the port stays held while it is on the switch")
+
+		By("reading the Secret again")
+		e.switchlet.apply()
+		Expect(e.switchlet.vlans[v.Spec.VLANID]).To(BeEmpty(), "the port left the switch")
+		e.reconcile()
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: e.vlan}, &api.SwitchVLAN{}))).To(BeTrue(), "nothing is left to hold")
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: e.subnet}, &api.Subnet{}))).To(BeTrue())
 	})
 
 	It("releases as before when the switch is gone", func() {

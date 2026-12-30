@@ -4,13 +4,19 @@ package controller
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"slices"
+	"strings"
+	"syscall"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -31,19 +37,63 @@ func (e *secretReadError) Error() string {
 	return fmt.Sprintf("Secret %s/%s cannot be read: %s", e.namespace, e.name, e.why)
 }
 
+// secretMissing reports whether kube-apiserver said that the Secret does not
+// exist. A 404 that is not an answer of the Kubernetes API, for example the
+// "404 page not found" of a proxy, says nothing about the Secret.
+func secretMissing(err error) bool {
+	return apierrors.IsNotFound(err) && !notFromKubernetes(err)
+}
+
+// notFromKubernetes reports whether err is an answer without the status
+// object that the Kubernetes API sends.
+func notFromKubernetes(err error) bool {
+	return apierrors.HasStatusCause(err, metav1.CauseTypeUnexpectedServerResponse)
+}
+
+// errorTypes returns the Go types of err and of the errors it wraps. Unlike
+// their texts they can be logged: they carry nothing of a request or answer.
+func errorTypes(err error) string {
+	var types []string
+	for ; err != nil && len(types) < 10; err = errors.Unwrap(err) {
+		types = append(types, fmt.Sprintf("%T", err))
+	}
+	return strings.Join(types, " > ")
+}
+
+// certificateRejected reports whether the TLS certificate of kube-apiserver
+// was not accepted.
+func certificateRejected(err error) bool {
+	var (
+		verification *tls.CertificateVerificationError
+		authority    x509.UnknownAuthorityError
+		hostname     x509.HostnameError
+		invalid      x509.CertificateInvalidError
+	)
+	return errors.As(err, &verification) || errors.As(err, &authority) || errors.As(err, &hostname) || errors.As(err, &invalid)
+}
+
 func newSecretReadError(ref api.HostSecretKeyReference, err error) error {
 	e := &secretReadError{namespace: ref.Namespace, name: ref.Name}
 	var (
 		status  apierrors.APIStatus
 		network net.Error
+		dns     *net.DNSError
 	)
 	switch {
+	case errors.As(err, &dns):
+		e.why = "the host name of kube-apiserver could not be resolved (DNS)"
+	case certificateRejected(err):
+		e.why = "the TLS certificate of kube-apiserver was not accepted. Check its validity, its host names and the CA the manager uses"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		e.why = "kube-apiserver refused the connection"
+	case apierrors.IsTimeout(err), apierrors.IsServerTimeout(err), errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout():
+		e.why = "the request to kube-apiserver timed out"
+	case notFromKubernetes(err) && errors.As(err, &status) && slices.Contains([]int32{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound}, status.Status().Code):
+		e.why = fmt.Sprintf("the answer with HTTP status %d is not one of the Kubernetes API. Check the proxy or load balancer in front of kube-apiserver", status.Status().Code)
 	case apierrors.IsForbidden(err):
 		e.why = fmt.Sprintf("Forbidden: the manager may not get it. Allow the manager's service account the verb get on Secrets in namespace %s", ref.Namespace)
 	case apierrors.IsUnauthorized(err):
 		e.why = "Unauthorized: kube-apiserver does not accept the manager's credentials"
-	case apierrors.IsTimeout(err), apierrors.IsServerTimeout(err), errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout():
-		e.why = "the request to kube-apiserver timed out"
 	case errors.As(err, &status):
 		e.why = fmt.Sprintf("kube-apiserver answered with an error: %s (HTTP status %d)", status.Status().Reason, status.Status().Code)
 	default:
@@ -79,8 +129,14 @@ func (r *SwitchConfigReconciler) secretNotRead(ctx context.Context, sw *api.Swit
 		keeps = fmt.Sprintf("SwitchConfig %s/%s keeps generation %d", current.Namespace, current.Name, current.Generation)
 	}
 	message := truncateMessage(fmt.Sprintf("%s. Until it can be read, %s and no change reaches the switch", why, keeps))
+	errs := []error{errors.New(message)}
+	if exists && !controlledByOtherSwitch(current, sw) {
+		// The switch goes on with the generation it has: its progress stays
+		// visible while the next one is held.
+		errs = append(errs, r.setSwitchGenerations(ctx, sw, current))
+	}
 	_, err := r.reject(ctx, sw, sources, result, current, compiledReasonSecretReadFailed, message)
-	return errors.Join(errors.New(message), err)
+	return errors.Join(append(errs, err)...)
 }
 
 // switchConfigRateLimiter is the default backoff of controller-runtime with a

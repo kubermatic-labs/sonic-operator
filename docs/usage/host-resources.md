@@ -166,7 +166,7 @@ depends on the error:
 | Error | What the manager does | `Compiled` |
 |---|---|---|
 | The Secret or the key does not exist, the value is empty, or the Secret is being deleted | Writes a generation without the whole `SwitchSystem`, NTP included. The switch gives up its claim, see above. | `False` with reason `SecretUnavailable` on the `SwitchSystem` |
-| Any other error: a timeout, a missing permission, an unavailable kube-apiserver | Writes nothing. The switch keeps its `SwitchConfig` and its claim. | `False` with reason `SecretReadFailed` on the `Switch` and on its objects |
+| Any other error: a timeout (10 seconds for one read), a missing permission, an unavailable kube-apiserver, a `404` that a proxy sends instead of kube-apiserver | Writes nothing. The switch keeps its `SwitchConfig` and its claim. | `False` with reason `SecretReadFailed` on the `Switch` and on its objects |
 
 While the reason is `SecretReadFailed`, **no** change reaches the switch, network changes
 included. The manager retries with backoff, at least every 30 seconds, and the held changes
@@ -176,6 +176,14 @@ never its content:
 ```sh
 kubectl get switch <switch> -o jsonpath='{.status.conditions[?(@.type=="Compiled")].message}'
 ```
+
+The message names these causes: a timeout, a refused connection, a DNS error, a rejected TLS
+certificate, `Forbidden`, `Unauthorized`, an answer that is not one of the Kubernetes API, and
+the reason and HTTP status of any other API error. For the rest, the manager's log has the
+Go types of the error in the line `Referenced Secret cannot be read`.
+
+A `Subnet` that is deleted meanwhile waits for its ports to leave the switch, for at most 10
+minutes. See [Tenant intent](/usage/intent).
 
 If the cause is `Forbidden`, waiting does not help: allow the manager's service account the
 verb `get` on Secrets in the namespace that the message names. The manifests in `config/`
