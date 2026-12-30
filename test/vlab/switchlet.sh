@@ -541,6 +541,73 @@ chmod 0755 "${stub}"
 EOF
 }
 
+# sl::reload_config MODE BACKUP stops the switchlet on SL_IP and loads a
+# configuration. "bare" is config_db.json in traditional FRR mode without
+# routing configuration, "unified" the same file in unified FRR mode without
+# BGP configuration; both first copy it to the file BACKUP on the switch.
+# "backup" is that copy. A transaction that is in flight is rolled back first,
+# by the rollback watchdog.
+sl::reload_config() {
+  # The unit is gone if a first boot failed after it was taken away.
+  vlab::ssh "${SL_IP}" "sudo systemctl stop ${SL_UNIT} 2>/dev/null || ! systemctl is-active --quiet ${SL_UNIT}" || return 1
+  vlab::sync_saved_config "${SL_IP}" || return 1
+  vlab::ssh "${SL_IP}" "sudo bash -s -- $1 $2" <<'EOF' || return 1
+trap '' HUP PIPE
+main() {
+  set -eu
+  local name config=/etc/sonic/config_db.json
+  name="$(hostname)"
+  if [ "$1" = backup ]; then
+    # Without a copy the configuration was not changed.
+    [ -e "$2" ] || return 0
+    cp "$2" "${config}"
+  else
+    cp "${config}" "$2.tmp"
+    mv "$2.tmp" "$2"
+    python3 - "${config}" "$1" <<'PY'
+import json, os, sys
+path, mode = sys.argv[1:]
+with open(path) as f:
+    db = json.load(f)
+drop = ("BGP", "ROUTE_MAP", "PREFIX")
+if mode == "bare":
+    # What the ZTP script counts as routing configuration (frr-mode-check).
+    drop = ("BGP", "STATIC_ROUTE", "VRF", "VXLAN", "ROUTE", "PREFIX", "INTERFACE", "LOOPBACK_INTERFACE",
+            "VLAN_INTERFACE", "PORTCHANNEL_INTERFACE", "VLAN_SUB_INTERFACE")
+for table in [t for t in db if t.startswith(drop)]:
+    del db[table]
+db["BGP_DEVICE_GLOBAL"] = {"STATE": {"idf_isolation_state": "unisolated", "tsa_enabled": "false", "wcmp_enabled": "false"}}
+meta = db["DEVICE_METADATA"]["localhost"]
+for field in ("bgp_asn", "frr_mgmt_framework_config", "docker_routing_config_mode"):
+    meta.pop(field, None)
+if mode == "unified":
+    meta.update(frr_mgmt_framework_config="true", docker_routing_config_mode="unified")
+with open(path + ".vlab", "w") as f:
+    json.dump(db, f, indent=4, sort_keys=True)
+os.replace(path + ".vlab", path)
+PY
+  fi
+  # SONiC refuses a reload ("Retry later") until swss is up for 120 seconds,
+  # which it may not be yet after the reload before.
+  local out rc end=$((SECONDS + 180))
+  while :; do
+    rc=0
+    out="$(timeout -k 30 300 config reload -y 2>&1)" || rc=$?
+    [ "${rc}" != 0 ] || break
+    if [[ "${out}" != *"Retry later"* ]] || [ "${SECONDS}" -ge "${end}" ]; then
+      echo "config reload failed (exit ${rc}): $(tail -n 3 <<<"${out}")" >&2
+      return 1
+    fi
+    sleep 5
+  done
+  # The reload sets the hostname of DEVICE_METADATA; keep the VM's own.
+  echo "${name}" >/etc/hostname
+  hostname "${name}"
+}
+main "$@"
+EOF
+}
+
 # sl::first_boot enrolls SL_SW from scratch: what a ZTP script installed is
 # removed with its key, bootstrap and journals, and the generated ZTP script of
 # a new provisioning generation installs it again.

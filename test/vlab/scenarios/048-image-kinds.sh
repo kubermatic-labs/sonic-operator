@@ -22,7 +22,8 @@
 # MLAG needs two leaves and EVPN needs FRR in unified mode (frrcfgd) and
 # container access. The small topology has one leaf, this scenario takes the
 # container access away, and the lab starts its switches in traditional mode
-# (only 059 puts its leaf into unified mode), so neither is covered here.
+# (only 059 and 061 put switches into unified mode), so neither is covered
+# here. EVPN is in 061.
 #
 # Needs the manager with --enable-switchconfig-compiler; skipped otherwise.
 
