@@ -544,7 +544,7 @@ saved="$(on "${LEAF}" "sudo jq -c --arg r '${field_row#*|}' '.BGP_NEIGHBOR_AF[\$
 vlab::wait_for 60 3 "${LEAF}: send_community gone from FRR" frr_lacks_field "${LEAF}" || fail "${LEAF}: frrcfgd did not take the removal over"
 now="$(session "${LEAF}")"
 [[ "${now}" == "${session}" ]] || fail "${LEAF}: the session was ${session} before the removal of send_community and is ${now}"
-underlay "${LEAF}" && underlay "${SPINE}" || fail "the underlay is lost after the removal of send_community"
+for s in "${SWITCHES[@]}"; do underlay "${s}" || fail "${s}: the underlay is lost after the removal of send_community"; done
 vlab::log "5. ${LEAF}: send_community removed, in config_db.json too, and the session is the same: ${now}"
 vlab::log "5. ${LEAF}: restarting its bgp container"
 on "${LEAF}" "sudo systemctl restart bgp" || fail "${LEAF}: bgp does not restart"
