@@ -187,7 +187,7 @@ func TestBreakoutRestoreFinishes(t *testing.T) {
 	db := newVLANRedis(t)
 	unfinished := func(t *testing.T, r *breakoutRun, want ...string) {
 		t.Helper()
-		err := r.restore(t)
+		err := r.soon(func() error { return r.restore(t) })
 		r.refused(t, err, r.sw.Running(t), want...)
 		if _, err := os.Stat(filepath.Join(r.txn, breakoutProgressFile)); err != nil {
 			t.Fatalf("the progress is forgotten: %v", err)
@@ -260,7 +260,7 @@ func TestBreakoutVerifyNeedsPortState(t *testing.T) {
 	}
 	s.orch.must(s.orch.dbs["STATE_DB"].HDel(ctx, "PORT_TABLE|Ethernet1", "state"))
 	s.orch.must(s.orch.dbs["STATE_DB"].HSet(ctx, "PORT_TABLE|Ethernet1", "NPU_SI_SETTINGS_SYNC_STATUS", "NPU_SI_SETTINGS_DEFAULT"))
-	if err := l.m.VerifyPortBreakout(ctx); err == nil || !strings.Contains(err.Error(), "STATE_DB has no PORT_TABLE|Ethernet1 with state=ok") {
+	if err := s.soon(func() error { return l.m.VerifyPortBreakout(ctx) }); err == nil || !strings.Contains(err.Error(), "STATE_DB has no PORT_TABLE|Ethernet1 with state=ok") {
 		t.Fatal(err)
 	}
 }
@@ -277,7 +277,7 @@ func TestBreakoutRestoreAfterSwssRestart(t *testing.T) {
 				oids := decodePoint(t, r.snapshot).Change.OIDs
 				if after == 4 {
 					r.orch.removal = -1
-					if err := r.restore(t); err == nil {
+					if err := r.soon(func() error { return r.restore(t) }); err == nil {
 						t.Fatal("restored although the ports are still there")
 					}
 					progress, err := breakoutProgressStore{dir: r.txn}.read()
@@ -341,7 +341,7 @@ func TestBreakoutRestoreForgetsOIDsOfAnotherBoot(t *testing.T) {
 	r.orch.must(r.orch.dbs["COUNTERS_DB"].HDel(t.Context(), "COUNTERS_PORT_NAME_MAP", "Ethernet1"))
 	r.orch.must(r.orch.dbs["COUNTERS_DB"].HSet(t.Context(), "COUNTERS_PORT_NAME_MAP", "Ethernet0", old))
 	r.orch.removal = -1
-	err := r.restore(t)
+	err := r.soon(func() error { return r.restore(t) })
 	if err == nil || !strings.Contains(err.Error(), "restart swss (systemctl restart swss)") || strings.Contains(err.Error(), "reboot the switch") {
 		t.Fatalf("the report does not name what helps: %v", err)
 	}
@@ -366,7 +366,7 @@ func TestBreakoutWayOut(t *testing.T) {
 			r := startBreakout(t, db, breakoutTestDB(), splitEthernet0())
 			r.apply(t, len(r.steps))
 			r.orch.removal = -1
-			err := r.restore(t)
+			err := r.soon(func() error { return r.restore(t) })
 			for _, want := range []string{"reboot the switch: /etc/sonic/config_db.json has the previous ports", "drops every other change of CONFIG_DB on the switch that is not saved", "do not run config save"} {
 				if err == nil || !strings.Contains(err.Error(), want) {
 					t.Fatalf("the report does not say %q: %v", want, err)

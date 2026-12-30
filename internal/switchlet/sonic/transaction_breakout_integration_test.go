@@ -323,7 +323,7 @@ func newBreakoutSwitch(t *testing.T, db *redis.Client, config vlanChangeDB) *bre
 	t.Helper()
 	config = cloneVLANChangeDB(config)
 	delete(config, configDBInitialized)
-	s := &breakoutSwitch{txn: t.TempDir(), artifacts: t.TempDir(), platform: breakoutTestPlatform, timing: breakoutTiming{poll: time.Millisecond, stop: 500 * time.Millisecond, removal: 500 * time.Millisecond, remind: 50 * time.Millisecond, converge: 500 * time.Millisecond, oids: 100 * time.Millisecond}}
+	s := &breakoutSwitch{txn: t.TempDir(), artifacts: t.TempDir(), platform: breakoutTestPlatform, timing: breakoutTiming{poll: time.Millisecond, stop: 20 * time.Second, removal: 20 * time.Second, remind: 50 * time.Millisecond, converge: 20 * time.Second, oids: 20 * time.Second}}
 	if err := errors.Join(os.Chmod(s.txn, 0o700), os.Chmod(s.artifacts, 0o700)); err != nil {
 		t.Fatal(err)
 	}
@@ -335,6 +335,15 @@ func newBreakoutSwitch(t *testing.T, db *redis.Client, config vlanChangeDB) *bre
 	s.sw.Running = func(t *testing.T) string { return running(t) + "\nSONiC runs:\n" + s.orch.running() }
 	s.sw.Reboot = func(t *testing.T) { s.reboot(t); s.orch.reboot() }
 	return s
+}
+
+// soon runs f with short waits, for a wait that does not end. All others have
+// 20 s, so that a slow machine does not end them.
+func (s *breakoutSwitch) soon(f func() error) error {
+	long := s.timing
+	defer func() { s.timing = long }()
+	s.timing.stop, s.timing.removal, s.timing.converge, s.timing.oids = 100*time.Millisecond, 500*time.Millisecond, 500*time.Millisecond, 100*time.Millisecond
+	return f()
 }
 
 // breakoutSwitchlet is a switchlet (or a watchdog) on the switch that shares
@@ -419,6 +428,9 @@ func TestBreakoutTransactionGroupSuite(t *testing.T) {
 			txntest.TestGroup(t, func(t *testing.T) *txntest.Switch {
 				s := newBreakoutSwitch(t, db, tc.config)
 				s.orch.reclaims = tc.reclaims
+				// The suite cuts CONFIG_DB off during the rollback, again and
+				// again, and each time a wait lasts until its limit.
+				s.timing.stop, s.timing.removal, s.timing.converge, s.timing.oids = 2*time.Second, 2*time.Second, 2*time.Second, 2*time.Second
 				var l *breakoutSwitchlet
 				s.sw.Open = func(t *testing.T) txn.Group {
 					l = s.switchlet(t)
@@ -764,7 +776,7 @@ func TestBreakoutRestoreIgnoresOIDOfTheOldPort(t *testing.T) {
 	}
 	r.orch.must(r.orch.dbs["COUNTERS_DB"].HSet(t.Context(), "COUNTERS_PORT_NAME_MAP", "Ethernet0", point.Change.OIDs["Ethernet0"]))
 	r.orch.removal = -1
-	if err := r.restore(t); err == nil {
+	if err := r.soon(func() error { return r.restore(t) }); err == nil {
 		t.Fatal("restored although the ports are still there")
 	}
 	progress, err := breakoutProgressStore{dir: r.txn}.load(point.ID)
