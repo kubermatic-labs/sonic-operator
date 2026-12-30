@@ -39,7 +39,7 @@ func TestEVPNUnderlayDownIsNotReady(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := withKernel(evpnTestCommands(t, evpnTestFRR, nil), evpnTestKernel(t, tc.edit))
-			err := evpnUnderlay(ctx, evpnTestDB(), "192.0.2.1", "")
+			err := evpnUnderlay(ctx, &qosFakeRead{}, evpnTestDB(), "192.0.2.1", "")
 			if err == nil {
 				t.Fatal("unsafe underlay evidence accepted")
 			}
@@ -47,6 +47,59 @@ func TestEVPNUnderlayDownIsNotReady(t *testing.T) {
 				t.Fatalf("not ready = %v, want %v: %v", errors.Is(err, errNetworkNotReady), tc.notReady, err)
 			}
 		})
+	}
+}
+
+// A TAP device, as the ports of SONiC-VS are, reports UNKNOWN with and without
+// a link (#342). It counts as up only with the carrier of the kernel and the
+// oper_status of SONiC, and only for a port.
+func TestEVPNUnderlayUnknownOperState(t *testing.T) {
+	t.Parallel()
+	type tcase struct {
+		name     string
+		edit     func(*fakeKernel)
+		port     map[string]string
+		errDB    string
+		want     bool
+		notReady bool
+	}
+	unknown := func(k *fakeKernel) { k.links["Ethernet0"].Attrs().OperState = netlink.OperUnknown }
+	state := func(s netlink.LinkOperState) func(*fakeKernel) {
+		return func(k *fakeKernel) { k.links["Ethernet0"].Attrs().OperState = s }
+	}
+	up := map[string]string{"oper_status": "up"}
+	cases := []tcase{
+		{"carrier and oper_status up", unknown, up, "", true, false},
+		{"no carrier", func(k *fakeKernel) { unknown(k); k.links["Ethernet0"].Attrs().RawFlags = unix.IFF_UP }, up, "", false, true},
+		{"link not up", func(k *fakeKernel) { unknown(k); k.links["Ethernet0"].Attrs().Flags = 0 }, up, "", false, true},
+		{"oper_status down", unknown, map[string]string{"oper_status": "down"}, "", false, true},
+		{"no oper_status", unknown, map[string]string{"admin_status": "up"}, "", false, true},
+		{"no PORT_TABLE row", unknown, nil, "", false, true},
+		{"APPL_DB unreadable", unknown, up, "APPL_DB", false, false},
+	}
+	for name, s := range map[string]netlink.LinkOperState{"down": netlink.OperDown, "lower layer down": netlink.OperLowerLayerDown,
+		"dormant": netlink.OperDormant, "testing": netlink.OperTesting, "not present": netlink.OperNotPresent} {
+		cases = append(cases, tcase{name + " with oper_status up", state(s), up, "", false, true})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := withKernel(evpnTestCommands(t, evpnTestFRR, nil), evpnTestKernel(t, tc.edit))
+			read := &qosFakeRead{db: map[string]vlanChangeDB{"APPL_DB": {"PORT_TABLE:Ethernet0": tc.port}}, errDB: tc.errDB}
+			err := evpnUnderlay(ctx, read, evpnTestDB(), "192.0.2.1", "")
+			if (err == nil) != tc.want {
+				t.Fatalf("accepted = %v, want %v: %v", err == nil, tc.want, err)
+			}
+			if errors.Is(err, errNetworkNotReady) != tc.notReady {
+				t.Fatalf("not ready = %v, want %v: %v", errors.Is(err, errNetworkNotReady), tc.notReady, err)
+			}
+		})
+	}
+	// The kernel follows a port channel's state: UNKNOWN is no evidence there.
+	k := &fakeKernel{links: map[string]netlink.Link{"PortChannel1": kernelLinkFixture("PortChannel1", 3)}}
+	k.links["PortChannel1"].Attrs().OperState = netlink.OperUnknown
+	read := &qosFakeRead{db: map[string]vlanChangeDB{"APPL_DB": {"PORT_TABLE:PortChannel1": up, "LAG_TABLE:PortChannel1": up}}}
+	if err := evpnEgressCarrier(withKernel(t.Context(), k), read, "PortChannel1"); !errors.Is(err, errNetworkNotReady) {
+		t.Fatalf("port channel in state UNKNOWN: %v", err)
 	}
 }
 
@@ -68,11 +121,11 @@ func TestEVPNPlansReportTheUnderlay(t *testing.T) {
 				t.Fatal("the underlay check is not reported")
 			}
 			up := withKernel(evpnTestCommands(t, evpnTestFRR, nil), evpnTestKernel(t))
-			if err := p.Underlay(up); err != nil {
+			if err := p.Underlay(up, nil); err != nil {
 				t.Fatalf("underlay up: %v", err)
 			}
 			down := withKernel(evpnTestCommands(t, evpnTestFRR, nil), evpnTestKernel(t, func(k *fakeKernel) { clear(k.routes) }))
-			if err := p.Underlay(down); !errors.Is(err, errNetworkNotReady) {
+			if err := p.Underlay(down, nil); !errors.Is(err, errNetworkNotReady) {
 				t.Fatalf("underlay down: %v", err)
 			}
 		})
