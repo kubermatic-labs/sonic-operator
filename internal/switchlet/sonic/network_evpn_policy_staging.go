@@ -55,10 +55,11 @@ func planNetworkEVPNPolicyPeer(db vlanChangeDB, r *swtypes.NetworkRequest, s evp
 	// is not set: SONiC 202511 writes a line for it into the configuration that
 	// the bgp container loads at its start, which FRR does not know in the EVPN
 	// address family. FRR takes all lines after it at the level of the BGP
-	// instance, and the route maps end up on the IPv4 session. A row that an
-	// older switchlet wrote keeps the field.
-	if v := db[key]["send_community"]; v == "extended" {
-		desired[key]["send_community"] = v
+	// instance, and the route maps end up on the IPv4 session. A row that has
+	// the field keeps it here; planEVPNCommunityCleanup hides it from db when
+	// an older switchlet wrote it and this write removes it.
+	if v := db[key][evpnCommunityField]; v == evpnCommunityValue {
+		desired[key][evpnCommunityField] = v
 	}
 	policy.Transit = transit
 	if transit {
@@ -94,7 +95,7 @@ func planNetworkEVPNPolicyPeer(db vlanChangeDB, r *swtypes.NetworkRequest, s evp
 		if err != nil {
 			return err
 		}
-		if err := evpnPolicyExisting(current, desired, key); err != nil {
+		if err := evpnPolicyExisting(plan.Cleanup.without(current), desired, key); err != nil {
 			return err
 		}
 		if err := evpnOwnedPeer(m, current, "BGP_NEIGHBOR|default|"+s.Address); err != nil {

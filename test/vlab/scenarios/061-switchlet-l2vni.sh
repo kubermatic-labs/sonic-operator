@@ -27,7 +27,11 @@
 #    Then the spine's bgp container restarts, as in a reboot: with the
 #    configuration SONiC generates at its start, both sides have the session,
 #    the VNI and the route to the other VTEP again.
-# 5. A routed port is configured next to the overlay.
+# 5. The leaf gets the state that a switchlet from before #372 leaves: the field
+#    send_community in the row of its EVPN peer, in CONFIG_DB, config_db.json and
+#    the switchlet's journal. The next generation, a routed port next to the
+#    overlay, removes the field without ending the session, and the overlay
+#    survives a restart of the leaf's bgp container as well.
 # 6. With the leaf's peers and its advertisement Down, the session ends and the
 #    spine loses the leaf's routes. The deleted objects leave the EVPN rows on
 #    the switch, which the SwitchConfig reports as DeleteBlocked.
@@ -453,6 +457,60 @@ on "${SPINE}" "sudo systemctl restart bgp" || fail "${SPINE}: bgp does not resta
 vlab::wait_for 180 3 "${SPINE}: bgpd" daemon_runs "${SPINE}" bgpd || fail "${SPINE}: bgpd does not run after the restart"
 overlay_up 4
 
+# legacy_field SWITCH gives the EVPN peer of SWITCH the field that an older
+# switchlet wrote, with its switchlet stopped meanwhile.
+legacy_field() {
+  local row="BGP_NEIGHBOR_AF|default|${LINK[${PEER[$1]}]}|l2vpn_evpn"
+  sl::use "$1"
+  on "$1" "sudo systemctl stop ${SL_UNIT}" || return 1
+  vlab::ssh "${SL_IP}" "sudo python3 - /host/sonic-operator-network-journal '${row}'" <<'EOF' || return 1
+import fcntl, hashlib, json, os, sys
+
+path, row = sys.argv[1:]
+
+
+def encode(state):
+    # As Go's json.Marshal writes it.
+    text = json.dumps(state, separators=(",", ":"), ensure_ascii=False)
+    for c in "<>&\u2028\u2029":
+        text = text.replace(c, "\\u%04x" % ord(c))
+    return text.encode()
+
+
+def digest(state):
+    return hashlib.sha256(encode(dict(state, checksum=""))).hexdigest()
+
+
+# The rollback watchdog takes the same lock.
+with open(os.path.join(path, ".lock"), "r+") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    with open(os.path.join(path, "network.json"), "r+b") as f:
+        state = json.load(f)
+        if digest(state) != state["checksum"]:
+            sys.exit("cannot write the network journal as the switchlet does")
+        record = state["records"]["EVPNPeer|" + row.split("|", 1)[1].rsplit("|", 1)[0]]
+        for part in ("fields", "owned"):
+            record[part][row] = dict(sorted(dict(record[part][row], send_community="extended").items()))
+        state["checksum"] = digest(state)
+        f.seek(0)
+        f.write(encode(state))
+        f.truncate()
+        os.fsync(f.fileno())
+EOF
+  cdb "$1" "HSET '${row}' send_community extended" >/dev/null || return 1
+  on "$1" "sudo config save -y" >/dev/null || return 1
+  on "$1" "sudo systemctl start ${SL_UNIT}" || return 1
+  vlab::wait_for 120 3 "the switchlet on $1" sl::switchlet_ok
+}
+# frrcfgd's command for the field acts on the IPv4 session: in the EVPN address
+# family FRR does not have it.
+frr_has_field() { grep -qE "^ *no neighbor ${LINK[${PEER[$1]}]} send-community" <<<"$(vtysh_on "$1" "show running-config")"; } # SWITCH
+frr_lacks_field() { ! frr_has_field "$1"; }
+# session SWITCH prints when the session of SWITCH was established, and how often.
+session() {
+  vtysh_on "$1" "show bgp neighbors ${LINK[${PEER[$1]}]} json" | jq -c '.[] | [.bgpState, .bgpTimerUpEstablishedEpoch, .connectionsEstablished]'
+}
+
 # next SWITCH GENERATION WHAT waits until a generation after GENERATION is
 # applied, and fails if it was rolled back.
 next() {
@@ -461,7 +519,13 @@ next() {
   vlab::log "$1: $3: generation $(sc "$1" '{.metadata.generation}') applied"
 }
 
-# 5. A routed port next to the overlay.
+# 5. The field of an older switchlet, and a routed port next to the overlay.
+field_row="BGP_NEIGHBOR_AF|default|${LINK[${SPINE}]}|l2vpn_evpn"
+legacy_field "${LEAF}" || fail "${LEAF}: cannot give it the state of an older switchlet"
+vlab::wait_for 60 3 "${LEAF}: send_community in FRR" frr_has_field "${LEAF}" || fail "${LEAF}: frrcfgd did not take send_community over"
+[[ "$(cdb "${LEAF}" "HGET '${field_row}' send_community")" == extended ]] || fail "${LEAF}: the new switchlet removed send_community without a new generation"
+session="$(session "${LEAF}")"
+vlab::log "5. ${LEAF}: send_community on its EVPN peer, as an older switchlet leaves it; session ${session}"
 extra_port="$(cdb "${LEAF}" "KEYS 'PORT|Ethernet*'" | sed 's/^PORT|//' | sort -V | tail -n 1)"
 generation="$(sc "${LEAF}" '{.metadata.generation}')"
 {
@@ -474,6 +538,18 @@ YAML
 next "${LEAF}" "${generation}" "5. the routed port ${extra_port} next to the overlay"
 [[ "$(cdb "${LEAF}" "EXISTS 'INTERFACE|${extra_port}|${EXTRA_ADDR}'")" == 1 ]] || fail "${LEAF}: ${extra_port} does not have ${EXTRA_ADDR}"
 established "${SPINE}" || fail "${SPINE}: the EVPN session ended"
+[[ "$(cdb "${LEAF}" "HEXISTS '${field_row}' send_community")" == 0 ]] || fail "${LEAF}: send_community is still in CONFIG_DB"
+saved="$(on "${LEAF}" "sudo jq -c --arg r '${field_row#*|}' '.BGP_NEIGHBOR_AF[\$r] | keys' /etc/sonic/config_db.json")"
+[[ "${saved}" == *route_map_in* && "${saved}" != *send_community* ]] || fail "${LEAF}: config_db.json has the EVPN peer with the fields ${saved}"
+vlab::wait_for 60 3 "${LEAF}: send_community gone from FRR" frr_lacks_field "${LEAF}" || fail "${LEAF}: frrcfgd did not take the removal over"
+now="$(session "${LEAF}")"
+[[ "${now}" == "${session}" ]] || fail "${LEAF}: the session was ${session} before the removal of send_community and is ${now}"
+underlay "${LEAF}" && underlay "${SPINE}" || fail "the underlay is lost after the removal of send_community"
+vlab::log "5. ${LEAF}: send_community removed, in config_db.json too, and the session is the same: ${now}"
+vlab::log "5. ${LEAF}: restarting its bgp container"
+on "${LEAF}" "sudo systemctl restart bgp" || fail "${LEAF}: bgp does not restart"
+vlab::wait_for 180 3 "${LEAF}: bgpd" daemon_runs "${LEAF}" bgpd || fail "${LEAF}: bgpd does not run after the restart"
+overlay_up 5
 
 # 6. The withdrawal, peers first, and the deletion.
 generation="$(sc "${LEAF}" '{.metadata.generation}')"

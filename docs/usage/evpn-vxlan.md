@@ -210,15 +210,19 @@ sudo systemctl restart bgp
 
 The restart ends every BGP session of the switch and withdraws the routes they brought until they are established again. On the virtual switch the daemons were back after 8 to 17 seconds.
 
-> **EVPN peers that an older switchlet configured do not survive a restart of the container or a reboot.** Their row `BGP_NEIGHBOR_AF|default|ADDRESS|l2vpn_evpn` has the field `send_community`. SONiC 202511 turns it into a line of the start-up configuration that FRR does not know in the EVPN address family. The EVPN route maps then end up on the IPv4 session, and FRR drops the routes of the underlay. SONiC 202611 writes the same line, and its FRR 10.7.1 does not know it there either. The switchlet refuses EVPN on 202611, so this concerns only a row that is still there after an upgrade of SONiC. This switchlet does not set the field, but keeps it in existing rows.
+> **EVPN peers that an older switchlet configured do not survive a restart of the container or a reboot until the next generation.** Their row `BGP_NEIGHBOR_AF|default|ADDRESS|l2vpn_evpn` has the field `send_community`. SONiC 202511 and 202611 turn it into a line of the start-up configuration that FRR does not know in the EVPN address family. The EVPN route maps then end up on the IPv4 session, and FRR drops the routes of the underlay.
 >
-> - Do not restart `bgp` on such a switch, and do not reboot it, unless you can take it out of service.
-> - Do not delete the field. The switchlet has recorded it as its own, and rolls back every later generation with `network field removal is outside additive scope; orphan/manual cleanup required`.
-> - If the field was deleted, put it back with the value `extended`, then change the `SwitchConfig`:
+> This switchlet removes the field with the next generation it applies, whatever that generation changes. It does not remove it on its own, so upgrade the switchlet and then change the `SwitchConfig`, for example by adding an object, before you restart `bgp` or reboot the switch. To see whether a switch still has the field:
 >
->   ```sh
->   sonic-db-cli CONFIG_DB HSET 'BGP_NEIGHBOR_AF|default|ADDRESS|l2vpn_evpn' send_community extended
->   ```
+> ```sh
+> sonic-db-cli CONFIG_DB HGET 'BGP_NEIGHBOR_AF|default|ADDRESS|l2vpn_evpn' send_community
+> ```
+>
+> - The removal is part of the generation: a rollback puts the field back, and `config_db.json` changes only after the confirmation. The BGP session stays up. FRR announces the IPv4 routes to the peer again, with the community attributes it sends by default.
+> - The switchlet removes only the value `extended` that its journal records as written by a switchlet. It refuses a generation while the field has another value, and names the row. If nothing needs that value, delete the field with `sonic-db-cli CONFIG_DB HDEL 'BGP_NEIGHBOR_AF|default|ADDRESS|l2vpn_evpn' send_community` and change the `SwitchConfig`.
+> - The field stays if the row `BGP_NEIGHBOR_AF|default|ADDRESS|ipv4_unicast` has a `send_community` of its own, because `frrcfgd` would override that one in FRR. The switchlet's log names the row. Take the switch out of service before you restart `bgp` there, or remove the field of the IPv4 row first if nothing needs it.
+> - If somebody deleted the field by hand, there is nothing to put back. An older switchlet rolls back every generation then, with `network field removal is outside additive scope; orphan/manual cleanup required`; this one applies the next generation.
+> - A switch that already lost its underlay routes this way needs one more restart of `bgp` after the field is gone.
 
 ## Not supported
 

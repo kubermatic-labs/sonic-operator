@@ -47,7 +47,8 @@ func TestEVPNPeerPolicyStaging(t *testing.T) {
 	if _, ok := af["send_community"]; ok {
 		t.Fatalf("send_community is set: %v", af)
 	}
-	// The row of an older switchlet keeps it.
+	// A row that has it keeps it, unless the write removes it
+	// (planEVPNCommunityCleanup).
 	older := maps.Clone(db)
 	maps.Copy(older, p.Desired)
 	older["BGP_NEIGHBOR_AF|default|192.0.2.2|l2vpn_evpn"] = maps.Clone(af)
