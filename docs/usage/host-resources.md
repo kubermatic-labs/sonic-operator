@@ -103,7 +103,8 @@ Declare the settings as they are first, and change them once that generation is 
 - The switch gives up a claim only if its switchlet has `host` in its write ceiling, keeps
   the [ownership record](switchlet-reference.md#ownership-and-deletes), and can read the
   settings for a rollback. Otherwise the generation is applied without that and the claim
-  stays. If the settings cannot be read, the switchlet log names the cause.
+  stays. If the settings cannot be read, the switchlet log names the cause. A generation
+  that changes a port breakout gives up no claim either.
   The next generation tries again. An object that you create before that replaces what is
   on the switch without a refusal.
 - An earlier release never gave up a claim. After the upgrade, the first generation without

@@ -540,7 +540,7 @@ func TestImportCommandExisting(t *testing.T) {
 	system := importObject("System", `{"ntp":{"servers":["192.0.2.1","192.0.2.2"]}}`)
 	st := succeeded(t, &switchcommand.ImportReport{Objects: []switchcommand.ImportObject{system}})
 	const covers = "cover the whole running configuration"
-	const wholeSet = "the switch refuses it with ForeignConflict and rolls the generation back"
+	const wholeSet = "the switch refuses it with ForeignConflict and rolls the generation back; if it still\nholds the claim of such an object, it replaces its settings instead"
 	c := importCluster(t, interceptor.Funcs{}, st, api.SwitchConfigCapabilityImport)
 	_, stderr, err := runImport(t, c)
 	if err != nil || !strings.Contains(stderr, covers) || !strings.Contains(stderr, "Set to Manage, SwitchSystem leaf-system must have everything") || !strings.Contains(stderr, wholeSet) {
