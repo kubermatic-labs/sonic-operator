@@ -510,6 +510,11 @@ frr_lacks_field() { ! frr_has_field "$1"; }
 session() {
   vtysh_on "$1" "show bgp neighbors ${LINK[${PEER[$1]}]} json" | jq -c '.[] | [.bgpState, .bgpTimerUpEstablishedEpoch, .connectionsEstablished]'
 }
+# FRR computes the time anew for each answer, from two clocks in whole seconds:
+# for one session it can differ by a second.
+same_session() { # BEFORE NOW, as session prints them
+  jq -en --argjson a "$1" --argjson b "$2" '$a[0] == "Established" and $a[0] == $b[0] and $a[2] == $b[2] and ($a[1] - $b[1] | fabs) <= 2' >/dev/null
+}
 
 # next SWITCH GENERATION WHAT waits until a generation after GENERATION is
 # applied, and fails if it was rolled back.
@@ -544,7 +549,7 @@ saved="$(on "${LEAF}" "sudo jq -c --arg r '${field_row#*|}' '.BGP_NEIGHBOR_AF[\$
 [[ "${saved}" == *route_map_in* && "${saved}" != *send_community* ]] || fail "${LEAF}: config_db.json has the EVPN peer with the fields ${saved}"
 vlab::wait_for 60 3 "${LEAF}: send_community gone from FRR" frr_lacks_field "${LEAF}" || fail "${LEAF}: frrcfgd did not take the removal over"
 now="$(session "${LEAF}")"
-[[ "${now}" == "${session}" ]] || fail "${LEAF}: the session was ${session} before the removal of send_community and is ${now}"
+same_session "${session}" "${now}" || fail "${LEAF}: the session was ${session} before the removal of send_community and is ${now}"
 for s in "${SWITCHES[@]}"; do underlay "${s}" || fail "${s}: the underlay is lost after the removal of send_community"; done
 vlab::log "5. ${LEAF}: send_community removed, in config_db.json too, and the session is the same: ${now}"
 vlab::log "5. ${LEAF}: restarting its bgp container"
