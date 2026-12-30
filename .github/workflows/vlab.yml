@@ -134,6 +134,9 @@ jobs:
     # kill grace, so it has to start by minute 150. GitHub-hosted runners allow
     # 360.
     timeout-minutes: 240
+    permissions:
+      contents: read
+      packages: read # the SONiC image, in "Get the SONiC image" only
     steps:
       - name: Check the inputs
         env:
@@ -232,6 +235,42 @@ jobs:
           kind version
           kubectl version --client
           docker version --format '{{.Server.Version}}'
+
+      - name: Name the SONiC image
+        id: image
+        run: |
+          # The script of an older ref knows no --print-tag: its lab builds the image.
+          tag="$(test/emulation/clos/build_sonic_image.sh --print-tag)" || tag=""
+          if [[ "${tag}" =~ ^[0-9]+-[0-9a-f]{12}$ ]]; then
+            echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+          fi
+
+      # Copies the image vlab-image.yml built into the lab's registry, where
+      # build_sonic_image.sh finds it. If there is none, or this run may not read
+      # it, up.sh builds it, which takes about ten minutes. The lab and scenario code
+      # does not get the token: it is logged out again.
+      - name: Get the SONiC image
+        if: steps.image.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/sonic-vs-vlab:${{ steps.image.outputs.tag }}
+        run: |
+          copy() {
+            docker run -d --restart unless-stopped --name clos-lab-registry -p 127.0.0.1:5001:5000 registry:2 > /dev/null &&
+              curl -fsS --retry 10 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:5001/v2/ &&
+              docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin <<< "${GH_TOKEN}" &&
+              for _ in 1 2 3; do
+                docker buildx imagetools create --prefer-index=false \
+                  -t "localhost:5001/vrnetlab/sonic_sonic-vs:${SONIC_BRANCH}" "${IMAGE}" && return 0
+              done
+            return 1
+          }
+          if copy; then
+            echo "copied ${IMAGE}"
+          else
+            echo "::warning::could not copy ${IMAGE}; the lab builds the SONiC image itself"
+          fi
+          docker logout ghcr.io
 
       - name: Bring up the lab
         run: test/vlab/up.sh
