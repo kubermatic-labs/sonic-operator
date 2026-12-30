@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/sonic"
 	pb "github.com/kubermatic-labs/sonic-operator/internal/switchlet/switchletpb"
+	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
 func hostEntry(t *testing.T, q host.Request) *pb.SwitchConfigEntry {
@@ -75,6 +77,11 @@ func TestHostEntryErrorsCarryNoValues(t *testing.T) {
 		if message := hostEntryError(q, err); strings.Contains(message, "secret-community") || message == "" {
 			t.Fatalf("%v: %q", err, message)
 		}
+	}
+	// The refusal of a first claim keeps its text and its reason.
+	refused := fmt.Errorf("%w: rows", host.ErrForeign)
+	if message := hostEntryError(q, refused); message != refused.Error() || entryReason(&pb.Status{Code: swerrors.ALREADY_EXISTS, Message: message}) != swtypes.EntryReasonForeignConflict {
+		t.Fatal(message)
 	}
 	if message := hostEntryError(q, host.ErrTransactionRequired); !strings.Contains(message, "--switchconfig-transactions") {
 		t.Fatal(message)

@@ -1593,3 +1593,36 @@ func TestImportHoldsGenerationsOnlyWhileItReads(t *testing.T) {
 		stop()
 	}
 }
+
+// A claim holds generations back until it is finished, unlike an import.
+func TestClaimHoldsGenerations(t *testing.T) {
+	e, vlan := claimEnv(t)
+	var s *Switchlet
+	ran, free := false, false
+	claimer := &fakeClaimer{run: func(context.Context) error {
+		ran = true
+		if free = s.applying.TryLock(); free {
+			s.applying.Unlock()
+		}
+		return nil
+	}}
+	seen := getSwitchConfig(t, e.admin)
+	_, stop := e.startPrepared(&fakeCommander{}, nopApplier{}, func(c *Config) { c.Claimer = claimer }, func(started *Switchlet) {
+		s = started
+		if err := s.informer.GetStore().Add(seen); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := e.issue(valid(api.SwitchCommandRequest{ID: "r1", Command: api.SwitchCommandClaimVLANs, VLANs: []api.SwitchCommandVLAN{vlan}})); err != nil {
+		t.Fatal(err)
+	}
+	st := e.waitFor("r1")
+	stop()
+	if st.Phase != api.SwitchCommandSucceeded || !ran || free {
+		t.Fatalf("ran: %t, a generation could be applied: %t, %+v", ran, free, st)
+	}
+	if !s.applying.TryLock() {
+		t.Fatal("the lock is held after the claim")
+	}
+	s.applying.Unlock()
+}

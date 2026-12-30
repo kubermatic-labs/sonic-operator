@@ -5,9 +5,12 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
 )
 
 // Accepts refuses what Validate refuses because of the host profile, says
@@ -63,5 +66,85 @@ func TestUnchangedNamesNoCredential(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%q is not in %v", want, err)
 		}
+	}
+}
+
+// What the import may report of the host settings is accepted as a first claim,
+// and changes nothing. What somebody adds after the import, or another community
+// than the switch has, is refused and stays.
+func TestImportedSystemIsAFirstClaim(t *testing.T) {
+	ro := map[string]string{"TYPE": "RO"}
+	imported := SNMP{Location: "public", Community: "example-community-1"}
+	for name, tc := range map[string]struct {
+		snmp    SNMP
+		change  func(Database)
+		refused bool
+	}{
+		"as imported":       {imported, func(Database) {}, false},
+		"another community": {SNMP{Location: "public", Community: "example-typo"}, func(Database) {}, true},
+		"changed after the import": {imported, func(db Database) {
+			db["SNMP_COMMUNITY"]["example-late"] = ro
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSystemTransaction(t)
+			s.f.db["SNMP_COMMUNITY"] = map[string]map[string]string{"example-community-1": ro}
+			if err := SystemUnchanged(s.f.db, System{SNMP: &imported}); err != nil {
+				t.Fatalf("the import would not report it: %v", err)
+			}
+			tc.change(s.f.db)
+			s.f.settle(imported)
+			before := cloneDB(s.f.db)
+			r := s.applySystem(t, 1, s.f.request(tc.snmp))
+			if refused := r.Outcome == txn.OutcomeRolledBack && strings.Contains(r.Reason, "ForeignConflict"); refused != tc.refused || (!refused && r.Outcome != txn.OutcomeApplied) {
+				t.Errorf("%+v", r)
+			}
+			if !scopedEqual(before, s.f.db, HostTables...) {
+				t.Errorf("the rows changed: %v", s.f.db)
+			}
+		})
+	}
+}
+
+// An imported NTP request passes the first claim with the rows it was made from,
+// and an imported SwitchManagement keeps every address and gateway.
+func TestImportedNTPAndManagementAreFirstClaims(t *testing.T) {
+	f := newChronyFixture(t)
+	q := ntpRequest("1", nil)
+	f.db["NTP_SERVER"] = map[string]map[string]string{}
+	for _, server := range q.System.NTP.Servers {
+		f.db["NTP_SERVER"][server] = map[string]string{"NULL": "NULL"}
+	}
+	f.db["NTP"] = map[string]map[string]string{"global": {"admin_state": "enabled", "dhcp": "enabled", "server_role": "disabled", "src_intf": "eth0", "vrf": "default", "authentication": "disabled"}}
+	if err := SystemUnchanged(f.db, *q.System); err != nil {
+		t.Fatalf("the import would not report it: %v", err)
+	}
+	before := cloneDB(f.db)
+	if _, err := f.engine.EnsureWithin(txn.Within(t.Context()), q); err != nil {
+		t.Fatal(err)
+	}
+	if !scopedEqual(before, f.db, HostTables...) {
+		t.Fatalf("the rows changed: %v", f.db)
+	}
+
+	db := Database{"MGMT_INTERFACE": {"eth0|192.0.2.10/24": {"gwaddr": "192.0.2.1"}, "eth0|2001:db8::1/64": {"NULL": "NULL"}}}
+	m := ImportManagement(db)
+	if err := ManagementUnchanged(db, m); err != nil {
+		t.Fatal(err)
+	}
+	ctx := withFirstClaim(t.Context(), managementTables)
+	after, err := managementDatabase(db, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseForeign(ctx, "Management", db, after); err != nil {
+		t.Fatal(err)
+	}
+	db["MGMT_INTERFACE"]["eth0|192.0.2.11/24"] = map[string]string{"NULL": "NULL"}
+	if after, err = managementDatabase(db, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseForeign(ctx, "Management", db, after); !errors.Is(err, ErrForeign) {
+		t.Fatalf("an address added after the import: %v", err)
 	}
 }

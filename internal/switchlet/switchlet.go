@@ -156,6 +156,10 @@ type Config struct {
 	// kept, and releases them (ReleaseClaims). nil reports only those of the
 	// last applied generation, and refuses ReleaseClaims.
 	Releaser ClaimReleaser
+	// Claimer records adopted VLANs as owned (ClaimVLANs). nil refuses
+	// ClaimVLANs; the capability also needs Commander, VLANs and
+	// VLANDeletion.
+	Claimer VLANClaimer
 	// VLANs keeps the owners of VLAN records and reads the members back for
 	// status.vlans. nil reports neither them nor the capability.
 	VLANs VLANBackend
@@ -718,6 +722,9 @@ func (s *Switchlet) base(st *api.SwitchConfigStatus) {
 	if s.cfg.VLANs != nil {
 		if s.cfg.VLANDeletion {
 			drv.Capabilities = append(drv.Capabilities, api.SwitchConfigCapabilityVLANDeletion)
+			if s.cfg.Claimer != nil && s.cfg.Commander != nil {
+				drv.Capabilities = append(drv.Capabilities, api.SwitchConfigCapabilityVLANClaim)
+			}
 		}
 		drv.Capabilities = append(drv.Capabilities, api.SwitchConfigCapabilityVLANOwnership)
 	}

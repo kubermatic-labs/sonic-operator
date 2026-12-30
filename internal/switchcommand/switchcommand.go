@@ -3,7 +3,7 @@
 // Package switchcommand is the allowlist of SwitchCommand requests. It is a
 // security boundary: every command maps to a fixed operation on the switch,
 // commands that run a program use a fixed argv without a shell, and the only
-// user-supplied values (an interface name, a VRF name and claims) are checked
+// user-supplied values (an interface name, a VRF name, claims and VLANs) are checked
 // against strict patterns before they are used, also when kube-apiserver's
 // CRD validation already checked them.
 package switchcommand
@@ -41,6 +41,8 @@ type Definition struct {
 	InterfaceRequired bool
 	// Claims is set when the command needs claims.
 	Claims bool
+	// VLANs is set when the command needs VLANs.
+	VLANs bool
 	// Writes is the write ceiling group the command needs; empty for reads.
 	Writes ceiling.Group
 	// Once is set for a command that must never run twice for one request:
@@ -64,6 +66,7 @@ var definitions = []Definition{
 	{Name: api.SwitchCommandDiff, Kind: Builtin, Help: "desired SwitchConfig against the running configuration"},
 	{Name: api.SwitchCommandReboot, Kind: Builtin, Writes: ceiling.Reboot, Once: true, Help: "cold reboot; needs the write ceiling group reboot on the switch"},
 	{Name: api.SwitchCommandReleaseClaims, Kind: Builtin, Claims: true, Writes: ceiling.Network, Help: "end the ownership of dropped configuration that the switch kept; the configuration stays"},
+	{Name: api.SwitchCommandClaimVLANs, Kind: Builtin, VLANs: true, Writes: ceiling.Network, Help: "record adopted VLANs and their members as the operator's; the configuration stays"},
 	{Name: api.SwitchCommandImport, Kind: Builtin, Help: "running configuration as specs of the operator's kinds; kubectl sonic import prints manifests"},
 }
 
@@ -85,6 +88,8 @@ var (
 	idPattern        = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 	interfacePattern = regexp.MustCompile(`^(Ethernet|PortChannel|Vlan|Loopback|Eth|Po)[0-9]{1,5}(\.[0-9]{1,4})?$`)
 	vrfPattern       = regexp.MustCompile(`^(default|mgmt|Vrf[A-Za-z0-9_-]{1,12})$`)
+	memberPattern    = regexp.MustCompile(`^(Ethernet(0|[1-9][0-9]*)|PortChannel(0|[1-9][0-9]{0,3}))$`)
+	uidPattern       = regexp.MustCompile(`^[A-Za-z0-9-]{1,128}$`)
 	claimPattern     = regexp.MustCompile(`^[A-Za-z0-9]{1,32}/[A-Za-z0-9._-]{1,256}$`)
 )
 
@@ -93,6 +98,8 @@ const (
 	DefaultTimeout = 30 * time.Second
 	MaxTimeout     = 300 * time.Second
 	MaxClaims      = 16
+	MaxVLANs       = 16
+	MaxVLANMembers = 512
 )
 
 // ErrInvalid marks a request that is not on the allowlist or has arguments
@@ -110,6 +117,14 @@ var ErrTransactionInFlight = errors.New("not while a SwitchConfig transaction ru
 // ErrNotReleasable marks a ReleaseClaims request the switch refused because
 // of what it holds or applies; nothing was changed.
 var ErrNotReleasable = errors.New("the claims cannot be released")
+
+// ErrNotClaimable marks a ClaimVLANs request the switch refused because of
+// what it holds or applies; nothing was changed.
+var ErrNotClaimable = errors.New("the VLANs cannot be claimed")
+
+// ErrClaimUncertain marks a ClaimVLANs request whose record was, or may have
+// been, written although the write failed.
+var ErrClaimUncertain = errors.New("the claim was not completed cleanly")
 
 // ErrNotSupported marks a command the switch cannot run.
 var ErrNotSupported = errors.New("command not supported by this switch")
@@ -153,7 +168,49 @@ func Validate(r *api.SwitchCommandRequest) (Definition, error) {
 	if err := validateClaims(d, r.Claims); err != nil {
 		return Definition{}, err
 	}
+	if err := validateVLANs(d, r.VLANs); err != nil {
+		return Definition{}, err
+	}
 	return d, nil
+}
+
+// validateVLANs checks the VLANs of a request for command d.
+func validateVLANs(d Definition, vlans []api.SwitchCommandVLAN) error {
+	switch {
+	case len(vlans) > 0 && !d.VLANs:
+		return invalid("%s takes no vlans", d.Name)
+	case len(vlans) == 0 && d.VLANs:
+		return invalid("%s needs the VLANs to claim", d.Name)
+	case len(vlans) > MaxVLANs:
+		return invalid("%d VLANs; at most %d in one request", len(vlans), MaxVLANs)
+	}
+	ids := map[uint32]bool{}
+	for _, v := range vlans {
+		switch {
+		case v.VLANID < 1 || v.VLANID > 4094:
+			return invalid("VLAN %d: the ID must be in 1-4094", v.VLANID)
+		case ids[v.VLANID]:
+			return invalid("VLAN %d is named twice", v.VLANID)
+		case !uidPattern.MatchString(v.SwitchVLANUID):
+			return invalid("VLAN %d: %q is not the UID of a SwitchVLAN", v.VLANID, v.SwitchVLANUID)
+		case len(v.Members) > MaxVLANMembers:
+			return invalid("VLAN %d has %d members; at most %d in one request", v.VLANID, len(v.Members), MaxVLANMembers)
+		}
+		ids[v.VLANID] = true
+		names := map[string]bool{}
+		for _, m := range v.Members {
+			switch {
+			case len(m.InterfaceName) > 24 || !memberPattern.MatchString(m.InterfaceName):
+				return invalid("VLAN %d: %q is not a canonical Ethernet or PortChannel name", v.VLANID, m.InterfaceName)
+			case m.TaggingMode != "tagged" && m.TaggingMode != "untagged":
+				return invalid("VLAN %d: the tagging mode of %s must be tagged or untagged", v.VLANID, m.InterfaceName)
+			case names[m.InterfaceName]:
+				return invalid("VLAN %d names %s twice", v.VLANID, m.InterfaceName)
+			}
+			names[m.InterfaceName] = true
+		}
+	}
+	return nil
 }
 
 // validateClaims checks the claims of a request for command d.
@@ -195,7 +252,7 @@ var ErrNotYetValid = errors.New("the request was issued in the future")
 
 // CheckValidity reports whether the switch may start r at now, on its own
 // clock: not after notAfter, and not when issuedAt lies more than ClockSkew
-// in the future. A command that writes (Reboot, ReleaseClaims) without a
+// in the future. A command that writes (Reboot, ReleaseClaims, ClaimVLANs) without a
 // validity is taken as expired; another command without one is valid. Together with the CRD's bound of notAfter
 // to at most api.SwitchCommandMaxValidity after issuedAt, a request starts
 // no later than SwitchCommandMaxValidity plus ClockSkew after the time the

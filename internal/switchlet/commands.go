@@ -473,7 +473,7 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 	s.cfg.Logf("running SwitchCommand %s: %s", req.ID, describe(req))
 	out := &switchcommand.LimitedBuffer{Limit: s.outputLimit()}
 	runCtx, cancel := context.WithTimeout(ctx, switchcommand.Timeout(req))
-	note, err := s.runCommand(runCtx, def.Name, req, release, out)
+	note, err := s.runCommand(runCtx, req, release, out)
 	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
 	cancel()
 	if def.Name == api.SwitchCommandReboot && err == nil {
@@ -486,32 +486,19 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 	switch {
 	case err == nil:
 		finish(&st, end, api.SwitchCommandSucceeded, api.SwitchCommandReasonCompleted, note, out)
+	case errors.Is(err, switchcommand.ErrClaimUncertain):
+		// Also after a timeout: the message says what is owned now.
+		finish(&st, end, api.SwitchCommandFailed, api.SwitchCommandReasonCommandFailed, err.Error(), out)
 	case timedOut:
 		finish(&st, end, api.SwitchCommandFailed, api.SwitchCommandReasonTimeout, fmt.Sprintf("the command did not finish within %s", switchcommand.Timeout(req)), out)
 	case errors.Is(err, switchcommand.ErrInvalid), errors.Is(err, switchcommand.ErrOutsideWriteCeiling), errors.Is(err, switchcommand.ErrNotSupported),
-		errors.Is(err, switchcommand.ErrTransactionInFlight), errors.Is(err, switchcommand.ErrNotReleasable):
+		errors.Is(err, switchcommand.ErrTransactionInFlight), errors.Is(err, switchcommand.ErrNotReleasable), errors.Is(err, switchcommand.ErrNotClaimable):
 		finish(&st, end, api.SwitchCommandRefused, refusalReason(err), err.Error(), out)
 	default:
 		finish(&st, end, api.SwitchCommandFailed, api.SwitchCommandReasonCommandFailed, err.Error(), out)
 	}
 	s.cfg.Logf("SwitchCommand %s: %s %s", req.ID, st.Phase, st.Reason)
 	return s.finishCommand(ctx, cmd, st, true)
-}
-
-// runCommand runs a request that was admitted. release ends what
-// holdTransactions holds for it.
-func (s *Switchlet) runCommand(ctx context.Context, name api.SwitchCommandName, req *api.SwitchCommandRequest, release func(), out *switchcommand.LimitedBuffer) (note string, err error) {
-	switch name {
-	case api.SwitchCommandDiff:
-		return s.diff(ctx, out, out.Limit)
-	case api.SwitchCommandReleaseClaims:
-		return s.releaseClaims(ctx, req, out)
-	case api.SwitchCommandImport:
-		// The report describes what was read; planning on that can take long
-		// and must not keep a generation waiting.
-		return "", s.cfg.Commander.Import(ctx, release, out)
-	}
-	return "", s.cfg.Commander.Run(ctx, *req, out)
 }
 
 // alreadyRecordedMessage says why a destructive request that was admitted
@@ -962,7 +949,29 @@ func describe(req *api.SwitchCommandRequest) string {
 	if len(req.Claims) > 0 {
 		parts = append(parts, "claims="+strings.Join(req.Claims, ","))
 	}
+	for _, v := range req.VLANs {
+		parts = append(parts, fmt.Sprintf("vlan=%d(%s)", v.VLANID, describeMembers(v.Members)))
+	}
 	return strings.Join(parts, " ")
+}
+
+// runCommand runs an admitted request and returns the message for its result.
+// release ends what holdTransactions holds for it. Only an Import calls it: every
+// other command holds generations back until it is finished.
+func (s *Switchlet) runCommand(ctx context.Context, req *api.SwitchCommandRequest, release func(), out *switchcommand.LimitedBuffer) (note string, err error) {
+	switch req.Command {
+	case api.SwitchCommandDiff:
+		return s.diff(ctx, out, out.Limit)
+	case api.SwitchCommandReleaseClaims:
+		return s.releaseClaims(ctx, req, out)
+	case api.SwitchCommandClaimVLANs:
+		return s.claimVLANs(ctx, req, out)
+	case api.SwitchCommandImport:
+		// The report describes what was read; planning on that can take long
+		// and must not keep a generation waiting.
+		return "", s.cfg.Commander.Import(ctx, release, out)
+	}
+	return "", s.cfg.Commander.Run(ctx, *req, out)
 }
 
 func refusalReason(err error) string {
@@ -983,6 +992,8 @@ func refusalReason(err error) string {
 		return api.SwitchCommandReasonTransactionInFlight
 	case errors.Is(err, switchcommand.ErrNotReleasable):
 		return api.SwitchCommandReasonNotReleasable
+	case errors.Is(err, switchcommand.ErrNotClaimable):
+		return api.SwitchCommandReasonNotClaimable
 	case errors.Is(err, switchcommand.ErrClockMismatch):
 		return api.SwitchCommandReasonClockMismatch
 	}

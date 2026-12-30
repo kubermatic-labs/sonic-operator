@@ -535,15 +535,15 @@ func TestImportDefaults(t *testing.T) {
 }
 
 // The command says how an existing object differs, never claims to cover all when
-// one exists, and warns of the kinds that replace what is there.
+// one exists, and warns of the kinds that declare a whole set.
 func TestImportCommandExisting(t *testing.T) {
 	system := importObject("System", `{"ntp":{"servers":["192.0.2.1","192.0.2.2"]}}`)
 	st := succeeded(t, &switchcommand.ImportReport{Objects: []switchcommand.ImportObject{system}})
 	const covers = "cover the whole running configuration"
-	const replaces = "without a ForeignConflict"
+	const wholeSet = "the switch refuses it with ForeignConflict and rolls the generation back"
 	c := importCluster(t, interceptor.Funcs{}, st, api.SwitchConfigCapabilityImport)
 	_, stderr, err := runImport(t, c)
-	if err != nil || !strings.Contains(stderr, covers) || !strings.Contains(stderr, "SwitchSystem leaf-system to Manage replaces") || !strings.Contains(stderr, replaces) {
+	if err != nil || !strings.Contains(stderr, covers) || !strings.Contains(stderr, "Set to Manage, SwitchSystem leaf-system must have everything") || !strings.Contains(stderr, wholeSet) {
 		t.Fatalf("%v\n%s", err, stderr)
 	}
 	for policy, warns := range map[api.NetworkManagementPolicy]bool{api.NetworkManagementPolicyObserve: true, api.NetworkManagementPolicyManage: false} {
@@ -553,13 +553,13 @@ func TestImportCommandExisting(t *testing.T) {
 			t.Fatal(err)
 		}
 		stdout, stderr, err := runImport(t, c)
-		if err != nil || stdout != "" || strings.Contains(stderr, covers) || strings.Contains(stderr, replaces) != warns ||
+		if err != nil || stdout != "" || strings.Contains(stderr, covers) || strings.Contains(stderr, wholeSet) != warns ||
 			!strings.Contains(stderr, "  SwitchSystem mine (managementPolicy "+string(policy)+")\n    another value on the switch: ntp.servers\n") || strings.Contains(stderr, "192.0.2.") {
 			t.Errorf("%s: %v\n%s\n%s", policy, err, stdout, stderr)
 		}
 	}
 	vrf := succeeded(t, &switchcommand.ImportReport{Objects: []switchcommand.ImportObject{importObject("VRF", `{"name":"VrfBlue"}`)}})
-	if _, stderr, err := runImport(t, importCluster(t, interceptor.Funcs{}, vrf, api.SwitchConfigCapabilityImport)); err != nil || strings.Contains(stderr, replaces) {
+	if _, stderr, err := runImport(t, importCluster(t, interceptor.Funcs{}, vrf, api.SwitchConfigCapabilityImport)); err != nil || strings.Contains(stderr, wholeSet) {
 		t.Errorf("a VRF: %v\n%s", err, stderr)
 	}
 }

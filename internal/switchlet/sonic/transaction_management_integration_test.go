@@ -17,6 +17,7 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
 	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
+	"github.com/redis/go-redis/v9"
 )
 
 // managementTransaction is a switch (Redis, a substituted kernel and native
@@ -28,12 +29,21 @@ type managementTransaction struct {
 	engine *txn.Engine
 	clock  *transactionClock
 	saves  int
+	rdb    *redis.Client
+}
+
+// managementClaim is the host record of an earlier generation of
+// hostChangeRequest's owner, as every release writes it.
+const managementClaim = `{"management":{"owner":"host-owner","target":"switch","revision":"1"}}`
+
+func (k *managementTransaction) record() string {
+	return filepath.Join(k.f.dir, "journal", "host.json")
 }
 
 func newManagementTransaction(t *testing.T) *managementTransaction {
 	t.Helper()
-	f, _, _ := hostNetworkFixture(t)
-	k := &managementTransaction{f: f, clock: &transactionClock{seconds: 100}}
+	f, rdb, _ := hostNetworkFixture(t)
+	k := &managementTransaction{f: f, rdb: rdb, clock: &transactionClock{seconds: 100}}
 	f.backend.readSavedPortConfig = func() ([]byte, error) { return os.ReadFile(f.file("/etc/sonic/config_db.json")) }
 	save := f.backend.saveConfig
 	f.backend.saveConfig = func(ctx context.Context) *swtypes.Status { k.saves++; return save(ctx) }
@@ -64,6 +74,10 @@ func newManagementTransaction(t *testing.T) *managementTransaction {
 		t.Fatal(err)
 	}
 	f.backend.SetTransactionGuard(k.engine.Guard)
+	// The owner manages the interface already: a first claim changes nothing.
+	if err := os.WriteFile(k.record(), []byte(managementClaim), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	return k
 }
 
@@ -162,8 +176,8 @@ func TestManagementTransactionRollsBackAndPersists(t *testing.T) {
 	if k.saves != 0 {
 		t.Fatalf("the rollback saved %d times", k.saves)
 	}
-	if out, err := k.host.Get(ctx, q, ""); err != nil || out.Owner != "" {
-		t.Fatalf("the rolled-back change stays claimed: %+v %v", out, err)
+	if record, err := os.ReadFile(k.record()); err != nil || string(record) != managementClaim {
+		t.Fatalf("the rolled-back change stays claimed: %s %v", record, err)
 	}
 	if err := host.CheckPending(filepath.Join(k.f.dir, "journal")); err != nil {
 		t.Fatalf("the engine path left a host write path transaction: %v", err)
@@ -183,6 +197,43 @@ func TestManagementTransactionRollsBackAndPersists(t *testing.T) {
 	}
 	if final := k.state(t); final.db["MGMT_INTERFACE|eth1|192.0.2.2/24"] == nil || final.db["PORT|Ethernet0"]["unmanaged"] != "preserve" {
 		t.Fatal("foreign configuration lost")
+	}
+}
+
+// The first claim of the management interface refuses to remove an address
+// that is on the switch, names it, and changes nothing. Declared as they are,
+// the addresses are adopted, and the owner can then change them.
+func TestManagementFirstClaimRefusesForeignAddresses(t *testing.T) {
+	const extra = "MGMT_INTERFACE|eth0|10.0.0.12/24"
+	k := newManagementTransaction(t)
+	if err := os.Remove(k.record()); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.rdb.HSet(t.Context(), extra, "NULL", "NULL").Err(); err != nil {
+		t.Fatal(err)
+	}
+	before := k.state(t)
+	r := k.apply(t, 1, hostRepairRequest(), "c1")
+	if r.Outcome != txn.OutcomeRolledBack || !strings.Contains(r.Reason, "ForeignConflict") || !strings.Contains(r.Reason, extra) || strings.Contains(r.Reason, "10.0.0.11") {
+		t.Fatalf("not refused with the row: %+v", r)
+	}
+	if after := k.state(t); !reflect.DeepEqual(before, after) || k.saves != 0 {
+		t.Fatalf("the refused claim changed the switch (%d saves):\n%+v\n%+v", k.saves, before, after)
+	}
+	if out, err := k.host.Get(t.Context(), hostRepairRequest(), ""); err != nil || out.Owner != "" {
+		t.Fatalf("the refused claim is recorded: %+v %v", out, err)
+	}
+
+	adopt := hostRepairRequest()
+	adopt.Management.Addresses = append(adopt.Management.Addresses, host.Address{Prefix: "10.0.0.12/24"})
+	for i, q := range []host.Request{adopt, hostChangeRequest()} {
+		k.apply(t, int64(i+2), q, "c1")
+		if r := k.apply(t, int64(i+2), q, "c2"); r.Outcome != txn.OutcomeApplied {
+			t.Fatalf("generation %d: %+v", i+2, r)
+		}
+	}
+	if after := k.state(t); after.db[extra] != nil || after.db["MGMT_INTERFACE|eth0|10.0.1.99/24"] == nil {
+		t.Fatalf("the owner did not change its addresses: %v", after.db)
 	}
 }
 

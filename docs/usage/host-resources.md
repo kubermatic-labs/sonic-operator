@@ -17,9 +17,72 @@ verified alongside the rest of your switch configuration.
 | --- | --- |
 | Default policy | `Observe` for both kinds: no setting is written. Every confirmed `SwitchConfig` generation, also one with observed objects only, saves the whole running configuration of the switch, unsaved changes by hand included. |
 | Resources per switch | One `SwitchManagement` and one `SwitchSystem` may claim a Switch. |
-| Claim binding | Bound to the Kubernetes object UID. |
+| First claim | Refused with `ForeignConflict` when it would change or remove settings that are on the switch. See [Taking over existing settings](#taking-over-existing-settings). |
+| Claim binding | Bound to the switch's name and the setting, not to the Kubernetes object. |
 | Deletion | Orphan. Native configuration is left in place. |
 | Not provided | Command execution, raw database replacement, ownership transfer, delete RPC. |
+
+## Taking over existing settings
+
+The first generation that sets NTP, SNMP or the management interface of a switch
+may add settings, but it does not change or remove any that are there. Otherwise it
+is refused, nothing of these settings is written, and the generation is rolled back. The
+`Configured` condition of the `SwitchConfig` has reason `RolledBack` and a message with
+`ForeignConflict` that names the rows:
+
+```text
+ForeignConflict: the switch has system settings that are not the operator's and that
+the object would change or remove; none of them was changed: NTP_SERVER|192.0.2.7,
+SNMP_COMMUNITY (2 rows, names not shown; list them on the switch with ...)
+```
+
+| Part | Compared rows in CONFIG_DB |
+| --- | --- |
+| `SwitchSystem` with `spec.ntp` | `NTP_SERVER`, and the inputs of `NTP\|global` listed under [NTP](#ntp) |
+| `SwitchSystem` with `spec.snmp` | `SNMP\|LOCATION`, `SNMP_COMMUNITY`, `SNMP_USER`, and `SNMP\|CONTACT` if the object sets a contact |
+| `SwitchManagement` | the `MGMT_INTERFACE` rows of `eth0`, with their gateways |
+
+SONiC's own defaults count as well, because the switch cannot tell them from a
+setting somebody chose. Many images start with the SNMP location `public` and the
+community `public`.
+
+The names of SNMP communities and users are never shown. To list them on the switch:
+
+```sh
+sudo sonic-db-cli CONFIG_DB KEYS 'SNMP_COMMUNITY|*'
+sudo sonic-db-cli CONFIG_DB KEYS 'SNMP_USER|*'
+```
+
+There are two ways to go on:
+
+- **Take the settings over.** Declare them in the object exactly as they are on the
+  switch; the value of a community goes into the Secret. Once that generation is
+  applied, they are the operator's, and you can change them in the object to what you
+  want.
+- **Give them up.** Remove them from CONFIG_DB on the switch, for example with
+  `sudo config ntp del 192.0.2.7` or
+  `sudo sonic-db-cli CONFIG_DB DEL 'SNMP_COMMUNITY|<community>' 'SNMP|LOCATION'`. For
+  SNMP, also remove the values from `/etc/sonic/snmp.yml`: SONiC imports that file
+  into CONFIG_DB whenever the SNMP container starts. A refused generation is not
+  attempted again, so change the object afterwards, or set it to `Observe` and back to
+  `Manage`. Use this also for what an object cannot declare, such as a second
+  community. Do not remove the `eth0` address you reach the switch on: take it over
+  and change it in the object.
+
+After the first claim, the object owns the whole set: a change replaces it, and
+rows that somebody adds by hand are removed with the next change.
+
+- NTP and SNMP are claimed separately. If you add `spec.snmp` to a `SwitchSystem` that
+  only had `spec.ntp`, that is a first claim of SNMP. So is adding it again after a
+  generation without it.
+- The claim is kept in the switch's host journal. It stays when the object is deleted, so
+  an object that you create later for the same switch replaces what is there without a
+  refusal.
+- A switch that was managed before this check existed keeps its claims. Upgrading the
+  switchlet refuses nothing that it has applied before. One case cannot be told apart:
+  if a release without this check rolled back the generation that added `spec.ntp` to a
+  `SwitchSystem`, or if `spec.ntp` or `spec.snmp` was removed from one, that part still
+  counts as claimed at the first change after the upgrade.
 
 ## Prerequisites
 

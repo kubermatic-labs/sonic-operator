@@ -430,10 +430,12 @@ changed on the switch and did not save. Secrets are never shown: the output refe
 the Secrets that you have to create.
 
 Import again directly before you set a SwitchSystem or a SwitchManagement to
-Manage, and compare. These two replace what is on the switch: all NTP servers,
-the SNMP community and users, and the addresses of eth0. What somebody added after
-the import is removed, without the ForeignConflict that protects every other
-kind. The community comes from the Secret, so a typo there replaces the real one.
+Manage, and compare. These two hold whole sets: all NTP servers, the SNMP community
+and users, and the addresses of eth0. If the switch has one that the object does not
+have, for example because somebody added it after the import or because of a typo in
+the Secret with the community, the switch refuses the object with ForeignConflict
+and rolls the whole generation back. Once it has applied them, or if it did so for
+an earlier object, the object replaces the set instead.
 
 What an object in the cluster is about already is not printed. Standard error
 names that object and the fields in which the switch differs from it. Only a SwitchInterface that the manager created, and that
@@ -592,9 +594,10 @@ func printImport(out, stderr io.Writer, res *ImportResult, forbidden error) erro
 		p("\nThe SNMP community is not shown. Create the Secret that the SwitchSystem refers to, with exactly the\ncommunity the switch has, before you set the object to Manage; FILE holds it without a newline at the end:\n  kubectl -n %s create secret generic %s --from-file=community=FILE\n",
 			EscapeLine(namespace), EscapeLine(name))
 	}
-	if replaces := importReplacing(res); replaces != "" {
-		p("\nSetting %s to Manage replaces what the switch has then, without a ForeignConflict.\nRun the import again directly before that, and compare:\n", replaces)
+	if sets := importWholeSets(res); sets != "" {
+		p("\nSet to Manage, %s must have everything of its kind that the switch has then:\n", sets)
 		p("  SwitchSystem: all NTP servers, and the SNMP community and users. Check the community in the Secret.\n  SwitchManagement: all addresses of eth0.\n")
+		p("Otherwise the switch refuses it with ForeignConflict and rolls the generation back; if it applied such an\nobject before, it replaces its settings instead. Run the import again directly before, and compare.\n")
 	}
 	if len(res.Existing) > 0 {
 		p("\nNot printed, because an object in the cluster is about it already (%d), compared with the switch:\n", len(res.Existing))
@@ -639,18 +642,18 @@ func printImport(out, stderr io.Writer, res *ImportResult, forbidden error) erro
 	return nil
 }
 
-// importReplacing names the printed objects of the kinds that replace what is on
-// the switch, and the existing ones that do not manage it yet.
-func importReplacing(res *ImportResult) string {
+// importWholeSets names the printed objects of the kinds that declare a whole set of
+// settings, and the existing ones that do not manage it yet.
+func importWholeSets(res *ImportResult) string {
 	var out []string
-	replaces := func(kind string) bool { return kind == "SwitchSystem" || kind == "SwitchManagement" }
+	wholeSet := func(kind string) bool { return kind == "SwitchSystem" || kind == "SwitchManagement" }
 	for _, o := range res.Objects {
-		if replaces(o.GetKind()) {
+		if wholeSet(o.GetKind()) {
 			out = append(out, o.GetKind()+" "+o.GetName())
 		}
 	}
 	for _, e := range res.Existing {
-		if replaces(e.Kind) && e.Policy == importPolicy {
+		if wholeSet(e.Kind) && e.Policy == importPolicy {
 			out = append(out, e.Kind+" "+e.Name)
 		}
 	}

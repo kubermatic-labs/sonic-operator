@@ -604,8 +604,14 @@ func (n *Native) validateState(ctx context.Context, q Request) error {
 	if db["MGMT_VRF_CONFIG"]["vrf_global"]["mgmtVrfEnabled"] == "true" {
 		return ErrNative
 	}
+	if e = refuseUndeclarable(ctx, "Management", db); e != nil {
+		return e
+	}
 	after, e := managementDatabase(db, *q.Management)
 	if e != nil {
+		return e
+	}
+	if e = refuseForeign(ctx, "Management", db, after); e != nil {
 		return e
 	}
 	if e = n.validateLegacyMACHooks(*q.Management, p, db); e != nil {

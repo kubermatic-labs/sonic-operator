@@ -49,7 +49,7 @@ type networkPlan struct {
 	// Preflight also runs. Observations report its result as underlayReady
 	// (and underlayReason), so that the manager does not stage a write that
 	// the preflight would refuse while the underlay is down.
-	Underlay func(context.Context) error
+	Underlay func(context.Context, *SonicBackend) error
 }
 
 var _ swtypes.NetworkBackend = (*SonicBackend)(nil)
@@ -1092,7 +1092,7 @@ func (m *SonicBackend) observeNetwork(ctx context.Context, db vlanChangeDB, p *n
 		out.Message = "runtime verification unavailable"
 	}
 	if p.Underlay != nil {
-		out.Observed = withUnderlay(out.Observed, p.Underlay(ctx))
+		out.Observed = withUnderlay(out.Observed, p.Underlay(ctx, m))
 	}
 	if r != nil && r.Kind == "Port" && r.PortLayout != networkPortLayout(db, p) {
 		out.RuntimeVerified, out.PersistenceVerified = false, false

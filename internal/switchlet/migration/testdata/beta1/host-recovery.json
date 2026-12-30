@@ -1,0 +1,1 @@
+{"journalDir":"/host/sonic-operator-host-journal","redisAddress":"127.0.0.1:6379","vlanJournalDir":"/host/sonic-operator-vlan-journal","breakoutJournalDir":"/host/sonic-operator-breakout-journal","networkJournalDir":"/host/sonic-operator-network-journal","transactionJournalDir":"/host/sonic-operator-transaction-journal"}

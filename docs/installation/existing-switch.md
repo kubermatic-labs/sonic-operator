@@ -20,7 +20,11 @@ Use another page for:
   switch](/installation/first-switch);
 - a switch without `/etc/sonic/config_db.json`: see [First
   boot](/usage/provisioning#first-boot). The script stops there, unless SONiC's
-  ZTP is active.
+  ZTP is active;
+- a switch with `sonic-operator-agent`, the agent of v0.2.0-beta.1 or earlier: see
+  [Upgrading a switch with the old
+  agent](/usage/provisioning#upgrading-a-switch-with-the-old-agent). The script
+  refuses it.
 
 ## 1. Before you start
 
@@ -256,7 +260,11 @@ configures nothing. What is on the switch stays there.
 - An object that contradicts a value on the switch is refused with
   `ForeignConflict`, and the value stays. Change the object, or change the
   switch by hand first.
-- Configuration that no object describes is left alone.
+- Configuration that no object describes is left alone. `SwitchSystem` and
+  `SwitchManagement` describe whole sets: all NTP servers, all SNMP communities and
+  users, all addresses of `eth0`. If the switch has one that the object does not
+  declare, the object is refused with `ForeignConflict` as well. See [Taking over
+  existing settings](/usage/host-resources#taking-over-existing-settings).
 
 The admin state of a port is the exception to `managementPolicy`: it is set
 whenever the `SwitchInterface` has the annotation
@@ -278,8 +286,8 @@ kubectl sonic import leaf-01 > leaf-01-config.yaml
    need it under the operator, [the reasons](/usage/switchcommand#importing-the-running-configuration)
    say what is missing. BGP that was configured by hand is among it.
 2. Create the Secret it names, if the switch has an SNMP community. The value must
-   be the one on the switch. Nothing checks that for you: a typo replaces the real
-   community once the object is set to `Manage`.
+   be the one on the switch. With another one, the switch refuses the object with
+   `ForeignConflict` once you set it to `Manage`.
 3. Read the file, and apply it:
 
    ```sh
@@ -308,19 +316,28 @@ An object needs those it refers to: a VLAN its port channels, a VLAN interface i
 VLAN, a BGP peer its BGP instance. Set those to `Manage` first, or together. Do the
 import shortly before: what somebody changes on the switch after it makes an
 object contradict the switch, and it is refused with `ForeignConflict`. [Ownership and
-deletes](/usage/switchlet-reference#ownership-and-deletes) has the details. This
-protection does not cover `SwitchSystem` and `SwitchManagement`.
+deletes](/usage/switchlet-reference#ownership-and-deletes) has the details.
 
 ### NTP, SNMP and the management interface
 
-::: danger These objects replace what is there
-Set to `Manage`, a `SwitchSystem` and a `SwitchManagement` replace the whole set on
-the switch. There is no `ForeignConflict`: what is on the switch and not in the
-object is removed.
+A `SwitchSystem` and a `SwitchManagement` hold whole sets, and must have everything
+that the switch has:
 
 - `SwitchSystem` with `spec.ntp`: all NTP servers.
 - `SwitchSystem` with `spec.snmp`: the SNMP community and all SNMPv3 users.
 - `SwitchManagement`: all addresses of `eth0`.
+
+An imported object has them, so the switch accepts it and changes nothing in
+CONFIG_DB. If somebody adds an NTP server on the switch after the import, or the
+community in the Secret has a typo, the switch refuses the object with
+`ForeignConflict` and changes nothing. That rolls back the whole generation, with
+the other objects in it, and it is not attempted again until an object changes. See
+[Taking over existing settings](/usage/host-resources#taking-over-existing-settings).
+
+::: warning The refusal is for the first claim only
+Once the switch has applied the object, the object replaces the whole set with every
+change. The same is true from the start if the switch applied such an object
+before, also one that is deleted now. Compare before you set it to `Manage`.
 :::
 
 Take them over last, one at a time. NTP and SNMP can restart once. Directly before

@@ -101,6 +101,7 @@ spec:
                     - Diff
                     - Reboot
                     - ReleaseClaims
+                    - ClaimVLANs
                     - Import
                     type: string
                   id:
@@ -132,8 +133,8 @@ spec:
                     description: |-
                       NotAfter is the last time the switch may start the request: a request
                       the switch first sees later is refused (reason Expired) and never
-                      runs. At most 1h after issuedAt. Required for Reboot and
-                      ReleaseClaims; a request of another command without it is valid until it is removed.
+                      runs. At most 1h after issuedAt. Required for Reboot,
+                      ReleaseClaims and ClaimVLANs; a request of another command without it is valid until it is removed.
                     format: date-time
                     type: string
                   timeoutSeconds:
@@ -144,6 +145,71 @@ spec:
                     maximum: 300
                     minimum: 1
                     type: integer
+                  vlans:
+                    description: |-
+                      VLANs are the VLANs ClaimVLANs claims, each with all of its members.
+                      All of them are claimed, or none.
+                    items:
+                      description: SwitchCommandVLAN names a VLAN to claim and what
+                        the issuer saw in it.
+                      properties:
+                        members:
+                          description: |-
+                            Members are all members of the VLAN. The switch refuses the claim if it
+                            has another one, lacks one, or has one with another tagging mode; only
+                            the members named here can become owned. Empty: the VLAN has none.
+                          items:
+                            description: SwitchCommandVLANMember is one member of
+                              a VLAN to claim.
+                            properties:
+                              interfaceName:
+                                description: InterfaceName is the canonical SONiC
+                                  Ethernet or PortChannel name.
+                                maxLength: 24
+                                pattern: ^(Ethernet(0|[1-9][0-9]*)|PortChannel(0|[1-9][0-9]{0,3}))$
+                                type: string
+                              taggingMode:
+                                description: TaggingMode is the tagging mode of the
+                                  member.
+                                enum:
+                                - tagged
+                                - untagged
+                                type: string
+                            required:
+                            - interfaceName
+                            - taggingMode
+                            type: object
+                          maxItems: 512
+                          type: array
+                          x-kubernetes-list-map-keys:
+                          - interfaceName
+                          x-kubernetes-list-type: map
+                        switchVLANUID:
+                          description: |-
+                            SwitchVLANUID is the UID of the SwitchVLAN that is to own the VLAN. The
+                            switch refuses the claim if its applied SwitchConfig has the VLAN for
+                            another one, such as a SwitchVLAN that was created again since.
+                          maxLength: 128
+                          minLength: 1
+                          pattern: ^[A-Za-z0-9-]+$
+                          type: string
+                        vlanID:
+                          description: VLANID is the VLAN of the SwitchVLAN that is
+                            to own it.
+                          format: int32
+                          maximum: 4094
+                          minimum: 1
+                          type: integer
+                      required:
+                      - switchVLANUID
+                      - vlanID
+                      type: object
+                    maxItems: 16
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - vlanID
+                    x-kubernetes-list-type: map
                   vrf:
                     description: |-
                       VRF selects the routing table of ShowIPRoute: default, mgmt or a VRF
@@ -176,6 +242,12 @@ spec:
                 - message: a ReleaseClaims needs issuedAt and notAfter, so that it
                     cannot run at an unplanned time
                   rule: self.command != 'ReleaseClaims' || has(self.notAfter)
+                - message: vlans is required for ClaimVLANs and not allowed for any
+                    other command
+                  rule: (self.command == 'ClaimVLANs') == has(self.vlans)
+                - message: a ClaimVLANs needs issuedAt and notAfter, so that it cannot
+                    run at an unplanned time
+                  rule: self.command != 'ClaimVLANs' || has(self.notAfter)
             type: object
           status:
             description: status is reported by the switch.
@@ -200,6 +272,7 @@ spec:
                 - Diff
                 - Reboot
                 - ReleaseClaims
+                - ClaimVLANs
                 - Import
                 type: string
               completionTime:
