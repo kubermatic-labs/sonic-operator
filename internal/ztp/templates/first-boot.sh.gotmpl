@@ -23,11 +23,12 @@ trap so_exit EXIT
 if [ ! -e '/etc/sonic/config_db.json' ] && [ ! -L '/etc/sonic/config_db.json' ]; then
   python3 - <<'EOF' || exit 1
 import json, os, subprocess, sys
-JOURNAL = "/host/sonic-operator-transaction-journal/journal.json"
+# Exist once a switchlet has run.
+JOURNALS = ("/host/sonic-operator-transaction-journal/journal.json", "/host/sonic-operator-agent-migrated")
 def refuse(why):
     sys.exit("sonic-operator: /etc/sonic/config_db.json does not exist: the switch has no saved configuration to add the hostname to, and this is not the first boot of SONiC's ZTP: " + why + ". Restore the file (for example by saving the running configuration while no sonic-operator change is pending), start SONiC's ZTP with 'ztp run -y' if the switch was never configured, or reinstall SONiC through ONIE; nothing was changed, the hostname is not saved and enrollment does not start")
-if os.path.lexists(JOURNAL):
-    refuse("its switchlet has applied configuration (" + JOURNAL + " exists)")
+for journal in filter(os.path.lexists, JOURNALS):
+    refuse("its switchlet has applied configuration (" + journal + " exists)")
 if os.path.lexists("/etc/sonic/minigraph.xml"):
     refuse("SONiC configures it from /etc/sonic/minigraph.xml")
 try:

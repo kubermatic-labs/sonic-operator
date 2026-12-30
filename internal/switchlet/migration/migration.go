@@ -85,7 +85,7 @@ func (m *Migration) lock() (func(), error) {
 const (
 	runHint     = "; run 'sonic-operator-switchlet migrate run' again to go on, or 'sonic-operator-switchlet migrate restore' to go back to the old agent"
 	restoreHint = "; run 'sonic-operator-switchlet migrate restore' again to go on"
-	ztpNext     = "The switch has no agent now, and its configuration is unchanged. Next: a new provisioning generation of its Switch and the generated ZTP script (docs/usage/provisioning.md)."
+	ztpNext     = "The switch has no agent now. Next: a new provisioning generation of its Switch and the generated ZTP script (docs/usage/provisioning.md)."
 )
 
 // Check reports whether Migrate can start, and changes nothing.
@@ -94,11 +94,14 @@ func (m *Migration) Check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if m.migrated(st) {
+		return m.reportMigrated(st)
+	}
 	if st != nil {
+		if err := m.sameInstallation(st); err != nil {
+			return err
+		}
 		switch st.Phase {
-		case phaseMigrated:
-			m.logf("The old agent has been migrated already (%s). %s", StateFile, ztpNext)
-			return nil
 		case phaseStopping, phaseRemoving:
 			return fmt.Errorf("a migration was interrupted (phase %s in %s)%s", st.Phase, StateFile, runHint)
 		default:
@@ -131,10 +134,22 @@ func (m *Migration) Migrate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if m.migrated(st) {
+		return m.reportMigrated(st)
+	}
+	if st != nil {
+		if err := m.sameInstallation(st); err != nil {
+			return err
+		}
+	}
 	if st != nil && (st.Phase == phaseRestoring || st.Phase == phaseRestored) {
 		return fmt.Errorf("a restore was interrupted (phase %s in %s)%s", st.Phase, StateFile, restoreHint)
 	}
 	if st == nil && !m.exists(ztpDir) {
+		// Without the directory there is no lock to take.
+		if problems := m.problems(ctx); len(problems) > 0 {
+			return refusal(problems)
+		}
 		return refusal([]string{ztpDir + " does not exist: there is no agent installed by the ZTP script of " + FromVersion + " on this switch"})
 	}
 	unlock, err := m.lock()
@@ -155,13 +170,8 @@ func (m *Migration) Migrate(ctx context.Context) error {
 			return fmt.Errorf("the migration stopped: %w%s", err, runHint)
 		}
 	}
-	for _, path := range []string{AgentUnitFile, AgentBinary} {
-		if m.exists(path) {
-			return fmt.Errorf("%s says that the old agent was migrated, but %s exists: somebody installed it again. Nothing was changed; find out who, and remove it or reinstall SONiC through ONIE", StateFile, path)
-		}
-	}
-	m.logf("The old agent is migrated; its files are in %s. %s", archiveDir, ztpNext)
-	return nil
+	m.logf("The files of the old agent are in %s.", archiveDir)
+	return m.reportMigrated(st)
 }
 
 // archive stops the old agent and copies its files. Nothing of it is changed,
@@ -183,7 +193,10 @@ func (m *Migration) archive(ctx context.Context, st *state) (*state, error) {
 		if err != nil {
 			return nil, refusal([]string{err.Error()})
 		}
-		st = &state{Phase: phaseStopping, Units: units}
+		st = &state{Phase: phaseStopping, Units: units, Image: m.image()}
+		if st.Installation, err = m.markInstallation(); err != nil {
+			return nil, err
+		}
 		if err := m.save(st); err != nil {
 			return nil, err
 		}
@@ -291,10 +304,17 @@ func (m *Migration) remove(ctx context.Context, st *state) error {
 		return err
 	}
 	// The ZTP script may replace a file only if this record names it.
+	// The binary printed the version of the old release; a host profile that the
+	// old script did not write is the operator's.
+	written, err := os.ReadFile(m.p(archiveDir + ztpRecord))
+	if err != nil {
+		return fmt.Errorf("cannot read %s: %w", archiveDir+ztpRecord, unwrapPath(err))
+	}
 	var record strings.Builder
 	for _, e := range st.Entries {
-		if e.Path == recoveryBinary || e.Path == hostProfile {
-			_, _ = fmt.Fprintf(&record, "%s  %s\n", e.SHA256, e.Path)
+		line := e.SHA256 + "  " + e.Path
+		if e.Path == recoveryBinary || e.Path == hostProfile && slices.Contains(strings.Split(string(written), "\n"), line) {
+			record.WriteString(line + "\n")
 		}
 	}
 	// All are looked at before the first is removed.
@@ -322,6 +342,10 @@ func (m *Migration) remove(ctx context.Context, st *state) error {
 			gone = append(gone, have)
 		}
 	}
+	// Before the journals go, which tell the ZTP script the same.
+	if err := m.writeMarker(st); err != nil {
+		return err
+	}
 	m.logf("Removing the old agent.")
 	if own := ofItem(st.Entries, ztpRecord); len(own) == 1 {
 		if err := m.writeFile(ztpRecord, []byte(record.String()), own[0].Mode.Perm()); err != nil {
@@ -348,6 +372,9 @@ func (m *Migration) Restore(ctx context.Context) error {
 	}
 	if st == nil {
 		return fmt.Errorf("there is nothing to restore: no migration was started on this switch (%s does not exist)", StateFile)
+	}
+	if err := m.sameInstallation(st); err != nil {
+		return err
 	}
 	unlock, err := m.lock()
 	if err != nil {
@@ -377,7 +404,7 @@ func (m *Migration) Restore(ctx context.Context) error {
 	if err := m.clean(); err != nil {
 		return fmt.Errorf("the old agent runs again, but: %w%s", err, restoreHint)
 	}
-	m.logf("The old agent is back as it was. If the provisioning generation of its Switch was raised since, its certificate is revoked: " +
+	m.logf("The old agent and its files are back as they were. CONFIG_DB and config_db.json are what they are now; the migration did not write them. If the provisioning generation of its Switch was raised since, its certificate is revoked: " +
 		"it keeps the configuration and its rollback watchdog, but gets no changes until the switch is migrated and enrolls again.")
 	return nil
 }
@@ -421,6 +448,12 @@ func (m *Migration) putBackFiles(ctx context.Context, st *state) error {
 	if err := m.disable(ctx, []string{switchletUnit, supervisorUnit, agentUnit, recoveryTimer}); err != nil {
 		return err
 	}
+	// What a ZTP script that was interrupted was about to install.
+	for _, path := range slices.Concat(newNames, itemPaths()) {
+		if err := os.Remove(m.p(path + ztpTempSuffix)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("cannot remove %s: %w", path+ztpTempSuffix, unwrapPath(err))
+		}
+	}
 	// The unit of the switchlet goes last: as long as it is there, a repeated
 	// restore checks again that the switchlet has not enrolled.
 	for _, path := range []string{switchletBinary, switchletPolicy, unitDir + switchletUnit + ".d", unitDir + switchletUnit} {
@@ -451,6 +484,9 @@ func (m *Migration) putBackFiles(ctx context.Context, st *state) error {
 		if len(own) == 0 {
 			continue
 		}
+		if err := m.makeParent(i.path); err != nil {
+			return err
+		}
 		if err := m.copyTree(own, archiveDir, ""); err != nil {
 			return err
 		}
@@ -463,6 +499,13 @@ func (m *Migration) putBackFiles(ctx context.Context, st *state) error {
 		if !slices.Equal(have, own) {
 			return fmt.Errorf("%s is not what was archived after it was put back", i.path)
 		}
+	}
+	// The transaction journal is back and says the same.
+	if err := os.Remove(m.p(MarkerFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("cannot remove %s: %w", MarkerFile, unwrapPath(err))
+	}
+	if err := syncDir(m.p(filepath.Dir(MarkerFile))); err != nil {
+		return err
 	}
 	return m.systemctl(ctx, "daemon-reload")
 }

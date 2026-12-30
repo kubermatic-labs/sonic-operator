@@ -10,15 +10,16 @@ DEFAULTS = {"frr_mgmt_framework_config": ("", "false"), "docker_routing_config_m
 ROUTING = ("BGP", "BFD", "OSPF", "ISIS", "PIM", "IGMP", "MROUTE", "STATIC_ROUTE", "VRF", "VNET", "VXLAN", "EVPN", "SRV6",
            "SEGMENT_ROUTING", "ROUTE", "PREFIX", "AS_PATH", "COMMUNITY", "EXTENDED_COMMUNITY", "REDISTRIBUTE", "POLICY",
            "TUNNEL", "INTERFACE", "LOOPBACK_INTERFACE", "VLAN_INTERFACE", "PORTCHANNEL_INTERFACE", "VLAN_SUB_INTERFACE")
-JOURNAL = "/host/sonic-operator-transaction-journal/journal.json"
+# As for the breakouts: exist once a switchlet has run.
+JOURNALS = ("/host/sonic-operator-transaction-journal/journal.json", "/host/sonic-operator-agent-migrated")
 def refuse(message):
     sys.exit("sonic-operator: spec.baseConfiguration.frrMode Unified: " + message + ". Nothing was changed; reinstall SONiC through ONIE, or remove frrMode from the Switch")
 def check(where, db):
     meta = (db.get("DEVICE_METADATA") or {}).get("localhost") or {}
     if all(meta.get(f) == v for f, v in TARGET.items()):
         return
-    if os.path.lexists(JOURNAL):
-        refuse("the switch is not in this mode, and its switchlet has run already (" + JOURNAL + " exists); the base configuration is applied only at first boot")
+    for journal in filter(os.path.lexists, JOURNALS):
+        refuse("the switch is not in this mode, and its switchlet has run already (" + journal + " exists); the base configuration is applied only at first boot")
     for f, v in TARGET.items():
         if meta.get(f, "") != v and meta.get(f, "") not in DEFAULTS[f]:
             refuse("the " + where + " sets DEVICE_METADATA|localhost " + f + " to " + repr(meta.get(f)))

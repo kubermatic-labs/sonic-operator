@@ -5,6 +5,7 @@ package migration
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -22,6 +24,9 @@ const (
 	certificate = key + "-----BEGIN CERTIFICATE-----\n"
 	config      = `{"DEVICE_METADATA":{"localhost":{"mtu":9100}},"VRF":{"Vrf-a":{}},"SNMP_COMMUNITY":{"s3cret":{"TYPE":"RO"}}}`
 )
+
+// profileLine is how the old ZTP script records the host profile it wrote.
+var profileLine = fmt.Sprintf("%x  %s\n", sha256.Sum256([]byte("profile")), hostProfile)
 
 func TestMain(m *testing.M) {
 	syncFile, syncAll = func(*os.File) error { return nil }, func() {}
@@ -37,6 +42,8 @@ type switchHost struct {
 	calls   []string
 	live    string
 	version map[string]string
+	// work are the transient units that run host commands.
+	work []string
 	// on is called for every program, before it takes effect.
 	on func(call string) error
 }
@@ -112,7 +119,8 @@ func newHost(t *testing.T, supervisor bool) *switchHost {
 	h.write(unitDir+recoveryTimer, fixture(t, "host-recovery.timer"), 0o644)
 	h.write(recoveryConfig, fixture(t, "host-recovery.json"), 0o600)
 	h.write(hostProfile, "profile", 0o600)
-	h.write(ztpRecord, "abc  "+AgentBinary+"\n", 0o600)
+	h.write(ztpRecord, "abc  "+AgentBinary+"\n"+profileLine, 0o600)
+	h.write("/etc/sonic/sonic_version.yml", "build_version: 'one'\n", 0o644)
 	h.write(ztpLock, "", 0o600)
 	h.write("/etc/sonic-operator/enrollment/bootstrap.json", "{}", 0o600)
 	h.write("/etc/sonic-operator/credentials/kubeconfig", "container's", 0o600)
@@ -186,8 +194,10 @@ func (h *switchHost) run(_ context.Context, name string, args ...string) ([]byte
 	}
 	unit := args[len(args)-1]
 	switch args[0] {
-	case "daemon-reload", "list-units":
+	case "daemon-reload":
 		return nil, nil
+	case "list-units":
+		return []byte(strings.Join(h.work, "\n")), nil
 	case "show":
 		state, file, pid := "inactive", "", "0"
 		if h.active[unit] {
@@ -219,12 +229,16 @@ func (h *switchHost) run(_ context.Context, name string, args ...string) ([]byte
 	default:
 		return nil, fmt.Errorf("unexpected call %s", call)
 	}
-	// Its process goes with the agent.
+	h.process()
+	return nil, nil
+}
+
+// process puts the agent's process where its unit is active.
+func (h *switchHost) process() {
 	h.remove("/proc/42")
 	if h.active[agentUnit] {
 		h.write("/proc/42/cmdline", AgentBinary+"\x00", 0o600)
 	}
-	return nil, nil
 }
 
 func (h *switchHost) migration(out *bytes.Buffer) *Migration {
@@ -242,6 +256,9 @@ func (h *switchHost) tree() map[string]string {
 		path := strings.TrimPrefix(file, h.root)
 		if path == StateDir {
 			return filepath.SkipDir
+		}
+		if path == installationFile {
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil || strings.HasPrefix(path, "/proc") || path == "" {
@@ -303,8 +320,11 @@ func migrated(t *testing.T, h *switchHost, before map[string]string) {
 			t.Errorf("%s changed", path)
 		}
 	}
+	if !strings.Contains(after[MarkerFile], `"image":"SONiC-OS-one"`) {
+		t.Errorf("marker %q", after[MarkerFile])
+	}
 	for path := range after {
-		if _, ok := before[path]; !ok {
+		if _, ok := before[path]; !ok && path != MarkerFile {
 			t.Errorf("%s is new", path)
 		}
 	}
@@ -312,7 +332,7 @@ func migrated(t *testing.T, h *switchHost, before map[string]string) {
 		t.Errorf("units enabled or active: %s", units)
 	}
 	record := after[ztpRecord]
-	if strings.Count(record, "\n") != 2 || !strings.Contains(record, "  "+recoveryBinary+"\n") || !strings.Contains(record, "  "+hostProfile+"\n") {
+	if strings.Count(record, "\n") != 2 || !strings.Contains(record, "  "+recoveryBinary+"\n") || !strings.HasSuffix(record, "\n"+profileLine) {
 		t.Errorf("record %q", record)
 	}
 }
@@ -325,8 +345,10 @@ func restored(t *testing.T, h *switchHost, before map[string]string, units strin
 	if h.units() != units {
 		t.Errorf("units %s, want %s", h.units(), units)
 	}
-	if h.has(StateDir) {
-		t.Errorf("%s is left", StateDir)
+	for _, path := range []string{StateDir, MarkerFile, installationFile} {
+		if h.has(path) {
+			t.Errorf("%s is left", path)
+		}
 	}
 }
 
@@ -460,9 +482,10 @@ func TestInterruptedMigration(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if h.phase() == "" && h.has(StateDir) {
+				if h.phase() == "" {
 					// Stopped before the state was written.
 					h.remove(StateDir)
+					h.remove(installationFile)
 				}
 				restored(t, h, before, units)
 			})
@@ -515,6 +538,7 @@ func TestInterruptedRestore(t *testing.T) {
 					}
 				} else {
 					h.remove(StateDir)
+					h.remove(installationFile)
 				}
 				restored(t, h, before, units)
 			})
@@ -704,10 +728,15 @@ func TestRefusals(t *testing.T) {
 		"unknown phase": {func(h *switchHost) {
 			h.write(StateFile, `{"version":1,"phase":"Other","units":[{"name":"x","enabled":true,"active":true}]}`, 0o600)
 		}, "unknown phase"},
-		"no old agent": {func(h *switchHost) { h.remove(AgentUnitFile); h.remove(AgentBinary) }, "there is no sonic-operator-agent"},
+		"no old agent": {func(h *switchHost) { h.remove(AgentUnitFile); h.remove(AgentBinary); h.remove(vlanJournal) }, "there is no sonic-operator-agent"},
+		"other image":  {func(h *switchHost) { h.otherImage() }, "Boot the image that has the old agent"},
+		"no free space": {func(h *switchHost) {
+			statfs = func(_ string, s *syscall.Statfs_t) error { s.Bavail, s.Bsize = 1, 4096; return nil }
+		}, "only 0 MiB are free"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHost(t, true)
+			defer func() { statfs = syscall.Statfs }()
 			c.edit(h)
 			before, units := h.tree(), h.units()
 			m := h.migration(&bytes.Buffer{})
@@ -768,23 +797,38 @@ func TestChangeBeginsWhileStopping(t *testing.T) {
 	}
 }
 
-// Interrupted after the watchdog was stopped, with a change in flight: the next run
-// starts both again instead of leaving the change without a watchdog.
-func TestInterruptedWithAChangeInFlight(t *testing.T) {
-	h := newHost(t, false)
-	units := h.units()
-	m := h.migration(&bytes.Buffer{})
-	for n := 1; h.active[recoveryTimer]; n++ {
-		if interruptAt(t, m, n, m.Migrate) == "" {
-			t.Fatal("never stopped")
+// Interrupted after the watchdog was stopped. The next run looks again before it
+// stops or disables anything, and starts both again instead of leaving a change
+// without a watchdog.
+func TestInterruptedAndRefused(t *testing.T) {
+	for want, change := range map[string]func(*switchHost){
+		"not confirmed yet": func(h *switchHost) {
+			h.write(transactionJournal+"/journal.json", fixture(t, "transaction-applying.json"), 0o600)
+		},
+		"differs from /etc/sonic/config_db.json":  func(h *switchHost) { h.live = strings.Replace(config, "9100", "1500", 1) },
+		"/host/sonic-operator-other is not known": func(h *switchHost) { h.mkdir("/host/sonic-operator-other") },
+	} {
+		h := newHost(t, false)
+		units := h.units()
+		m := h.migration(&bytes.Buffer{})
+		for n := 1; h.active[recoveryTimer]; n++ {
+			if interruptAt(t, m, n, m.Migrate) == "" {
+				t.Fatal("never stopped")
+			}
 		}
-	}
-	h.write(transactionJournal+"/journal.json", fixture(t, "transaction-applying.json"), 0o600)
-	if err := m.Migrate(t.Context()); err == nil || !strings.Contains(err.Error(), "the old agent runs again") {
-		t.Fatal(err)
-	}
-	if h.units() != units {
-		t.Errorf("units %s", h.units())
+		change(h)
+		h.calls = nil
+		if err := m.Migrate(t.Context()); err == nil || !strings.Contains(err.Error(), "the old agent runs again") || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+		if h.units() != units || h.has(StateDir) {
+			t.Errorf("%s: units %s", want, h.units())
+		}
+		for _, call := range h.calls {
+			if strings.HasPrefix(call, "systemctl stop") || strings.HasPrefix(call, "systemctl disable") {
+				t.Errorf("%s: %s, although the run was refused", want, call)
+			}
+		}
 	}
 }
 

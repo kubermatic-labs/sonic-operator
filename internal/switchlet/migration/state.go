@@ -43,9 +43,13 @@ type unitState struct {
 }
 
 type state struct {
-	Version int         `json:"version"`
-	Phase   phase       `json:"phase"`
-	Units   []unitState `json:"units"`
+	Version int   `json:"version"`
+	Phase   phase `json:"phase"`
+	// Installation is the content of installationFile, and Image the name of the
+	// SONiC image, where the migration was started.
+	Installation string      `json:"installation"`
+	Image        string      `json:"image"`
+	Units        []unitState `json:"units"`
 	// Entries is the archive's manifest, from phaseRemoving on.
 	Entries []entry `json:"entries,omitempty"`
 }
@@ -140,7 +144,8 @@ func (m *Migration) clean() error {
 		return err
 	}
 	m.before("remove " + StateFile)
-	for _, path := range []string{StateFile + tempSuffix, StateFile, StateDir} {
+	// installationFile goes last: a state without it belongs to another image.
+	for _, path := range []string{StateFile + tempSuffix, StateFile, StateDir, installationFile} {
 		if err := os.Remove(m.p(path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("cannot remove %s: %w", path, unwrapPath(err))
 		}

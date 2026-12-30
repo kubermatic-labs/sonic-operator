@@ -111,7 +111,8 @@ handled:
 
 The script takes a switch for one at its first boot only if ZTP is active, the
 running configuration is the one ZTP made, and there is neither a
-`minigraph.xml` nor a transaction journal of the switchlet. On any other switch
+`minigraph.xml` nor a transaction journal of the switchlet, nor the mark that an
+[old agent was migrated](#upgrading-a-switch-with-the-old-agent). On any other switch
 without `config_db.json` it stops and changes nothing: that file was lost, and
 only you know what was in it.
 
@@ -238,7 +239,8 @@ and names what it found:
   `INTERFACE` or `LOOPBACK_INTERFACE` rows or a `bgp_asn`. Some factory
   configurations (for example SONiC's `t1` preset) contain such rows;
 - another value of one of the two fields;
-- a transaction journal: the switch has run its switchlet already.
+- a transaction journal, or `/host/sonic-operator-agent-migrated`: the switch has
+  run its switchlet already.
 
 Reinstall the switch, start it without a routing preset, or remove `frrMode`.
 
@@ -686,8 +688,9 @@ every other switch.
 > The migration is tested in the virtual lab, not yet on hardware. Start with a
 > switch whose loss is harmless, and have console access.
 
-The new ZTP script refuses a switch that still has the old agent, or whose
-migration is not complete. A `SwitchArtifact` does not replace the old agent
+The new ZTP script refuses a switch that still has the old agent, on which a
+process of it runs (in a container, for example), or whose migration is not
+complete. A `SwitchArtifact` does not replace the old agent
 either.
 
 **The cluster first.** Apply the CRDs, RBAC and admission policies of this
@@ -731,8 +734,12 @@ Then, for one switch after the other:
 3. **Set the objects of the switch to `managementPolicy: Observe`**, and note which
    ones had `Manage`. Do this only now: the old agent would have taken it as a
    change. Remove the annotation `sonic.k8c.io/manage-admin-state` from its
-   `SwitchInterface` objects as well: it works with `Observe` too. Do not change
-   `spec.baseConfiguration` in the same step.
+   `SwitchInterface` objects as well: it works with `Observe` too.
+
+   Look at `spec.baseConfiguration` too. If it was changed since the switch was
+   installed, the switch does not have it: it is applied only at first boot. The
+   ZTP script of step 5 then refuses the switch and changes nothing. Set it back to
+   what the switch has, or remove it. To get the change, reinstall the switch.
 
 4. **Open the provisioning window with manual approval.** Set
    `spec.enrollment.approval: Manual` and `spec.provisioningGeneration` to its
@@ -775,6 +782,12 @@ Then, for one switch after the other:
    sudo rm -r /host/sonic-operator-agent-migration
    ```
 
+   Leave `/host/sonic-operator-agent-migrated` where it is. It tells the ZTP script
+   that this is not a new switch, so that a later run does not apply
+   `spec.baseConfiguration` to it.
+
+`migrate check` says at every point what comes next, also after step 5.
+
 What is different afterwards:
 
 - **Deletes.** The switchlet starts without a record of what the old agent
@@ -800,8 +813,8 @@ it later.
 sudo /root/sonic-operator-switchlet migrate restore
 ```
 
-This puts the old agent back as it was and starts it, also if the ZTP script of
-step 5 ran already. It is possible until the switch has enrolled again. After that
+This puts the files of the old agent back as they were and starts it, also if the
+ZTP script of step 5 ran already. The configuration stays what it is. It is possible until the switch has enrolled again. After that
 it refuses, because the old agent does not know what the new switchlet applied;
 reinstall SONiC through ONIE instead.
 
@@ -812,6 +825,38 @@ reinstall SONiC through ONIE instead.
   revoked, and lowering the generation does not bring it back. The restored agent
   keeps the configuration and its rollback watchdog, but gets no changes. To
   manage the switch again, migrate it again.
+
+##### If the SONiC image changes
+
+The units and binaries of an agent belong to one SONiC image, and `/host` with the
+journals and the archive belongs to all of them. So migrate the switch first, and
+install another SONiC image afterwards. Otherwise:
+
+- **The image changed during a migration or a restore.** `migrate` refuses in the
+  other image and names the one it was started in. Boot that one, and go on there:
+
+  ```sh
+  sudo sonic-installer list
+  sudo sonic-installer set-default <image>
+  sudo reboot
+  ```
+
+- **The image changed before the migration.** The new image has no agent, but the
+  journals of the old one are still on `/host`. The ZTP script and `migrate check`
+  refuse and name `/host/sonic-operator-vlan-journal`. Boot the image with the old
+  agent and migrate there. Do not remove single files instead: the switchlet would
+  start with the journals of the old agent.
+- **The switch booted an earlier image after the migration.** That image still has
+  the old agent, which starts with journals that are not its own any more.
+  `migrate check` says so. Stop the agent, and boot the image of the migration.
+- **The image is gone.** [Reinstall](#reinstall-a-switch) the switch through ONIE.
+  If the installer of the platform kept `/host`, the same refusals come again. Then
+  remove what is left before you run the ZTP script. Do this only on a switch that
+  was just reinstalled and has no agent and no configuration yet:
+
+  ```sh
+  sudo sh -c 'rm -r /host/sonic-operator-*'
+  ```
 
 ##### Other limits
 

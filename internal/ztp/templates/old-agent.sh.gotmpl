@@ -4,7 +4,7 @@
 # other owns. Checked before anything is changed, and again under the lock that
 # the migration holds as well.
 so_old_agent() {
-  local file state=/host/sonic-operator-agent-migration/state.json
+  local file found state=/host/sonic-operator-agent-migration/state.json
   local next="run 'sonic-operator-switchlet migrate check' on the switch and follow 'Upgrading a switch with the old agent' in docs/usage/provisioning.md"
   if [ -e "${state}" ] || [ -L "${state}" ]; then
     if ! python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["phase"] != "Migrated")' "${state}" 2>/dev/null; then
@@ -18,6 +18,39 @@ so_old_agent() {
       return 1
     fi
   done
+  # One that no unit starts, in a container for example.
+  if ! found="$(python3 - <<'EOF'
+import os
+PROC = "/proc"
+def name(read, path):
+    try:
+        return os.path.basename(read(os.path.join(PROC, pid, path)))
+    except OSError:
+        return ""  # Ended meanwhile, or a kernel thread.
+def argv0(path):
+    with open(path, "rb") as f:
+        return os.fsdecode(f.read().split(b"\0")[0])
+def exe(path):
+    link = os.readlink(path)
+    return link[:-len(" (deleted)")] if link.endswith(" (deleted)") else link
+for pid in filter(str.isdigit, os.listdir(PROC)):
+    if {name(argv0, "cmdline"), name(exe, "exe")} & {"sonic-operator-agent", "switch-agent-server"}:
+        print(pid)
+        break
+EOF
+)"; then
+    echo "sonic-operator: cannot list the processes of the switch, so whether an agent of v0.2.0-beta.1 still runs is unknown. The switchlet is not installed and enrollment does not start" >&2
+    return 1
+  fi
+  if [ -n "${found}" ]; then
+    echo "sonic-operator: process ${found} is an agent of v0.2.0-beta.1 that no installed service belongs to, probably in a container that spec.containers of the Switch started ('docker ps' lists it). Removing the entry does not stop it: stop and remove the container ('docker rm -f <name>') and run the script again. The switchlet is not installed and enrollment does not start" >&2
+    return 1
+  fi
+  # Its journals without its service.
+  if [ -e /host/sonic-operator-vlan-journal ]; then
+    echo "sonic-operator: /host/sonic-operator-vlan-journal is from sonic-operator-agent, the agent of v0.2.0-beta.1, which is not on this SONiC image: the image was changed while that agent managed the switch, or SONiC was installed again and /host was kept. Do not remove single files to get on; see 'If the SONiC image changes' in docs/usage/provisioning.md. The switchlet is not installed and enrollment does not start" >&2
+    return 1
+  fi
 }
 so_old_agent || exit 1
 {{ end }}

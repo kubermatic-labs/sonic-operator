@@ -7,10 +7,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/migration"
 )
 
-const testMigrationState = "host/sonic-operator-agent-migration/state.json"
+const (
+	testMigrationState = "host/sonic-operator-agent-migration/state.json"
+	testMarker         = "host/sonic-operator-agent-migrated"
+	// journalsLine is how the parts of the script that are only for a switch
+	// without a switchlet recognize one that had it.
+	journalsLine = `JOURNALS = ("` + host.FleetTransactionJournalDir + `/journal.json", "` + migration.MarkerFile + `")`
+)
 
 func TestZTPRefusesTheOldAgent(t *testing.T) {
 	for name, c := range map[string]struct{ file, content string }{
@@ -73,9 +80,84 @@ func TestOldAgentGuardKnowsTheMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{migration.StateFile, migration.AgentUnitFile, migration.AgentBinary} {
+	for _, path := range []string{migration.StateFile, migration.AgentUnitFile, migration.AgentBinary, migration.LeftoverDir} {
 		if !strings.Contains(string(data), path) {
 			t.Errorf("the guard does not know %s", path)
+		}
+	}
+}
+
+// The old agent runs without its service, or only its journals are left.
+func TestZTPRefusesRemainsOfTheOldAgent(t *testing.T) {
+	for name, c := range map[string]struct {
+		prepare func(*ztpHost)
+		want    string
+	}{
+		"container": {func(h *ztpHost) {
+			h.write("proc/77/cmdline", "/switch-agent-server\x00--switchlet\x00", 0o600)
+		}, "process 77 is an agent of v0.2.0-beta.1"},
+		"renamed": {func(h *ztpHost) {
+			h.write("proc/78/cmdline", "agent\x00", 0o600)
+			if err := os.Symlink("/x/sonic-operator-agent (deleted)", h.path("proc/78/exe")); err != nil {
+				t.Fatal(err)
+			}
+		}, "process 78 is an agent of v0.2.0-beta.1"},
+		"no processes": {func(h *ztpHost) {
+			if err := os.RemoveAll(h.path("proc")); err != nil {
+				t.Fatal(err)
+			}
+		}, "cannot list the processes"},
+		"other image": {func(h *ztpHost) {
+			h.write("host/sonic-operator-vlan-journal/.lock", "", 0o600)
+			h.write("etc/sonic/sonic-operator-host-recovery.json", "{}", 0o600)
+		}, "If the SONiC image changes"},
+	} {
+		h := newZTPHost(t)
+		h.write("proc/1/cmdline", "/sbin/init\x00", 0o600)
+		h.write("proc/2/cmdline", "", 0o600)
+		h.write("proc/3/cmdline", "vi\x00/etc/sonic-operator-agent\x00", 0o600)
+		h.edit = func(script string) string {
+			return strings.ReplaceAll(script, `PROC = "/proc"`, `PROC = "`+h.path("proc")+`"`)
+		}
+		if name == "container" {
+			if out, err := h.run(); err != nil {
+				t.Fatalf("without the old agent: %v: %s", err, out)
+			}
+			h = newZTPHost(t)
+			h.edit = func(script string) string {
+				return strings.ReplaceAll(script, `PROC = "/proc"`, `PROC = "`+h.path("proc")+`"`)
+			}
+		}
+		c.prepare(h)
+		out, err := h.run()
+		if err == nil || !strings.Contains(out, c.want) {
+			t.Errorf("%s: %v: %s", name, err, out)
+		}
+		if h.calls() != "" || !h.missing(testSwitchletPath) {
+			t.Errorf("%s: the script changed the switch: %s", name, h.calls())
+		}
+	}
+}
+
+// The base configuration changed while the old agent managed the switch. The
+// migration archives the journal by which the script knows such a switch.
+func TestBaseConfigurationAfterAMigration(t *testing.T) {
+	for name, newHost := range map[string]func(*testing.T) *ztpHost{"breakouts": breakoutHost, "frrMode": unifiedHost} {
+		for _, stateLeft := range []bool{true, false} {
+			h := newHost(t)
+			h.sw.Spec.ProvisioningGeneration = 1
+			h.write(testMarker, "{}", 0o600)
+			if stateLeft {
+				h.write(testMigrationState, `{"version":1,"phase":"Migrated"}`, 0o600)
+			}
+			saved, live := h.read(testSaved), h.read("live.json")
+			out, err := h.run()
+			if err == nil || !strings.Contains(out, "its switchlet") || !strings.Contains(out, h.path(testMarker)+" exists") {
+				t.Errorf("%s: %v: %s", name, err, out)
+			}
+			if h.read(testSaved) != saved || h.read("live.json") != live || h.calls() != "" || !h.missing(testSwitchletPath) {
+				t.Errorf("%s: the script changed the switch: %s", name, h.calls())
+			}
 		}
 	}
 }

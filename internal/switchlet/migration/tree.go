@@ -32,6 +32,8 @@ type entry struct {
 var (
 	syncFile = (*os.File).Sync
 	syncAll  = syscall.Sync
+	lchown   = os.Lchown
+	statfs   = syscall.Statfs
 )
 
 const modeMask = fs.ModeType | fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
@@ -117,7 +119,7 @@ func (m *Migration) copyTree(entries []entry, from, to string) error {
 		if err == nil && e.Mode&fs.ModeSymlink == 0 {
 			err = setOwner(dst, e)
 		} else if err == nil {
-			err = os.Lchown(dst, int(e.UID), int(e.GID))
+			err = lchown(dst, int(e.UID), int(e.GID))
 		}
 		if err != nil {
 			return fmt.Errorf("cannot write %s: %w", to+e.Path, unwrapPath(err))
@@ -132,7 +134,7 @@ func (m *Migration) copyTree(entries []entry, from, to string) error {
 }
 
 func setOwner(path string, e entry) error {
-	if err := os.Lchown(path, int(e.UID), int(e.GID)); err != nil {
+	if err := lchown(path, int(e.UID), int(e.GID)); err != nil {
 		return err
 	}
 	// After chown, which clears the set-id bits.
@@ -226,4 +228,16 @@ func (m *Migration) writeFile(path string, data []byte, mode fs.FileMode) error 
 		return fmt.Errorf("cannot write %s: %w", path, unwrapPath(err))
 	}
 	return syncDir(filepath.Dir(file))
+}
+
+// makeParent creates the directory above path if somebody removed it since.
+func (m *Migration) makeParent(path string) error {
+	dir := filepath.Dir(m.p(path))
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("cannot create %s: %w", filepath.Dir(path), unwrapPath(err))
+	}
+	return syncDir(filepath.Dir(dir))
 }

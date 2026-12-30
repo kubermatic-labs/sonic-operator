@@ -32,6 +32,20 @@ const (
 
 	archiveDir = StateDir + "/archive"
 
+	// MarkerFile stays on /host for good, next to the journals, once the old agent
+	// was taken off: the switch has run a switchlet. The ZTP script applies
+	// spec.baseConfiguration only to a switch that has not, which it otherwise
+	// sees from the transaction journal, and that goes into the archive.
+	MarkerFile = "/host/sonic-operator-agent-migrated"
+
+	// installationFile identifies the installation of a SONiC image. The units and
+	// binaries belong to one image, and StateDir to all of them.
+	installationFile = ztpDir + "/agent-migration"
+
+	// LeftoverDir is a directory that the ZTP script of the old release always
+	// created and nothing creates any more.
+	LeftoverDir = vlanJournal
+
 	// AgentUnitFile and AgentBinary are what the guard of the ZTP script looks
 	// for.
 	AgentUnitFile = "/etc/systemd/system/" + agentUnit
@@ -124,6 +138,8 @@ var items = []item{
 // same to the switchlet.
 var untouched = []string{
 	StateDir,
+	MarkerFile,
+	installationFile,
 	// The ids of the Reboot requests that ran: none of them may run again.
 	commandRecord,
 	ztpDir + "/switchlet-commands",

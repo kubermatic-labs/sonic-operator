@@ -19,6 +19,10 @@ import (
 
 // problems lists everything that keeps the old agent from being migrated.
 func (m *Migration) problems(ctx context.Context) []string {
+	if !m.exists(AgentUnitFile) && !m.exists(AgentBinary) && m.exists(LeftoverDir) {
+		return []string{LeftoverDir + " is from sonic-operator-agent " + FromVersion + ", but its unit and binary are not on this SONiC image: the image was changed while the old agent managed the switch, or SONiC was installed again and /host was kept. " +
+			"Do not remove single files to get on: the journals of the old agent are still on /host. Boot the image that has the old agent ('sonic-installer list', 'sonic-installer set-default <image>', reboot) and migrate there, or reinstall SONiC through ONIE (docs/usage/provisioning.md, 'If the SONiC image changes')"}
+	}
 	if !m.exists(AgentUnitFile) && !m.exists(AgentBinary) {
 		return []string{"there is no sonic-operator-agent on this switch: " + AgentUnitFile + " and " + AgentBinary + " do not exist"}
 	}
@@ -209,7 +213,7 @@ func (m *Migration) space() error {
 		}
 	}
 	var fsys syscall.Statfs_t
-	if err := syscall.Statfs(m.p(filepath.Dir(StateDir)), &fsys); err != nil {
+	if err := statfs(m.p(filepath.Dir(StateDir)), &fsys); err != nil {
 		return fmt.Errorf("cannot read the free space of %s: %w", filepath.Dir(StateDir), err)
 	}
 	if free := int64(fsys.Bavail) * fsys.Bsize; free < need+spareSpace {

@@ -13,8 +13,9 @@ SAVED = "/etc/sonic/config_db.json"
 # Then nothing is saved yet: the ports a reboot returns to are the defaults of
 # the SKU, and the whole running configuration is saved at the end.
 FIRST_BOOT = os.environ.get("SO_FIRST_BOOT") == "yes"
-# Exist once a switchlet has run.
-JOURNALS = ("/host/sonic-operator-transaction-journal/journal.json",)
+# Exist once a switchlet has run, the second also once an agent of
+# v0.2.0-beta.1 was migrated, which archives its journals.
+JOURNALS = ("/host/sonic-operator-transaction-journal/journal.json", "/host/sonic-operator-agent-migrated")
 SWITCHLET = "sonic-operator-switchlet.service"
 NETDEVS = "/sys/class/net/"
 WAIT = 90  # seconds, for orchagent

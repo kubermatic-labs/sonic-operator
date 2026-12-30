@@ -157,10 +157,8 @@ func (m *Migration) stopped(ctx context.Context) error {
 // switchlet has enrolled: then it manages the switch, and what it applied is not
 // known to the old agent.
 func (m *Migration) stopNew(ctx context.Context) error {
-	for _, path := range []string{AgentUnitFile, AgentBinary} {
-		if m.exists(path) {
-			return fmt.Errorf("%s exists, although the old agent was migrated: somebody installed it again. Nothing was changed; find out who, and remove it", path)
-		}
+	if err := m.oldAgentIsBack(); err != nil {
+		return err
 	}
 	if err := m.enrolled(); err != nil {
 		return err
@@ -193,6 +191,10 @@ func (m *Migration) stopNew(ctx context.Context) error {
 	return err
 }
 
+func hasCertificate(clientFile []byte) bool {
+	return bytes.Contains(clientFile, []byte("-----BEGIN CERTIFICATE-----"))
+}
+
 func (m *Migration) enrolled() error {
 	const why = ". The switch belongs to the new switchlet now, and the old agent knows nothing of what it applied. Nothing was changed; to go back, reinstall SONiC through ONIE"
 	// The file holds only the key until the certificate is issued.
@@ -200,7 +202,7 @@ func (m *Migration) enrolled() error {
 	if err != nil {
 		return fmt.Errorf("whether the switch has enrolled since the migration is unknown: %w%s", err, why)
 	}
-	if bytes.Contains(data, []byte("-----BEGIN CERTIFICATE-----")) {
+	if hasCertificate(data) {
 		return fmt.Errorf("the switch has enrolled since the migration (%s holds a certificate)%s", clientFile, why)
 	}
 	path := ownershipDir + "/ownership.json"
