@@ -96,15 +96,17 @@ Gateways need switchlet support for an SVI on an L2VNI VLAN (asymmetric or symme
 
 ## Adding a Subnet to a running fabric
 
-**Create all Subnets of a leaf before its switchlet applies the EVPN advertisement for the first time.** The switchlet keeps the L2VNI mappings that the advertisement (`SwitchEVPN`) was first applied with. It refuses every generation with another set (`global EVPN mapping declaration is durably bound`), also while the leaf's BGP neighbors are down. This is a known bug.
+A Subnet that is added to a leaf, or deleted, changes the L2VNI mappings of the leaf's EVPN advertisement (`SwitchEVPN`). The switchlet changes them only while **every BGP and EVPN peer of the leaf is down**. SONiC replaces the route target filters of a peer in several steps, so with a session up the routes of the other Subnets could be withdrawn meanwhile.
 
-On a leaf that already advertises EVPN:
+One leaf at a time, so that the others keep forwarding:
 
-- **A new Subnet is not applied.** The generation is rolled back.
-- **A deleted Subnet leaves its L2VNI.** Its ports leave the VLAN first, in a generation of their own, so its traffic ends. The next generation, without the L2VNI, is rolled back: the empty VLAN and the VNI stay on the switch.
-- **All later changes of that leaf wait**, also those of other tenants, and their objects report `Applied=False` with the switchlet's message. What was applied before keeps running. After a new Subnet, delete it to go on. After a deleted one there is no way back through the intent objects, because the switchlet also compares the UID of the `SwitchVLANVNI`, and a new Subnet gets a new one.
+1. Set `adminState: Down` on all `SwitchEVPNPeer`s and `SwitchBGPPeer`s of the leaf. All traffic of the leaf that uses these sessions stops.
+2. Create or delete the Subnet, and wait until the leaf's `SwitchConfig` is applied.
+3. Set the peers to `Up` again.
 
-Even without this bug, a changed L2VNI mapping needs the BGP neighbors of the switch down (`adminState: Down` on its `SwitchBGPPeer`s): the switchlet refuses it otherwise (`shutdown neighbors before initialized mapping changes`).
+The order of the first two steps does not matter; the switchlet shuts the peers down first if one generation has both. If the peers are `Up` when the Subnet changes, the generation is refused before anything is written, and `Configured` names the peers that are up. Until they are set `Down`, all later changes of that leaf wait, also those of other tenants, and their objects report `Applied=False`. What was applied before keeps running. A deleted Subnet's ports leave its VLAN in a generation of their own, also while the peers are `Up`, so its traffic ends at once.
+
+The change is also refused, and nothing is touched, if the leaf has an L2VNI that the operator did not create. The message names the row in CONFIG_DB.
 
 ## The fabric underlay
 
@@ -288,7 +290,7 @@ The produced device resources' status-only updates that cannot change their inte
 
 - **No gateway (no IRB).** The switchlet refuses a VLAN interface on an L2VNI VLAN, so Subnets have no gateway (see [No gateway yet](#no-gateway-yet)). Once the switchlet supports it, schema version 1 still has no L3VNI, so only asymmetric IRB is possible: every Subnet of a VPC is configured on every switch of the VPC.
 - **No anycast gateway MAC.** Schema version 1 cannot set a shared gateway MAC (SAG); with gateways, hosts would see a different gateway MAC per leaf.
-- **The Subnets of a leaf are fixed** once it advertises EVPN (see [Adding a Subnet to a running fabric](#adding-a-subnet-to-a-running-fabric)).
+- **New and deleted Subnets need the peers of the leaf down** once it advertises EVPN (see [Adding a Subnet to a running fabric](#adding-a-subnet-to-a-running-fabric)).
 - **No route leaking.** `VPCPeering` is validated but produces nothing; an `External` serves exactly one VPC.
-- **A deleted Subnet leaves its VLAN on the switch**, and on a leaf that advertises EVPN also its L2VNI (see [Adding a Subnet to a running fabric](#adding-a-subnet-to-a-running-fabric)). Its ports, like a removed attachment, leave the VLAN when the switchlet reports `vlan-ownership`; otherwise the VLAN is released with them (see [Ports and attachments](#ports-and-attachments)).
+- **A deleted Subnet leaves its VLAN on the switch**. On a leaf that advertises EVPN its L2VNI goes only while the peers are down (see [Adding a Subnet to a running fabric](#adding-a-subnet-to-a-running-fabric)). Its ports, like a removed attachment, leave the VLAN when the switchlet reports `vlan-ownership`; otherwise the VLAN is released with them (see [Ports and attachments](#ports-and-attachments)).
 - **At most 64 Subnets per leaf, less the platform's own mappings** (63 with one), from the limits of 64 route targets per EVPN peer and 64 L2VNIs per switch (see [The fabric underlay](#the-fabric-underlay)). Not measured on switch hardware.

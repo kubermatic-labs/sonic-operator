@@ -144,7 +144,7 @@ Why initialization comes before the mappings: FRR 10.4.1 refuses per-VNI RD/RT c
 
 Safeguards during this sequence:
 
-- After initialization, only the recorded mapping UIDs with the exact recorded VLAN/VNI/RT intent can be staged, and only while all neighbors are shut down. The declaration cannot be replaced implicitly.
+- After initialization, only the recorded mapping UIDs with the exact recorded VLAN/VNI/RT intent can be staged, and only while all neighbors are shut down. The set of mappings is replaced only while every BGP and EVPN peer is down in CONFIG_DB and in FRR, every L2VNI on the switch is recorded for the operator, and no mapping changes its owner (see [Changed L2VNIs](switchlet.md#vxlan-evpn-and-dhcp-relay)).
 - EVPN AF activation and parent BGP activation each independently recheck hardware maps, RD/RTs and peer filters.
 - Changing RDs/RTs, remapping an existing VLAN/VNI, or replacing policy is not an additive update. It requires the affected peers to be administratively down.
 - Native consumers (`vxlanmgrd`, `orchagent`, `frrcfgd`) apply CONFIG_DB changes asynchronously. A successful save does not prove they have been applied, which is why neighbors stay shut down until runtime is verified.
