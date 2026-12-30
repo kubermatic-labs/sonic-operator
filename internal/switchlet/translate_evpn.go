@@ -91,8 +91,11 @@ func addVXLANTunnel(spec *api.SwitchConfigSpec, common api.NetworkResourceSpec, 
 	return add("VXLANTunnel", string(v.TunnelName), &api.SwitchVXLANTunnelSpec{NetworkResourceSpec: common, Name: v.TunnelName, SourceAddress: v.SourceAddress, EVPNNVO: v.EVPNNVO})
 }
 
-// addOverlay adds the VLANVNI, EVPN, EVPNPeer and DHCPRelay entries of spec.
-// They follow the VLANs and the tunnel.
+// addOverlay adds the EVPN, VLANVNI, EVPNPeer and DHCPRelay entries of spec.
+// They follow the VLANs and the tunnel. EVPN comes before the L2VNIs: FRR
+// refuses the RD and route targets of a VNI until advertise-all-vni is on, and
+// SONiC's frrcfgd does not send them again. The EVPN entry names the L2VNIs, and
+// after it the switchlet accepts no others.
 func addOverlay(spec *api.SwitchConfigSpec, common api.NetworkResourceSpec, add addEntry) error {
 	mappings, err := evpnMappings(spec)
 	if err != nil {
@@ -100,11 +103,6 @@ func addOverlay(spec *api.SwitchConfigSpec, common api.NetworkResourceSpec, add 
 	}
 	advertised := make([]swtypes.EVPNMappingSnapshot, 0, len(mappings))
 	for _, m := range mappings {
-		s := &api.SwitchVLANVNISpec{NetworkResourceSpec: common, Tunnel: spec.VXLAN.TunnelName, VLANID: m.VLANID, VNI: m.VNI,
-			RouteDistinguisher: api.RouteIdentifier(m.RouteDistinguisher), ImportRouteTargets: routeIdentifiers(m.ImportRouteTargets), ExportRouteTargets: routeIdentifiers(m.ExportRouteTargets)}
-		if err := add("VLANVNI", l2VNITarget(spec, m.VLANID), s); err != nil {
-			return err
-		}
 		if m.advertise {
 			advertised = append(advertised, m.EVPNMappingSnapshot)
 		}
@@ -115,6 +113,13 @@ func addOverlay(spec *api.SwitchConfigSpec, common api.NetworkResourceSpec, add 
 		}
 		s := &evpnRequest{Mappings: advertised, SwitchEVPNSpec: api.SwitchEVPNSpec{NetworkResourceSpec: common, Tunnel: spec.VXLAN.TunnelName, MappingRefs: mappingRefs(advertised), AdminState: spec.VXLAN.EVPNAdminState}}
 		if err := add("EVPN", "default", s); err != nil {
+			return err
+		}
+	}
+	for _, m := range mappings {
+		s := &api.SwitchVLANVNISpec{NetworkResourceSpec: common, Tunnel: spec.VXLAN.TunnelName, VLANID: m.VLANID, VNI: m.VNI,
+			RouteDistinguisher: api.RouteIdentifier(m.RouteDistinguisher), ImportRouteTargets: routeIdentifiers(m.ImportRouteTargets), ExportRouteTargets: routeIdentifiers(m.ExportRouteTargets)}
+		if err := add("VLANVNI", l2VNITarget(spec, m.VLANID), s); err != nil {
 			return err
 		}
 	}

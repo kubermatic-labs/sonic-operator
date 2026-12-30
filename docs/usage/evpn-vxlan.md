@@ -132,14 +132,14 @@ The order on the switch:
 
 1. Configure the underlay and stage BGP peers `Down`.
 2. Create the `SwitchVXLANTunnel` (tunnel and NVO).
-3. Create the `SwitchVLANVNI` resources.
-4. Set the `SwitchEVPN` to `Up`. This performs local-only initialization (`advertise-all-vni`) while every neighbor is shutdown and every EVPN AF is disabled.
+3. Set the `SwitchEVPN` to `Up`. This performs local-only initialization (`advertise-all-vni`) while every neighbor is shutdown and every EVPN AF is disabled. It names the L2VNIs that may follow.
+4. Create the `SwitchVLANVNI` resources.
 5. Verify hardware maps and RD/RT configuration.
 6. Create `SwitchEVPNPeer` resources with `adminState: Down`.
 7. Set the EVPN peers to `Up` (enables the EVPN AF while the parent neighbor is still shut down).
 8. Set the parent `SwitchBGPPeer` resources to `Up`.
 
-Why initialization comes before mapping verification: FRR 10.4.1 ignores per-VNI RD/RT commands until `advertise-all-vni` is enabled.
+Why initialization comes before the mappings: FRR 10.4.1 refuses per-VNI RD/RT commands until `advertise-all-vni` is enabled, and `frrcfgd` does not send them again. So create the `SwitchEVPN` with `adminState: Up` in the same generation as its first `SwitchVLANVNI`. If a mapping is on the switch before EVPN is `Up`, FRR has no RD and route targets for it, and a later generation that sets EVPN and its peers to `Up` is refused with `actual FRR VNI RD/RT differs`.
 
 Safeguards during this sequence:
 
