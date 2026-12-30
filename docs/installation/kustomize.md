@@ -22,7 +22,7 @@ configuration from kube-apiserver. The manager opens no connection to a switch.
 | `components/provisioning-server` | The provisioning server over HTTPS on port 8082 (ZTP scripts, enrollment, ONIE installers), the `ClusterIP` Service `sonic-operator-provisioning` and an empty ONIE configuration |
 
 It does not install `config/switchcommand-reboot`,
-`config/switchcommand-release` or `config/audit`; see
+`config/switchcommand-release`, `config/switchcommand-claim` or `config/audit`; see
 [SwitchCommand](/usage/switchcommand).
 
 ### Flags
@@ -41,7 +41,7 @@ Left off on purpose:
 | --- | --- |
 | `--allow-switchlet-upgrades` | Lets a `SwitchArtifact` replace the switchlet of a switch. Whoever may create one then decides which program runs as root there. See [Switchlet upgrade](/site-artifacts#switchlet-upgrade). |
 | `--switchlet-write-ceiling` | The default is `base,network`. Add `traffic-policy`, `redundancy` or `host` in your overlay before you install switches that need ACLs, QoS and buffers, MLAG and EVPN/VXLAN, or management and system settings. It is written at the installation of a switch. |
-| `--switchlet-commands` | Installs switchlets that run the requests of their `SwitchCommand`, which `kubectl sonic show`, `diff`, `run`, `release` and `reboot` need. Decide first [who may run commands](/usage/switchcommand#who-may-run-commands). |
+| `--switchlet-commands` | Installs switchlets that run the requests of their `SwitchCommand`, which `kubectl sonic show`, `diff`, `run`, `release`, `claim` and `reboot` need. Decide first [who may run commands](/usage/switchcommand#who-may-run-commands). |
 | `--switchconfig-staged-rollout`, `--enable-intent-compiler` | [Fabric-wide rollout](/usage/staged-rollout) and the [tenant intent layer](/usage/intent). |
 
 The manager requests `cpu: 100m` and `memory: 256Mi`, with a limit of
@@ -204,8 +204,8 @@ spec:
    manager's log for errors.
 5. Upgrade the switchlets that already run: see
    [Switchlet upgrade](/site-artifacts#switchlet-upgrade). Switches that
-   v0.2.0-beta.1 or earlier installed cannot be upgraded this way, nor by running
-   ZTP again. Reinstall them, see [Upgrading a
+   v0.2.0-beta.1 or earlier installed cannot be upgraded this way, nor by only
+   running ZTP again. Migrate or reinstall them, see [Upgrading a
    switch with the old agent](/usage/provisioning#upgrading-a-switch-with-the-old-agent).
 
 Switches keep their configuration while the manager is away, and a generation in

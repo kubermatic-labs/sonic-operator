@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# Separates claiming adopted VLANs from running read commands on a
+# switch, like config/switchcommand-reboot does for Reboot. This policy admits
+# a SwitchCommand with a new ClaimVLANs request only from a user who may
+# create the virtual subresource switchcommands/claim of that SwitchCommand
+# (switchcommand-claim-role), checked with kube-apiserver's own authorizer.
+# Other commands and removing a request are not affected, and the switch's own
+# checks (write ceiling, the members themselves) still apply.
+#
+# Needs Kubernetes 1.30 or later (ValidatingAdmissionPolicy v1).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: sonic-switchcommand-claim
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - sonic.k8c.io
+      apiVersions:
+      - '*'
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - switchcommands
+  matchConditions:
+  # Every write that leaves a ClaimVLANs request the object did not hold
+  # before exactly (see config/switchcommand-reboot/policy.yaml).
+  - name: new-claim-request
+    expression: >-
+      has(object.spec) && has(object.spec.request) && object.spec.request.command == 'ClaimVLANs' &&
+      (oldObject == null || !has(oldObject.spec) || !has(oldObject.spec.request) || oldObject.spec.request != object.spec.request)
+  validations:
+  - expression: >-
+      authorizer.group('sonic.k8c.io').resource('switchcommands').subresource('claim')
+      .namespace(object.metadata.namespace).name(object.metadata.name).check('create').allowed()
+    messageExpression: >-
+      'issuing a ClaimVLANs on SwitchCommand ' + object.metadata.namespace + '/' + object.metadata.name +
+      ' needs create on switchcommands/claim (switchcommand-claim-role)'
+    reason: Forbidden

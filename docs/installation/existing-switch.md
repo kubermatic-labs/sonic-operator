@@ -20,7 +20,11 @@ Use another page for:
   switch](/installation/first-switch);
 - a switch without `/etc/sonic/config_db.json`: see [First
   boot](/usage/provisioning#first-boot). The script stops there, unless SONiC's
-  ZTP is active.
+  ZTP is active;
+- a switch with `sonic-operator-agent`, the agent of v0.2.0-beta.1 or earlier: see
+  [Upgrading a switch with the old
+  agent](/usage/provisioning#upgrading-a-switch-with-the-old-agent). The script
+  refuses it.
 
 ## 1. Before you start
 
@@ -257,7 +261,11 @@ the cluster.
 - An object that contradicts a value on the switch is refused with
   `ForeignConflict`, and the value stays. Change the object, or change the
   switch by hand first.
-- Configuration that no object describes is left alone.
+- Configuration that no object describes is left alone. `SwitchSystem` and
+  `SwitchManagement` describe whole sets: all NTP servers, all SNMP communities and
+  users, all addresses of `eth0`. If the switch has one that the object does not
+  declare, the object is refused with `ForeignConflict` as well. See [Taking over
+  existing settings](/usage/host-resources#taking-over-existing-settings).
 
 The admin state of a port is the exception to `managementPolicy`: it is set
 whenever the `SwitchInterface` has the annotation

@@ -537,7 +537,7 @@ func TestFRRModeCheckKnowsTheTransactionJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "JOURNAL = \"" + host.FleetTransactionJournalDir + "/journal.json\""; !strings.Contains(string(data), want) {
+	if want := journalsLine; !strings.Contains(string(data), want) {
 		t.Errorf("the template does not contain %s", want)
 	}
 }
