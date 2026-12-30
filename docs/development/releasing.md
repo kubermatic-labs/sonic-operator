@@ -71,7 +71,13 @@ watchdog, manager) prints the release capabilities and the source commit.
    wrong section (the draft updates with the next push to `main`), and edit
    the text. Add an *Upgrade notes* section for anything a user must do: new
    flags, changed defaults, CRD changes, manual steps on switches.
-4. **Choose the version.** The project is pre-1.0 and the API is `v1alpha1`:
+4. **A breaking change brings its migration.** If a switch or a cluster of the
+   previous release does not work with this one by applying the manifests and
+   upgrading the switchlet, the release contains a supported and documented way
+   to move it without reinstalling SONiC, with a lab scenario that starts from the
+   previous release. The pull request that breaks something adds it, or says why
+   there is none. The upgrade notes then say so too, and what to do instead.
+5. **Choose the version.** The project is pre-1.0 and the API is `v1alpha1`:
    - a new minor (`v0.2.0`) for new features and for any breaking change,
      including CRD changes that need user action;
    - a new patch (`v0.1.1`) for fixes only;
@@ -83,7 +89,7 @@ watchdog, manager) prints the release capabilities and the source commit.
    that its **tag** is the version you will push (the title follows the same
    pattern, `v<version>`). The release workflow refuses to run without
    exactly one draft whose tag matches.
-5. **Release fixes that must never be rolled back below.** If the release
+6. **Release fixes that must never be rolled back below.** If the release
    contains a fix that switches must not fall below, add its full commit to
    `releasebundle.Floors` (or `ImportedMACFloors`) in
    `internal/releasebundle/release.go` in a pull request before you tag.

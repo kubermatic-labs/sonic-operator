@@ -51,11 +51,12 @@ func translated(t *testing.T, sc *api.SwitchConfig) (sources []string, specs map
 }
 
 // Each entry comes after the ones the switchlet needs for it: a VLAN before its
-// VLAN interface and L2VNI, the tunnel before the L2VNIs, those before EVPN.
+// VLAN interface and L2VNI, the tunnel before EVPN, and EVPN before the L2VNIs,
+// whose RD and route targets FRR ignores otherwise.
 func TestTranslateOverlayOrder(t *testing.T) {
 	sources, _ := translated(t, overlaySwitchConfig())
 	want := []string{"VLAN/10", "VLAN/20", "VLAN/100", "VRF/VrfBlue", "L3Interface/Vlan100", "BGPPeer/default/192.0.2.2", "VXLANTunnel/vtep1",
-		"VLANVNI/vtep1/10", "VLANVNI/vtep1/20", "EVPN/default", "EVPNPeer/default/192.0.2.2", "DHCPRelay/100"}
+		"EVPN/default", "VLANVNI/vtep1/10", "VLANVNI/vtep1/20", "EVPNPeer/default/192.0.2.2", "DHCPRelay/100"}
 	if !slices.Equal(sources, want) {
 		t.Fatalf("\n got %v\nwant %v", sources, want)
 	}

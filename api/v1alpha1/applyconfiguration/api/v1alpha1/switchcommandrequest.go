@@ -34,6 +34,9 @@ type SwitchCommandRequestApplyConfiguration struct {
 	// SwitchConfig's Configured condition (reason DeleteBlocked) names them.
 	// All of them are released, or none.
 	Claims []string `json:"claims,omitempty"`
+	// VLANs are the VLANs ClaimVLANs claims, each with all of its members.
+	// All of them are claimed, or none.
+	VLANs []SwitchCommandVLANApplyConfiguration `json:"vlans,omitempty"`
 	// TimeoutSeconds bounds the run of the command on the switch.
 	TimeoutSeconds *int32 `json:"timeoutSeconds,omitempty"`
 	// IssuedAt is when the request was issued, on the issuer's clock. The
@@ -42,8 +45,8 @@ type SwitchCommandRequestApplyConfiguration struct {
 	IssuedAt *v1.Time `json:"issuedAt,omitempty"`
 	// NotAfter is the last time the switch may start the request: a request
 	// the switch first sees later is refused (reason Expired) and never
-	// runs. At most 1h after issuedAt. Required for Reboot and
-	// ReleaseClaims; a request of another command without it is valid until it is removed.
+	// runs. At most 1h after issuedAt. Required for Reboot,
+	// ReleaseClaims and ClaimVLANs; a request of another command without it is valid until it is removed.
 	NotAfter *v1.Time `json:"notAfter,omitempty"`
 }
 
@@ -91,6 +94,19 @@ func (b *SwitchCommandRequestApplyConfiguration) WithVRF(value string) *SwitchCo
 func (b *SwitchCommandRequestApplyConfiguration) WithClaims(values ...string) *SwitchCommandRequestApplyConfiguration {
 	for i := range values {
 		b.Claims = append(b.Claims, values[i])
+	}
+	return b
+}
+
+// WithVLANs adds the given value to the VLANs field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the VLANs field.
+func (b *SwitchCommandRequestApplyConfiguration) WithVLANs(values ...*SwitchCommandVLANApplyConfiguration) *SwitchCommandRequestApplyConfiguration {
+	for i := range values {
+		if values[i] == nil {
+			panic("nil value passed to WithVLANs")
+		}
+		b.VLANs = append(b.VLANs, *values[i])
 	}
 	return b
 }
