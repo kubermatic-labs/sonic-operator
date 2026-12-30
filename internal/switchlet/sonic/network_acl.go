@@ -336,10 +336,17 @@ func aclBindingInterfaces(db vlanChangeDB, interfaces []string) ([]string, error
 // Parse existing native configuration through the same typed contract. A valid
 // catchall alone does not establish completeness; the journal check below does.
 func aclExistingPolicy(db vlanChangeDB, name string) (vlanChangeDB, error) {
+	_, desired, err := aclExistingPolicySpec(db, name)
+	return desired, err
+}
+
+// aclExistingPolicySpec returns the policy that describes the rows of an
+// existing ACL table exactly, and those rows.
+func aclExistingPolicySpec(db vlanChangeDB, name string) (*aclPolicySpec, vlanChangeDB, error) {
 	target := aclPolicyTarget(db, name)
 	table := target["ACL_TABLE|"+name]
 	if len(table) != 2 || table["stage"] != "INGRESS" || (table["type"] != "L3" && table["type"] != "L3V6") {
-		return nil, fmt.Errorf("complete native ingress ACL table required")
+		return nil, nil, fmt.Errorf("complete native ingress ACL table required")
 	}
 	s := aclPolicySpec{Name: name, Family: "IPv4"}
 	if table["type"] == "L3V6" {
@@ -361,7 +368,7 @@ func aclExistingPolicy(db vlanChangeDB, name string) (vlanChangeDB, error) {
 		}
 		priority, err := strconv.ParseUint(fields["PRIORITY"], 10, 32)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		r := aclRuleSpec{Name: strings.TrimPrefix(key, "ACL_RULE|"+name+"|"), Priority: uint32(priority), Action: action(fields["PACKET_ACTION"]), Source: fields["SRC_IP"], Destination: fields["DST_IP"]}
 		protocol := "IP_PROTOCOL"
@@ -372,7 +379,7 @@ func aclExistingPolicy(db vlanChangeDB, name string) (vlanChangeDB, error) {
 			if value, ok := fields[field]; ok {
 				n, err := strconv.ParseUint(value, 10, 32)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				v := uint32(n)
 				*ptr = &v
@@ -382,9 +389,9 @@ func aclExistingPolicy(db vlanChangeDB, name string) (vlanChangeDB, error) {
 	}
 	desired, err := aclPolicyDesired(s)
 	if err != nil || !reflect.DeepEqual(desired, target) {
-		return nil, fmt.Errorf("ACL policy is incomplete or contains unsupported fields")
+		return nil, nil, fmt.Errorf("ACL policy is incomplete or contains unsupported fields")
 	}
-	return desired, nil
+	return &s, desired, nil
 }
 
 // Called while the shared engine already holds the journal lock.

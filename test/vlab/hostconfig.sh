@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Helpers of the scenarios that change host settings
-# (057-switchlet-port-system, 067-switchlet-snmp-secret). Source it after lib.sh.
+# (057-switchlet-port-system, 063-config-import, 067-switchlet-snmp-secret). Source it after lib.sh.
 # They work on the switch at the address in ip, which the scenario sets.
 
 # shellcheck disable=SC2154 # ip is set by the scenario
