@@ -90,12 +90,17 @@ func evpnNative(ctx context.Context) error {
 		{"swss", "/usr/local/yang-models/sonic-vxlan.yang", evpnYANGHash},
 	} {
 		data, err := evpnIdentityRead(ctx, "exec", probe.container, "sha256sum", probe.path)
+		// sha256sum exits with 1 for a file it cannot read: another release
+		// has the file elsewhere.
+		if code, ok := exitCode(err); ok && code == 1 {
+			return fmt.Errorf("this SONiC release is not reviewed for EVPN, only 202511 is: container %s does not have %s: %w", probe.container, probe.path, err)
+		}
 		if err != nil {
 			return err
 		}
 		fields := strings.Fields(string(data))
 		if len(fields) != 2 || fields[0] != probe.hash || fields[1] != probe.path {
-			return fmt.Errorf("unreviewed native EVPN consumer/schema; unsupported release")
+			return fmt.Errorf("this SONiC release is not reviewed for EVPN, only 202511 is: %s in container %s is not the reviewed version", probe.path, probe.container)
 		}
 	}
 	version, err := evpnIdentityRead(ctx, "exec", "bgp", "vtysh", "-c", "show version")
@@ -103,7 +108,7 @@ func evpnNative(ctx context.Context) error {
 		return err
 	}
 	if !strings.HasPrefix(string(version), "FRRouting 10.4.1 ") {
-		return fmt.Errorf("unreviewed FRR EVPN version")
+		return fmt.Errorf("this SONiC release is not reviewed for EVPN, only 202511 with FRR 10.4.1 is")
 	}
 	for _, container := range []string{"bgp", "swss"} {
 		data, err := evpnSharedRead(ctx, "exec", container, "supervisorctl", "status")
@@ -479,7 +484,7 @@ func evpnFRRVNI(config []byte, asn string, s evpnMapSpec, required bool) error {
 	slices.Sort(want)
 	slices.Sort(actual)
 	if !slices.Equal(want, actual) {
-		return fmt.Errorf("actual FRR VNI RD/RT differs; no additive repair of unknown export policy")
+		return fmt.Errorf("actual FRR VNI RD/RT differs; no additive repair of unknown export policy: VNI %d in FRR has [%s], the configuration has [%s]", s.VNI, strings.Join(actual, ", "), strings.Join(want, ", "))
 	}
 	return nil
 }
