@@ -30,7 +30,8 @@
 #    from before now belong to another port.
 #
 # A watcher on the switch logs what happens to the port's rows in CONFIG_DB,
-# APPL_DB, STATE_DB, COUNTERS_DB and ASIC_DB, and when SONiC's daemons start.
+# APPL_DB, STATE_DB, COUNTERS_DB and ASIC_DB, every write to the parent's row in
+# CONFIG_DB and APPL_DB, and when SONiC's daemons start.
 # After the reset and the restart of swss, the log has their first messages.
 # It also says when orchagent failed to create host interfaces or traps, before
 # and during the scenario.
@@ -174,9 +175,23 @@ restart_swss() {
 # watch_print stops it and prints the log.
 watch_start() {
   vlab::ssh "${ip}" "sudo tee /tmp/vlab-047-watch.py >/dev/null" <<'EOF'
-import subprocess, sys, time
+import subprocess, sys, threading, time
+import redis
 from swsscommon.swsscommon import SonicV2Connector
 names = sys.argv[1:]
+def stamp():
+    return time.strftime("%H:%M:%S") + ".%03d" % (time.time() % 1 * 1000)
+# events follows every write to the parent's row in CONFIG_DB and APPL_DB: the
+# old port is down in APPL_DB only for a moment before it is deleted.
+def events():
+    dbs = {4: "PORT|" + names[0], 0: "PORT_TABLE:" + names[0]}
+    clients = {n: redis.Redis(host="127.0.0.1", db=n, decode_responses=True) for n in dbs}
+    sub = clients[0].pubsub(ignore_subscribe_messages=True)
+    sub.subscribe(*["__keyspace@%d__:%s" % (n, key) for n, key in dbs.items()])
+    for m in sub.listen():
+        n = int(m["channel"].split("@")[1].split("_")[0])
+        print(stamp(), "event", dbs[n], m["data"], "admin_status=%s" % clients[n].hget(dbs[n], "admin_status"), flush=True)
+threading.Thread(target=events, daemon=True).start()
 d = SonicV2Connector(use_unix_socket_path=False)
 for db in ("CONFIG_DB", "APPL_DB", "STATE_DB", "COUNTERS_DB", "ASIC_DB"):
     d.connect(getattr(d, db))
@@ -209,7 +224,7 @@ while True:
         now = look()
     except Exception as e:
         now = {"error": type(e).__name__}
-    t = time.strftime("%H:%M:%S") + ".%03d" % (time.time() % 1 * 1000)
+    t = stamp()
     for k in sorted(set(last) | set(now)):
         a, b = last.get(k), now.get(k)
         if a != b:
