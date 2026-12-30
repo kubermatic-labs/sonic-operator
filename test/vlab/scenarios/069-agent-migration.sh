@@ -22,7 +22,13 @@
 #    middle, once a file has been removed, the switch is reset (sysrq b)
 #    instead: after the boot the phase is still Removing, no agent runs, and the
 #    ZTP script refuses the switch again.
-# 4. The ZTP script installs the switchlet, which enrolls with manual approval:
+#    spec.baseConfiguration.breakouts of the Switch was changed before this
+#    migration, for a port that the switch could break out. The ZTP script
+#    refuses that on the migrated switch, because a switchlet ran on it, and the
+#    ports and both configurations stay. SONiC-VS has no platform files for a
+#    breakout, so the scenario installs them for this check, with the
+#    BREAKOUT_CFG row they need, and takes them away afterwards.
+# 4. Without the breakout the ZTP script installs the switchlet, which enrolls with manual approval:
 #    the key of the approved request is the one on the switch. A restore is
 #    refused now.
 # 5. The VRFs are declared in the lab's cluster and adopted, and the switch
@@ -72,6 +78,7 @@ MIGRATE="/root/vlab-069-switchlet"
 P="vlab-069"
 VRF_A="Vrf069a"
 VRF_B="Vrf069b"
+MARKER="/host/sonic-operator-agent-migrated"
 
 sl::require_leaf
 vlab::require git kind curl docker openssl
@@ -83,6 +90,7 @@ REPORT="${VLAB_ARTIFACTS_DIR}/scenarios/agent-migration-cleanup.log"
 mkdir -p "${REPORT%/*}"
 rm -f "${REPORT}"
 unclean=""
+installed=""
 left() {
   unclean=yes
   vlab::log "LEFT ON ${SL_SW}: $1"
@@ -131,6 +139,36 @@ remove_vrfs() {
   done
 }
 
+cdb() { on_leaf "sonic-db-cli CONFIG_DB $*"; }
+# breakable makes the leaf one that could break out PORT; unbreakable takes
+# that back.
+breakable() {
+  installed=yes
+  vlab::ssh "${SL_IP}" "sudo python3 - $(printf '%q ' "${dev}" "${hwsku}" "${port}" "${lanes}" "${index}" "${mode}")" <<'EOF'
+import json, os, sys
+dev, hwsku, port, lanes, index, mode = sys.argv[1:]
+os.makedirs(os.path.join(dev, hwsku), exist_ok=True)
+with open(os.path.join(dev, "platform.json"), "w") as f:
+    json.dump({"interfaces": {port: {"index": ",".join([index] * 4), "lanes": lanes, "breakout_modes": {
+        mode: ["vlab1"], "4x25G": ["vlab1a", "vlab1b", "vlab1c", "vlab1d"]}}}}, f)
+with open(os.path.join(dev, hwsku, "hwsku.json"), "w") as f:
+    json.dump({"interfaces": {port: {"default_brkout_mode": mode}}}, f)
+EOF
+  cdb HSET "'BREAKOUT_CFG|${port}'" brkout_mode "'${mode}'" >/dev/null
+  vlab::sync_saved_config "${SL_IP}"
+}
+unbreakable() {
+  [[ -n "${installed}" ]] || return 0
+  on_leaf "sudo rm -f '${dev:?}/platform.json' '${dev:?}/${hwsku:?}/hwsku.json'" &&
+    cdb DEL "'BREAKOUT_CFG|${port}'" >/dev/null &&
+    [[ -z "$(cdb KEYS "'BREAKOUT_CFG|*'")" ]] &&
+    vlab::sync_saved_config "${SL_IP}" && installed=""
+}
+no_breakouts() {
+  [[ -z "$(sl::switch_field "${SL_SW}" '{.spec.baseConfiguration}')" ]] ||
+    kubectl patch switch "${SL_SW}" --type=json -p '[{"op": "remove", "path": "/spec/baseConfiguration"}]' >/dev/null
+}
+
 cleanup() {
   local rc=$?
   trap '' TERM INT HUP PIPE
@@ -139,6 +177,8 @@ cleanup() {
   on_leaf "sudo journalctl --no-pager -u ${BETA_UNIT} -u ${SL_UNIT} -u sonic-operator-host-recovery.service -u sonic-operator-artifact-supervisor.service" \
     >"${VLAB_ARTIFACTS_DIR}/switches/${SL_SW}/agent-migration.log"
   stop_old_release
+  no_breakouts || left "spec.baseConfiguration of its Switch. Manual step: kubectl edit switch ${SL_SW}"
+  unbreakable || left "platform.json and hwsku.json in ${dev}, or BREAKOUT_CFG|${port}. Manual step on the switch: sudo rm ${dev}/platform.json ${dev}/${hwsku}/hwsku.json; sonic-db-cli CONFIG_DB DEL 'BREAKOUT_CFG|${port}'; sudo config save -y"
   kubectl delete switchvrf "${P}-a" "${P}-b" --ignore-not-found --wait=false >/dev/null 2>&1
   kubectl patch switch "${SL_SW}" --type=merge -p '{"spec":{"enrollment":{"approval":"Automatic"}}}' >/dev/null
   if ! on_leaf "test ! -e /usr/local/sbin/sonic-operator-agent -a ! -e /etc/systemd/system/${BETA_UNIT}" >/dev/null ||
@@ -149,7 +189,7 @@ cleanup() {
     # sl::uninstall removes nothing and fails.
     (
       set -e
-      SL_INSTALLED_STATE="${SL_INSTALLED_STATE} ${OLD_FILES} ${STATE}"
+      SL_INSTALLED_STATE="${SL_INSTALLED_STATE} ${OLD_FILES} ${STATE} ${MARKER}"
       sl::first_boot
     )
     # shellcheck disable=SC2181 # an if would switch off the set -e above
@@ -161,7 +201,7 @@ cleanup() {
   if ! vlab::wait_for 180 5 "the scenario's VRFs to go from ${SL_SW}" remove_vrfs || ! vlab::sync_saved_config "${SL_IP}"; then
     left "VRF|${VRF_A} or VRF|${VRF_B}. Manual step on the switch: sudo config vrf del ${VRF_A}; sudo config vrf del ${VRF_B}; sudo config save -y"
   fi
-  on_leaf "sudo rm -rf ${MIGRATE} ${STATE} /root/vlab-running.json /root/vlab-saved-before.json"
+  on_leaf "sudo rm -rf ${MIGRATE} ${STATE} ${MARKER} /var/lib/sonic-operator/agent-migration /root/vlab-running.json /root/vlab-saved-before.json"
   [[ -z "${unclean}" ]] || rc="${VLAB_UNCLEAN_CODE}"
   exit "${rc}"
 }
@@ -307,6 +347,20 @@ for vrf in "${VRF_A}" "${VRF_B}"; do
   sl::vrf_absent "${SL_IP}" "${vrf}" || vlab::die "${SL_SW}: VRF|${vrf} exists before the scenario"
 done
 
+# The port whose breakout is declared: one with four lanes, and nothing
+# happens to it.
+platform="$(cdb HGET "'DEVICE_METADATA|localhost'" platform)"
+hwsku="$(cdb HGET "'DEVICE_METADATA|localhost'" hwsku)"
+dev="/usr/share/sonic/device/${platform}"
+port="Ethernet0"
+lanes="$(cdb HGET "'PORT|${port}'" lanes)"
+index="$(cdb HGET "'PORT|${port}'" index)"
+speed="$(cdb HGET "'PORT|${port}'" speed)"
+mode="1x$((speed / 1000))G[10G]"
+[[ -n "${platform}" && -n "${hwsku}" && "${lanes}" =~ ^[0-9]+(,[0-9]+){3}$ && -n "${index}" ]] || vlab::die "${SL_SW}: ${port} has lanes '${lanes}' and index '${index}', want four lanes"
+on_leaf "test ! -e ${dev}/platform.json -a ! -e ${dev}/${hwsku}/hwsku.json" || vlab::die "${SL_SW}: ${platform} has platform files of its own"
+[[ -z "$(cdb KEYS "'BREAKOUT_CFG|*'")" ]] || vlab::die "${SL_SW}: BREAKOUT_CFG exists before the scenario"
+
 # The old release.
 rm -rf "${BETA_DIR}"
 mkdir -p "${BETA_DIR}/onie" "${VLAB_WORK_DIR}/ztp-artifacts/beta1"
@@ -421,6 +475,8 @@ keep
 
 # 2.
 kubectl patch switch "${SL_SW}" --type=merge -p '{"spec":{"enrollment":{"approval":"Manual"}}}' >/dev/null
+kubectl patch switch "${SL_SW}" --type=merge \
+  -p "{\"spec\":{\"baseConfiguration\":{\"breakouts\":[{\"port\":\"${port}\",\"mode\":\"4x25G\"}]}}}" >/dev/null
 gen="$(sl::open_window)"
 ztp_refused "2. with the old agent"
 old_agent_back "2. after the refused ZTP script"
@@ -444,6 +500,20 @@ out="$(migrate run)" || fail "3. the last run: ${out}"
 vlab::log "3. ${out}"
 [[ "$(units)" == "inactive off inactive off" && "$(phase)" == Migrated ]] || fail "3. after the migration: units $(units), phase $(phase)"
 unchanged "3. migrated"
+breakable
+keep
+if out="$(sl::run_ztp "${gen}" 2>&1)"; then fail "3. the ZTP script applied a changed baseConfiguration to the migrated switch: ${out}"; fi
+[[ "${out}" == *"${port} is not in mode 4x25G"*"${MARKER} exists"*"This run changed nothing"* ]] || fail "3. the ZTP script failed for another reason: ${out}"
+unchanged "3. after the refused breakout"
+[[ "$(units)" == "inactive off inactive off" ]] || fail "3. after the refused breakout: units $(units)"
+unbreakable || fail "3. the platform files of the scenario are left"
+no_breakouts
+keep
+vlab::log "3. ${SL_SW}: a breakout declared before the migration is refused, and the ports are unchanged"
+out="$(migrate check)" || fail "3. check after the migration: ${out}"
+[[ "${out}" == *"a new provisioning generation"* ]] || fail "3. check after the migration says: ${out}"
+# The manager serves the script from its cache.
+sleep 5
 
 # 4.
 sl::run_ztp "${gen}" || fail "4. ZTP failed on the migrated switch"
@@ -469,6 +539,8 @@ unchanged "4. enrolled with the switchlet"
 if out="$(migrate restore)"; then fail "4. an enrolled switch was restored"; fi
 [[ "${out}" == *"the switch has enrolled since the migration"* ]] || fail "4. restore says: ${out}"
 sl::switchlet_ok || fail "4. the refused restore stopped the switchlet"
+out="$(migrate check)" || fail "4. check after the enrollment: ${out}"
+[[ "${out}" == *"has enrolled with the switchlet"*"Do not raise the provisioning generation"* ]] || fail "4. check after the enrollment says: ${out}"
 vlab::log "4. ${SL_SW}: enrolled as $(sl::identity) once ${csr} was approved, and a restore is refused"
 
 # 5.
