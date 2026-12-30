@@ -459,10 +459,15 @@ installed with an earlier release gets the new watchdog, and the new ceiling, on
 run of its ZTP script or a reinstallation. Until then the switchlet refuses the breakout.
 
 A rollback that cannot go on, because SONiC does not remove a port or somebody
-changed the ports meanwhile, says so in the log of the switchlet and of the
-watchdog, and names the rows and the manual step. It is retried, and nothing else is
-written until it is done. While the message says so, a reboot also brings the previous ports back: they
-are still in `config_db.json`.
+changed the ports meanwhile, says so in the condition `Configured` of the
+`SwitchConfig` ("previous rollback still incomplete"), in the log of the
+switchlet and in that of the watchdog. The message names the rows and the
+manual step. The rollback is retried, also with every delivery, and nothing else is
+written until it is done. While the message says so, a reboot also brings the
+previous ports back: they are still in `config_db.json`. But a reboot drops
+**every** unsaved change of CONFIG_DB on the switch, not only that of these
+ports. Compare CONFIG_DB with `config_db.json` first, and do not run
+`config save`, which would save the unfinished breakout.
 
 #### Ports
 
