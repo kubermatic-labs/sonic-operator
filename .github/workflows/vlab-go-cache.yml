@@ -1,0 +1,78 @@
+name: VLAB Go cache
+
+# Fills the Go cache of the virtual lab. A lab job without one compiles for two to
+# four minutes; with one, for seconds. The cache belongs to one go.sum, and only a
+# cache of main can be read by every pull request. So this runs when go.sum changes
+# on main, and once a night in case GitHub dropped the cache. The jobs of vlab.yml
+# only read it: if they saved one each, they would fill the repository's 10 GB.
+
+on:
+  schedule:
+    # 01:17 UTC, an hour before the nightly lab.
+    - cron: '17 1 * * *'
+  push:
+    branches:
+      - main
+    paths:
+      - go.mod
+      - go.sum
+      - .github/workflows/vlab-go-cache.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vlab-go-cache
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Go cache of the virtual lab
+    # Pull requests cannot read the cache of another branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        id: go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # The path and key are those of vlab.yml; test/vlab/selftest.sh compares them.
+      - name: Look for the cache
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: vlab-go-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          lookup-only: true
+
+      # What up.sh and the scenarios build, with the same flags: Go keeps the results
+      # for other flags apart.
+      - name: Build what the lab builds
+        if: steps.go-cache.outputs.cache-hit != 'true'
+        run: |
+          make manifests kustomize
+          mkdir "${RUNNER_TEMP}/lab"
+          go build -o "${RUNNER_TEMP}/lab/manager" ./cmd
+          go build -o "${RUNNER_TEMP}/lab/plugin" ./cmd/kubectl-sonic
+          CGO_ENABLED=0 go build -trimpath -o "${RUNNER_TEMP}/lab/" ./cmd/... ./test/vlab/badswitchlet
+
+      - name: Save the cache
+        if: steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}

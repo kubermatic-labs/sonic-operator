@@ -275,6 +275,15 @@ pass on a fresh lab, without the ones before it: `switchlet-2` starts with `058`
 and `upgrade` with `070`. A dispatch that names scenarios runs them in one
 `switchlet` job per release branch, with the defaults of `lib.sh`.
 
+### The Go cache
+
+`.github/workflows/vlab-go-cache.yml` compiles what the lab builds and saves the Go
+cache on `main`, whenever `go.sum` changes there. The lab jobs only read it, which
+takes seconds instead of two to four minutes of compiling. A pull request that
+changes `go.sum` gets the newest cache of the same Go version and compiles the rest,
+up to the full time for a large update. If you change how the lab builds a binary,
+change the workflow too: Go does not reuse what was built with other flags.
+
 ### The SONiC image
 
 `.github/workflows/vlab-image.yml` builds the SONiC image of each release branch
