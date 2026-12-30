@@ -12,8 +12,8 @@
 # 1. Both get what a base configuration with frrMode Unified leaves (a config
 #    reload), and their switchlets run with redundancy in the write ceiling.
 # 2. The platform's objects are written once per switch and name no tenant
-#    (manifests/056-fabric.yaml). The tenants are two VPCs and two Subnets with
-#    the same prefix (manifests/056-tenants.yaml), with one port on each switch.
+#    (manifests/054-fabric.yaml). The tenants are two VPCs and two Subnets with
+#    the same prefix (manifests/054-tenants.yaml), with one port on each switch.
 #    One generation per switch brings all of it.
 # 3. The Subnets and VPCs are Compiled and Applied, and a Subnet says that it
 #    has no gateway. The EVPN session is established, and each side has both
@@ -55,11 +55,11 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 # shellcheck source=test/vlab/switchlet.sh
 source "${VLAB_DIR}/switchlet.sh"
 
-P="vlab-056"
+P="vlab-054"
 A="${P}-a"
 B="${P}-b"
 MANIFESTS="${VLAB_DIR}/manifests"
-BACKUP="/root/vlab-056-config_db.json"
+BACKUP="/root/vlab-054-config_db.json"
 TUNNEL="vtep56"
 TENANT_LABEL="vlab.sonic.k8c.io/tenants"
 
@@ -286,10 +286,10 @@ objects=yes
 for s in "${SWITCHES[@]}"; do
   peer="${PEER[${s}]}"
   kubectl label switch "${s}" "${TENANT_LABEL}=${P}" --overwrite >/dev/null
-  render 056-fabric.yaml "SWITCH=${s}" "PORT=${PORT[${s}]}" "LINK=${LINK[${s}]}" "VTEP=${VTEP[${s}]}" "ASN=${ASN[${s}]}" \
+  render 054-fabric.yaml "SWITCH=${s}" "PORT=${PORT[${s}]}" "LINK=${LINK[${s}]}" "VTEP=${VTEP[${s}]}" "ASN=${ASN[${s}]}" \
     "PEER_LINK=${LINK[${peer}]}" "PEER_VTEP=${VTEP[${peer}]}" "PEER_ASN=${ASN[${peer}]}" | kubectl apply -f - >/dev/null
 done
-render 056-tenants.yaml "LEAF=${LEAF}" "LEAF_PORT_A=${TENANT_PORT[${LEAF} ${A}]}" "LEAF_PORT_B=${TENANT_PORT[${LEAF} ${B}]}" \
+render 054-tenants.yaml "LEAF=${LEAF}" "LEAF_PORT_A=${TENANT_PORT[${LEAF} ${A}]}" "LEAF_PORT_B=${TENANT_PORT[${LEAF} ${B}]}" \
   "SPINE=${SPINE}" "SPINE_PORT_A=${TENANT_PORT[${SPINE} ${A}]}" "SPINE_PORT_B=${TENANT_PORT[${SPINE} ${B}]}" | kubectl apply -f - >/dev/null
 allocated() {
   local n

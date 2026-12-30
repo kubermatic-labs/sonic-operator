@@ -276,7 +276,7 @@ spec:
 
 A second tenant is a second `VPC` with its own `Subnet`s; it gets its own VRF, VLANs, VNIs and route targets.
 
-The lab scenario `056-two-tenant-intent` builds two tenants this way on two SONiC-VS switches. Its manifests are in `test/vlab/manifests`: `056-fabric.yaml` for the platform's objects and `056-tenants.yaml` for the tenants.
+The lab scenario `054-two-tenant-intent` builds two tenants this way on two SONiC-VS switches. Its manifests are in `test/vlab/manifests`: `054-fabric.yaml` for the platform's objects and `054-tenants.yaml` for the tenants.
 
 ## Scale
 

@@ -135,7 +135,7 @@ func TestEVPNInitializationRejectsNativeActiveNeighbors(t *testing.T) {
 // added or deleted changes its mappings. Today the switchlet keeps the first
 // set forever, even while every peer is Down, so the generation with the
 // other set is refused and rolled back. Remove the skip with the fix, and then
-// also change step 6 of the lab scenario 056.
+// also change step 6 of the lab scenario 054.
 func TestEVPNGlobalMappingsFollowTheL2VNIs(t *testing.T) {
 	t.Skip("known bug (issue 61): the switchlet refuses every change of an applied EVPN mapping set")
 	both := evpnInitializationRequest(t)

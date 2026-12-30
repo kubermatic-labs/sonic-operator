@@ -26,7 +26,7 @@ def send(port, src, dst):
     # TUNSETIFF with IFF_TAP | IFF_MULTI_QUEUE | IFF_NO_PI
     fcntl.ioctl(fd, 0x400454CA, struct.pack("16sH22x", port.encode(), 0x0002 | 0x0100 | 0x1000))
     for _ in range(40):
-        os.write(fd, mac(dst) + mac(src) + struct.pack("!H", ETHERTYPE) + b"vlab-056".ljust(50, b"\0"))
+        os.write(fd, mac(dst) + mac(src) + struct.pack("!H", ETHERTYPE) + b"vlab-054".ljust(50, b"\0"))
         time.sleep(0.2)
 
 

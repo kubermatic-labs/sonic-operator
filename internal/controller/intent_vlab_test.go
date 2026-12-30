@@ -22,9 +22,9 @@ import (
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
 
-// The manifests of the lab scenario 056-two-tenant-intent, compiled for both
+// The manifests of the lab scenario 054-two-tenant-intent, compiled for both
 // of its switches: what the lab expects is checked here without a lab.
-var _ = Describe("Lab scenario 056-two-tenant-intent", func() {
+var _ = Describe("Lab scenario 054-two-tenant-intent", func() {
 	BeforeEach(ensureSwitchConfigNamespace)
 
 	// create creates the objects of a manifest with strict field validation.
@@ -54,15 +54,15 @@ var _ = Describe("Lab scenario 056-two-tenant-intent", func() {
 
 	It("gives both switches both tenants, and takes one of them away again", func() {
 		type node struct{ name, link, vtep, asn, portA, portB string }
-		leaf := node{"vlab-056-leaf", "192.0.2.1", "198.51.100.56", "65156", "Ethernet120", "Ethernet124"}
-		spine := node{"vlab-056-spine", "192.0.2.2", "198.51.100.57", "65157", "Ethernet112", "Ethernet116"}
+		leaf := node{"vlab-054-leaf", "192.0.2.1", "198.51.100.56", "65156", "Ethernet120", "Ethernet124"}
+		spine := node{"vlab-054-spine", "192.0.2.2", "198.51.100.57", "65157", "Ethernet112", "Ethernet116"}
 		nodes := []node{leaf, spine}
 		c := &IntentCompiler{Client: k8sClient, APIReader: k8sClient, VLANMin: 3960, VLANMax: 3969, VNIMin: 7903960, VNIMax: 7903969, RouteTargetASN: 65000}
 		Expect(c.Validate()).To(Succeed())
 		reconcile := func() {
 			GinkgoHelper()
 			for range 2 {
-				for _, name := range []string{"vlab-056-a", "vlab-056-b"} {
+				for _, name := range []string{"vlab-054-a", "vlab-054-b"} {
 					_, err := (&VPCReconciler{c}).Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
 					Expect(err).NotTo(HaveOccurred())
 					_, err = (&SubnetReconciler{c}).Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
@@ -80,18 +80,18 @@ var _ = Describe("Lab scenario 056-two-tenant-intent", func() {
 		switchlets := map[string]*fakeSwitchlet{}
 		for i, n := range nodes {
 			peer := nodes[1-i]
-			Expect(k8sClient.Create(ctx, &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: n.name, Labels: map[string]string{"vlab.sonic.k8c.io/tenants": "vlab-056"}}})).To(Succeed())
+			Expect(k8sClient.Create(ctx, &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: n.name, Labels: map[string]string{"vlab.sonic.k8c.io/tenants": "vlab-054"}}})).To(Succeed())
 			// The switchlet reported what it can do before the tenants exist.
 			switchlets[n.name] = &fakeSwitchlet{name: n.name}
 			switchlets[n.name].apply()
-			create("056-fabric.yaml", map[string]string{"SWITCH": n.name, "PORT": "Ethernet0", "LINK": n.link, "VTEP": n.vtep, "ASN": n.asn,
+			create("054-fabric.yaml", map[string]string{"SWITCH": n.name, "PORT": "Ethernet0", "LINK": n.link, "VTEP": n.vtep, "ASN": n.asn,
 				"PEER_LINK": peer.link, "PEER_VTEP": peer.vtep, "PEER_ASN": peer.asn})
 		}
-		create("056-tenants.yaml", map[string]string{"LEAF": leaf.name, "LEAF_PORT_A": leaf.portA, "LEAF_PORT_B": leaf.portB,
+		create("054-tenants.yaml", map[string]string{"LEAF": leaf.name, "LEAF_PORT_A": leaf.portA, "LEAF_PORT_B": leaf.portB,
 			"SPINE": spine.name, "SPINE_PORT_A": spine.portA, "SPINE_PORT_B": spine.portB})
 		reconcile()
 
-		a, b := subnet("vlab-056-a"), subnet("vlab-056-b")
+		a, b := subnet("vlab-054-a"), subnet("vlab-054-b")
 		Expect(a.Status.VLANID).NotTo(Equal(b.Status.VLANID))
 		Expect(a.Status.VNI).NotTo(Equal(b.Status.VNI))
 		for _, n := range nodes {
@@ -122,7 +122,7 @@ var _ = Describe("Lab scenario 056-two-tenant-intent", func() {
 			switchlets[n.name].apply()
 		}
 		reconcile()
-		for _, name := range []string{"vlab-056-a", "vlab-056-b"} {
+		for _, name := range []string{"vlab-054-a", "vlab-054-b"} {
 			vpc := &api.VPC{}
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, vpc)).To(Succeed())
 			for _, conditions := range [][]metav1.Condition{subnet(name).Status.Conditions, vpc.Status.Conditions} {
@@ -162,14 +162,14 @@ var _ = Describe("Lab scenario 056-two-tenant-intent", func() {
 			Expect(k8sClient.Update(ctx, sw)).To(Succeed())
 		}
 		reconcile()
-		Expect(k8sClient.Delete(ctx, subnet("vlab-056-a"))).To(Succeed())
+		Expect(k8sClient.Delete(ctx, subnet("vlab-054-a"))).To(Succeed())
 		reconcile()
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(a), &api.Subnet{}))).To(BeTrue(), "the deleted Subnet waits for no switch")
 		vlans := &api.SwitchVLANList{}
 		Expect(k8sClient.List(ctx, vlans)).To(Succeed())
 		var released []string
 		for _, v := range vlans.Items {
-			if by := v.Annotations[IntentReleasedByAnnotation]; by == "Subnet/vlab-056-a/"+string(a.UID) {
+			if by := v.Annotations[IntentReleasedByAnnotation]; by == "Subnet/vlab-054-a/"+string(a.UID) {
 				released = append(released, v.Spec.SwitchRef.Name)
 				Expect(k8sClient.Delete(ctx, &v)).To(Succeed())
 				Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(&v), &api.SwitchVLAN{}))).To(BeTrue(), "no finalizer holds it")
