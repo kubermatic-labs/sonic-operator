@@ -130,3 +130,52 @@ func TestEVPNInitializationRejectsNativeActiveNeighbors(t *testing.T) {
 		}
 	}
 }
+
+// An EVPN advertisement follows the L2VNIs of the switch: a Subnet that is
+// added or deleted changes its mappings. Today the switchlet keeps the first
+// set forever, even while every peer is Down, so the generation with the
+// other set is refused and rolled back. Remove the skip with the fix, and then
+// also change step 6 of the lab scenario 056.
+func TestEVPNGlobalMappingsFollowTheL2VNIs(t *testing.T) {
+	t.Skip("known bug (issue 61): the switchlet refuses every change of an applied EVPN mapping set")
+	both := evpnInitializationRequest(t)
+	var spec evpnGlobalSpec
+	if err := json.Unmarshal(both.Spec, &spec); err != nil {
+		t.Fatal(err)
+	}
+	second := spec.Mappings[0]
+	second.Name, second.UID, second.VLANID, second.VNI, second.RouteDistinguisher = "second", "second-owner", 20, 200, "65001:200"
+	second.ImportRouteTargets, second.ExportRouteTargets = []string{"65001:200"}, []string{"65001:200"}
+	spec.Mappings = append(spec.Mappings, second)
+	spec.MappingRefs = append(spec.MappingRefs, struct {
+		Name string `json:"name"`
+	}{Name: "second"})
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	both.Spec = raw
+	one := evpnInitializationRequest(t)
+	for _, tc := range []struct {
+		name          string
+		before, after *swtypes.NetworkRequest
+	}{
+		{"a Subnet is added", one, both},
+		{"a Subnet is deleted", both, one},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, db := evpnRedisFixture(t)
+			if err := db.HSet(t.Context(), "VLAN|Vlan20", "vlanid", "20").Err(); err != nil {
+				t.Fatal(err)
+			}
+			// The only neighbor is shut down: nothing is advertised yet.
+			ctx := evpnTestCommands(t, evpnTestFRR, nil)
+			if _, st := m.EnsureNetworkResource(ctx, tc.before); st != nil {
+				t.Fatalf("first mapping set: %v", st)
+			}
+			if _, st := m.EnsureNetworkResource(ctx, tc.after); st != nil {
+				t.Fatalf("changed mapping set: %v", st)
+			}
+		})
+	}
+}
