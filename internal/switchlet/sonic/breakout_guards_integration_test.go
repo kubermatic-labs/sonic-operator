@@ -492,6 +492,7 @@ func TestBreakoutWaitsForTheStartOfSONiC(t *testing.T) {
 		found := s.sw.Running(t)
 		s.orch.must(s.orch.dbs["STATE_DB"].HSet(t.Context(), "PORT_TABLE|Ethernet0", "admin_status", "down"))
 		notReady(t, snapshot(t, s, splitEthernet0()), "portmgrd has not set Ethernet0 up")
+		notReady(t, snapshot(t, s, splitEthernet0()), "config interface startup Ethernet0")
 		if got := s.sw.Running(t); got != found {
 			t.Fatalf("written although the breakout was not ready:\n%s", got)
 		}
@@ -570,7 +571,7 @@ func TestBreakoutRestoreWithLostProgressReportsPortsDown(t *testing.T) {
 			r.set(t, "PORT|Ethernet0", field, value)
 		}
 		r.orch.tick()
-		r.refused(t, r.restore(t), r.sw.Running(t), path(r)+" is lost", "Put CABLE_LENGTH|AZURE, PORT_QOS_MAP|Ethernet0 back")
+		r.refused(t, r.restore(t), r.sw.Running(t), path(r)+" is lost", "Put CABLE_LENGTH|AZURE field Ethernet0, PORT_QOS_MAP|Ethernet0 back")
 		r.set(t, "CABLE_LENGTH|AZURE", "Ethernet0", "5m")
 		for _, key := range []string{"PORT_QOS_MAP|Ethernet0", "BUFFER_PG|Ethernet0|3-4"} {
 			for field, value := range breakoutTestDB()[key] {
