@@ -539,11 +539,14 @@ journal it cannot restore.
 - **Waiting for SONiC.** Some of the switchlet's checks read FRR, the kernel and the
   ASIC database, which lag behind entries written a moment ago. Inside
   a transaction a failed check is repeated for up to 15 seconds, shared by all
-  entries of the generation. If it still fails, the generation is rolled back
-  and, like every rolled-back generation, not attempted again until the
-  `SwitchConfig` changes. That includes a port whose speed, MTU or FEC differs
-  from the configured value: ports are adopted, not changed. It also includes
-  an EVPN underlay that is down while the generation is applied.
+  entries of the generation and with the time the checks take themselves. On a
+  slow switch a check is made at least twice, which can take longer. If it still
+  fails, the generation is rolled back and, like every rolled-back generation,
+  not attempted again until the `SwitchConfig` changes. That includes a port
+  whose speed, MTU or FEC differs from the configured value: ports are adopted,
+  not changed. An EVPN underlay that is down while the generation is applied is
+  different: the message says `switch not ready` and names the link, and the
+  generation is attempted up to 5 times.
 - **Port admin state** of a `SwitchInterface` with the annotation
   `sonic.k8c.io/manage-admin-state: "true"` is part of its Port entry
   (`managedAdminState`), so it is verified, rolled back and staged with the
