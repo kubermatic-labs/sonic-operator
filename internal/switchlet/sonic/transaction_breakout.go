@@ -347,7 +347,7 @@ func (m *SonicBackend) breakoutDeletePorts(ctx context.Context, t *breakoutTrans
 		}
 		// Without its PORT_QOS_MAP row, for example, the port's lossless rows
 		// would look foreign. Name what was changed.
-		differ := append(changedKeys(nil, breakoutMissingDefaults(db, c.Defaults.Remove, c.Defaults.Lossless)), breakoutPresentDefaults(db, c.Defaults.Remove, c.Defaults.Lossless)...)
+		differ := append(breakoutDefaultNames(breakoutMissingDefaults(db, c.Defaults.Remove, c.Defaults.Lossless)), breakoutPresentDefaults(db, c.Defaults.Remove, c.Defaults.Lossless)...)
 		if len(differ) > 0 {
 			return fmt.Errorf("%s changed since the transaction started; %s", strings.Join(differ, ", "), state)
 		}

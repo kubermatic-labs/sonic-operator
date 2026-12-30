@@ -293,7 +293,7 @@ func (m *SonicBackend) checkBreakoutStarted(ctx context.Context, before vlanChan
 				return err
 			}
 			if state != "up" {
-				return fmt.Errorf("portmgrd has not set %s up: STATE_DB PORT_TABLE|%s has admin_status %q. Check that portmgrd runs (docker exec swss supervisorctl status)", name, name, state)
+				return fmt.Errorf("portmgrd has not set %s up: STATE_DB PORT_TABLE|%s has admin_status %q. Check that portmgrd runs (docker exec swss supervisorctl status). If it does, somebody set the netdev down, which portmgrd does not correct: run config interface startup %s", name, name, state, name)
 			}
 		}
 		return nil
@@ -481,6 +481,22 @@ func breakoutMissingDefaults(db, want vlanChangeDB, lossless breakoutLosslessRow
 		}
 	}
 	return missing
+}
+
+// breakoutDefaultNames names the default rows for a report; of a CABLE_LENGTH
+// row the fields, because the row also has those of other ports.
+func breakoutDefaultNames(defaults vlanChangeDB) []string {
+	var out []string
+	for _, key := range slices.Sorted(maps.Keys(defaults)) {
+		if !breakoutCableRow(key) {
+			out = append(out, key)
+			continue
+		}
+		for _, field := range slices.Sorted(maps.Keys(defaults[key])) {
+			out = append(out, key+" field "+field)
+		}
+	}
+	return out
 }
 
 // breakoutPresentDefaults lists the rows of want (of a CABLE_LENGTH row the
