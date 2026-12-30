@@ -334,7 +334,8 @@ operator's confirmation.
   `lag_type`. Any other field, such as `mode`, blocks the delete. BGP,
   DHCPRelay and buffer configuration is never deleted by the switchlet: the
   dropped claim is reported as blocked and stays. MLAG, EVPN and EVPNPeer configuration is not deleted either, and reported in the
-  same way. Management and system configuration stays without a report. A dropped Port claim only removes the switchlet's record; the
+  same way. Management and system configuration stays without a report, and [its claim is
+  given up](host-resources.md#deleting-an-object-and-creating-it-again). A dropped Port claim only removes the switchlet's record; the
   port stays as it is. So does a dropped VLAN claim, unless its `SwitchVLAN`
   had `reconcilePolicy: Owned` with `deletionPolicy: Delete`: then the members
   and the VLAN that the operator added are removed. A delete of a VLAN that

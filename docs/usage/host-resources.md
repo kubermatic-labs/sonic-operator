@@ -19,7 +19,7 @@ verified alongside the rest of your switch configuration.
 | Resources per switch | One `SwitchManagement` and one `SwitchSystem` may claim a Switch. |
 | First claim | Refused with `ForeignConflict` when it would change or remove settings that are on the switch. See [Taking over existing settings](#taking-over-existing-settings). |
 | Claim binding | Bound to the switch's name and the setting, not to the Kubernetes object. |
-| Deletion | Orphan. Native configuration is left in place. |
+| Deletion | Orphan. Native configuration is left in place, and the claim ends. See [Deleting an object and creating it again](#deleting-an-object-and-creating-it-again). |
 | Not provided | Command execution, raw database replacement, ownership transfer, delete RPC. |
 
 ## Taking over existing settings
@@ -75,14 +75,39 @@ rows that somebody adds by hand are removed with the next change.
 - NTP and SNMP are claimed separately. If you add `spec.snmp` to a `SwitchSystem` that
   only had `spec.ntp`, that is a first claim of SNMP. So is adding it again after a
   generation without it.
-- The claim is kept in the switch's host journal. It stays when the object is deleted, so
-  an object that you create later for the same switch replaces what is there without a
-  refusal.
+- The claim is kept in the switch's host journal. It ends with the first applied
+  generation that does not have the settings, see [Deleting an object and creating it
+  again](#deleting-an-object-and-creating-it-again).
 - A switch that was managed before this check existed keeps its claims. Upgrading the
   switchlet refuses nothing that it has applied before. One case cannot be told apart:
   if a release without this check rolled back the generation that added `spec.ntp` to a
   `SwitchSystem`, or if `spec.ntp` or `spec.snmp` was removed from one, that part still
   counts as claimed at the first change after the upgrade.
+
+### Deleting an object and creating it again
+
+When you delete a `SwitchSystem` or `SwitchManagement`, its settings stay on the switch.
+The next generation is without them. Once the switch has confirmed it, the settings are
+no longer the operator's: you can change them on the switch by hand, and an object that
+you create later is a first claim. It is refused with `ForeignConflict` if it would change
+or remove anything that is on the switch then, also what the deleted object had set.
+Declare the settings as they are first, and change them once that generation is applied.
+
+- The same happens whenever a generation is without the settings: the object is set to
+  `Observe`, or it is left out because it is invalid, conflicts with another object or
+  refers to a missing Secret (`Compiled` is `False`). To change an SNMP community, change
+  the value in the Secret. Do not delete the Secret and create it again.
+- If the object is deleted and created again before the switch applies a generation
+  without it, it keeps the claim and there is no first claim.
+- If the generation is rolled back, the claim is restored with it.
+- The switch gives up a claim only if its switchlet has `host` in its write ceiling, keeps
+  the [ownership record](switchlet-reference.md#ownership-and-deletes), and can read the
+  settings for a rollback. Otherwise the generation is applied without that and the claim
+  stays. If the settings cannot be read, the switchlet log names the cause.
+  The next generation tries again. An object that you create before that replaces what is
+  on the switch without a refusal.
+- An earlier release never gave up a claim. After the upgrade, the first generation without
+  the settings does.
 
 ## Prerequisites
 
@@ -380,7 +405,9 @@ directory private (0700).
 - **In place already.** A setting that the switch holds for the object and that is
   verified (configuration, runtime, gateway, persistence) is not sent again.
 - **Claims.** A setting that the switch's host record holds for another object is
-  refused (`ConflictingClaim`). The configuration stays when its object is deleted.
+  refused (`ConflictingClaim`). The configuration stays when its object is deleted, and the
+  claim is given up, inside the transaction of the generation that drops it. That
+  generation has the 120-second deadline too.
 - **Unfinished management change.** While the host journal holds a management
   change that awaits its recovery, no generation is applied. The watchdog rolls it back
   at its deadline.

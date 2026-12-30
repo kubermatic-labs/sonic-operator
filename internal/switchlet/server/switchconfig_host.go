@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/ceiling"
 	swerrors "github.com/kubermatic-labs/sonic-operator/internal/switchlet/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/sonic"
@@ -17,7 +19,10 @@ import (
 	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
-const kindManagement = "Management"
+const (
+	kindManagement = "Management"
+	kindSystem     = "System"
+)
 
 // errNoHostEngine: the switchlet keeps no host record (--host-journal-dir), or
 // its host installation is not ready.
@@ -119,11 +124,18 @@ func hostNetworkResult(q host.Request, r host.Result) *pb.NetworkResult {
 	return out
 }
 
-// hostTableGroups returns the table groups a request writes besides the
-// network group, which every plan lists first: its Restore runs last and
-// saves the restored configuration when the saved one changed.
-func hostTableGroups(request *pb.ApplySwitchConfigRequest) []string {
+// hostTableGroups returns the table groups a request writes, or whose claim
+// round releases, besides the network group, which every plan lists first: its
+// Restore runs last and saves the restored configuration when the saved one
+// changed.
+func hostTableGroups(request *pb.ApplySwitchConfigRequest, round *ownershipRound) []string {
 	var management, system bool
+	if round != nil {
+		for _, c := range round.hostReleases {
+			management = management || c.Kind == kindManagement
+			system = system || c.Kind == kindSystem
+		}
+	}
 	for _, e := range request.GetEntries() {
 		switch kind := e.GetNetwork().GetKind(); {
 		case kind == kindManagement:
@@ -226,9 +238,70 @@ func hostTransactionGroups(engine func(context.Context) (*host.Engine, error)) [
 	}
 }
 
-// planGroups returns the table groups of a request, network first.
-func planGroups(request *pb.ApplySwitchConfigRequest) []string {
-	return append([]string{sonic.NetworkTableGroup}, hostTableGroups(request)...)
+// planGroups returns the table groups of a request, network first. The group of
+// a host claim that round releases is among them, so that a rollback, also by
+// the watchdog, restores the claim.
+func planGroups(request *pb.ApplySwitchConfigRequest, round *ownershipRound) []string {
+	return append([]string{sonic.NetworkTableGroup}, hostTableGroups(request, round)...)
+}
+
+// hostReleaseTimeout bounds prepareHostRelease, which runs before the
+// transaction and its deadline.
+const hostReleaseTimeout = 30 * time.Second
+
+// prepareHostRelease selects the claims of the switch's host record that the
+// generation drops. Its transaction releases them, so that an object created
+// later is a first claim and does not replace what somebody changed on the
+// switch meanwhile. The settings stay.
+//
+// The host record itself is compared, not the ownership record: that also finds
+// a claim that an earlier generation dropped and could not release, or dropped
+// under a release that kept it. A kind that the generation claims, for whatever
+// owner, is left alone, and so is an owner the switchlet did not derive: the
+// next object is then refused as claimed by another object.
+//
+// A claim that cannot be released now stays, and does not hold up the
+// generation, which writes no host settings.
+func (s *proxyServer) prepareHostRelease(ctx context.Context, request *pb.ApplySwitchConfigRequest, round *ownershipRound) {
+	if round == nil || round.state() != swtypes.OwnershipKnown || s.hostEngine.Load() == nil || !s.writes.Allows(ceiling.Host) {
+		return
+	}
+	claimed := map[string]bool{}
+	for _, c := range request.GetOwnership().GetClaims() {
+		kind, _, _ := strings.Cut(c, "/")
+		claimed[kind] = true
+	}
+	if claimed[kindManagement] && claimed[kindSystem] {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, hostReleaseTimeout)
+	defer cancel()
+	engine, err := s.resolveHostEngine(ctx)
+	if err == nil {
+		round.hostReleases, err = engine.ReleasableClaims(ctx, func(c host.Claim) bool {
+			return !claimed[c.Kind] && swtypes.IsSwitchletOwner(c.Owner)
+		})
+	}
+	if err != nil {
+		log.Printf("generation %d has no management or no system settings, and the switch may still hold the claim of an earlier generation, which could not be released: %v. Until a later generation releases it, a new object replaces these settings without a check", request.GetGeneration(), err)
+	}
+}
+
+// releaseHostClaims releases claims within the transaction.
+func (s *proxyServer) releaseHostClaims(ctx context.Context, claims []host.Claim) error {
+	if len(claims) == 0 {
+		return nil
+	}
+	engine, err := s.resolveHostEngine(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errNoHostEngine, err)
+	}
+	for _, c := range claims {
+		if err := engine.ReleaseWithin(ctx, c); err != nil {
+			return fmt.Errorf("release the claim of the %s settings: %w", strings.ToLower(c.Kind), err)
+		}
+	}
+	return nil
 }
 
 // writesHost reports whether a generation contains a host entry.

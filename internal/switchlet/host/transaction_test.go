@@ -29,6 +29,8 @@ type systemTransaction struct {
 	engine *txn.Engine
 	clock  *txnTestClock
 	saves  int
+	// dir is the transaction journal.
+	dir string
 }
 
 func newSystemTransaction(t *testing.T) *systemTransaction {
@@ -46,6 +48,7 @@ func newSystemTransaction(t *testing.T) *systemTransaction {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	s.dir = dir
 	s.engine, err = txn.Open(dir, groups, txn.Options{Clock: s.clock, ConfirmSettle: -1, Logf: t.Logf})
 	if err != nil {
 		t.Fatal(err)

@@ -8,8 +8,10 @@
 #
 # 0. The switch has a community that nobody declared. The first claim of SNMP is
 #    refused with ForeignConflict, names the table but not the community, and
-#    changes nothing. The switch keeps the claim of an earlier run of this
-#    scenario; then there is no first claim, and this step is skipped. After the rows are removed by hand, it is applied (1).
+#    changes nothing. A generation without the SwitchSystem gives the claim up,
+#    so this is a first claim on every run. Only if the clean-up of an earlier
+#    run did not get that far, the switch still holds the claim and this step is
+#    skipped. After the rows are removed by hand, it is applied (1).
 # 1. A SwitchSystem sets a read-only community and an SNMPv3 user (authPriv)
 #    from a Secret. The generation is applied and saved, and snmpd answers an
 #    SNMP GET with these credentials.
@@ -384,8 +386,10 @@ refused() {
   g="$(sc '{.metadata.generation}')"
   [[ -n "${g}" && "${g}" != "${gen}" && "$(sc '{.status.failedGeneration}')" == "${g}" ]]
 }
-claims="$(sl::args_value host-journal-dir "${args[@]}")/native-runtime/system.claims.json"
-claimed="$(vlab::ssh "${SL_IP}" "sudo grep -qs snmp '${claims}' && echo yes || echo no" | tr -d '\r')"
+# host.json has the claim, system.claims.json the parts of it; the second
+# file stays when the claim is given up.
+journal="$(sl::args_value host-journal-dir "${args[@]}")"
+claimed="$(vlab::ssh "${SL_IP}" "sudo grep -qs '\"system\"' '${journal}/host.json' && sudo grep -qs snmp '${journal}/native-runtime/system.claims.json' && echo yes || echo no" | tr -d '\r')"
 if [[ "${claimed}" == yes ]]; then
   vlab::log "0. ${SL_SW}: skipped, SNMP is claimed since an earlier run"
 else
