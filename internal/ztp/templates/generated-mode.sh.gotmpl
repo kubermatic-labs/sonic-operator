@@ -37,7 +37,7 @@ EOF
 systemctl daemon-reload
 systemctl enable --now onieboot.mount
 systemctl enable --now sonic-operator-onie-install.service
-{{ end }}{{ template "first-boot-check" . }}{{ if .UnifiedFRR }}{{ template "frr-mode-check" }}{{ end }}{{ template "first-boot-ports" }}{{ if .Breakouts }}{{ template "breakouts" . }}{{ end }}
+{{ end }}{{ template "old-agent-check" }}{{ template "first-boot-check" . }}{{ if .UnifiedFRR }}{{ template "frr-mode-check" }}{{ end }}{{ template "first-boot-ports" }}{{ if .Breakouts }}{{ template "breakouts" . }}{{ end }}
 config hostname {{ shellQuote .Hostname }}
 # Persist only the hostname (and the FRR mode of the base configuration, if
 # declared). Saving the whole running configuration would also

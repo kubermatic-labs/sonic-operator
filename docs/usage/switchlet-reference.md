@@ -39,6 +39,10 @@ access](#sonic-container-access).
 
 The `--switchlet` flags are described in [Flags](switchlet.md#flags).
 
+`sonic-operator-switchlet migrate check|run|restore` starts no switchlet. It moves a
+switch from the agent of v0.2.0-beta.1, see [Upgrading a switch with the old
+agent](provisioning.md#upgrading-a-switch-with-the-old-agent).
+
 Keep journal directories across switchlet restarts. They are used to recover
 interrupted operations and to track ownership; never delete them to force
 recovery.

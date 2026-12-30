@@ -204,8 +204,8 @@ spec:
    manager's log for errors.
 5. Upgrade the switchlets that already run: see
    [Switchlet upgrade](/site-artifacts#switchlet-upgrade). Switches that
-   v0.2.0-beta.1 or earlier installed cannot be upgraded this way, nor by running
-   ZTP again. Reinstall them, see [Upgrading a
+   v0.2.0-beta.1 or earlier installed cannot be upgraded this way, nor by only
+   running ZTP again. Migrate or reinstall them, see [Upgrading a
    switch with the old agent](/usage/provisioning#upgrading-a-switch-with-the-old-agent).
 
 Switches keep their configuration while the manager is away, and a generation in
