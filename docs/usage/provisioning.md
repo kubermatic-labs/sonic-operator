@@ -697,8 +697,9 @@ covered. [Reinstall](#reinstall-a-switch) them through ONIE. That also works for
 every other switch.
 
 > [!WARNING]
-> The migration is tested in the virtual lab, not yet on hardware. Start with a
-> switch whose loss is harmless, and have console access.
+> The migration is tested in the virtual lab and on a hardware switch, including a
+> reboot, but not on every switch model. Start with a switch whose loss is
+> harmless, and have console access.
 
 The new ZTP script refuses a switch that still has the old agent, on which a
 process of it runs (in a container, for example), or whose migration is not
