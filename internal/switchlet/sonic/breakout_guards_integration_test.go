@@ -55,6 +55,8 @@ func TestBreakoutApplyStopsAtForeignRows(t *testing.T) {
 			{"BUFFER_PG|Ethernet0|0", map[string]string{"profile": "custom"}},
 			{"BUFFER_PG|Ethernet0|6", map[string]string{"profile": "pg_lossless_100000_5m_profile"}},
 			{"BUFFER_PG|Ethernet0|3-4", map[string]string{"profile": "pg_lossless_100000_300m_profile"}},
+			// The profile of the new speed: buffermgrd cannot have written it yet.
+			{"BUFFER_PG|Ethernet0|3-4", map[string]string{"profile": "pg_lossless_25000_5m_profile"}},
 			{"PORT_QOS_MAP|Ethernet0", nil},
 			{"PORT|Ethernet0", map[string]string{"description": "changed"}},
 			{"PORT|Ethernet99", map[string]string{"lanes": "99", "description": "Ethernet0"}},
