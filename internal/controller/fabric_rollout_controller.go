@@ -1325,7 +1325,7 @@ func (r *FabricRolloutReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 			supported = reportedDriver(sc).SupportedSchemaVersions
 		}
 		version, _ := selectSchemaVersion(supported)
-		in.inputs[name] = compileInputs(version, append(sources[name], baseConfigurationSource(sw)...))
+		in.inputs[name] = compileInputs(version, append(sources[name], baseConfigurationSource(sw, in.configs[name])...))
 	}
 	mlags := &api.SwitchMLAGList{}
 	if err := r.List(ctx, mlags); err != nil {

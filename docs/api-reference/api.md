@@ -170,7 +170,7 @@ _Appears in:_
 
 
 
-BaseBreakout is the layout of one parent port at first boot.
+BaseBreakout is the layout of one parent port.
 
 
 
@@ -188,7 +188,7 @@ _Appears in:_
 
 
 BaseConfiguration is configuration that has to be in place before the
-switch applies its first SwitchConfig, and that SwitchConfig does not carry.
+switch applies its first SwitchConfig.
 
 
 
@@ -198,7 +198,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `frrMode` _[FRRMode](#frrmode)_ | FRRMode sets the FRR mode at first boot. Unified runs frrcfgd, which the<br />default BGP backend needs. A switch that is not in this mode and already<br />has routing configuration, or has run its switchlet, is refused and left<br />unchanged. If omitted, the mode is left as it is. |  | Enum: [Unified] <br /> |
-| `breakouts` _[BaseBreakout](#basebreakout) array_ | Breakouts sets the layout of parent ports at first boot. The switch<br />refuses a mode its platform does not have, and a parent port that is<br />already configured or not in this layout once its switchlet has run, and<br />is left unchanged. A port that is not listed keeps its layout. |  | MaxItems: 256 <br /> |
+| `breakouts` _[BaseBreakout](#basebreakout) array_ | Breakouts sets the layout of parent ports at first boot. The switch<br />refuses a mode its platform does not have, and a parent port that is<br />already configured or not in this layout once its switchlet has run, and<br />is left unchanged. A port that is not listed keeps its layout.<br />A switchlet that reports the capability breakout, because its write<br />ceiling has that group, also applies later changes: one parent port at a<br />time, and only while nothing else is configured on it. New ports are<br />admin down. For other switches, a later change has no effect until the<br />switch is reinstalled. |  | MaxItems: 256 <br /> |
 
 
 #### BufferName

@@ -71,6 +71,9 @@ type compileSource struct {
 	// verifySubnetMapping). Only such mappings can be selected by a
 	// mappingSelector.
 	SubnetProduct bool
+	// Breakouts is set for the base configuration of a switch whose
+	// switchlet applies port breakouts (see baseConfigurationSource).
+	Breakouts bool
 }
 
 // compileOutcome is the result for one source object.
@@ -1209,6 +1212,7 @@ func (c *compiler) assemble(schemaVersion int32) api.SwitchConfigSpec {
 		// ZTP set the mode; no delivery writes it, so it is not claimed.
 		c.ensureSystem().FRRMode = mode
 	}
+	spec.Breakouts = c.breakouts()
 	spec.System = c.system
 	spec.Management = c.management
 
