@@ -18,11 +18,12 @@
 #    writes the rows `config interface breakout` writes, and saves them;
 # 3. it merges the port again and gets the rows from before;
 # 4. it splits the port and is killed after it deleted the old port and before
-#    it added the new ones (swss is paused meanwhile, so it waits for
-#    orchagent). STATE_DB then gets rows for the old and a new port as xcvrd
-#    writes them for a port that is gone (SONiC-VS runs no xcvrd). The rollback watchdog restores the port without the switchlet,
-#    and config_db.json does not change. The switchlet reports the generation as
-#    failed when it is back;
+#    it added the new ones. orchagent is stopped from the shutdown of the port
+#    until then, so the switchlet waits for it. STATE_DB then gets rows for the
+#    old and a new port as xcvrd writes them for a port that is gone (SONiC-VS
+#    runs no xcvrd). The rollback watchdog restores the port without the
+#    switchlet, and config_db.json does not change. The switchlet reports the
+#    generation as failed when it is back;
 # 5. it splits the port and the leaf is reset without a shutdown (sysrq) between
 #    the verification and the confirmation. The leaf boots with the old port, the
 #    transaction is rolled back, and the generation is then applied and saved;
@@ -386,8 +387,8 @@ cleanup() {
   set +e
   # Two sessions: a shell that names the files would match the pattern.
   vlab::ssh "${ip}" "sudo pkill -f 'vlab-[0]47-(kill|watch)'" >/dev/null 2>&1
-  vlab::ssh "${ip}" "sudo rm -f /tmp/vlab-047-watch.py ${WATCH_LOG} ${KILL_LOG} ${EVIDENCE}" >/dev/null 2>&1
-  [[ -z "${paused}" ]] || vlab::ssh "${ip}" "docker unpause swss" >/dev/null 2>&1
+  vlab::ssh "${ip}" "sudo rm -f /tmp/vlab-047-watch.py ${WATCH_LOG} ${KILL_LOG} ${KILL_LOG}.py ${KILL_LOG}.err ${EVIDENCE}" >/dev/null 2>&1
+  [[ -z "${paused}" ]] || vlab::ssh "${ip}" "sudo pkill -CONT -x orchagent" >/dev/null 2>&1
   kubectl patch switch "${sw}" --type=json -p '[{"op": "remove", "path": "/spec/baseConfiguration"}]' >/dev/null 2>&1
   switchlet_start
   [[ -z "${stale}" ]] || db STATE_DB HDEL "'PORT_TABLE|${children[1]}'" NPU_SI_SETTINGS_SYNC_STATUS >/dev/null 2>&1
@@ -520,28 +521,42 @@ saved="$(vlab::keep_saved_config "${ip}")"
 watch_start
 since="$(vlab::ssh "${ip}" "date '+%Y-%m-%d %H:%M:%S'" | tr -d '\r')"
 vlab::ssh "${ip}" "sudo install -d -m 0755 ${NO_RESTART} && printf '[Service]\\nRestart=no\\n' | sudo tee ${NO_RESTART}/vlab-047.conf >/dev/null && sudo systemctl daemon-reload"
-killer="for _ in \$(seq 1 3000); do
-  if [ \"\$(sonic-db-cli CONFIG_DB EXISTS 'PORT|${port}')\" = 0 ] && ! sonic-db-cli CONFIG_DB EXISTS 'PORT|${children[1]}' | grep -qx 1; then
-    systemctl kill -s KILL ${SL_UNIT}
-    sleep 1
-    echo \"killed parent \$(sonic-db-cli CONFIG_DB EXISTS 'PORT|${port}') child \$(sonic-db-cli CONFIG_DB EXISTS 'PORT|${children[1]}') \$(grep -o '\"phase\":\"[A-Za-z]*\"' ${TXN_DIR}/journal.json | head -n 1)\"
-    exit 0
-  fi
-  sleep 0.1
-done
-echo timeout"
 paused=yes
-vlab::ssh "${ip}" "docker pause swss" >/dev/null
-vlab::ssh "${ip}" "sudo rm -f ${KILL_LOG}; sudo setsid nohup bash -c $(printf '%q' "# vlab-047-kill
-${killer}") >${KILL_LOG} 2>&1 </dev/null & disown; sleep 1; true"
+vlab::ssh "${ip}" "sudo rm -f ${KILL_LOG}; sudo tee ${KILL_LOG}.py >/dev/null" <<'EOF'
+# Stops orchagent once SONiC has shut the port down, so that it does not remove
+# the port, and kills the switchlet once it has deleted the port.
+import json, subprocess, sys, time
+import redis
+parent, child, unit, journal = sys.argv[1:]
+config, appl = (redis.Redis(host="127.0.0.1", db=n, decode_responses=True) for n in (4, 0))
+sub = appl.pubsub(ignore_subscribe_messages=True)
+sub.subscribe("__keyspace@0__:PORT_TABLE:" + parent, "__keyspace@4__:PORT|" + parent)
+print("listening", file=sys.stderr, flush=True)
+stopped, end = False, time.time() + 300
+while time.time() < end:
+    m = sub.get_message(timeout=1)
+    if not m:
+        continue
+    if "PORT_TABLE" in m["channel"]:
+        if not stopped and appl.hget("PORT_TABLE:" + parent, "admin_status") == "down":
+            subprocess.check_call(["pkill", "-STOP", "-x", "orchagent"])
+            stopped = True
+    elif m["data"] == "del":
+        subprocess.check_call(["systemctl", "kill", "-s", "KILL", unit])
+        time.sleep(1)
+        print("killed parent %d child %d stopped %s phase %s" % (config.exists("PORT|" + parent), config.exists("PORT|" + child), stopped, json.load(open(journal)).get("phase")), flush=True)
+        sys.exit(0)
+print("timeout", flush=True)
+EOF
+vlab::ssh "${ip}" "sudo setsid nohup python3 ${KILL_LOG}.py '${port}' '${children[1]}' ${SL_UNIT} ${TXN_DIR}/journal.json >${KILL_LOG} 2>${KILL_LOG}.err </dev/null & disown; for _ in \$(seq 1 30); do grep -q listening ${KILL_LOG}.err && exit 0; sleep 1; done; cat ${KILL_LOG}.err >&2; exit 1" || fail "4. the script that kills the switchlet does not run"
 want "${four}"
 killed() { vlab::ssh "${ip}" "grep -q . ${KILL_LOG}"; }
 vlab::wait_for 300 2 "the switchlet to be killed between the ports" killed || fail "4. the switchlet deleted no port: $(sc_message)"
-vlab::ssh "${ip}" "docker unpause swss" >/dev/null
+vlab::ssh "${ip}" "sudo pkill -CONT -x orchagent" >/dev/null
 paused=""
 start=${SECONDS}
 evidence="$(vlab::ssh "${ip}" "cat ${KILL_LOG}" | tr -d '\r')"
-[[ "${evidence}" == 'killed parent 0 child 0 "phase":"Applying"' ]] || fail "4. the switchlet was not killed between the ports: ${evidence}"
+[[ "${evidence}" == 'killed parent 0 child 0 stopped True phase Applying' ]] || fail "4. the switchlet was not killed between the ports: ${evidence}"
 unlisted() { [[ "$(db STATE_DB EXISTS "'PORT_TABLE|${port}'")" == 0 ]]; }
 vlab::wait_for 60 2 "SONiC to remove ${port}" unlisted || fail "4. SONiC did not remove ${port}"
 stale=yes
