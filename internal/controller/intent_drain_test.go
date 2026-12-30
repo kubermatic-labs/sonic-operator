@@ -308,6 +308,35 @@ var _ = Describe("A deleted Subnet whose ports the switchlet removes", func() {
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: e.subnet}, &api.Subnet{}))).To(BeTrue())
 	})
 
+	It("names a pause that was set after the emptied generation was written", func() {
+		e := setup(11)
+		Expect(k8sClient.Delete(ctx, subnet(e.subnet))).To(Succeed())
+		e.reconcile()
+		e.switchlet.compile()
+		pause := func(paused bool) {
+			GinkgoHelper()
+			sw := &api.Switch{}
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: e.sw}, sw)).To(Succeed())
+			sw.Spec.Paused = paused
+			Expect(k8sClient.Update(ctx, sw)).To(Succeed())
+		}
+		message := func() string {
+			GinkgoHelper()
+			return meta.FindStatusCondition(subnet(e.subnet).Status.Conditions, api.IntentConditionCompiled).Message
+		}
+		Expect(e.reconcile().RequeueAfter).To(BeNumerically(">", 0))
+		Expect(message()).NotTo(ContainSubstring("spec.paused"))
+		pause(true)
+		e.switchlet.compile()
+		Expect(meta.FindStatusCondition(e.get().Status.Conditions, api.SwitchVLANConditionHeld)).To(BeNil(), "nothing new is held")
+		Expect(e.reconcile().RequeueAfter).To(BeNumerically(">", 0), "the Subnet waits")
+		Expect(message()).To(And(ContainSubstring("spec.paused"), ContainSubstring("Fix the cause")))
+		pause(false)
+		e.switchlet.apply()
+		e.reconcile()
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: e.subnet}, &api.Subnet{}))).To(BeTrue())
+	})
+
 	It("releases at the time limit while the SwitchConfig is held back, and says why the port is left", func() {
 		e := setup(10)
 		Expect(k8sClient.Delete(ctx, subnet(e.subnet))).To(Succeed())

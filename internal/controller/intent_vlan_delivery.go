@@ -28,6 +28,9 @@ type vlanDelivery struct {
 	// config is the SwitchConfig of the switch, whose status holds the
 	// switchlet's report, or nil when there is none.
 	config *api.SwitchConfig
+	// paused: the Switch has spec.paused. Only messages use it: a generation
+	// that was written before the pause has no Held condition.
+	paused bool
 }
 
 // vlanDelivery returns the delivery of the switch named name. A switch that
@@ -44,7 +47,7 @@ func (c *IntentCompiler) vlanDelivery(ctx context.Context, name string) (vlanDel
 		}
 		sc = nil
 	}
-	return vlanDelivery{removes: switchletCapable(sc, api.SwitchConfigCapabilityVLANOwnership), config: sc}, nil
+	return vlanDelivery{removes: switchletCapable(sc, api.SwitchConfigCapabilityVLANOwnership), config: sc, paused: sw.Spec.Paused}, nil
 }
 
 // vlanWritePath names, in messages, what cannot remove a member (!removes).
@@ -138,6 +141,18 @@ func (d vlanDelivery) drainState(v *api.SwitchVLAN) vlanDrain {
 		}
 	}
 	return drainPending
+}
+
+// waitCause says, for messages, why the SwitchVLAN does not reach the switch
+// for now, or "".
+func (d vlanDelivery) waitCause(v *api.SwitchVLAN) string {
+	if why := heldBack(v); why != "" {
+		return "the SwitchConfig of the switch is held back: " + why
+	}
+	if d.paused {
+		return "the Switch is paused, spec.paused: its switchlet starts no new generation"
+	}
+	return ""
 }
 
 // switchletVLANsChanged passes the SwitchConfig updates that can prove that

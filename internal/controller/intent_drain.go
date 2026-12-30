@@ -117,9 +117,9 @@ func (r *SubnetReconciler) drainSubnetVLANs(ctx context.Context, owner intentOwn
 			continue
 		case drainPending:
 			wait := fmt.Sprintf("the switch %s to confirm the removal of %s from SwitchVLAN %s", sw, memberNames(owner.recorded[sw]), v.Name)
-			if why := heldBack(v); why != "" {
+			if why := delivery.waitCause(v); why != "" {
 				held = true
-				wait += fmt.Sprintf(" (the SwitchConfig of the switch is held back: %s)", why)
+				wait += " (" + why + ")"
 			}
 			waiting = append(waiting, wait)
 			continue
@@ -153,15 +153,15 @@ func (r *SubnetReconciler) drainSubnetVLANs(ctx context.Context, owner intentOwn
 	return true, nil
 }
 
-// drainMessage says what a deleted Subnet waits for, and until when. held: the
-// SwitchConfig of at least one of the switches is held back.
+// drainMessage says what a deleted Subnet waits for, and until when. held: at
+// least one of the switches is paused, or its SwitchConfig is held back.
 func drainMessage(waiting []string, held bool, until time.Time) string {
 	sort.Strings(waiting)
 	// What to do comes first: a long cause is cut at the end of the message.
 	message := fmt.Sprintf("The Subnet is being deleted: its ports leave the switch through the SwitchConfig delivery first. "+
 		"After %s it releases its SwitchVLANs with the ports that are left, as without delivery", until.UTC().Format(time.RFC3339))
 	if held {
-		message += ". No change reaches a switch whose SwitchConfig is held back. Fix the cause before that time; " +
+		message += ". No change reaches a switch that is paused or whose SwitchConfig is held back. Fix the cause before that time; " +
 			"otherwise the ports stay on the switch, and the VLAN ID and the ports stay blocked until the VLAN is removed from the switch and the released SwitchVLAN is deleted by hand"
 	}
 	return message + ". Waiting for " + strings.Join(waiting, "; ")

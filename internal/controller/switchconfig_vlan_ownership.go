@@ -88,9 +88,12 @@ func setVLANDowngraded(v *api.SwitchVLAN, sw *api.Switch, sc *api.SwitchConfig) 
 // setVLANHeld sets the Held condition of a SwitchVLAN: True while the whole
 // SwitchConfig is held back, False when the SwitchVLAN itself is left out. It
 // follows from the outcome of the SwitchVLAN, never from a reason, so a new
-// reason needs no change here: reject and the staged rollout pass the outcome
-// of the object besides the reason of the hold. compiled is the Compiled
-// condition that is written with it.
+// reason needs no change here. That holds only as long as the caller passes the
+// object's own outcome apart from the reason of the hold, as reject, holdBack
+// and pauseHold do. A hold that sets Compiled to false in result.Outcomes would
+// look like a SwitchVLAN that is left out, and would end the wait of a deleted
+// Subnet (drainState). compiled is the Compiled condition that is written with
+// it.
 func setVLANHeld(v *api.SwitchVLAN, outcome compileOutcome, compiled metav1.Condition, objects *switchletObjects) {
 	held := metav1.Condition{Type: api.SwitchVLANConditionHeld, Status: metav1.ConditionTrue, Reason: objects.heldReason, Message: truncateMessage(objects.heldMessage), ObservedGeneration: v.Generation}
 	switch {

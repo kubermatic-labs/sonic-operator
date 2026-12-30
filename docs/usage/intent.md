@@ -174,10 +174,12 @@ The Subnets' `SwitchVLAN`s have reconcile policy [`Owned`](/usage/vlans#removing
 
   #### When the switch's configuration is held back
 
-  The compiler can hold back the whole `SwitchConfig` of a switch for a reason that has nothing to do with the deleted Subnet: for example `SwitchConfigTooLarge`, `SecretConflict`, an unsupported schema version, a Secret that [cannot be read](/usage/host-resources#when-a-secret-cannot-be-read), a paused switch or a staged rollout. The emptied `SwitchVLAN` then has the condition `Held=True` with the reason and message of the hold.
+  The compiler can hold back the whole `SwitchConfig` of a switch for a reason that has nothing to do with the deleted Subnet: for example `SwitchConfigTooLarge`, `SecretConflict`, an unsupported schema version, a Secret that [cannot be read](/usage/host-resources#when-a-secret-cannot-be-read), a switch that was [paused](/usage/switch-pause) before the change, or a staged rollout. The emptied `SwitchVLAN` then has the condition `Held=True` with the reason and message of the hold.
+
+  If `spec.paused` is set only after the compiler wrote the change and before the switchlet started it, the `SwitchVLAN` has no `Held` condition. The Subnet's message still names the pause, but the annotation after the timeout does not. Check `spec.paused` of the `Switch` in that case.
 
   - **While the Subnet waits**, the message of its `Compiled` condition names the switch, the cause and the time at which it stops waiting. Fix the cause before that time: the ports then leave the switch and the deletion finishes by itself.
-  - **After 10 minutes** the Subnet goes, and its `SwitchVLAN` is released with the ports, as described above. The annotation `sonic.k8c.io/intent-released` names the cause of the hold. The ports stay on the switch, also when the hold ends later, and the VLAN ID and the ports stay blocked. Remove the VLAN from the switch, then a member of the release group deletes the released `SwitchVLAN`.
+  - **After 10 minutes** the Subnet goes, and its `SwitchVLAN` is released with the ports, as described above. The annotation `sonic.k8c.io/intent-released` names the cause of the hold if the `SwitchVLAN` had `Held=True`. The ports stay on the switch, also when the hold ends later, and the VLAN ID and the ports stay blocked. Remove the VLAN from the switch, then a member of the release group deletes the released `SwitchVLAN`.
 
   ```sh
   kubectl get subnet <name> -o jsonpath='{.status.conditions[?(@.type=="Compiled")].message}'
