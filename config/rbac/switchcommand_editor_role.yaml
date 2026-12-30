@@ -5,7 +5,8 @@
 # SwitchCommand is what runs a command on it, so bind this role only to
 # operators who may do that, in the sonic-switches namespace (a RoleBinding)
 # or everywhere (a ClusterRoleBinding). It also reads what kubectl sonic
-# status and diff show. Reboot additionally needs the write ceiling group
+# status and diff show, and the SwitchVLANs that kubectl sonic claim names.
+# Reboot additionally needs the write ceiling group
 # reboot on the switch itself. Every write is recorded in the API audit log
 # with the user who made it.
 #
@@ -16,7 +17,9 @@
 # the optional admission policy config/switchcommand-reboot (Kubernetes 1.30
 # or later) and bind switchcommand-reboot-role to those who may reboot.
 # For ReleaseClaims (kubectl sonic release) the same is
-# config/switchcommand-release and switchcommand-release-role.
+# config/switchcommand-release and switchcommand-release-role, and for
+# ClaimVLANs (kubectl sonic claim) config/switchcommand-claim and
+# switchcommand-claim-role.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -43,6 +46,7 @@ rules:
   - switchcommands/status
   - switchconfigs
   - switches
+  - switchvlans
   verbs:
   - get
   - list

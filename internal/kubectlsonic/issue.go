@@ -2,10 +2,10 @@
 
 // Package kubectlsonic is the kubectl sonic plugin: fleet and per-switch
 // status, the diff of desired against running configuration, and one-off
-// commands. It reads Switches, SwitchConfigs and SwitchCommands, and the
-// only object it ever writes is a switch's SwitchCommand: every command goes
-// through kube-apiserver, so RBAC decides who may run it and the audit log
-// records who did. It never connects to a switch.
+// commands. It reads Switches, SwitchConfigs, SwitchCommands and, for a claim,
+// SwitchVLANs, and the only object it ever writes is a switch's SwitchCommand:
+// every command goes through kube-apiserver, so RBAC decides who may run it and
+// the audit log records who did. It never connects to a switch.
 package kubectlsonic
 
 import (

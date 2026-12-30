@@ -20,7 +20,11 @@ Use another page for:
   switch](/installation/first-switch);
 - a switch without `/etc/sonic/config_db.json`: see [First
   boot](/usage/provisioning#first-boot). The script stops there, unless SONiC's
-  ZTP is active.
+  ZTP is active;
+- a switch with `sonic-operator-agent`, the agent of v0.2.0-beta.1 or earlier: see
+  [Upgrading a switch with the old
+  agent](/usage/provisioning#upgrading-a-switch-with-the-old-agent). The script
+  refuses it.
 
 ## 1. Before you start
 

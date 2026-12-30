@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
-	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
 )
 
 const (
@@ -395,7 +394,7 @@ func TestBreakoutsKnowTheTransactionJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `"` + host.FleetTransactionJournalDir + `/journal.json"`; !strings.Contains(string(data), want) {
+	if want := journalsLine; !strings.Contains(string(data), want) {
 		t.Errorf("the template does not contain %s", want)
 	}
 }
