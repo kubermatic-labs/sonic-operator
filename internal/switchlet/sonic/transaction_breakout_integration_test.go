@@ -50,11 +50,14 @@ type fakeOrchagent struct {
 	// them again when it is up, as on Mellanox and Barefoot.
 	reclaims bool
 	stopped  bool
-	// late: portmgrd has not subscribed to CONFIG_DB when the first ports are
-	// deleted, and so does not learn of that.
-	late     bool
-	portmgrd *redis.PubSub
-	deleted  map[string]bool
+	// late is how many operations of the switchlet it takes until portmgrd
+	// runs. Until then ports do not follow CONFIG_DB. It does not learn that
+	// ports were deleted before (missed).
+	late            int
+	portmgrd        *redis.PubSub
+	missed, deleted map[string]bool
+	// starting: SONiC has not initialized its ports.
+	starting bool
 	// onTick, if set, runs after every operation of the switchlet, before
 	// SONiC does something.
 	onTick func()
@@ -107,8 +110,16 @@ func (o *fakeOrchagent) restart() {
 		}
 	}
 	o.ports, o.stopped = map[string]*fakePort{}, false
+	if !o.starting {
+		o.must(o.dbs["APPL_DB"].HSet(context.Background(), "PORT_TABLE:PortInitDone", "lanes", "0"))
+	}
+	late := o.late
+	o.late = 0 // portsyncd takes the ports of CONFIG_DB at its start.
 	o.mu.Unlock()
 	o.tick()
+	o.mu.Lock()
+	o.late = late
+	o.mu.Unlock()
 }
 
 func (o *fakeOrchagent) Now() (txn.BootTime, error) {
@@ -119,21 +130,11 @@ func (o *fakeOrchagent) Now() (txn.BootTime, error) {
 
 // notified reports whether portmgrd knows that PORT|name was deleted.
 func (o *fakeOrchagent) notified(name string) bool {
-	if !o.late {
-		return true
+	if o.late > 0 {
+		return false
 	}
-	ctx := context.Background()
-	config := o.dbs["CONFIG_DB"]
-	if o.portmgrd == nil {
-		o.must(config.ConfigSet(ctx, "notify-keyspace-events", "KEA"))
-		o.portmgrd, o.deleted = config.PSubscribe(ctx, fmt.Sprintf("__keyspace@%d__:PORT|*", config.Options().DB)), map[string]bool{}
-		o.t.Cleanup(func() { _ = o.portmgrd.Close() })
-		if _, err := o.portmgrd.Receive(ctx); err != nil {
-			o.t.Fatal(err)
-		}
-	}
-	for !o.deleted[name] {
-		message, err := o.portmgrd.ReceiveTimeout(ctx, time.Millisecond)
+	for o.missed[name] && !o.deleted[name] {
+		message, err := o.portmgrd.ReceiveTimeout(context.Background(), time.Millisecond)
 		if err != nil {
 			return false
 		}
@@ -143,6 +144,23 @@ func (o *fakeOrchagent) notified(name string) bool {
 		}
 	}
 	return true
+}
+
+// startPortmgrd subscribes portmgrd to CONFIG_DB, which has the ports config.
+func (o *fakeOrchagent) startPortmgrd(config map[string]map[string]string) {
+	ctx, db := context.Background(), o.dbs["CONFIG_DB"]
+	o.must(db.ConfigSet(ctx, "notify-keyspace-events", "KEA"))
+	o.portmgrd = db.PSubscribe(ctx, fmt.Sprintf("__keyspace@%d__:PORT|*", db.Options().DB))
+	o.t.Cleanup(func() { _ = o.portmgrd.Close() })
+	if _, err := o.portmgrd.Receive(ctx); err != nil {
+		o.t.Fatal(err)
+	}
+	o.missed, o.deleted = map[string]bool{}, map[string]bool{}
+	for name := range o.ports {
+		if config[name] == nil {
+			o.missed[name] = true
+		}
+	}
 }
 
 // tick lets SONiC work for a moment.
@@ -161,6 +179,11 @@ func (o *fakeOrchagent) tick() {
 	for _, key := range keys {
 		if config[strings.TrimPrefix(key, "PORT|")], err = o.dbs["CONFIG_DB"].HGetAll(ctx, key).Result(); err != nil {
 			o.t.Fatal(err)
+		}
+	}
+	if o.late > 0 {
+		if o.late--; o.late == 0 {
+			o.startPortmgrd(config)
 		}
 	}
 	for name, port := range o.ports {
@@ -185,6 +208,9 @@ func (o *fakeOrchagent) tick() {
 			o.must(o.dbs["APPL_DB"].HSet(ctx, "PORT_TABLE:"+name, "pre1", "0x2"))
 			o.must(o.dbs["STATE_DB"].HSet(ctx, "PORT_TABLE|"+name, "NPU_SI_SETTINGS_SYNC_STATUS", "NPU_SI_SETTINGS_DEFAULT"))
 		}
+	}
+	if o.late > 0 {
+		return
 	}
 	for _, name := range slices.Sorted(maps.Keys(config)) {
 		fields := config[name]
@@ -220,6 +246,11 @@ func (o *fakeOrchagent) tick() {
 			appl["admin_status"] = "down"
 		}
 		o.must(o.dbs["APPL_DB"].HSet(ctx, "PORT_TABLE:"+name, appl))
+		mtu := fields["mtu"]
+		if mtu == "" {
+			mtu = portmgrdDefaultMTU
+		}
+		o.must(o.dbs["STATE_DB"].HSet(ctx, "PORT_TABLE|"+name, "mtu", mtu))
 		if o.reclaims {
 			o.buffers(name, fields)
 		}
@@ -308,7 +339,7 @@ func newBreakoutSwitch(t *testing.T, db *redis.Client, config vlanChangeDB) *bre
 	t.Helper()
 	config = cloneVLANChangeDB(config)
 	delete(config, configDBInitialized)
-	s := &breakoutSwitch{txn: t.TempDir(), artifacts: t.TempDir(), platform: breakoutTestPlatform, timing: breakoutTiming{poll: time.Millisecond, removal: 500 * time.Millisecond, remind: 50 * time.Millisecond, converge: 500 * time.Millisecond, oids: 100 * time.Millisecond, pass: time.Second}}
+	s := &breakoutSwitch{txn: t.TempDir(), artifacts: t.TempDir(), platform: breakoutTestPlatform, timing: breakoutTiming{poll: time.Millisecond, stop: 500 * time.Millisecond, removal: 500 * time.Millisecond, remind: 50 * time.Millisecond, converge: 500 * time.Millisecond, oids: 100 * time.Millisecond, pass: time.Second}}
 	if err := errors.Join(os.Chmod(s.txn, 0o700), os.Chmod(s.artifacts, 0o700)); err != nil {
 		t.Fatal(err)
 	}
@@ -535,6 +566,7 @@ func TestBreakoutRestoreStopsAtForeignRows(t *testing.T) {
 		{key: "SOMETHING_NEW|x", field: "y", value: "etp1b"},
 		{key: "BUFFER_PG|Ethernet1|0", field: "profile", value: "custom"},
 		{key: "BUFFER_PG|Ethernet0|3-4", field: "profile", value: "custom"},
+		{key: "BUFFER_PG|Ethernet1|6", field: "profile", value: "pg_lossless_25000_5m_profile"},
 		{key: "PORT_QOS_MAP|Ethernet1", field: "pfc_enable", value: "3,4", undo: func(ctx context.Context) error {
 			return db.HDel(ctx, "PORT_QOS_MAP|Ethernet1", "pfc_enable").Err()
 		}},
@@ -691,8 +723,8 @@ func TestBreakoutFirstWriteThatDidNotHappen(t *testing.T) {
 	if err := l.m.ApplyPortBreakout(txn.Within(t.Context())); !errors.Is(err, txn.ErrNotReady) {
 		t.Fatalf("apply: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(r.txn, breakoutProgressFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the record of a write that did not happen is still there: %v", err)
+	if progress, err := (breakoutProgressStore{dir: r.txn}).read(); err != nil || progress.Started {
+		t.Fatalf("the record of a write that did not happen is still there: %+v %v", progress, err)
 	}
 	if got := db.HGet(t.Context(), "PORT|Ethernet0", "admin_status").Val(); got != "down" {
 		t.Fatalf("admin_status %q", got)

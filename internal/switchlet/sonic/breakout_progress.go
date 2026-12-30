@@ -28,8 +28,8 @@ type breakoutProgress struct {
 	Version int `json:"version"`
 	// Snapshot is the ID of the restore point it belongs to.
 	Snapshot string `json:"snapshot"`
-	// Started: the apply may have written to CONFIG_DB. Without it there is
-	// nothing to undo.
+	// Started: the apply may have written to CONFIG_DB. The snapshot stores
+	// the file without it, and then there is nothing to undo.
 	Started bool `json:"started"`
 	// BootID and OIDs are the SAI OIDs of the ports the rollback deletes, and
 	// the boot they are from. SONiC forgets the OID of a port when it removes
@@ -43,11 +43,12 @@ type breakoutProgressStore struct{ dir string }
 
 func (s breakoutProgressStore) path() string { return filepath.Join(s.dir, breakoutProgressFile) }
 
-// load returns the progress of the restore point id. A missing file, or one of
-// another transaction, is the zero progress. A file that cannot be read or
+// load returns the progress of the restore point id. If the file is
+// missing or of another transaction, the record is lost: the snapshot wrote
+// one. The progress then has no Snapshot. A file that cannot be read or
 // understood is an error: it may say that ports were changed.
 func (s breakoutProgressStore) load(id string) (breakoutProgress, error) {
-	empty := breakoutProgress{Version: breakoutProgressVersion, Snapshot: id}
+	var empty breakoutProgress
 	p, err := s.read()
 	if errors.Is(err, os.ErrNotExist) {
 		return empty, nil

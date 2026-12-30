@@ -342,7 +342,8 @@ func TestPlanPortBreakoutDifferentMTUs(t *testing.T) {
 	}
 }
 
-// Only a BUFFER_PG row whose only field is a lossless profile is buffermgrd's.
+// Only a BUFFER_PG row of one of its groups whose only field is a lossless
+// profile is buffermgrd's.
 func TestBreakoutLosslessRowIsNarrow(t *testing.T) {
 	for _, tc := range []struct {
 		key    string
@@ -355,8 +356,11 @@ func TestBreakoutLosslessRowIsNarrow(t *testing.T) {
 		{"BUFFER_PG|Ethernet0|3-4", map[string]string{"profile": "ingress_lossy_profile"}, false},
 		{"BUFFER_PG|Ethernet0|3-4", map[string]string{"other": "pg_lossless_25000_5m_profile"}, false},
 		{"BUFFER_QUEUE|Ethernet0|3-4", map[string]string{"profile": "pg_lossless_25000_5m_profile"}, false},
+		{"BUFFER_PG|Ethernet0|6", map[string]string{"profile": "pg_lossless_25000_5m_profile"}, false},
+		{"BUFFER_PG|Ethernet0|3", map[string]string{"profile": "pg_lossless_25000_5m_profile"}, false},
+		{"BUFFER_PG|Ethernet0", map[string]string{"profile": "pg_lossless_25000_5m_profile"}, false},
 	} {
-		if got := breakoutLosslessRow(tc.key, tc.fields); got != tc.want {
+		if got := (breakoutLosslessGroups{"0-1", "3-4"}).row(tc.key, tc.fields); got != tc.want {
 			t.Errorf("%s %v: %v, want %v", tc.key, tc.fields, got, tc.want)
 		}
 	}
@@ -469,5 +473,26 @@ func TestBreakoutRuntimeUsers(t *testing.T) {
 	want := []string{"APPL_DB INTF_TABLE:Eth0.10", "APPL_DB INTF_TABLE:Ethernet0", "APPL_DB INTF_TABLE:Ethernet0.20:203.0.113.190", "APPL_DB NEIGH_TABLE:Eth0.10:203.0.113.191", "ASIC_DB lag member on Ethernet0", "ASIC_DB router interface on Ethernet0"}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v\n%v, want\n%v", err, got, want)
+	}
+}
+
+func TestBreakoutPFCGroups(t *testing.T) {
+	for in, want := range map[string][]string{
+		"": nil, "3,4": {"3-4"}, "4,3": {"3-4"}, "3": {"3"}, "3,4,6": {"3-4", "6"}, "0,2,3,x,7": {"0", "2-3", "7"},
+	} {
+		if got := breakoutPFCGroups(in); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: %v, want %v", in, got, want)
+		}
+	}
+}
+
+// Rows of buffermgrd need not be saved; a lossless row of another group must.
+func TestBreakoutSavedDiffersLossless(t *testing.T) {
+	saved, running := breakoutTestDB(), breakoutTestDB()
+	delete(saved, "BUFFER_PG|Ethernet0|3-4")
+	running["BUFFER_PG|Ethernet0|6"] = map[string]string{"profile": "pg_lossless_100000_5m_profile"}
+	got := breakoutSavedDiffers(running, saved, breakoutTestPlatform(), breakoutLosslessGroups{"3-4"})
+	if want := []string{"BUFFER_PG|Ethernet0|6"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v, want %v", got, want)
 	}
 }
