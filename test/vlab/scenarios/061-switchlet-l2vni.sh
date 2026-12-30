@@ -24,6 +24,9 @@
 #    remote VTEP, received its type-3 route, and reaches it over the link.
 # 4. The lab client sends frames into the leaf's VLAN: the spine receives the
 #    client's MAC address as a type-2 route and the frame itself over VXLAN.
+#    Then the spine's bgp container restarts, as in a reboot: with the
+#    configuration SONiC generates at its start, both sides have the session,
+#    the VNI and the route to the other VTEP again.
 # 5. A routed port is configured next to the overlay.
 # 6. With the leaf's peers and its advertisement Down, the session ends and the
 #    spine loses the leaf's routes. The deleted objects leave the EVPN rows on
@@ -414,14 +417,18 @@ type3() { # SWITCH VTEP: it has the type-3 route of VTEP
 underlay() { # SWITCH: the kernel reaches the peer's VTEP over the link, not over the management port's default route
   on "$1" "ip -j route get ${VTEP[${PEER[$1]}]} from ${VTEP[$1]}" | jq -e --arg d "${PORT[$1]}" --arg g "${LINK[${PEER[$1]}]}" '.[0].dev == $d and .[0].gateway == $g' >/dev/null 2>&1
 }
-for s in "${SWITCHES[@]}"; do
-  peer="${PEER[${s}]}"
-  vlab::wait_for 180 5 "${s}: the EVPN session to ${peer}" established "${s}" || fail "${s}: the EVPN session to ${peer} is not established"
-  vlab::wait_for 60 3 "${s}: the type-3 route of ${peer}" type3 "${s}" "${VTEP[${peer}]}" || fail "${s}: no type-3 route of ${peer}"
-  vlab::wait_for 60 3 "${s}: VNI ${VNI} with the remote VTEP ${peer}" remote_vtep "${s}" || fail "${s}: VNI ${VNI} does not have ${VTEP[${peer}]} as remote VTEP"
-  vlab::wait_for 60 3 "${s}: the route to the VTEP of ${peer}" underlay "${s}" || fail "${s}: does not reach ${VTEP[${peer}]} over ${PORT[${s}]}: $(on "${s}" "ip route get ${VTEP[${peer}]} from ${VTEP[${s}]}" 2>&1)"
-  vlab::log "3. ${s}: EVPN session to ${peer} established, VNI ${VNI} with the remote VTEP ${VTEP[${peer}]} from its type-3 route"
-done
+overlay_up() { # STEP: both sides
+  local s peer
+  for s in "${SWITCHES[@]}"; do
+    peer="${PEER[${s}]}"
+    vlab::wait_for 180 5 "${s}: the EVPN session to ${peer}" established "${s}" || fail "${s}: the EVPN session to ${peer} is not established"
+    vlab::wait_for 60 3 "${s}: the type-3 route of ${peer}" type3 "${s}" "${VTEP[${peer}]}" || fail "${s}: no type-3 route of ${peer}"
+    vlab::wait_for 60 3 "${s}: VNI ${VNI} with the remote VTEP ${peer}" remote_vtep "${s}" || fail "${s}: VNI ${VNI} does not have ${VTEP[${peer}]} as remote VTEP"
+    vlab::wait_for 60 3 "${s}: the route to the VTEP of ${peer}" underlay "${s}" || fail "${s}: does not reach ${VTEP[${peer}]} over ${PORT[${s}]}: $(on "${s}" "ip route get ${VTEP[${peer}]} from ${VTEP[${s}]}" 2>&1)"
+    vlab::log "$1. ${s}: EVPN session to ${peer} established, VNI ${VNI} with the remote VTEP ${VTEP[${peer}]} from its type-3 route"
+  done
+}
+overlay_up 3
 
 # 4. The client's frames.
 client_mac="$(client cat /sys/class/net/eth1/address)"
@@ -440,6 +447,11 @@ kill "${sender}" 2>/dev/null || true
 wait "${sender}" 2>/dev/null || true
 [[ "${frame}" == *"${client_mac}"* ]] || fail "${SPINE}: no frame of the client ${client_mac} arrived over VXLAN"
 vlab::log "4. ${SPINE}: type-2 route of the client ${client_mac}, and over VXLAN: ${frame}"
+
+vlab::log "4. ${SPINE}: restarting its bgp container"
+on "${SPINE}" "sudo systemctl restart bgp" || fail "${SPINE}: bgp does not restart"
+vlab::wait_for 180 3 "${SPINE}: bgpd" daemon_runs "${SPINE}" bgpd || fail "${SPINE}: bgpd does not run after the restart"
+overlay_up 4
 
 # next SWITCH GENERATION WHAT waits until a generation after GENERATION is
 # applied, and fails if it was rolled back.
