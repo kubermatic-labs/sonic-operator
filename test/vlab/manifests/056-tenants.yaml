@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+# SPDX-License-Identifier: Apache-2.0
+
+# The two tenants of the scenario 056-two-tenant-intent, and all that is
+# written about them. Both use the same prefix, which only works if they are
+# separate. The scenario and intent_vlab_test.go replace ${...}.
+apiVersion: sonic.k8c.io/v1alpha1
+kind: VPC
+metadata:
+  name: vlab-056-a
+  labels: {vlab.sonic.k8c.io/scenario: vlab-056}
+spec:
+  switchSelector:
+    matchLabels: {vlab.sonic.k8c.io/tenants: vlab-056}
+---
+apiVersion: sonic.k8c.io/v1alpha1
+kind: Subnet
+metadata:
+  name: vlab-056-a
+  labels: {vlab.sonic.k8c.io/scenario: vlab-056}
+spec:
+  vpc: vlab-056-a
+  prefix: 10.56.0.0/24
+  attachments:
+  - {switch: "${LEAF}", interfaceName: "${LEAF_PORT_A}"}
+  - {switch: "${SPINE}", interfaceName: "${SPINE_PORT_A}"}
+---
+apiVersion: sonic.k8c.io/v1alpha1
+kind: VPC
+metadata:
+  name: vlab-056-b
+  labels: {vlab.sonic.k8c.io/scenario: vlab-056}
+spec:
+  switchSelector:
+    matchLabels: {vlab.sonic.k8c.io/tenants: vlab-056}
+---
+apiVersion: sonic.k8c.io/v1alpha1
+kind: Subnet
+metadata:
+  name: vlab-056-b
+  labels: {vlab.sonic.k8c.io/scenario: vlab-056}
+spec:
+  vpc: vlab-056-b
+  prefix: 10.56.0.0/24
+  attachments:
+  - {switch: "${LEAF}", interfaceName: "${LEAF_PORT_B}"}
+  - {switch: "${SPINE}", interfaceName: "${SPINE_PORT_B}"}
