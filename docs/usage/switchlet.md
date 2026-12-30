@@ -438,15 +438,21 @@ The switchlet refuses the breakout, changes nothing and tries again later if:
 - the generation also adds, changes or drops something else;
 - a row of CONFIG_DB refers to a port that the breakout deletes or creates and is not one
   of the default rows that SONiC writes for every port. The message names the
-  rows, also those that the operator does not manage;
+  rows, also those that the operator does not manage. A `BUFFER_PG` row with a
+  `pg_lossless_…` profile counts as a default only if `buffermgrd` writes it: its
+  group is in the port's `pfc_enable`, its profile is the one of the port's speed
+  and cable length, the cable length is not `0m`, and the buffer model is not
+  dynamic. Remove any other one first;
 - the ports differ between CONFIG_DB and `config_db.json`: a reboot would not
   bring the present ports back. Save or undo the change;
 - the platform files do not offer the mode, or the present ports are not
   exactly those of a mode;
 - SONiC does not run the present ports, or still uses one of them, for example
   as a router interface;
-- SONiC has not finished its start: `APPL_DB` has no `PORT_TABLE:PortInitDone`, or,
-  if all the present ports are down, `portmgrd` has not set their MTU yet.
+- SONiC has not finished its start: `APPL_DB` has no `PORT_TABLE:PortInitDone`,
+  `portmgrd` has not set the ports up yet, or, if all are down, not their MTU. If
+  `mtu` was removed from a port in CONFIG_DB, set it again: `portmgrd` keeps the
+  previous one.
 
 **Until the reason is gone, the whole generation waits**, with reason
 `NotApplied`, and so does every later one with the same breakout. Take the
