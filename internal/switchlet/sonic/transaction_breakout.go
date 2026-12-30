@@ -345,6 +345,12 @@ func (m *SonicBackend) breakoutDeletePorts(ctx context.Context, t *breakoutTrans
 		if differ := changedKeys(breakoutTarget(db, p), down); len(differ) > 0 {
 			return fmt.Errorf("%s changed since the ports were shut down; %s", strings.Join(differ, ", "), state)
 		}
+		// Without its PORT_QOS_MAP row, for example, the port's lossless rows
+		// would look foreign. Name what was changed.
+		differ := append(changedKeys(nil, breakoutMissingDefaults(db, c.Defaults.Remove, c.Defaults.Lossless)), breakoutPresentDefaults(db, c.Defaults.Remove, c.Defaults.Lossless)...)
+		if len(differ) > 0 {
+			return fmt.Errorf("%s changed since the transaction started; %s", strings.Join(differ, ", "), state)
+		}
 		defaults, err := breakoutDependencies(db, p, breakoutMode(c.Before, p), c.Request.Mode, breakoutOwners(network))
 		if err != nil {
 			return fmt.Errorf("%w; %s", err, state)

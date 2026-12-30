@@ -128,7 +128,7 @@ func TestBreakoutDependenciesRefusals(t *testing.T) {
 		{"owned default", nil, map[string]string{"PORT_QOS_MAP|Ethernet0": "QoS uid-2"}, "PORT_QOS_MAP|Ethernet0 (owned by QoS uid-2)"},
 		{"lossless profile on another group", func(db vlanChangeDB) {
 			db["BUFFER_PG|Ethernet0|6"] = map[string]string{"profile": "pg_lossless_100000_5m_profile"}
-		}, nil, "BUFFER_PG|Ethernet0|6 (foreign: not the per-port default"},
+		}, nil, "BUFFER_PG|Ethernet0|6 (foreign: buffermgrd does not write this row"},
 		{"changed cable length", func(db vlanChangeDB) { db["CABLE_LENGTH|AZURE"]["Ethernet0"] = "40m" }, nil, "CABLE_LENGTH|AZURE field Ethernet0 (foreign)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -187,7 +187,7 @@ func breakoutSplitDB(withDefaults ...string) (vlanChangeDB, *breakoutPlatform) {
 		db["QUEUE|"+name+"|0-2"] = maps.Clone(db["QUEUE|Ethernet4|0-2"])
 		db["QUEUE|"+name+"|3-4"] = maps.Clone(db["QUEUE|Ethernet4|3-4"])
 		db["BUFFER_PG|"+name+"|0"] = maps.Clone(db["BUFFER_PG|Ethernet4|0"])
-		db["BUFFER_PG|"+name+"|3-4"] = maps.Clone(db["BUFFER_PG|Ethernet4|3-4"])
+		db["BUFFER_PG|"+name+"|3-4"] = map[string]string{"profile": "pg_lossless_25000_5m_profile"}
 		db["BUFFER_QUEUE|"+name+"|0-2"] = maps.Clone(db["BUFFER_QUEUE|Ethernet4|0-2"])
 		db["CABLE_LENGTH|AZURE"][name] = "5m"
 	}
@@ -254,22 +254,73 @@ func TestBreakoutDependenciesPartialDefaults(t *testing.T) {
 	}
 }
 
-// The groups buffermgrd writes are those of pfc_enable of the ports, also when
-// no other port has a row, and those most other ports have, also without
-// pfc_enable.
+// buffermgrd writes a row for each group in the port's pfc_enable, with the
+// profile of the port's speed and cable length. What other ports have says
+// nothing.
 func TestBreakoutLosslessOf(t *testing.T) {
-	lossless := map[string]string{"profile": "pg_lossless_100000_5m_profile"}
-	db := vlanChangeDB{
-		"PORT_QOS_MAP|Ethernet0": {"pfc_enable": "3,4"},
-		"BUFFER_PG|Ethernet4|6":  lossless,
-		"BUFFER_PG|Ethernet8|6":  lossless,
-		"BUFFER_PG|Ethernet4|7":  lossless,
-		"BUFFER_PG|Ethernet8|0":  {"profile": "ingress_lossy_profile"},
-		"BUFFER_PG|Ethernet4|0":  {"profile": "ingress_lossy_profile"},
-		"BUFFER_PG|Ethernet0|1":  lossless,
+	config := func() vlanChangeDB {
+		return vlanChangeDB{
+			"PORT|Ethernet0":         {"speed": "100000"},
+			"PORT_QOS_MAP|Ethernet0": {"pfc_enable": "3,4,6"},
+			"CABLE_LENGTH|AZURE":     {"Ethernet0": "5m", "Ethernet4": "300m"},
+			"BUFFER_PG|Ethernet4|7":  {"profile": "pg_lossless_100000_300m_profile"},
+		}
 	}
-	got := breakoutLosslessOf(db, []string{"Ethernet0"}, []string{"Ethernet4", "Ethernet8", "Ethernet12"})
-	if want := (breakoutLosslessGroups{"3-4", "6"}); !reflect.DeepEqual(got, want) {
-		t.Fatalf("%v, want %v", got, want)
+	written := breakoutLosslessRows{"BUFFER_PG|Ethernet0|3-4": {"pg_lossless_100000_5m_profile"}, "BUFFER_PG|Ethernet0|6": {"pg_lossless_100000_5m_profile"}}
+	for name, tc := range map[string]struct {
+		change func(db vlanChangeDB)
+		want   breakoutLosslessRows
+	}{
+		"traditional": {func(vlanChangeDB) {}, written},
+		"traditional, by name": {func(db vlanChangeDB) {
+			db["DEVICE_METADATA|localhost"] = map[string]string{"buffer_model": "traditional"}
+		}, written},
+		"dynamic":              {func(db vlanChangeDB) { db["DEVICE_METADATA|localhost"] = map[string]string{"buffer_model": "dynamic"} }, breakoutLosslessRows{}},
+		"cable of 0m":          {func(db vlanChangeDB) { db["CABLE_LENGTH|AZURE"]["Ethernet0"] = "0m" }, breakoutLosslessRows{}},
+		"no cable length":      {func(db vlanChangeDB) { delete(db["CABLE_LENGTH|AZURE"], "Ethernet0") }, breakoutLosslessRows{}},
+		"another cable length": {func(db vlanChangeDB) { db["CABLE_LENGTH|OTHER"] = map[string]string{"Ethernet0": "40m"} }, breakoutLosslessRows{}},
+		"no pfc_enable":        {func(db vlanChangeDB) { delete(db["PORT_QOS_MAP|Ethernet0"], "pfc_enable") }, breakoutLosslessRows{}},
+		"no speed":             {func(db vlanChangeDB) { delete(db["PORT|Ethernet0"], "speed") }, breakoutLosslessRows{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := config()
+			tc.change(db)
+			if got := breakoutLosslessOf(db, []string{"Ethernet0"}); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("%v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A lossless row that every port has, so that it looks like a default, is
+// refused if buffermgrd does not write it: it would be deleted and not come
+// back.
+func TestBreakoutDependenciesHandMadeLossless(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(db vlanChangeDB, port string)
+		want   string
+	}{
+		"another group": {func(db vlanChangeDB, port string) {
+			db["BUFFER_PG|"+port+"|6"] = map[string]string{"profile": "pg_lossless_100000_5m_profile"}
+		}, "BUFFER_PG|Ethernet0|6"},
+		"another cable length": {func(db vlanChangeDB, port string) {
+			db["BUFFER_PG|"+port+"|3-4"]["profile"] = "pg_lossless_100000_300m_profile"
+		}, "BUFFER_PG|Ethernet0|3-4"},
+		"another speed": {func(db vlanChangeDB, port string) {
+			db["BUFFER_PG|"+port+"|3-4"]["profile"] = "pg_lossless_25000_5m_profile"
+		}, "BUFFER_PG|Ethernet0|3-4"},
+		"cable of 0m":   {func(db vlanChangeDB, port string) { db["CABLE_LENGTH|AZURE"][port] = "0m" }, "BUFFER_PG|Ethernet0|3-4"},
+		"dynamic model": {func(db vlanChangeDB, _ string) { db["DEVICE_METADATA|localhost"]["buffer_model"] = "dynamic" }, "BUFFER_PG|Ethernet0|3-4"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, p := breakoutTestDB(), breakoutTestPlatform()
+			for _, port := range []string{"Ethernet0", "Ethernet4", "Ethernet8", "Ethernet12"} {
+				tc.change(db, port)
+			}
+			_, err := breakoutDependencies(db, p, breakoutWhole, breakoutSplit, nil)
+			if want := "creates: " + tc.want + " (foreign: buffermgrd does not write this row"; err == nil || !strings.Contains(err.Error(), want) || strings.Count(err.Error(), "(foreign") != 1 {
+				t.Fatalf("want only %q refused: %v", tc.want, err)
+			}
+		})
 	}
 }
