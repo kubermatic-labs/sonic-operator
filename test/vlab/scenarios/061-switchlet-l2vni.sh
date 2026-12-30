@@ -235,7 +235,7 @@ while read -r key; do
   # ssh would read the other keys from the loop's stdin.
   [[ -z "${key}" ]] || cdb "${LEAF}" "DEL '${key}'" </dev/null >/dev/null
 done < <({ cdb "${LEAF}" "KEYS 'INTERFACE|${client_port}|*'"; echo "INTERFACE|${client_port}"; })
-[[ -z "$(cdb "${LEAF}" "KEYS 'INTERFACE|${client_port}*'")" ]] || vlab::die "${LEAF}: ${client_port} is still a routed port"
+[[ "$(cdb "${LEAF}" "EXISTS 'INTERFACE|${client_port}'")" == 0 && -z "$(cdb "${LEAF}" "KEYS 'INTERFACE|${client_port}|*'")" ]] || vlab::die "${LEAF}: ${client_port} is still a routed port"
 
 # object KIND SWITCH NAME prints the head of an object; the fields of its spec
 # follow, indented by two.
