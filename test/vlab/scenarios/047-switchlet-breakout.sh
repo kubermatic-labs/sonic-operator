@@ -544,7 +544,7 @@ while time.time() < end:
     elif m["data"] == "del":
         subprocess.check_call(["systemctl", "kill", "-s", "KILL", unit])
         time.sleep(1)
-        print("killed parent %d child %d stopped %s phase %s" % (config.exists("PORT|" + parent), config.exists("PORT|" + child), stopped, json.load(open(journal)).get("phase")), flush=True)
+        print("killed parent %d child %d stopped %s phase %s" % (config.exists("PORT|" + parent), config.exists("PORT|" + child), stopped, json.load(open(journal))["entry"]["phase"]), flush=True)
         sys.exit(0)
 print("timeout", flush=True)
 EOF
