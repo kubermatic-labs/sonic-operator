@@ -709,6 +709,7 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 	if !write {
 		return m.observeNetwork(ctx, db, p, record)
 	}
+	logUnrecordedEVPNCommunity(ctx, p, record)
 	if err := validateNetworkActivationPreflight(r.Kind, p); err != nil {
 		return failure(err)
 	}

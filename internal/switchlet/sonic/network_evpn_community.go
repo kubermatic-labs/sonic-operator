@@ -41,6 +41,11 @@ type evpnCommunityCleanup struct {
 // frrcfgd's command for the removal is not known in the EVPN address family
 // either, and FRR applies it to the IPv4 session, over that value.
 //
+// That is checked before the removal only. If somebody sets send_community on
+// the IPv4 row before the generation is confirmed, and it is rolled back, the
+// field that comes back makes frrcfgd override that value in FRR. CONFIG_DB is
+// right then, and FRR follows it again after a restart of bgp.
+//
 // It starts only inside a transaction, which can roll it back. A pending write
 // is finished as it was planned.
 func planEVPNCommunityCleanup(ctx context.Context, db vlanChangeDB, record *networkRecord) *evpnCommunityCleanup {
@@ -73,6 +78,25 @@ func planEVPNCommunityCleanup(ctx context.Context, db vlanChangeDB, record *netw
 		return &evpnCommunityCleanup{Key: key, Remove: true}
 	}
 	return nil
+}
+
+// logUnrecordedEVPNCommunity logs a field that looks like that of an older
+// switchlet but stays in the row of the plan's EVPN peer, because the journal
+// does not record that a switchlet wrote it: for example if the journal was
+// lost, or an older config_db.json was loaded.
+func logUnrecordedEVPNCommunity(ctx context.Context, p *networkPlan, record *networkRecord) {
+	if !strings.HasPrefix(p.Identity, "EVPNPeer|") || !txn.IsWithin(ctx) {
+		return
+	}
+	for key, fields := range p.Desired {
+		if !strings.HasPrefix(key, bgpNeighborAFTable) || fields[evpnCommunityField] != evpnCommunityValue {
+			continue
+		}
+		if record != nil && record.Owned[key][evpnCommunityField] == evpnCommunityValue {
+			continue
+		}
+		log.Printf("%s keeps %s=%s, because the journal does not record that a switchlet wrote it; a restart of bgp with it can lose the underlay routes: if nothing needs it, delete it with sonic-db-cli CONFIG_DB HDEL '%s' %s and change the SwitchConfig", key, evpnCommunityField, evpnCommunityValue, key, evpnCommunityField)
+	}
 }
 
 // drops reports whether the cleanup gives up this field.

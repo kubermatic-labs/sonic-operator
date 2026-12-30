@@ -5,9 +5,11 @@
 package sonic
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -250,6 +252,116 @@ func TestEVPNCommunityForeign(t *testing.T) {
 			}
 			if after := f.config(t); !reflect.DeepEqual(before, after) {
 				t.Fatalf("changed:\n%v\n%v", before, after)
+			}
+		})
+	}
+}
+
+// captureLog returns what deliver logs. The test must not run in parallel.
+func captureLog(t *testing.T, deliver func()) string {
+	t.Helper()
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	deliver()
+	return logged.String()
+}
+
+// A field that the journal does not record as written by a switchlet stays,
+// and the log says so with the manual step, which works.
+func TestEVPNCommunityUnrecordedIsLogged(t *testing.T) {
+	const line = communityTestRow + " keeps send_community=extended, because the journal does not record that a switchlet wrote it"
+	step := "HDEL '" + communityTestRow + "' send_community and change the SwitchConfig"
+	for name, edit := range map[string]func(*networkRecord){
+		"not recorded": func(r *networkRecord) {
+			delete(r.Fields[communityTestRow], "send_community")
+			delete(r.Owned[communityTestRow], "send_community")
+		},
+		"recorded as found": func(r *networkRecord) { delete(r.Owned[communityTestRow], "send_community") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCommunityFixture(t)
+			f.journal(t, edit)
+			before := f.config(t)
+			for number := int64(2); number < 4; number++ {
+				logged := captureLog(t, func() {
+					if r := f.deliver(t, number, f.entries); r.Outcome != txn.OutcomeApplied {
+						t.Fatalf("%+v", r)
+					}
+				})
+				if !strings.Contains(logged, line) || !strings.Contains(logged, step) {
+					t.Fatalf("generation %d does not log the field:\n%s", number, logged)
+				}
+			}
+			if after := f.config(t); !reflect.DeepEqual(before, after) {
+				t.Fatalf("changed:\n%v\n%v", before, after)
+			}
+			f.set(t, communityTestRow, "")
+			logged := captureLog(t, func() {
+				if r := f.deliver(t, 4, f.entries); r.Outcome != txn.OutcomeApplied {
+					t.Fatalf("%+v", r)
+				}
+			})
+			if strings.Contains(logged, "send_community") || recordsCommunity(f.journal(t, nil)) {
+				t.Fatalf("the field is still known after the manual step:\n%s", logged)
+			}
+		})
+	}
+	t.Run("recorded as written", func(t *testing.T) {
+		f := newCommunityFixture(t)
+		logged := captureLog(t, func() {
+			if r := f.deliver(t, 2, f.entries); r.Outcome != txn.OutcomeApplied {
+				t.Fatalf("%+v", r)
+			}
+		})
+		if strings.Contains(logged, line) || !strings.Contains(logged, "removed send_community=extended") {
+			t.Fatalf("logged:\n%s", logged)
+		}
+	})
+}
+
+// The row of a peer that is no longer in the SwitchConfig keeps the field, with
+// its claim (DeleteBlocked) and after its release. Deleting the field by hand
+// there does not block later generations, nor the peer when it comes back.
+func TestEVPNCommunityLeftoverRow(t *testing.T) {
+	for _, release := range []bool{false, true} {
+		t.Run(fmt.Sprintf("released=%v", release), func(t *testing.T) {
+			t.Parallel()
+			f := newCommunityFixture(t)
+			var rest []*swtypes.NetworkRequest
+			var claim string
+			for _, r := range f.entries {
+				if r.Kind == "EVPNPeer" {
+					claim = swtypes.ClaimID(r.Kind, r.OwnerID)
+				} else {
+					rest = append(rest, r)
+				}
+			}
+			deliver := func(number int64, entries []*swtypes.NetworkRequest) {
+				t.Helper()
+				if r := f.deliver(t, number, entries); r.Outcome != txn.OutcomeApplied {
+					t.Fatalf("generation %d: %+v", number, r)
+				}
+			}
+			deliver(2, rest)
+			if f.config(t)[communityTestRow]["send_community"] != "extended" {
+				t.Fatal("the field of a peer outside the generation was removed")
+			}
+			if release {
+				if released, err := f.m.ReleaseNetworkClaims(f.ctx, []string{claim}); err != nil || len(released) != 1 {
+					t.Fatal(released, err)
+				}
+			}
+			f.set(t, communityTestRow, "")
+			want := f.config(t)
+			saves := *f.saves
+			deliver(3, rest)
+			if *f.saves == saves {
+				t.Fatal("the generation after the manual step was not saved")
+			}
+			deliver(4, f.entries)
+			if after := f.config(t); !reflect.DeepEqual(want, after) || recordsCommunity(f.journal(t, nil)) {
+				t.Fatalf("the field is back:\n%v\n%v", want, after)
 			}
 		})
 	}

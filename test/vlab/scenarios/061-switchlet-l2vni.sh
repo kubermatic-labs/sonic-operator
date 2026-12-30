@@ -505,7 +505,13 @@ EOF
 # frrcfgd's command for the field acts on the IPv4 session: in the EVPN address
 # family FRR does not have it.
 frr_has_field() { grep -qE "^ *no neighbor ${LINK[${PEER[$1]}]} send-community" <<<"$(vtysh_on "$1" "show running-config")"; } # SWITCH
-frr_lacks_field() { ! frr_has_field "$1"; }
+# An answer without the neighbor, for example of a vtysh that fails, says
+# nothing about the field.
+frr_lacks_field() { # SWITCH
+  local config neighbor="neighbor ${LINK[${PEER[$1]}]}"
+  config="$(vtysh_on "$1" "show running-config")" || return 1
+  grep -qE "^ *${neighbor} remote-as " <<<"${config}" && ! grep -qE "^ *no ${neighbor} send-community" <<<"${config}"
+}
 # session SWITCH prints when the session of SWITCH was established, and how often.
 session() {
   vtysh_on "$1" "show bgp neighbors ${LINK[${PEER[$1]}]} json" | jq -c '.[] | [.bgpState, .bgpTimerUpEstablishedEpoch, .connectionsEstablished]'
