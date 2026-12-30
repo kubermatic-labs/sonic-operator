@@ -74,7 +74,9 @@ func planNetworkEVPNPolicyPeer(db vlanChangeDB, r *swtypes.NetworkRequest, s evp
 		return nil, fmt.Errorf("global advertisement must be staged before AF Up")
 	}
 	plan := &networkPlan{Identity: "EVPNPeer|default|" + s.Address, Desired: desired}
-	plan.Underlay = func(ctx context.Context) error { return evpnUnderlay(ctx, db, s.LocalAddress, s.Address) }
+	plan.Underlay = func(ctx context.Context, m *SonicBackend) error {
+		return evpnUnderlay(ctx, qosRedisRead{m}, db, s.LocalAddress, s.Address)
+	}
 	plan.Preflight = func(ctx context.Context, m *SonicBackend) error {
 		if err := evpnNative(ctx); err != nil {
 			return err
@@ -120,7 +122,7 @@ func planNetworkEVPNPolicyPeer(db vlanChangeDB, r *swtypes.NetworkRequest, s evp
 		if !networkSubset(current, policy.Rows) && !strings.Contains(string(config), " neighbor "+s.Address+" shutdown\n") {
 			return fmt.Errorf("native parent must be shutdown before policy staging")
 		}
-		return evpnUnderlay(ctx, current, s.LocalAddress, s.Address)
+		return evpnUnderlay(ctx, qosRedisRead{m}, current, s.LocalAddress, s.Address)
 	}
 	plan.Runtime = func(ctx context.Context, m *SonicBackend) (bool, json.RawMessage, error) {
 		config, err := runRoutingRead(ctx, routingBGPConfig)

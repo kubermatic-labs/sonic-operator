@@ -4,6 +4,7 @@ package sonic
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os/exec"
@@ -142,7 +143,7 @@ func (e networkNotReadyError) Unwrap() error        { return e.error }
 // errNetworkNotReady, which a transaction does not latch.
 //
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
-func evpnUnderlay(ctx context.Context, db vlanChangeDB, source, peer string) error {
+func evpnUnderlay(ctx context.Context, read qosRead, db vlanChangeDB, source, peer string) error {
 	a, err := netip.ParseAddr(source)
 	if err != nil {
 		return err
@@ -221,10 +222,37 @@ func evpnUnderlay(ctx context.Context, db vlanChangeDB, source, peer string) err
 		if db[base+r.Dev]["admin_status"] != "up" || (vrf != "" && vrf != "default") {
 			return fmt.Errorf("underlay egress must be configured Up in default VRF")
 		}
-		egress, err := kernelLinkState(ctx, r.Dev)
-		if err != nil || egress.OperState != "UP" || !egress.LowerUp {
-			return networkNotReadyError{fmt.Errorf("underlay egress has no actual carrier")}
+		if err := evpnEgressCarrier(ctx, read, r.Dev); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// evpnEgressCarrier checks that the link the underlay leaves through has a
+// carrier: the kernel state UP with a carrier. The TAP devices of SONiC-VS
+// never report more than UNKNOWN, which says nothing about the link. A port in
+// that state needs a second source besides the kernel's carrier: orchagent's
+// oper_status in PORT_TABLE. Every other state is refused, and so is UNKNOWN
+// on a port channel, whose state the kernel tracks itself.
+func evpnEgressCarrier(ctx context.Context, read qosRead, dev string) error {
+	link, err := kernelLinkState(ctx, dev)
+	if err != nil {
+		return networkNotReadyError{fmt.Errorf("underlay egress %s has no actual carrier: %w", dev, err)}
+	}
+	if link.LowerUp && link.OperState == "UP" {
+		return nil
+	}
+	refused := fmt.Sprintf("underlay egress %s has no actual carrier: kernel state %s, carrier %t", dev, link.OperState, link.LowerUp)
+	if !link.Up || !link.LowerUp || link.OperState != "UNKNOWN" || !strings.HasPrefix(dev, "Ethernet") {
+		return networkNotReadyError{errors.New(refused)}
+	}
+	port, err := read.hash(ctx, "APPL_DB", "PORT_TABLE:"+dev)
+	if err != nil {
+		return fmt.Errorf("underlay egress %s: reading its oper_status failed: %w", dev, err)
+	}
+	if port["oper_status"] != "up" {
+		return networkNotReadyError{fmt.Errorf("%s, oper_status %q in PORT_TABLE", refused, port["oper_status"])}
 	}
 	return nil
 }

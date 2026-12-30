@@ -2,7 +2,10 @@
 
 package sonic
 
-import "testing"
+import (
+	"maps"
+	"testing"
+)
 
 func evpnASICFixture() *qosFakeRead {
 	return &qosFakeRead{db: map[string]vlanChangeDB{
@@ -61,7 +64,64 @@ func TestEVPNASICCorrelation(t *testing.T) {
 			}
 		})
 	}
+	for _, db := range []string{"ASIC_DB", "COUNTERS_DB"} {
+		r := evpnASICFixture()
+		r.errDB = db
+		if _, err := evpnMapASIC(t.Context(), r, "vtep1", "192.0.2.1", 10, 100); err == nil {
+			t.Fatalf("read error of %s swallowed", db)
+		}
+	}
+}
+
+// Without tunnel counters ("counterpoll tunnel enable") SONiC names no tunnel
+// in COUNTERS_TUNNEL_NAME_MAP (#342): the tunnel is then the only one from the
+// configured source, and every other check still applies to it.
+func TestEVPNTunnelWithoutCounterNames(t *testing.T) {
+	t.Parallel()
+	const tunnel = evpnASICPrefix + "TUNNEL:"
+	local := func(r *qosFakeRead) map[string]string { return r.db["ASIC_DB"][tunnel+"oid:0x1"] }
+	for _, tc := range []struct {
+		name   string
+		mutate func(*qosFakeRead)
+		want   bool
+	}{
+		{"one tunnel", func(*qosFakeRead) {}, true},
+		{"tunnel to a remote VTEP next to it", func(r *qosFakeRead) {
+			p2p := maps.Clone(local(r))
+			p2p["SAI_TUNNEL_ATTR_PEER_MODE"] = "SAI_TUNNEL_PEER_MODE_P2P"
+			p2p["SAI_TUNNEL_ATTR_ENCAP_DST_IP"] = "192.0.2.2"
+			r.db["ASIC_DB"][tunnel+"oid:0x7"] = p2p
+		}, true},
+		{"no tunnel", func(r *qosFakeRead) { delete(r.db["ASIC_DB"], tunnel+"oid:0x1") }, false},
+		{"tunnel from another source", func(r *qosFakeRead) { local(r)["SAI_TUNNEL_ATTR_ENCAP_SRC_IP"] = "192.0.2.3" }, false},
+		{"tunnel of another type", func(r *qosFakeRead) { local(r)["SAI_TUNNEL_ATTR_TYPE"] = "SAI_TUNNEL_TYPE_IPINIP" }, false},
+		{"only a tunnel to a remote VTEP", func(r *qosFakeRead) { local(r)["SAI_TUNNEL_ATTR_ENCAP_DST_IP"] = "192.0.2.2" }, false},
+		{"two tunnels", func(r *qosFakeRead) { r.db["ASIC_DB"][tunnel+"oid:0x7"] = maps.Clone(local(r)) }, false},
+		{"only another tunnel has a name", func(r *qosFakeRead) {
+			r.db["COUNTERS_DB"]["COUNTERS_TUNNEL_NAME_MAP"] = map[string]string{"other": "oid:0x7"}
+		}, false},
+		{"name of a deleted tunnel", func(r *qosFakeRead) {
+			r.db["COUNTERS_DB"]["COUNTERS_TUNNEL_NAME_MAP"] = map[string]string{"vtep1": "oid:0x7"}
+		}, false},
+		{"no RID", func(r *qosFakeRead) { delete(r.db["ASIC_DB"]["VIDTORID"], "oid:0x1") }, false},
+		{"no termination", func(r *qosFakeRead) {
+			delete(r.db["ASIC_DB"], evpnASICPrefix+"TUNNEL_TERM_TABLE_ENTRY:oid:0x3")
+		}, false},
+		{"wrong VLAN", func(r *qosFakeRead) {
+			r.db["ASIC_DB"][evpnASICPrefix+"TUNNEL_MAP_ENTRY:oid:0x5"]["SAI_TUNNEL_MAP_ENTRY_ATTR_VLAN_ID_VALUE"] = "20"
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := evpnASICFixture()
+			delete(r.db["COUNTERS_DB"], "COUNTERS_TUNNEL_NAME_MAP")
+			tc.mutate(r)
+			if ok, err := evpnMapASIC(t.Context(), r, "vtep1", "192.0.2.1", 10, 100); err != nil || ok != tc.want {
+				t.Fatalf("mapping accepted = %v, want %v: %v", ok, tc.want, err)
+			}
+		})
+	}
 	r := evpnASICFixture()
+	delete(r.db["COUNTERS_DB"], "COUNTERS_TUNNEL_NAME_MAP")
 	r.errDB = "ASIC_DB"
 	if _, err := evpnMapASIC(t.Context(), r, "vtep1", "192.0.2.1", 10, 100); err == nil {
 		t.Fatal("read error swallowed")

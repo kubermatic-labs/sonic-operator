@@ -26,5 +26,5 @@ func evpnBootstrapPreflight(ctx context.Context, m *SonicBackend, source string)
 	if _, err := evpnFRRParse(config, db); err != nil {
 		return err
 	}
-	return evpnUnderlay(ctx, db, source, "")
+	return evpnUnderlay(ctx, qosRedisRead{m}, db, source, "")
 }
