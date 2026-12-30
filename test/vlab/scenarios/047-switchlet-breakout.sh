@@ -30,7 +30,10 @@
 #    from before now belong to another port.
 #
 # A watcher on the switch logs what happens to the port's rows in CONFIG_DB,
-# APPL_DB, STATE_DB, COUNTERS_DB and ASIC_DB.
+# APPL_DB, STATE_DB, COUNTERS_DB and ASIC_DB, and when SONiC's daemons start.
+# After the reset and the restart of swss, the log has their first messages.
+# It also says when orchagent failed to create host interfaces or traps, before
+# and during the scenario.
 #
 # The cleanup removes the breakout from the Switch, merges the port with the
 # CLI if it is still split, writes its rows back and restarts the switchlet as
@@ -180,6 +183,10 @@ for db in ("CONFIG_DB", "APPL_DB", "STATE_DB", "COUNTERS_DB", "ASIC_DB"):
 def look():
     out = {}
     oids = d.get_all(d.COUNTERS_DB, "COUNTERS_PORT_NAME_MAP") or {}
+    for key in ("PORT_TABLE:PortConfigDone", "PORT_TABLE:PortInitDone"):
+        out[key] = "there" if d.get_all(d.APPL_DB, key) else None
+    for daemon in ("orchagent", "portsyncd", "portmgrd", "buffermgrd"):
+        out["process " + daemon] = subprocess.run(["pgrep", "-x", daemon], capture_output=True, text=True).stdout.split() or None
     kernel = subprocess.run(["ls", "/sys/class/net"], capture_output=True, text=True).stdout.split()
     for n in names:
         for db, key in ((d.CONFIG_DB, "PORT|" + n), (d.APPL_DB, "PORT_TABLE:" + n), (d.STATE_DB, "PORT_TABLE|" + n)):
@@ -217,11 +224,49 @@ EOF
 watch_print() {
   vlab::ssh "${ip}" "sudo pkill -f '/tmp/vlab-[0]47-watch.py'; cat ${WATCH_LOG} 2>/dev/null; sudo rm -f ${WATCH_LOG}" </dev/null 2>/dev/null | tr -d '\r' | sed "s/^/watch $1: /" || true
 }
+# start_log prints what the port daemons logged since the time SINCE (as syslog
+# has it) while they started, and whether they run.
+start_log() {
+  vlab::ssh "${ip}" "docker exec swss supervisorctl status | grep -E 'orchagent|portsyncd|portmgrd|buffermgrd|swssconfig'
+    sudo grep -ahE '(portmgrd|portsyncd|orchagent).*(PortInitDone|PortConfigDone|Starting|starting|(${children[0]}|${children[1]})([^0-9]|\$))' /var/log/syslog |
+      awk -v since='$1' 'substr(\$0, 1, 20) >= since' | head -n 60" </dev/null 2>/dev/null | tr -d '\r' | cut -c1-260 | sed 's/^/start: /' || true
+}
+now() { vlab::ssh "${ip}" "date '+%Y %b %d %H:%M:%S'" | tr -d '\r'; }
+# hostif_errors prints when orchagent failed to create host interfaces, traps
+# or trap tables (all SAI_API_HOSTIF), and its messages right before.
+hostif_errors() {
+  vlab::ssh "${ip}" "sudo python3 -" <<'EOF' | tr -d '\r' | cut -c1-260 | sed "s/^/hostif $1: /" || true
+import re, os
+lines = []
+for name in ("/var/log/syslog.1", "/var/log/syslog"):
+    if os.path.exists(name):
+        lines += [l for l in open(name, errors="replace").read().splitlines() if "orchagent" in l]
+minutes, before, total = {}, {}, 0
+for i, l in enumerate(lines):
+    if "SAI_API_HOSTIF" not in l:
+        continue
+    m = re.search(r"message repeated (\d+) times", l)
+    n = int(m.group(1)) if m else 1
+    total += n
+    minutes[l[:17]] = minutes.get(l[:17], 0) + n
+    if i and "SAI_API_HOSTIF" not in lines[i - 1]:
+        text = lines[i - 1].split("orchagent", 1)[1]
+        before[text] = before.get(text, 0) + 1
+print("%d errors in %d minutes" % (total, len(minutes)))
+shown = sorted(minutes.items())
+for minute, n in shown if len(shown) <= 24 else shown[:12] + shown[-12:]:
+    print(minute, n)
+for text, n in sorted(before.items(), key=lambda kv: -kv[1])[:10]:
+    print("%d times after%s" % (n, text))
+EOF
+}
 fail() {
   kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "${sw}")" -o yaml >&2 || true
   sl::switchlet_log "" | tail -n 60 >&2 || true
   vlab::ssh "${ip}" "sudo journalctl --no-pager -n 30 -u sonic-operator-host-recovery.service; sudo cat ${TXN_DIR}/breakout-progress.json 2>/dev/null" >&2 || true
   watch_print failed >&2
+  start_log "${started:-0}" >&2
+  hostif_errors failed >&2
   vlab::ssh "${ip}" "sudo grep -ahE '($(IFS='|'; echo "${children[*]}"))([^0-9]|\$)|SAI_STATUS|hostif' /var/log/syslog | grep -iE 'orchagent|portmgrd|portsyncd|syncd|buffermgrd' | grep -v COUNTERS_ | tail -60" >&2 || true
   vlab::die "$*"
 }
@@ -420,6 +465,7 @@ check_split() {
 }
 want_rows="$(cli_rows "${four}" | sort)"
 [[ -n "${want_rows}" ]] || vlab::die "portconfig.get_child_ports returned nothing for ${four}"
+hostif_errors before
 watch_start
 
 # 1.
@@ -536,6 +582,7 @@ vlab::wait_for "${VLAB_REBOOT_WAIT}" 5 "${sw} to boot" booted || vlab::die "${sw
 evidence="$(vlab::ssh "${ip}" "sudo cat ${EVIDENCE}" | tr -d '\r')" || true
 [[ "${evidence}" == '"phase":"Verified" unsaved' ]] || fail "5. the leaf was not reset with an unconfirmed breakout: ${evidence:-no evidence}"
 vlab::log "5. ${sw}: reset with an unconfirmed breakout, and booted after $((SECONDS - start))s"
+started="$(vlab::ssh "${ip}" "date -d \"\$(uptime -s)\" '+%Y %b %d %H:%M:%S'" | tr -d '\r')"
 watch_start
 boot_log() { vlab::ssh "${ip}" "sudo journalctl --no-pager -o cat -b -u ${SL_UNIT} -u sonic-operator-host-recovery.service" | tr -d '\r'; }
 rolled_back() { grep -qE "for generation .*/${gen}: rolled back" <<<"$(boot_log)"; }
@@ -544,15 +591,21 @@ boot_log | grep -iE 'roll|breakout' | head -n 20 || true
 vlab::wait_for 900 5 "${sw} to split ${port} after the reset" has_layout "${four}" || fail "5. ${port} was not split after the reset: $(sc_message)"
 check_split "5."
 watch_print reset
+start_log "${started}"
 
 # 6.
 oids() { db COUNTERS_DB HGETALL COUNTERS_PORT_NAME_MAP | python3 -c 'import ast, sys
 for n, o in sorted(ast.literal_eval(sys.stdin.read()).items()): print(o, n)' | sort; }
 oids_before="$(oids)"
+watch_start
+started="$(now)"
 restart_swss || fail "6. swss did not bring the ports of ${port} back"
 sl_back() { settled && sl::switchlet_ok; }
 vlab::wait_for 300 5 "the switchlet on ${sw}" sl_back || fail "6. the switchlet is not back after the restart of swss"
 check_split "6."
+watch_print swss
+start_log "${started}"
+hostif_errors after
 vlab::log "6. ${sw}: OIDs that another port has after the restart of swss (OID, port before, port after):"
 join <(echo "${oids_before}") <(oids) | awk '$2 != $3' | sed 's/^/  /'
 vlab::log "6. ${sw}: OIDs of ${port} before: $(grep -E " ($(IFS='|'; echo "${children[*]}"))\$" <<<"${oids_before}" | paste -sd, -); after: $(oids | grep -E " ($(IFS='|'; echo "${children[*]}"))\$" | paste -sd, -)"
