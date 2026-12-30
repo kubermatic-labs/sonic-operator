@@ -632,8 +632,9 @@ func planNetworkL3Interface(db vlanChangeDB, r *swtypes.NetworkRequest) (*networ
 		// Prefix.String retains host bits; Masked is only for route networks.
 		address = p.String()
 		for k := range db {
-			// Every table of interface addresses ends so; most rows do not.
-			if !strings.Contains(k, "INTERFACE|") {
+			// Every table of interface addresses ends so; most rows do not. A
+			// key without a table is malformed and is checked too.
+			if !strings.Contains(k, "INTERFACE|") && !strings.HasPrefix(k, "|") {
 				continue
 			}
 			parts := strings.Split(k, "|")

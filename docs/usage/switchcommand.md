@@ -552,8 +552,9 @@ location, is in the manifest.
 **Objects that exist.** Configuration that an object of the switch is about
 already, with any `managementPolicy`, is not printed again. Standard error names the
 object and the fields in which it differs from the switch, without values: another
-value on the switch, only on the switch, or only in the object. A community, and
-the mappings that a `mappingSelector` selects, are not compared. To import the
+value on the switch, only on the switch, or only in the object. A community, the `mac` of a `SwitchManagement`, and the
+mappings that a `mappingSelector` selects are listed as `not compared`: that is not a
+difference. To import the
 configuration anew, delete the object first.
 The exception is a `SwitchInterface` as the manager created it: observing, without
 the annotation, and without speed, MTU or FEC. It is printed under its name, and

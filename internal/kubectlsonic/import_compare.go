@@ -22,8 +22,8 @@ type ImportExisting struct {
 	// that the object leaves out, and OnlyObject those that the switch does
 	// not have.
 	Differs, OnlySwitch, OnlyObject []string
-	// NotCompared are fields that both have and that the import cannot
-	// compare.
+	// NotCompared are fields of the object that the import cannot compare,
+	// because the switch does not report them.
 	NotCompared []string
 }
 
@@ -36,6 +36,7 @@ const (
 	importCommunityRef    = "snmp.communitySecretRef"
 	importMappingRefs     = "mappingRefs"
 	importMappingSelector = "mappingSelector"
+	importMAC             = "mac"
 )
 
 // importNotOnSwitch are the spec fields that say nothing about the running
@@ -89,6 +90,11 @@ func importCompare(obj switchcommand.ImportObject, reported, existing map[string
 		// What a selector selects is not in the spec.
 		skip[importMappingRefs], skip[importMappingSelector] = true, true
 		e.NotCompared = append(e.NotCompared, importMappingSelector)
+	}
+	if obj.Kind == "Management" && existing[importMAC] != nil && existing[importMAC] != "" {
+		// The MAC address is not in CONFIG_DB, and not in the report.
+		skip[importMAC] = true
+		e.NotCompared = append(e.NotCompared, importMAC)
 	}
 	c := importComparison{kind: obj.Kind, skip: skip, e: e}
 	c.maps("", reported, existing)

@@ -333,7 +333,10 @@ each:
    ```
 
    It must say `no difference` below the object. If it names a field, such as
-   `ntp.servers`, somebody changed the switch: correct the object first.
+   `ntp.servers`, somebody changed the switch: correct the object first. A field
+   under `not compared` is no difference, so leave it in the object and check it by
+   hand: the community as in the next step, and `mac` of a `SwitchManagement`, which
+   the import does not read, against `cat /sys/class/net/eth0/address` on the switch.
 2. For SNMP, compare the community in the Secret with the one on the switch. The
    import cannot do that, because the community does not leave the switch:
 

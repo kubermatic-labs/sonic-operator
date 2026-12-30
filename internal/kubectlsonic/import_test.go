@@ -441,6 +441,10 @@ func TestImportComparesExisting(t *testing.T) {
 			ImportExisting{NotCompared: fields{importCommunityRef}}},
 		"a community that the switch lacks": {system, `{"ntp":{"servers":["192.0.2.2","192.0.2.1"]},"snmp":{"location":"here","communitySecretRef":{"name":"s"}}}`,
 			ImportExisting{OnlyObject: fields{importCommunityRef}}},
+		"a MAC address": {importObject("Management", `{"interface":"eth0","addresses":[{"address":"192.0.2.10/24"}]}`),
+			`{"interface":"eth0","mac":"02:00:00:00:00:01","addresses":[{"address":"192.0.2.10/24"}]}`, ImportExisting{NotCompared: fields{importMAC}}},
+		"a MAC address and another address": {importObject("Management", `{"interface":"eth0","addresses":[{"address":"192.0.2.10/24"}]}`),
+			`{"mac":"02:00:00:00:00:01","addresses":[{"address":"192.0.2.11/24"}]}`, ImportExisting{Differs: fields{"addresses"}, NotCompared: fields{importMAC}}},
 		"a selector": {importObject("EVPN", `{"tunnel":"vtep1","adminState":"Up","mappingRefs":[{"name":"vlan-10"}]}`),
 			`{"tunnel":"vtep1","mappingSelector":{"matchLabels":{"a":"b"}}}`, ImportExisting{OnlySwitch: fields{"adminState"}, NotCompared: fields{importMappingSelector}}},
 	} {
