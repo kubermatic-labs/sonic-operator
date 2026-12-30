@@ -508,7 +508,7 @@ func (m *SonicBackend) observeNetworkVLANVNIs(ctx context.Context, state *networ
 			probes[i] = fmt.Errorf("invalid runtime observation JSON")
 		}
 		if _, known := underlay[v.source]; !known {
-			underlay[v.source] = evpnUnderlay(ctx, db, v.source, "")
+			underlay[v.source] = evpnUnderlay(ctx, read, db, v.source, "")
 		}
 		out.Observed = withUnderlay(out.Observed, underlay[v.source])
 		results[i] = out
