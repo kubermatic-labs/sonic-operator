@@ -64,6 +64,8 @@ func newNTPSwitch(t *testing.T) *ntpSwitch {
 	s := &ntpSwitch{chronyFixture: newChronyFixture(t), alive: true, left: -1, dir: t.TempDir()}
 	_ = os.Chmod(s.dir, 0o700)
 	s.load()
+	// An owner changes its settings; a first claim would be refused.
+	ownSystem(t, s.open(t), ntpSuiteRequest())
 	return s
 }
 

@@ -257,7 +257,11 @@ the cluster.
 - An object that contradicts a value on the switch is refused with
   `ForeignConflict`, and the value stays. Change the object, or change the
   switch by hand first.
-- Configuration that no object describes is left alone.
+- Configuration that no object describes is left alone. `SwitchSystem` and
+  `SwitchManagement` describe whole sets: all NTP servers, all SNMP communities and
+  users, all addresses of `eth0`. If the switch has one that the object does not
+  declare, the object is refused with `ForeignConflict` as well. See [Taking over
+  existing settings](/usage/host-resources#taking-over-existing-settings).
 
 The admin state of a port is the exception to `managementPolicy`: it is set
 whenever the `SwitchInterface` has the annotation

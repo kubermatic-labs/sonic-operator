@@ -19,8 +19,14 @@ func (n *Native) validateSystem(ctx context.Context, s System, p NativeProfile, 
 	if err := validateNTPImage(p, s.NTP); err != nil {
 		return nil, nil, err
 	}
+	if e := refuseUndeclarable(ctx, "System", db); e != nil {
+		return nil, nil, e
+	}
 	after, e := systemDatabase(db, s)
 	if e != nil {
+		return nil, nil, e
+	}
+	if e = refuseForeign(ctx, "System", db, after); e != nil {
 		return nil, nil, e
 	}
 	if s.NTP != nil {

@@ -438,11 +438,15 @@ Also:
 - **A changed Secret value is a new generation.** After an SNMP community or
   passphrase changes under the same key, the switchlet applies it like any
   other change; see [Changed Secret values](#changed-secret-values).
+- **Settings that are not the operator's are not replaced.** The first generation
+  that sets NTP, SNMP or the management interface is rolled back with
+  `ForeignConflict` if it would change or remove what is on the switch. See [Taking
+  over existing settings](/usage/host-resources#taking-over-existing-settings).
 - **Settings of an earlier owner are not taken over.** The switch's host record
-  (`--host-journal-dir`) keeps the object that set `system` or `management`,
-  also after that object is deleted. A generation that sets them on a switch
-  with such a record is rolled back (`claimed by another object`). Reprovision
-  the switch.
+  (`--host-journal-dir`) keeps who set `system` or `management`, also after
+  the object is deleted. A record of the same switch name is continued. With a record
+  of another switch name or of a manager that wrote the settings itself, the
+  generation is rolled back (`claimed by another object`). Reprovision the switch.
 
 `system.frrMode` is **checked, not changed**. Before the generation is
 applied, the switchlet compares it with `docker_routing_config_mode` and
