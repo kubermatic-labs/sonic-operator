@@ -150,7 +150,7 @@ func TestClaimVLANs(t *testing.T) {
 	}
 	recorded := b.claims[owner]
 	b.before = context.DeadlineExceeded
-	if _, err := claim(2, owner, "Ethernet0"); !errors.Is(err, b.before) || !strings.Contains(err.Error(), "nothing was recorded") || !strings.Contains(err.Error(), "repeating it is safe") || b.claims[owner] != recorded {
+	if _, err := claim(2, owner, "Ethernet0"); !errors.Is(err, b.before) || !strings.Contains(err.Error(), "this command recorded nothing") || !strings.Contains(err.Error(), "repeating it is safe") || b.claims[owner] != recorded {
 		t.Fatalf("a claim that failed before its write: %v", err)
 	}
 	b.before = nil
@@ -160,7 +160,7 @@ func TestClaimVLANs(t *testing.T) {
 	if err := s.transactions.WhileIdle(t.Context(), func(txn.Status) error {
 		_, err := a.ClaimVLANs(late, switchlet.VLANClaim{SwitchConfigUID: r1.GetSwitchConfigUid(), Generation: 2})
 		return err
-	}); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "nothing was recorded") {
+	}); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "this command recorded nothing") {
 		t.Fatalf("a claim that got no lock: %v", err)
 	}
 	b.fail = fmt.Errorf("%w: not synced", sonic.ErrClaimUncertain)

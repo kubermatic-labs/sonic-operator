@@ -103,5 +103,5 @@ func (a *switchletApplier) ClaimVLANs(ctx context.Context, c switchlet.VLANClaim
 
 // notRecorded is the error of a claim that failed before it changed anything.
 func notRecorded(what string, err error) error {
-	return fmt.Errorf("%s (%w); nothing was recorded. Fix the cause and issue the claim again: repeating it is safe", what, err)
+	return fmt.Errorf("%s (%w), so this command recorded nothing. Fix the cause and issue the claim again: repeating it is safe", what, err)
 }

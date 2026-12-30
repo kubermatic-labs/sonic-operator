@@ -699,8 +699,10 @@ spec:
 - `Failed`, reason `CommandFailed`, does not always mean that nothing was claimed.
   If the switch wrote its record but could not sync it to disk, or cannot read it
   back, the message says that the VLANs are, or may be, the operator's. Check the
-  switch's storage and issue the claim again; repeating it is safe. Any
-  other failed claim, a `Timeout` included, says `nothing was recorded`.
+  switch's storage and issue the claim again; repeating it is safe.
+  After any other failure, a `Timeout` included, the message says
+  `this command recorded nothing` or `nothing was recorded`. That is about this
+  command only: an earlier claim may still have taken effect.
 - The API audit log records who issued it, with the VLANs and members.
   `status.output` lists the CONFIG_DB keys of each VLAN, and under `added` those
   that the operator did not own before.
