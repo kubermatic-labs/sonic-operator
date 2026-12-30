@@ -88,14 +88,16 @@ func foreignError(kind string, rows []string, declarable bool) error {
 	}
 	steps := "To take them over, declare them in the object as they are on the switch, and change them after that generation is applied. " +
 		"To give them up, remove them from CONFIG_DB on the switch by hand" + hint + ", then change the object so that there is a new generation"
-	// Never advise to remove an address: it may be the one the switch is
-	// reached on.
+	// Never advise to remove an address or a field: the switch may be reached on
+	// the address, forced_mgmt_routes may be its way to the cluster, and Redis
+	// deletes a row with its last field.
 	if kind == "Management" {
 		steps = "Declare the addresses and gateways in the object as they are on the switch, and change them in the object after that generation is applied. " +
 			"Do not remove an address on the switch by hand: you may reach the switch on it"
 		if !declarable {
-			steps = "Remove only the fields other than gwaddr from these rows in CONFIG_DB on the switch by hand, not the rows: you may reach the switch on their addresses. " +
-				"Then declare the addresses and gateways in the object as they are on the switch, so that there is a new generation, and change them in the object after it is applied"
+			steps = "Set the object to Observe, so that there is a new generation, and leave the management interface as it is. " +
+				"Do not remove these rows or their fields by hand: that can cut the switch off. " +
+				"See \"Settings of eth0 that an object cannot declare\" in docs/usage/host-resources.md"
 		}
 	}
 	return fmt.Errorf("%w: the switch has %s settings that are not the operator's and that the object would change or remove; none of them was changed: %s. %s",

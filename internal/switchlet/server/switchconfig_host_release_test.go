@@ -241,7 +241,7 @@ func TestReleaseAfterAnExpiredGeneration(t *testing.T) {
 				t.Fatalf("host.json claims %q, want %q", got, tc.want)
 			}
 			for _, claim := range s.claims() {
-				if got := strings.Contains(logged.String(), "generation 3 is applied without") && strings.Contains(logged.String(), "still holds the claim "+claim+". The next generation"); got != tc.late {
+				if got := strings.Contains(logged.String(), "generation 3 is applied without") && strings.Contains(logged.String(), "still holds the claim "+claim+". The next generation without these settings tries to release it"); got != tc.late {
 					t.Fatalf("%s logged %v, want %v:\n%s", claim, got, tc.late, logged.String())
 				}
 			}

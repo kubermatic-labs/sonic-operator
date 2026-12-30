@@ -66,8 +66,9 @@ There are two ways to go on:
   into CONFIG_DB whenever the SNMP container starts. A refused generation is not
   attempted again, so change the object afterwards, or set it to `Observe` and back to
   `Manage`. Use this also for what an object cannot declare, such as a second
-  community. Do not remove the `eth0` address you reach the switch on: take it over
-  and change it in the object.
+  community. Do not do this with the management interface: take its addresses over and
+  change them in the object. For fields that an object cannot declare, see [Settings of
+  eth0 that an object cannot declare](#settings-of-eth0-that-an-object-cannot-declare).
 
 After the first claim, the object owns the whole set: a change replaces it, and
 rows that somebody adds by hand are removed with the next change.
@@ -83,6 +84,43 @@ rows that somebody adds by hand are removed with the next change.
   if a release without this check rolled back the generation that added `spec.ntp` to a
   `SwitchSystem`, or if `spec.ntp` or `spec.snmp` was removed from one, that part still
   counts as claimed at the first change after the upgrade.
+
+### Settings of eth0 that an object cannot declare
+
+A `SwitchManagement` can declare the addresses of `eth0` and their gateways. If a
+`MGMT_INTERFACE` row has another field, such as `forced_mgmt_routes@`, the switch refuses
+the object. **Leave the object on `Observe` then**, and the management interface as it is.
+
+Removing such a field by hand can cut the switch off:
+
+- `forced_mgmt_routes@` lists networks that SONiC reaches over `eth0`. If the cluster, or
+  another server the switch connects to, is in one of them, the switchlet can lose its
+  connection although the address stays.
+- Redis deletes a row together with its last field, and the address goes with it.
+
+If you have to remove it, use the console, not SSH:
+
+1. Look at the row, and make sure that neither the cluster nor you reach the switch
+   through these routes:
+
+   ```sh
+   sudo sonic-db-cli CONFIG_DB HGETALL 'MGMT_INTERFACE|eth0|192.0.2.10/24'
+   ```
+
+2. If the row has no `gwaddr`, add the placeholder first, so that a field remains:
+
+   ```sh
+   sudo sonic-db-cli CONFIG_DB HSET 'MGMT_INTERFACE|eth0|192.0.2.10/24' NULL NULL
+   ```
+
+3. Remove the field:
+
+   ```sh
+   sudo sonic-db-cli CONFIG_DB HDEL 'MGMT_INTERFACE|eth0|192.0.2.10/24' 'forced_mgmt_routes@'
+   ```
+
+4. Check that the switch still has its address and reaches the cluster. Then declare the
+   addresses and gateways as they are, and set the object to `Manage`.
 
 ### Deleting an object and creating it again
 
@@ -107,7 +145,9 @@ and it is not attempted again until an object changes.
   settings for a rollback. Otherwise the generation is applied without that and the claim
   stays. If the settings cannot be read, the switchlet log names the cause. A generation
   that changes a port breakout gives up no claim either. The log names each claim that an
-  applied generation left, unless `host` is not in the write ceiling.
+  applied generation left. It names none if `host` is not in the write ceiling, if the
+  ownership record is unknown or not kept, or if the switchlet did not make the claim,
+  for example if a manager wrote the settings itself.
   The next generation tries again. An object that you create before that replaces what is
   on the switch without a refusal.
 - An earlier release never gave up a claim. After the upgrade, the first generation without

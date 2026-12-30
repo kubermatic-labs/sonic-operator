@@ -321,7 +321,7 @@ func (s *proxyServer) logKeptHostClaims(ctx context.Context, request *pb.ApplySw
 	}
 	for _, c := range held {
 		if dropped(c) {
-			log.Printf("generation %d is applied without %s settings, but the switch still holds the claim %s/%s. The next generation without these settings releases it. Until then, a new object replaces them without a check", request.GetGeneration(), strings.ToLower(c.Kind), c.Kind, c.Owner)
+			log.Printf("generation %d is applied without %s settings, but the switch still holds the claim %s/%s. The next generation without these settings tries to release it. Until it is released, a new object replaces them without a check", request.GetGeneration(), strings.ToLower(c.Kind), c.Kind, c.Owner)
 		}
 	}
 }
