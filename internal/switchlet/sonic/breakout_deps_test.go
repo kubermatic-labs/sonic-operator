@@ -126,6 +126,9 @@ func TestBreakoutDependenciesRefusals(t *testing.T) {
 		{"changed default", func(db vlanChangeDB) { db["PORT_QOS_MAP|Ethernet0"]["dscp_to_tc_map"] = "CUSTOM" }, nil, "PORT_QOS_MAP|Ethernet0 (foreign: not the per-port default"},
 		{"owned", nil, map[string]string{"INTERFACE|Ethernet0": "Interface uid-1"}, "INTERFACE|Ethernet0 (owned by Interface uid-1)"},
 		{"owned default", nil, map[string]string{"PORT_QOS_MAP|Ethernet0": "QoS uid-2"}, "PORT_QOS_MAP|Ethernet0 (owned by QoS uid-2)"},
+		{"lossless profile on another group", func(db vlanChangeDB) {
+			db["BUFFER_PG|Ethernet0|6"] = map[string]string{"profile": "pg_lossless_100000_5m_profile"}
+		}, nil, "BUFFER_PG|Ethernet0|6 (foreign: not the per-port default"},
 		{"changed cable length", func(db vlanChangeDB) { db["CABLE_LENGTH|AZURE"]["Ethernet0"] = "40m" }, nil, "CABLE_LENGTH|AZURE field Ethernet0 (foreign)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -248,5 +251,25 @@ func TestBreakoutDependenciesPartialDefaults(t *testing.T) {
 	db, p = breakoutSplitDB()
 	if d, err = breakoutDependencies(db, p, "4x25G[10G]", "1x100G[40G]", nil); err != nil || len(d.Remove) != 0 {
 		t.Fatalf("no defaults: %v %v", d, err)
+	}
+}
+
+// The groups buffermgrd writes are those of pfc_enable of the ports, also when
+// no other port has a row, and those most other ports have, also without
+// pfc_enable.
+func TestBreakoutLosslessOf(t *testing.T) {
+	lossless := map[string]string{"profile": "pg_lossless_100000_5m_profile"}
+	db := vlanChangeDB{
+		"PORT_QOS_MAP|Ethernet0": {"pfc_enable": "3,4"},
+		"BUFFER_PG|Ethernet4|6":  lossless,
+		"BUFFER_PG|Ethernet8|6":  lossless,
+		"BUFFER_PG|Ethernet4|7":  lossless,
+		"BUFFER_PG|Ethernet8|0":  {"profile": "ingress_lossy_profile"},
+		"BUFFER_PG|Ethernet4|0":  {"profile": "ingress_lossy_profile"},
+		"BUFFER_PG|Ethernet0|1":  lossless,
+	}
+	got := breakoutLosslessOf(db, []string{"Ethernet0"}, []string{"Ethernet4", "Ethernet8", "Ethernet12"})
+	if want := (breakoutLosslessGroups{"3-4", "6"}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v, want %v", got, want)
 	}
 }
