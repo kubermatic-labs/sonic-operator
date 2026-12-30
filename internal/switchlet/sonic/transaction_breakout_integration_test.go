@@ -40,6 +40,9 @@ type fakeOrchagent struct {
 	removal int
 	// asicLast: at half of that time only the ASIC still has the port.
 	asicLast bool
+	// noOIDs: ports get no entry in COUNTERS_DB any more.
+	noOIDs bool
+	uptime float64
 	// discovered: ASIC_DB does not have the lanes of the ports, as for the
 	// ports syncd finds at its start.
 	discovered bool
@@ -122,7 +125,7 @@ func (o *fakeOrchagent) restart() {
 func (o *fakeOrchagent) Now() (txn.BootTime, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return txn.BootTime{ID: fmt.Sprint("boot-", o.boot), Seconds: 1}, nil
+	return txn.BootTime{ID: fmt.Sprint("boot-", o.boot), Seconds: 100 + o.uptime}, nil
 }
 
 // notified reports whether portmgrd knows that PORT|name was deleted.
@@ -229,7 +232,9 @@ func (o *fakeOrchagent) tick() {
 				object = []string{"SAI_PORT_ATTR_HW_LANE_LIST", fmt.Sprintf("%d:%s", len(strings.Split(port.lanes, ",")), port.lanes)}
 			}
 			o.must(o.dbs["ASIC_DB"].HSet(ctx, "ASIC_STATE:SAI_OBJECT_TYPE_PORT:"+port.oid, object))
-			o.must(o.dbs["COUNTERS_DB"].HSet(ctx, "COUNTERS_PORT_NAME_MAP", name, port.oid))
+			if !o.noOIDs {
+				o.must(o.dbs["COUNTERS_DB"].HSet(ctx, "COUNTERS_PORT_NAME_MAP", name, port.oid))
+			}
 			o.must(o.dbs["STATE_DB"].HSet(ctx, "PORT_TABLE|"+name, "state", "ok"))
 		}
 		if port.leaving || port.lanes != fields["lanes"] {
@@ -264,6 +269,17 @@ func (o *fakeOrchagent) buffers(name string, fields map[string]string) {
 		o.must(config.HSet(ctx, key, "profile", profile))
 	} else if config.HGet(ctx, key, "profile").Val() == profile {
 		o.must(config.Del(ctx, key))
+	}
+}
+
+// leave sets how much longer the removal of the leaving ports takes.
+func (o *fakeOrchagent) leave(ticks int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, port := range o.ports {
+		if port.leaving {
+			port.left = ticks
+		}
 	}
 }
 
@@ -323,7 +339,7 @@ func newBreakoutSwitch(t *testing.T, db *redis.Client, config vlanChangeDB) *bre
 	t.Helper()
 	config = cloneVLANChangeDB(config)
 	delete(config, configDBInitialized)
-	s := &breakoutSwitch{txn: t.TempDir(), artifacts: t.TempDir(), platform: breakoutTestPlatform, timing: breakoutTiming{poll: time.Millisecond, stop: 20 * time.Second, removal: 20 * time.Second, remind: 50 * time.Millisecond, converge: 20 * time.Second, oids: 20 * time.Second}}
+	s := &breakoutSwitch{txn: t.TempDir(), artifacts: t.TempDir(), platform: breakoutTestPlatform, timing: breakoutTiming{poll: time.Millisecond, stop: 20 * time.Second, removal: 20 * time.Second, remind: 50 * time.Millisecond, converge: 20 * time.Second, oids: 20 * time.Second, pass: 20 * time.Second}}
 	if err := errors.Join(os.Chmod(s.txn, 0o700), os.Chmod(s.artifacts, 0o700)); err != nil {
 		t.Fatal(err)
 	}
@@ -343,6 +359,7 @@ func (s *breakoutSwitch) soon(f func() error) error {
 	long := s.timing
 	defer func() { s.timing = long }()
 	s.timing.stop, s.timing.removal, s.timing.converge, s.timing.oids = 100*time.Millisecond, 500*time.Millisecond, 500*time.Millisecond, 100*time.Millisecond
+	s.timing.pass = 2 * time.Second
 	return f()
 }
 
@@ -432,6 +449,7 @@ func TestBreakoutTransactionGroupSuite(t *testing.T) {
 				// The suite cuts CONFIG_DB off during the rollback, again and
 				// again, and each time a wait lasts until its limit.
 				s.timing.stop, s.timing.removal, s.timing.converge, s.timing.oids = 2*time.Second, 2*time.Second, 2*time.Second, 2*time.Second
+				s.timing.pass = 2 * time.Second
 				var l *breakoutSwitchlet
 				s.sw.Open = func(t *testing.T) txn.Group {
 					l = s.switchlet(t)
@@ -738,29 +756,27 @@ func TestBreakoutRestoreResumedWaitsForOIDs(t *testing.T) {
 	db := newVLANRedis(t)
 	r := startBreakout(t, db, breakoutTestDB(), splitEthernet0())
 	r.apply(t, len(r.steps))
-	r.orch.removal, r.orch.asicLast = 400, true
+	r.orch.removal, r.orch.asicLast = 1_000_000, true
 	var oids []string
 	for _, name := range []string{"Ethernet0", "Ethernet1", "Ethernet2", "Ethernet3"} {
 		oids = append(oids, r.orch.ports[name].oid)
 	}
-	r.timing.removal = 0 // The first attempt ends with the first look.
-	if err := r.restore(t); err == nil || !strings.Contains(err.Error(), "waits") {
+	if err := r.soon(func() error { return r.restore(t) }); err == nil || !strings.Contains(err.Error(), "waits") {
 		t.Fatalf("first attempt: %v", err)
 	}
-	for r.orch.ports["Ethernet0"].left > r.orch.removal/2 {
-		r.orch.tick()
-	}
+	r.orch.leave(r.orch.removal / 2)
+	r.orch.tick()
 	if n := db.Exists(t.Context(), "PORT|Ethernet0").Val(); n != 0 {
 		t.Fatal("the old port is back too early")
 	}
 	// The second attempt names the OIDs it waits for.
-	err := r.restore(t)
+	err := r.soon(func() error { return r.restore(t) })
 	for _, oid := range oids {
 		if err == nil || !strings.Contains(err.Error(), oid) {
 			t.Fatalf("the second attempt does not wait for %s: %v", oid, err)
 		}
 	}
-	r.timing.removal = 5 * time.Second
+	r.orch.leave(20)
 	r.restored(t)
 }
 
@@ -876,13 +892,10 @@ func TestBreakoutRemovalThatHangs(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Ethernet0 in ASIC_DB (oid:0x") || !strings.Contains(err.Error(), "Ethernet0 in the kernel") {
 		t.Fatalf("wait: %v", err)
 	}
-	if err := r.restore(t); err == nil || !strings.Contains(err.Error(), "the previous ports Ethernet0 can be added back only then") {
+	if err := r.soon(func() error { return r.restore(t) }); err == nil || !strings.Contains(err.Error(), "the previous ports Ethernet0 can be added back only then") {
 		t.Fatalf("restore: %v", err)
 	}
-	r.orch.mu.Lock()
-	r.orch.ports["Ethernet0"].left = 1
-	r.orch.mu.Unlock()
-	r.timing.removal = 5 * time.Second
+	r.orch.leave(1)
 	r.restored(t)
 }
 
@@ -967,5 +980,168 @@ func TestBreakoutNeedsATransaction(t *testing.T) {
 	}
 	if err := l.m.ApplyPortBreakout(txn.Within(t.Context())); err == nil {
 		t.Error("applied after the rollback")
+	}
+}
+
+// unconfirmedBreakout is a split that was applied and verified and passed its
+// deadline without a confirmation. Its switchlet is gone.
+func unconfirmedBreakout(t *testing.T, db *redis.Client, before func(i int, orch *fakeOrchagent)) *breakoutRun {
+	t.Helper()
+	s := newBreakoutSwitch(t, db, breakoutTestDB())
+	r := &breakoutRun{breakoutSwitch: s, before: s.sw.Running(t), saved: s.sw.Saved(t)}
+	l := s.switchlet(t)
+	e := r.engine(t, l, nil)
+	if err := e.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	plan := breakoutPlan(l, func(i int) { before(i, s.orch) })
+	report, err := e.Apply(WithPortBreakouts(t.Context(), splitEthernet0()), plan, "a")
+	if err != nil || report.Outcome != txn.OutcomeAwaitingConfirmation {
+		t.Fatalf("%+v %v", report, err)
+	}
+	s.orch.uptime += (breakoutDeadline + txn.WatchdogGrace).Seconds()
+	return r
+}
+
+func breakoutPlan(l *breakoutSwitchlet, before func(i int)) txn.Plan {
+	return txn.Plan{
+		Generation: txn.Generation{UID: "sc", Number: 1, Digest: strings.Repeat("0", 64)},
+		Groups:     []string{NetworkTableGroup, BreakoutTableGroup},
+		Apply: func(ctx context.Context) error {
+			for i, step := range l.m.breakoutSteps() {
+				before(i)
+				if err := step(ctx); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		Verify: l.m.VerifyPortBreakout,
+	}
+}
+
+func (r *breakoutRun) engine(t *testing.T, l *breakoutSwitchlet, watchdog txn.Watchdog) *txn.Engine {
+	t.Helper()
+	e, err := txn.Open(r.txn, []txn.Group{l.network, l.breakout}, txn.Options{Clock: r.orch, ConfirmSettle: -1, Watchdog: watchdog, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// watch is one run of the watchdog's process, which has limit until it is
+// stopped. It must end by itself before that.
+func (r *breakoutRun) watch(t *testing.T, limit time.Duration) (bool, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
+	defer cancel()
+	done, err := r.engine(t, r.switchlet(t), nil).Watch(ctx)
+	if ctx.Err() != nil {
+		t.Fatalf("the pass was cut off after %s: %v", limit, err)
+	}
+	return done, err
+}
+
+func (r *breakoutRun) rolledBack(t *testing.T) {
+	t.Helper()
+	if got := r.sw.Running(t); got != r.before {
+		t.Fatalf("not restored:\n%s\nwant\n%s", got, r.before)
+	}
+	r.notSaved(t)
+	hb, err := txn.ReadHeartbeat(r.txn)
+	if err != nil || !slices.Contains(hb.Groups, BreakoutTableGroup) {
+		t.Fatalf("heartbeat after the rollback: %+v %v", hb, err)
+	}
+}
+
+// SONiC takes longer to remove the ports than a pass of the watchdog may
+// last. Every pass ends in time and says what it waits for, and one after
+// them finishes the rollback. The switchlet does not run.
+func TestBreakoutWatchdogNeedsSeveralPasses(t *testing.T) {
+	r := unconfirmedBreakout(t, newVLANRedis(t), func(int, *fakeOrchagent) {})
+	r.timing.pass, r.timing.margin, r.timing.removal = time.Minute, 300*time.Millisecond, time.Minute
+	r.orch.removal = -1
+	for pass := range 4 {
+		done, err := r.watch(t, time.Second)
+		if done || err == nil || !strings.Contains(err.Error(), "SONiC has not removed these ports") || !strings.Contains(err.Error(), "Ethernet3 in ASIC_DB") {
+			t.Fatalf("pass %d: %v %v", pass, done, err)
+		}
+		if _, err := txn.ReadHeartbeat(r.txn); err == nil {
+			t.Fatal("a heartbeat although the rollback is incomplete")
+		}
+		if n := r.db.Exists(t.Context(), "PORT|Ethernet0").Val(); n != 0 {
+			t.Fatal("the old port is back too early")
+		}
+	}
+	r.orch.leave(20)
+	if done, err := r.watch(t, 10*time.Second); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	r.rolledBack(t)
+}
+
+// The new ports never get an OID, for which the rollback waits a little. The
+// wait must not use up a pass: then every pass would end before the first
+// write.
+func TestBreakoutWatchdogWithoutOIDs(t *testing.T) {
+	r := unconfirmedBreakout(t, newVLANRedis(t), func(i int, orch *fakeOrchagent) { orch.noOIDs = i == 3 })
+	r.timing.pass, r.timing.margin, r.timing.oids = time.Minute, 300*time.Millisecond, time.Minute
+	for range 5 {
+		done, err := r.watch(t, 1300*time.Millisecond)
+		if done {
+			r.rolledBack(t)
+			return
+		}
+		t.Log(err)
+	}
+	t.Fatal("the rollback does not get on")
+}
+
+// With less time left than a write may need, a pass changes nothing.
+func TestBreakoutRestoreWithoutTime(t *testing.T) {
+	r := startBreakout(t, newVLANRedis(t), breakoutTestDB(), splitEthernet0())
+	r.apply(t, len(r.steps))
+	found := r.sw.Running(t)
+	r.timing.margin = time.Minute
+	ctx, cancel := context.WithTimeout(txn.Within(t.Context()), 30*time.Second)
+	defer cancel()
+	if err := r.switchlet(t).breakout.Restore(ctx, r.snapshot); err == nil || !strings.Contains(err.Error(), "goes on in the next one") {
+		t.Fatal(err)
+	}
+	if got := r.sw.Running(t); got != found {
+		t.Fatalf("written although the time was up:\n%s", got)
+	}
+	r.timing.margin = 0
+	r.restored(t)
+}
+
+// A watchdog of an earlier release does not know the group. The generation is
+// refused before anything is written, and the message says what to do.
+func TestBreakoutRefusedWithAnOldWatchdog(t *testing.T) {
+	s := newBreakoutSwitch(t, newVLANRedis(t), breakoutTestDB())
+	r := &breakoutRun{breakoutSwitch: s, before: s.sw.Running(t), saved: s.sw.Saved(t)}
+	l := s.switchlet(t)
+	old, err := txn.Open(s.txn, []txn.Group{l.network}, txn.Options{Clock: s.orch, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Watch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e := r.engine(t, l, &txn.HeartbeatWatchdog{Dir: s.txn, Groups: []string{NetworkTableGroup}, Clock: s.orch})
+	if err := e.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.Apply(WithPortBreakouts(t.Context(), splitEthernet0()), breakoutPlan(l, func(int) {}), "a")
+	const want = `arm rollback watchdog: the rollback watchdog cannot restore table group "breakout"; upgrade it`
+	if err == nil || err.Error() != want {
+		t.Fatalf("refusal %q, want %q", err, want)
+	}
+	if got := s.sw.Running(t); got != r.before {
+		t.Fatalf("written:\n%s", got)
+	}
+	r.notSaved(t)
+	if err := e.Guard(t.Context()); err != nil {
+		t.Fatalf("the refused generation blocks others: %v", err)
 	}
 }

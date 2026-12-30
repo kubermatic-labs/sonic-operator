@@ -109,22 +109,35 @@ func main() {
 // watchTransactions is one pass of the independent rollback watchdog: it
 // restores the snapshot of a generation that passed its deadline without
 // confirmation, with the same journal code and table group drivers as the
-// switchlet (network, and the management and system groups of the host engine
-// h), and then refreshes the heartbeat the switchlet requires before it
+// switchlet (transactionGroups), and then refreshes the heartbeat the switchlet requires before it
 // applies.
 func watchTransactions(ctx context.Context, dir string, m *sonic.SonicBackend, h *host.Engine) error {
-	group, err := m.NetworkTransactionGroup()
+	groups, err := transactionGroups(dir, m, h)
 	if err != nil {
 		return err
 	}
-	hostGroups, err := h.TransactionGroups()
-	if err != nil {
-		return err
-	}
-	engine, err := txn.Open(dir, append([]txn.Group{group}, hostGroups...), txn.Options{})
+	engine, err := txn.Open(dir, groups, txn.Options{})
 	if err != nil {
 		return err
 	}
 	_, err = engine.Watch(ctx)
 	return err
+}
+
+// transactionGroups returns the drivers of every table group a generation can
+// write: the CONFIG_DB groups of m, and the management and system groups of the
+// host engine h. They are the groups of the switchlet
+// (server.TransactionGroups).
+func transactionGroups(dir string, m interface {
+	TransactionGroups(dir string) ([]txn.Group, error)
+}, h *host.Engine) ([]txn.Group, error) {
+	groups, err := m.TransactionGroups(dir)
+	if err != nil {
+		return nil, err
+	}
+	hostGroups, err := h.TransactionGroups()
+	if err != nil {
+		return nil, err
+	}
+	return append(groups, hostGroups...), nil
 }

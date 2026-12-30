@@ -52,9 +52,14 @@ type breakoutTiming struct {
 	// oids is how long a rollback waits for the OIDs of ports that were
 	// added just before it.
 	oids time.Duration
+	// pass is how long one attempt of a rollback lasts. margin is what it
+	// leaves of the time its caller has, so that no write is cut off. The
+	// watchdog's process has 40 s (cmd/host-recovery), of which it may wait
+	// 20 s for the journal lock.
+	pass, margin time.Duration
 }
 
-var defaultBreakoutTiming = breakoutTiming{poll: 200 * time.Millisecond, stop: 20 * time.Second, removal: 60 * time.Second, remind: 5 * time.Second, converge: 30 * time.Second, oids: 10 * time.Second}
+var defaultBreakoutTiming = breakoutTiming{poll: 200 * time.Millisecond, stop: 20 * time.Second, removal: 60 * time.Second, remind: 5 * time.Second, converge: 30 * time.Second, oids: 10 * time.Second, pass: 25 * time.Second, margin: 5 * time.Second}
 
 // breakoutWriteRetries is how often a step starts again because CONFIG_DB
 // changed between its checks and its write.
