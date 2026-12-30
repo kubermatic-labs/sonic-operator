@@ -442,7 +442,10 @@ The switchlet refuses the breakout, changes nothing and tries again later if:
   `pg_lossless_…` profile counts as a default only if `buffermgrd` writes it: its
   group is in the port's `pfc_enable`, its profile is the one of the port's speed
   and cable length, the cable length is not `0m`, and the buffer model is not
-  dynamic. Remove any other one first;
+  dynamic. Remove any other one first. If only the field `pfc_enable` was deleted
+  from the port's `PORT_QOS_MAP` row, `buffermgrd` keeps the old value in memory
+  and writes the row again, so the breakout can fail repeatedly until swss is
+  restarted, which interrupts all traffic;
 - the ports differ between CONFIG_DB and `config_db.json`: a reboot would not
   bring the present ports back. Save or undo the change;
 - the platform files do not offer the mode, or the present ports are not
@@ -452,7 +455,8 @@ The switchlet refuses the breakout, changes nothing and tries again later if:
 - SONiC has not finished its start: `APPL_DB` has no `PORT_TABLE:PortInitDone`,
   `portmgrd` has not set the ports up yet, or, if all are down, not their MTU. If
   `mtu` was removed from a port in CONFIG_DB, set it again: `portmgrd` keeps the
-  previous one.
+  previous one. If somebody set a port down with `ip link`, run
+  `config interface startup <port>`: `portmgrd` does not correct it by itself.
 
 **Until the reason is gone, the whole generation waits**, with reason
 `NotApplied`, and so does every later one with the same breakout. Take the
