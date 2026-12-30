@@ -113,6 +113,11 @@ expect "vlab.yml: takes the image from the package of vlab-image.yml" grep -q "/
 name="$(sed -n 's/^REGISTRY_NAME=.*:-\(.*\)}"$/\1/p' "${build}")" port="$(sed -n 's/^REGISTRY_HOST_PORT=.*:-\(.*\)}"$/\1/p' "${build}")" repo="$(sed -n 's/^IMAGE_REPO="\(.*\)"$/\1/p' "${build}")"
 expect "vlab.yml: starts the registry build_sonic_image.sh uses" grep -qF -- "--name ${name} -p 127.0.0.1:${port}:5000" "${workflows}/vlab.yml"
 expect "vlab.yml: ... and copies the image to where it looks" grep -qF -- "localhost:${port}/${repo}:\${SONIC_BRANCH}" "${workflows}/vlab.yml"
+# vlab-go-cache.yml saves the Go cache vlab.yml restores: both need the same key and
+# paths, in the same order, and a difference would only make every lab compile from nothing.
+go_cache() { grep -E -A 1 '^ +(path: \||~/go/pkg/mod|key: vlab-go-)' "$1" | grep -oE '[~]/.*|key: vlab-go-.*' | awk '!seen[$0]++'; }
+expect "vlab-go-cache.yml: names a Go cache" test "$(go_cache "${workflows}/vlab-go-cache.yml" | wc -l)" = 3
+expect "vlab.yml: restores the Go cache of vlab-go-cache.yml" test "$(go_cache "${workflows}/vlab.yml")" = "$(go_cache "${workflows}/vlab-go-cache.yml")"
 tag="$(SONIC_BRANCH=202611 bash "${build}" --print-tag)" || true
 expect "build_sonic_image.sh: the tag has the SONiC branch and a hash" grep -qxE '202611-[0-9a-f]{12}' <<<"${tag}"
 { cat "${build}"; echo '# changed'; } >"${T}/build_sonic_image.sh"
