@@ -78,7 +78,7 @@ type configDBDelta struct {
 // removed and after the one that is created.
 func sortConfigDBDeltas(changes []configDBDelta, removal bool) {
 	sort.Slice(changes, func(i, j int) bool {
-		if a, b := bgpInstanceRank(changes[i]), bgpInstanceRank(changes[j]); a != b {
+		if a, b := frrParentRank(changes[i]), frrParentRank(changes[j]); a != b {
 			return a < b
 		}
 		iParent := strings.HasPrefix(changes[i].Key, "VLAN|")
@@ -93,19 +93,27 @@ func sortConfigDBDeltas(changes []configDBDelta, removal bool) {
 	})
 }
 
-// bgpInstanceRank puts a BGP instance, and then its address families, before
-// every other row when they are set, and after every other row when they are
-// removed or advertise-all-vni is turned off. frrcfgd ignores the rows of an instance that it does not have, also
-// their removal: it keeps such a row in its cache, and when the row is written
-// again, as a transaction does after a rollback, it sees no change and
-// configures nothing. FRR refuses "no rd" in the same way once advertise-all-vni
-// is off.
-func bgpInstanceRank(d configDBDelta) int {
+// frrParentRank puts the rows that frrcfgd needs for others before every other
+// row when they are set, and after every other row when they are removed or
+// advertise-all-vni is turned off: a BGP instance, then its address families
+// and the prefix sets.
+//
+// frrcfgd ignores the rows of a BGP instance or prefix set that it does not
+// have, also their removal: such a row stays in its cache and in FRR, and when
+// the row is written again, as a transaction does after a rollback, frrcfgd
+// sees no change and configures nothing. FRR refuses "no rd" in the same way
+// once advertise-all-vni is off.
+//
+// The other tables need no rank. A route map does not need the community set it
+// names. A neighbor is set after its address families: FRR refuses those first,
+// and frrcfgd sends the unicast ones again with the neighbor. It does not do so
+// for EVPN, which the switchlet therefore only adds to an existing neighbor.
+func frrParentRank(d configDBDelta) int {
 	rank := 0
 	switch {
 	case strings.HasPrefix(d.Key, "BGP_GLOBALS|"):
 		rank = 2
-	case strings.HasPrefix(d.Key, "BGP_GLOBALS_AF|"):
+	case strings.HasPrefix(d.Key, "BGP_GLOBALS_AF|"), strings.HasPrefix(d.Key, "PREFIX_SET|"):
 		rank = 1
 	}
 	if len(d.Set) > 0 && d.Set["advertise-all-vni"] != "false" {

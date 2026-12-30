@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -151,7 +152,7 @@ func TestSwitchletNamesAllEntriesNotInEffect(t *testing.T) {
 	s, b, request := peerServer(t, emptyBGPState())
 	b.unreadable, b.notInEffect = "BGPPeer", "EVPN"
 	out := applyLocal(t, s, request)
-	want := "BGPPeer/x: runtime observation failed: test; EVPN/x: configured, but not in effect on the switch: no hardware map"
+	want := "2 entries (BGPPeer/x, EVPN/x): BGPPeer/x: runtime observation failed: test; EVPN/x: configured, but not in effect on the switch: no hardware map"
 	if out.GetStatus().GetCode() != swerrors.ROLLED_BACK || !strings.Contains(out.GetStatus().GetMessage(), want) {
 		t.Fatalf("%v", out.GetStatus())
 	}
@@ -159,11 +160,13 @@ func TestSwitchletNamesAllEntriesNotInEffect(t *testing.T) {
 	response := &pb.ApplySwitchConfigResponse{}
 	var entries []int
 	for i := range maxNotInEffect + 2 {
-		response.Results = append(response.Results, &pb.SwitchConfigEntryResult{Source: "VLANVNI/x"})
+		response.Results = append(response.Results, &pb.SwitchConfigEntryResult{Source: fmt.Sprintf("VLANVNI/%d", i), Status: &pb.Status{Code: 1, Message: strings.Repeat("m", 500)}})
 		entries = append(entries, i)
 	}
 	err := requireInEffect(response, entries)
-	if err == nil || strings.Count(err.Error(), "VLANVNI/x") != maxNotInEffect || !strings.HasSuffix(err.Error(), "; and 2 more") {
+	// The status of the SwitchConfig keeps the first 2048 characters.
+	want = "12 entries (VLANVNI/0, VLANVNI/1, VLANVNI/2, VLANVNI/3, VLANVNI/4, VLANVNI/5, VLANVNI/6, VLANVNI/7, VLANVNI/8, VLANVNI/9, and 2 more): VLANVNI/0: mmm"
+	if err == nil || !strings.HasPrefix(err.Error(), want) || strings.Count(err.Error(), ": mmm") != maxNotInEffect {
 		t.Fatalf("%v", err)
 	}
 }

@@ -8,18 +8,19 @@ import (
 )
 
 // frrcfgd handles the rows of one change in their order. It ignores the rows
-// of a BGP instance that it does not have, and does not configure them later.
+// of a BGP instance or prefix set that it does not have, and does not configure
+// them later.
 func TestSortConfigDBDeltas(t *testing.T) {
 	t.Parallel()
 	create := []string{
-		"BGP_GLOBALS|default", "BGP_GLOBALS_AF|default|l2vpn_evpn", "VLAN|Vlan10",
+		"BGP_GLOBALS|default", "BGP_GLOBALS_AF|default|l2vpn_evpn", "PREFIX_SET|P", "VLAN|Vlan10",
 		"BGP_GLOBALS_EVPN_VNI_RT|default|l2vpn_evpn|10|65000:10", "BGP_GLOBALS_EVPN_VNI|default|l2vpn_evpn|10",
-		"BGP_NEIGHBOR|default|192.0.2.2", "VLAN_MEMBER|Vlan10|Ethernet0",
+		"BGP_NEIGHBOR|default|192.0.2.2", "PREFIX|P|1|10.0.1.0/24|exact", "VLAN_MEMBER|Vlan10|Ethernet0",
 	}
 	remove := []string{
 		"BGP_GLOBALS_EVPN_VNI_RT|default|l2vpn_evpn|10|65000:10", "BGP_GLOBALS_EVPN_VNI|default|l2vpn_evpn|10",
-		"BGP_NEIGHBOR|default|192.0.2.2", "VLAN_MEMBER|Vlan10|Ethernet0", "VLAN|Vlan10",
-		"BGP_GLOBALS_AF|default|l2vpn_evpn", "BGP_GLOBALS|default",
+		"BGP_NEIGHBOR|default|192.0.2.2", "PREFIX|P|1|10.0.1.0/24|exact", "VLAN_MEMBER|Vlan10|Ethernet0", "VLAN|Vlan10",
+		"BGP_GLOBALS_AF|default|l2vpn_evpn", "PREFIX_SET|P", "BGP_GLOBALS|default",
 	}
 	for _, tc := range []struct {
 		name    string
