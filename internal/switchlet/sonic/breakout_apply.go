@@ -39,6 +39,8 @@ import (
 type breakoutTiming struct {
 	// poll is the time between two looks at the runtime state.
 	poll time.Duration
+	// stop is how long SONiC may take to shut the old ports down.
+	stop time.Duration
 	// removal is how long orchagent may take to remove the deleted ports
 	// (MAX_WAIT of ConfigMgmtDPB.breakOutPort).
 	removal time.Duration
@@ -52,7 +54,7 @@ type breakoutTiming struct {
 	oids time.Duration
 }
 
-var defaultBreakoutTiming = breakoutTiming{poll: 200 * time.Millisecond, removal: 60 * time.Second, remind: 5 * time.Second, converge: 30 * time.Second, oids: 10 * time.Second}
+var defaultBreakoutTiming = breakoutTiming{poll: 200 * time.Millisecond, stop: 20 * time.Second, removal: 60 * time.Second, remind: 5 * time.Second, converge: 30 * time.Second, oids: 10 * time.Second}
 
 // breakoutWriteRetries is how often a step starts again because CONFIG_DB
 // changed between its checks and its write.
@@ -259,6 +261,75 @@ func (m *SonicBackend) breakoutRemains(ctx context.Context, p *breakoutPlatform,
 	return remain, nil
 }
 
+// portmgrdDefaultMTU is the MTU portmgrd gives a port without one
+// (DEFAULT_MTU_STR in cfgmgr/portmgr.h of sonic-swss).
+const portmgrdDefaultMTU = "9100"
+
+// checkBreakoutStarted checks that SONiC has finished its start: the ports are
+// initialized, and portmgrd, which has to remove them, works. It can start some
+// seconds after the ports are initialized. For ports that are up,
+// breakoutAwaitShutdown checks portmgrd. If all are down, their MTU in STATE_DB
+// tells: that is the MTU of the netdev, and portmgrd sets it.
+func (m *SonicBackend) checkBreakoutStarted(ctx context.Context, before vlanChangeDB) error {
+	if m.verifyBreakoutRuntime != nil {
+		return nil
+	}
+	n, err := m.breakoutDB("APPL_DB").Exists(ctx, "PORT_TABLE:PortInitDone").Result()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("SONiC has not finished initializing the ports (APPL_DB has no PORT_TABLE:PortInitDone)")
+	}
+	if len(breakoutPortsUp(before)) > 0 {
+		return nil
+	}
+	for _, name := range breakoutPortNames(before) {
+		want := before["PORT|"+name]["mtu"]
+		if want == "" {
+			want = portmgrdDefaultMTU
+		}
+		mtu, err := m.breakoutDB("STATE_DB").HGet(ctx, "PORT_TABLE|"+name, "mtu").Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return err
+		}
+		if mtu != want {
+			return fmt.Errorf("portmgrd has not configured %s: STATE_DB PORT_TABLE|%s has mtu %q, not %q. Check that portmgrd runs (docker exec swss supervisorctl status)", name, name, mtu, want)
+		}
+	}
+	return nil
+}
+
+// breakoutPortsUp returns the names of the ports of target that are admin up.
+func breakoutPortsUp(target vlanChangeDB) []string {
+	return slices.DeleteFunc(breakoutPortNames(target), func(name string) bool {
+		return target["PORT|"+name]["admin_status"] != "up"
+	})
+}
+
+// breakoutAwaitShutdown waits until APPL_DB has the old ports that were up as
+// admin down. portmgrd wrote that, and orchagent took it from its queue. So
+// portmgrd has subscribed to CONFIG_DB and will be told that the ports are
+// deleted.
+func (m *SonicBackend) breakoutAwaitShutdown(ctx context.Context, before vlanChangeDB) error {
+	limit := m.breakoutTimes().stop
+	if err := m.breakoutPoll(ctx, limit, func() (bool, error) {
+		for _, name := range breakoutPortsUp(before) {
+			state, err := m.breakoutDB("APPL_DB").HGet(ctx, "PORT_TABLE:"+name, "admin_status").Result()
+			if err != nil && !errors.Is(err, redis.Nil) {
+				return false, err
+			}
+			if state != "down" {
+				return false, fmt.Errorf("APPL_DB PORT_TABLE:%s has admin_status %q, not \"down\"", name, state)
+			}
+		}
+		return true, nil
+	}); err != nil {
+		return fmt.Errorf("SONiC has not shut the ports down within %s, so it would not remove them either: %w. Check that portmgrd and orchagent run (docker exec swss supervisorctl status)", limit.Round(time.Millisecond), err)
+	}
+	return nil
+}
+
 // breakoutRemindScript repeats the notification of a deleted row. The row is
 // never visible to anybody.
 const breakoutRemindScript = `
@@ -356,17 +427,17 @@ func (m *SonicBackend) breakoutPoll(ctx context.Context, limit time.Duration, do
 }
 
 // breakoutWithoutLossless returns the default rows without buffermgrd's.
-func breakoutWithoutLossless(defaults vlanChangeDB) vlanChangeDB {
+func breakoutWithoutLossless(defaults vlanChangeDB, lossless breakoutLosslessGroups) vlanChangeDB {
 	out := maps.Clone(defaults)
-	maps.DeleteFunc(out, breakoutLosslessRow)
+	maps.DeleteFunc(out, lossless.row)
 	return out
 }
 
 // breakoutMissingDefaults returns the rows of want (of a CABLE_LENGTH row the
 // fields) that db does not have. buffermgrd's rows do not count.
-func breakoutMissingDefaults(db, want vlanChangeDB) vlanChangeDB {
+func breakoutMissingDefaults(db, want vlanChangeDB, lossless breakoutLosslessGroups) vlanChangeDB {
 	missing := vlanChangeDB{}
-	for key, fields := range breakoutWithoutLossless(want) {
+	for key, fields := range breakoutWithoutLossless(want, lossless) {
 		if !breakoutCableRow(key) {
 			if db[key] == nil {
 				missing[key] = maps.Clone(fields)
@@ -389,7 +460,7 @@ func breakoutMissingDefaults(db, want vlanChangeDB) vlanChangeDB {
 // breakoutPresentDefaults lists the rows of want (of a CABLE_LENGTH row the
 // fields) that db holds with other content. Rows buffermgrd writes itself do
 // not count.
-func breakoutPresentDefaults(db, want vlanChangeDB) []string {
+func breakoutPresentDefaults(db, want vlanChangeDB, lossless breakoutLosslessGroups) []string {
 	var out []string
 	for _, key := range slices.Sorted(maps.Keys(want)) {
 		if breakoutCableRow(key) {
@@ -400,7 +471,7 @@ func breakoutPresentDefaults(db, want vlanChangeDB) []string {
 			}
 			continue
 		}
-		if db[key] != nil && !reflect.DeepEqual(db[key], want[key]) && !breakoutLosslessRow(key, db[key]) {
+		if db[key] != nil && !reflect.DeepEqual(db[key], want[key]) && !lossless.row(key, db[key]) {
 			out = append(out, key)
 		}
 	}
@@ -411,7 +482,7 @@ func breakoutPresentDefaults(db, want vlanChangeDB) []string {
 // breakoutDefaultScope) into the ones that go with the ports, which are the
 // rows the breakout created, unchanged, and buffermgrd's, and the others,
 // which somebody else wrote.
-func breakoutOwnDefaults(scope vlanChangeDB, ports []string, created vlanChangeDB) (own vlanChangeDB, foreign []string) {
+func breakoutOwnDefaults(scope vlanChangeDB, ports []string, created vlanChangeDB, lossless breakoutLosslessGroups) (own vlanChangeDB, foreign []string) {
 	own = vlanChangeDB{}
 	for _, key := range slices.Sorted(maps.Keys(scope)) {
 		fields := scope[key]
@@ -436,7 +507,7 @@ func breakoutOwnDefaults(scope vlanChangeDB, ports []string, created vlanChangeD
 		if !slices.Contains(ports, port) {
 			continue
 		}
-		if reflect.DeepEqual(created[key], fields) || breakoutLosslessRow(key, fields) {
+		if reflect.DeepEqual(created[key], fields) || lossless.row(key, fields) {
 			own[key] = maps.Clone(fields)
 			continue
 		}

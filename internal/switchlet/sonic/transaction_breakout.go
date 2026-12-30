@@ -31,14 +31,19 @@ const BreakoutTableGroup = "breakout"
 
 // breakoutDeadline is the commit-confirm deadline of a generation with a
 // breakout. The engine keeps a quarter of it for the confirmation. The rest
-// covers the removal of the old ports (up to 60 s) and the start of the new
-// ones (up to 30 s).
+// covers the shutdown of the old ports (up to 20 s), their removal (up to
+// 60 s) and the start of the new ones (up to 30 s).
 const breakoutDeadline = 150 * time.Second
 
 // breakoutTransaction is the breakout of the transaction in flight.
 type breakoutTransaction struct {
 	point    breakoutRestorePoint
 	progress breakoutProgressStore
+}
+
+// notStarted is the progress of a breakout that has written nothing.
+func (t *breakoutTransaction) notStarted() breakoutProgress {
+	return breakoutProgress{Version: breakoutProgressVersion, Snapshot: t.point.ID}
 }
 
 // breakoutRestorePoint is the snapshot of the breakout table group.
@@ -132,16 +137,17 @@ func (g *breakoutGroup) Snapshot(ctx context.Context) ([]byte, error) {
 	if _, err := rand.Read(id); err != nil {
 		return nil, err
 	}
-	// What an earlier transaction left behind is of no use to this one.
-	if err := g.progress.remove(); err != nil {
-		return nil, fmt.Errorf("remove the progress file of an earlier breakout: %w", err)
-	}
 	t := &breakoutTransaction{progress: g.progress, point: breakoutRestorePoint{
 		Version: breakoutRestorePointVersion, ID: hex.EncodeToString(id), BootID: boot, Change: *change, Config: vlanAuthorityHash(db),
 	}}
 	data, err := json.Marshal(t.point)
 	if err != nil {
 		return nil, err
+	}
+	// It replaces the file of an earlier transaction. A rollback that finds
+	// none knows that it was lost.
+	if err := t.progress.store(t.notStarted()); err != nil {
+		return nil, fmt.Errorf("write %s: %w", t.progress.path(), err)
 	}
 	m.txnBreakout = t
 	return data, nil
@@ -290,13 +296,13 @@ func (m *SonicBackend) breakoutStopPorts(ctx context.Context, t *breakoutTransac
 	}, func() error {
 		// From here on a rollback has ports to put back.
 		if err := t.progress.store(breakoutProgress{Version: breakoutProgressVersion, Snapshot: t.point.ID, Started: true}); err != nil {
-			return errors.Join(fmt.Errorf("record that the breakout starts: %w", err), t.progress.remove())
+			return errors.Join(fmt.Errorf("record that the breakout starts: %w", err), t.progress.store(t.notStarted()))
 		}
 		writing = true
 		return nil
 	}, func() error {
 		writing = false
-		return t.progress.remove()
+		return t.progress.store(t.notStarted())
 	})
 	if err != nil && !writing && !errors.Is(err, txn.ErrNotReady) {
 		return fmt.Errorf("%w: %w", txn.ErrNotReady, err)
@@ -304,14 +310,17 @@ func (m *SonicBackend) breakoutStopPorts(ctx context.Context, t *breakoutTransac
 	return err
 }
 
-// breakoutDeletePorts deletes the default rows of the old ports and then the
-// ports.
+// breakoutDeletePorts waits until SONiC has shut the old ports down, and then
+// deletes their default rows and the ports.
 func (m *SonicBackend) breakoutDeletePorts(ctx context.Context, t *breakoutTransaction) error {
 	c := &t.point.Change
 	p := &c.Platform
 	down := breakoutShutDown(c.Before)
 	ports := breakoutPortKeys(breakoutPortNames(c.Before))
 	state := "the ports " + strings.Join(breakoutPortNames(c.Before), ", ") + " are shut down, and nothing was deleted"
+	if err := m.breakoutAwaitShutdown(ctx, c.Before); err != nil {
+		return fmt.Errorf("%w; %s", err, state)
+	}
 	return m.breakoutWrite(ctx, ports, func(db vlanChangeDB, journal *vlanAuthorityJournal) error {
 		network, err := loadNetworkJournal(journal)
 		if err != nil {
@@ -325,7 +334,7 @@ func (m *SonicBackend) breakoutDeletePorts(ctx context.Context, t *breakoutTrans
 			return fmt.Errorf("%w; %s", err, state)
 		}
 		// buffermgrd may have deleted its rows when the ports went down.
-		if differ := changedKeys(breakoutWithoutLossless(defaults.Remove), breakoutWithoutLossless(c.Defaults.Remove)); len(differ) > 0 {
+		if differ := changedKeys(breakoutWithoutLossless(defaults.Remove, c.Defaults.Lossless), breakoutWithoutLossless(c.Defaults.Remove, c.Defaults.Lossless)); len(differ) > 0 {
 			return fmt.Errorf("%s changed since the transaction started; %s", strings.Join(differ, ", "), state)
 		}
 		breakoutRemoveDefaults(db, defaults.Remove)
@@ -356,7 +365,7 @@ func (m *SonicBackend) breakoutAddPorts(ctx context.Context, t *breakoutTransact
 		}
 		names := slices.Sorted(maps.Keys(breakoutNames(p)))
 		found := breakoutReferences(db, p, names, breakoutAliases(c.Before, c.After))
-		leftover, foreign := breakoutOwnDefaults(breakoutDefaultScope(db, p), names, nil)
+		leftover, foreign := breakoutOwnDefaults(breakoutDefaultScope(db, p), names, nil, c.Defaults.Lossless)
 		if found = append(found, foreign...); len(found) > 0 {
 			return fmt.Errorf("%s appeared while the old ports were removed", strings.Join(found, ", "))
 		}
