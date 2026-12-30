@@ -245,7 +245,7 @@ func (o *fakeOrchagent) tick() {
 		if mtu == "" {
 			mtu = portmgrdDefaultMTU
 		}
-		o.must(o.dbs["STATE_DB"].HSet(ctx, "PORT_TABLE|"+name, "mtu", mtu))
+		o.must(o.dbs["STATE_DB"].HSet(ctx, "PORT_TABLE|"+name, "mtu", mtu, "admin_status", appl["admin_status"]))
 		if o.reclaims {
 			o.buffers(name, fields)
 		}

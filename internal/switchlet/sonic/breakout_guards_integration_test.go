@@ -485,6 +485,29 @@ func TestBreakoutWaitsForTheStartOfSONiC(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+	t.Run("port not set up", func(t *testing.T) {
+		s := newBreakoutSwitch(t, db, breakoutTestDB())
+		s.orch.late = 1_000_000 // From here on the admin state of the netdev stays.
+		found := s.sw.Running(t)
+		s.orch.must(s.orch.dbs["STATE_DB"].HSet(t.Context(), "PORT_TABLE|Ethernet0", "admin_status", "down"))
+		notReady(t, snapshot(t, s, splitEthernet0()), "portmgrd has not set Ethernet0 up")
+		if got := s.sw.Running(t); got != found {
+			t.Fatalf("written although the breakout was not ready:\n%s", got)
+		}
+		// Up without a link.
+		s.orch.must(s.orch.dbs["STATE_DB"].HSet(t.Context(), "PORT_TABLE|Ethernet0", "admin_status", "up", "netdev_oper_status", "down"))
+		if err := snapshot(t, s, splitEthernet0()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("one port up, the others down", func(t *testing.T) {
+		config := splitDB()
+		config["PORT|Ethernet1"]["admin_status"] = "up"
+		s := newBreakoutSwitch(t, db, config)
+		if err := snapshot(t, s, mergeEthernet0()); err != nil {
+			t.Fatal(err)
+		}
+	})
 	for name, mtu := range map[string]string{"with an MTU": "9000", "without an MTU": ""} {
 		t.Run("all ports down "+name, func(t *testing.T) {
 			config := splitDB()

@@ -266,10 +266,10 @@ func (m *SonicBackend) breakoutRemains(ctx context.Context, p *breakoutPlatform,
 const portmgrdDefaultMTU = "9100"
 
 // checkBreakoutStarted checks that SONiC has finished its start: the ports are
-// initialized, and portmgrd, which has to remove them, works. It can start some
-// seconds after the ports are initialized. For ports that are up,
-// breakoutAwaitShutdown checks portmgrd. If all are down, their MTU in STATE_DB
-// tells: that is the MTU of the netdev, and portmgrd sets it.
+// initialized, and portmgrd, which has to remove them, has started. It can start
+// some seconds after the ports are initialized. STATE_DB tells: it has the admin
+// state and the MTU of the netdev, and portmgrd sets both. The admin state is up
+// also without a link. If all ports are down, only the MTU tells.
 func (m *SonicBackend) checkBreakoutStarted(ctx context.Context, before vlanChangeDB) error {
 	if m.verifyBreakoutRuntime != nil {
 		return nil
@@ -281,7 +281,16 @@ func (m *SonicBackend) checkBreakoutStarted(ctx context.Context, before vlanChan
 	if n == 0 {
 		return fmt.Errorf("SONiC has not finished initializing the ports (APPL_DB has no PORT_TABLE:PortInitDone)")
 	}
-	if len(breakoutPortsUp(before)) > 0 {
+	if up := breakoutPortsUp(before); len(up) > 0 {
+		for _, name := range up {
+			state, err := m.breakoutDB("STATE_DB").HGet(ctx, "PORT_TABLE|"+name, "admin_status").Result()
+			if err != nil && !errors.Is(err, redis.Nil) {
+				return err
+			}
+			if state != "up" {
+				return fmt.Errorf("portmgrd has not set %s up: STATE_DB PORT_TABLE|%s has admin_status %q. Check that portmgrd runs (docker exec swss supervisorctl status)", name, name, state)
+			}
+		}
 		return nil
 	}
 	for _, name := range breakoutPortNames(before) {
