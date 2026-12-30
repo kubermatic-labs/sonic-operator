@@ -30,6 +30,30 @@ func SystemUnchanged(db Database, s System) error {
 	return unchanged(db, after, systemTables(s)...)
 }
 
+// DeclaredTables returns the tables that q replaces, as they are after it.
+func DeclaredTables(db Database, q Request) (Database, error) {
+	var after Database
+	var err error
+	tables := []string{"MGMT_INTERFACE"}
+	switch {
+	case q.System != nil:
+		after, err = systemDatabase(db, *q.System)
+		tables = systemTables(*q.System)
+	case q.Management != nil:
+		after, err = managementDatabase(db, *q.Management)
+	default:
+		err = ErrInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := Database{}
+	for _, table := range tables {
+		out[table] = after[table]
+	}
+	return out, nil
+}
+
 // ManagementUnchanged is SystemUnchanged for a Management request.
 func ManagementUnchanged(db Database, m Management) error {
 	after, err := managementDatabase(db, m)

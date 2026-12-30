@@ -191,8 +191,11 @@ func lagL3InterfaceExists(db vlanChangeDB, name string) error {
 
 func lagL3Routed(db vlanChangeDB, name string) bool {
 	key := lagL3InterfaceTable(name) + "|" + name
+	if _, ok := db[key]; ok {
+		return true
+	}
 	for k := range db {
-		if k == key || strings.HasPrefix(k, key+"|") {
+		if strings.HasPrefix(k, key+"|") {
 			return true
 		}
 	}
@@ -329,7 +332,8 @@ func lagL3PortFree(db vlanChangeDB, name, ownLAG string) error {
 	if err := lagL3InterfaceExists(db, name); err != nil {
 		return err
 	}
-	ref := regexp.MustCompile(`(^|[^a-zA-Z0-9])` + regexp.QuoteMeta(name) + `([^a-zA-Z0-9]|$)`)
+	word := regexp.MustCompile(`(^|[^a-zA-Z0-9])` + regexp.QuoteMeta(name) + `([^a-zA-Z0-9]|$)`)
+	ref := func(s string) bool { return strings.Contains(s, name) && word.MatchString(s) }
 	// Sorted, so that a refusal names the same row or table on every attempt.
 	for _, key := range slices.Sorted(maps.Keys(db)) {
 		fields := db[key]
@@ -380,14 +384,14 @@ func lagL3PortFree(db vlanChangeDB, name, ownLAG string) error {
 		if ownLAG != "" && key == "PORTCHANNEL_MEMBER|"+ownLAG+"|"+name {
 			continue
 		}
-		if strings.HasPrefix(table, "BUFFER_") && table != "BUFFER_POOL" && table != "BUFFER_PROFILE" && (ref.MatchString(key) || lagL3BufferKeyCovers(key, name)) {
+		if strings.HasPrefix(table, "BUFFER_") && table != "BUFFER_POOL" && table != "BUFFER_PROFILE" && (ref(key) || lagL3BufferKeyCovers(key, name)) {
 			return fmt.Errorf("interface %s dependency in %s: a routed interface or LAG member with its own buffer rows is not supported", name, key)
 		}
-		if ref.MatchString(key) {
+		if ref(key) {
 			return fmt.Errorf("interface %s dependency in %s", name, key)
 		}
 		for f, v := range fields {
-			if ref.MatchString(f) || ref.MatchString(v) {
+			if ref(f) || ref(v) {
 				return fmt.Errorf("interface %s dependency in %s", name, key)
 			}
 		}
@@ -576,22 +580,23 @@ func planNetworkL3Interface(db vlanChangeDB, r *swtypes.NetworkRequest) (*networ
 	if old["vnet_name"] != "" {
 		return nil, fmt.Errorf("VNET binding is unsupported")
 	}
-	if lagL3Routed(db, spec.Name) && oldVRF != vrf {
+	routed := lagL3Routed(db, spec.Name)
+	if routed && oldVRF != vrf {
 		return nil, fmt.Errorf("VRF binding is immutable")
 	}
-	// Remove only this interface's known L3 rows from the dependency view.
-	view := vlanChangeDB{}
-	for k, f := range db {
-		// Adding addresses to an already routed interface does not invalidate
-		// routes consuming it. Initial L2-to-L3 conversion remains fail-closed.
-		if strings.HasPrefix(k, "STATIC_ROUTE|") && lagL3Routed(db, spec.Name) {
-			continue
-		}
-		if k != key && !strings.HasPrefix(k, key+"|") {
-			view[k] = f
-		}
-	}
 	if table != "VLAN_INTERFACE" && table != "LOOPBACK_INTERFACE" {
+		// Remove only this interface's known L3 rows from the dependency view.
+		view := vlanChangeDB{}
+		for k, f := range db {
+			// Adding addresses to an already routed interface does not invalidate
+			// routes consuming it. Initial L2-to-L3 conversion remains fail-closed.
+			if routed && strings.HasPrefix(k, "STATIC_ROUTE|") {
+				continue
+			}
+			if k != key && !strings.HasPrefix(k, key+"|") {
+				view[k] = f
+			}
+		}
 		if table == "PORTCHANNEL_INTERFACE" {
 			members, err := lagL3Members(db, spec.Name)
 			if err != nil {
@@ -627,6 +632,10 @@ func planNetworkL3Interface(db vlanChangeDB, r *swtypes.NetworkRequest) (*networ
 		// Prefix.String retains host bits; Masked is only for route networks.
 		address = p.String()
 		for k := range db {
+			// Every table of interface addresses ends so; most rows do not.
+			if !strings.Contains(k, "INTERFACE|") {
+				continue
+			}
 			parts := strings.Split(k, "|")
 			if len(parts) != 3 || lagL3InterfaceTable(parts[1]) != parts[0] {
 				continue
@@ -635,11 +644,14 @@ func planNetworkL3Interface(db vlanChangeDB, r *swtypes.NetworkRequest) (*networ
 			if e != nil {
 				return nil, fmt.Errorf("malformed existing interface prefix")
 			}
+			if existing.Addr() != p.Addr() {
+				continue
+			}
 			binding := db[parts[0]+"|"+parts[1]]["vrf_name"]
 			if binding == "" {
 				binding = "default"
 			}
-			if binding == vrf && existing.Addr() == p.Addr() && (parts[1] != spec.Name || existing != p || parts[2] != address) {
+			if binding == vrf && (parts[1] != spec.Name || existing != p || parts[2] != address) {
 				return nil, fmt.Errorf("address already assigned with a conflicting interface/prefix or spelling")
 			}
 		}

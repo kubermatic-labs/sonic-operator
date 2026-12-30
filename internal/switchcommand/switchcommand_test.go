@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -335,5 +336,17 @@ func TestWritesNeedAValidity(t *testing.T) {
 		if (d.Writes != "") != errors.Is(err, ErrExpired) {
 			t.Fatalf("%s without a validity: %v", d.Name, err)
 		}
+	}
+}
+
+// A report with a field that this version does not know is refused: it could
+// be configuration that the plugin would not show.
+func TestDecodeImportRefusesUnknownFields(t *testing.T) {
+	const report = `{"version":1,"gaps":[{"table":"T","reason":"r"%s}]}`
+	if _, err := DecodeImport(fmt.Sprintf(report, "")); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := DecodeImport(fmt.Sprintf(report, `,"more":["k"]`)); err == nil || r != nil || !strings.Contains(err.Error(), "more") {
+		t.Fatalf("%+v, %v", r, err)
 	}
 }

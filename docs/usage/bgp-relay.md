@@ -2,7 +2,7 @@
 
 Use `SwitchBGP`, `SwitchBGPPeer` and the DHCP relay resources to manage a minimal, explicit BGP configuration and DHCPv4/DHCPv6 relay on SONiC switches. The operator writes native CONFIG_DB entries and relies on the shared network writer for ownership, snapshot compare-and-swap (CAS), persistence and the activation journal.
 
-- **Observe** writes nothing.
+- **Observe** writes no setting. Every confirmed `SwitchConfig` generation, also one with observed objects only, saves the whole running configuration of the switch, unsaved changes by hand included.
 - **Manage** needs `network` in the [write ceiling](switchlet-reference.md#local-write-ceiling) of the switchlet.
 
 ::: warning DHCP relay restarts

@@ -21,9 +21,14 @@ const maxImportReport = 64 << 20
 // ImportReport is the output of the Import command: the switch's running
 // configuration as specs of the operator's kinds, and every row and field of
 // CONFIG_DB that no spec covers. The switch verified each spec: applied, it
-// would write nothing. The report never holds a secret: secret values are
-// not in it, keys that are or may be secrets are counted, not named, and a
-// row that is not covered is named without its values.
+// would write nothing to CONFIG_DB.
+//
+// Values are only in the specs, and never those of the SNMP communities and
+// users, passwords and keys, which no spec has a field for. A row that is not
+// covered is named by table, key and field, and a reason that names one of its
+// values is withheld. Keys and field names are withheld, and the rows counted,
+// in tables whose name says that they hold credentials and in tables that are
+// neither the operator's nor SONiC's. Table names are always shown.
 type ImportReport struct {
 	Version int `json:"version"`
 	// Objects are in the order in which the switch applies their kinds.

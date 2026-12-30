@@ -23,7 +23,10 @@ type importingBackend struct {
 	err    error
 }
 
-func (b *importingBackend) ImportConfig(context.Context) (*switchcommand.ImportReport, error) {
+func (b *importingBackend) ImportConfig(_ context.Context, read func()) (*switchcommand.ImportReport, error) {
+	if read != nil {
+		read()
+	}
 	return b.report, b.err
 }
 
@@ -53,6 +56,10 @@ func TestImportCommand(t *testing.T) {
 	out, err := run(100)
 	if !errors.Is(err, switchcommand.ErrImportTooLarge) || !strings.Contains(err.Error(), "--switchlet-command-output-bytes") || out != "" {
 		t.Fatalf("a report that does not fit: %q, %v", out, err)
+	}
+	read := false
+	if err := c.Import(t.Context(), func() { read = true }, &switchcommand.LimitedBuffer{Limit: 1 << 20}); err != nil || !read {
+		t.Fatalf("read passed on: %t, %v", read, err)
 	}
 	backend.err = errors.New("no snapshot")
 	if out, err := run(1 << 20); err == nil || out != "" {

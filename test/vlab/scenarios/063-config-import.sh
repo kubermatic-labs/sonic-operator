@@ -320,5 +320,7 @@ again="$(sonic import "${SL_SW}" 2>"${work}/again.err")" || fail "${SL_SW}: the 
 [[ -z "${again}" ]] || fail "the second import printed: ${again}"
 named="$(grep -c '(managementPolicy ' "${work}/again.err")"
 ((named == total)) || fail "the second import names ${named} objects, want ${total}"
+same="$(grep -c '^    no difference$' "${work}/again.err" || true)"
+((same == total)) || fail "the second import finds a difference: $(cat "${work}/again.err")"
 
 vlab::log "PASS: ${SL_SW}: ${total} objects imported and managed without a change of its configuration"

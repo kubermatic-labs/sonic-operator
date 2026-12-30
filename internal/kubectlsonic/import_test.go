@@ -8,11 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -20,6 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/yaml"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchcommand"
@@ -132,8 +138,8 @@ func TestImportExisting(t *testing.T) {
 		"one per switch": {importObject("System", `{"ntp":{}}`), existingObject("SwitchSystem", "mine", `{"switchRef":{"name":"leaf"},"snmp":{}}`)},
 	} {
 		res := manifests(t, importOptions(tc.existing), tc.object)
-		if len(res.Objects) != 0 || len(res.Existing) != 1 || !strings.Contains(res.Existing[0], " mine ") {
-			t.Errorf("%s: %q, existing %q", name, importNamesOf(res), res.Existing)
+		if len(res.Objects) != 0 || len(res.Existing) != 1 || res.Existing[0].Name != "mine" {
+			t.Errorf("%s: %q, existing %+v", name, importNamesOf(res), res.Existing)
 		}
 	}
 
@@ -400,5 +406,156 @@ func TestImportCommandDryRun(t *testing.T) {
 	}))
 	if err != nil || strings.Contains(stdout, "VrfRed") || !strings.Contains(stdout, "VrfBlue") || !strings.Contains(stderr, "VRF|VrfRed: f\n    the cluster does not accept") {
 		t.Fatalf("%v\n%s\n%s", err, stdout, stderr)
+	}
+}
+
+// An existing object is compared with what the switch reports: only names of
+// fields, and only where the two do not mean the same.
+func TestImportComparesExisting(t *testing.T) {
+	type fields = []string
+	system := importObject("System", `{"ntp":{"adminState":"enabled","servers":["192.0.2.1","192.0.2.2"]},"snmp":{"location":"here"}}`)
+	community := system
+	community.SNMPCommunity = true
+	for name, tc := range map[string]struct {
+		object   switchcommand.ImportObject
+		existing string
+		want     ImportExisting
+	}{
+		"the same, written differently": {
+			importObject("BGPPeer", `{"address":"2001:db8::1","vrf":"default","remoteASN":65000,"maxPrefixes":1000,"importPrefixes":["192.0.2.0/24","198.51.100.0/24"]}`),
+			`{"address":"2001:DB8:0::1","remoteASN":65000,"adminState":"Down","importPrefixes":["198.51.100.0/24","192.0.2.0/24"]}`, ImportExisting{}},
+		"a default in a list": {importObject("StaticRoute", `{"prefix":"192.0.2.0/24","nextHops":[{"address":"198.51.100.1"}]}`),
+			`{"prefix":"192.0.2.0/24","vrf":"default","nextHops":[{"address":"198.51.100.1","distance":1}]}`, ImportExisting{}},
+		"another distance": {importObject("StaticRoute", `{"prefix":"192.0.2.0/24","nextHops":[{"address":"198.51.100.1"}]}`),
+			`{"prefix":"192.0.2.0/24","nextHops":[{"address":"198.51.100.1","distance":5}]}`, ImportExisting{Differs: fields{"nextHops"}}},
+		"members": {importObject("VLAN", `{"vlanID":10,"members":[{"interfaceName":"Ethernet0","taggingMode":"tagged"}]}`),
+			`{"vlanID":10,"reconcilePolicy":"Owned","deletionPolicy":"Delete"}`, ImportExisting{OnlySwitch: fields{"members"}}},
+		"a zero is a value": {importObject("BufferProfile", `{"name":"p","dynamicThreshold":0}`), `{"name":"p"}`, ImportExisting{OnlySwitch: fields{"dynamicThreshold"}}},
+		"only in the object": {importObject("Port", `{"nativeName":"Ethernet0","mtu":9100}`),
+			`{"nativeName":"Ethernet0","handle":"eth0","adminState":"Up","mtu":1500,"fec":"rs"}`, ImportExisting{Differs: fields{"mtu"}, OnlyObject: fields{"fec"}}},
+		"NTP servers": {system, `{"ntp":{"servers":["192.0.2.1"]},"snmp":{"location":"here"}}`, ImportExisting{Differs: fields{"ntp.servers"}}},
+		"no SNMP":     {system, `{"ntp":{"servers":["192.0.2.2","192.0.2.1"]}}`, ImportExisting{OnlySwitch: fields{"snmp"}}},
+		"a community that the object leaves out": {community, `{"ntp":{"servers":["192.0.2.2","192.0.2.1"]},"snmp":{"location":"here"}}`,
+			ImportExisting{OnlySwitch: fields{importCommunityRef}}},
+		"a community": {community, `{"ntp":{"servers":["192.0.2.2","192.0.2.1"]},"snmp":{"location":"here","communitySecretRef":{"name":"s"}}}`,
+			ImportExisting{NotCompared: fields{importCommunityRef}}},
+		"a community that the switch lacks": {system, `{"ntp":{"servers":["192.0.2.2","192.0.2.1"]},"snmp":{"location":"here","communitySecretRef":{"name":"s"}}}`,
+			ImportExisting{OnlyObject: fields{importCommunityRef}}},
+		"a selector": {importObject("EVPN", `{"tunnel":"vtep1","adminState":"Up","mappingRefs":[{"name":"vlan-10"}]}`),
+			`{"tunnel":"vtep1","mappingSelector":{"matchLabels":{"a":"b"}}}`, ImportExisting{OnlySwitch: fields{"adminState"}, NotCompared: fields{importMappingSelector}}},
+	} {
+		existing := existingObject(importAPIKind(tc.object.Kind), "mine", tc.existing)
+		_ = unstructured.SetNestedField(existing.Object, "leaf", "spec", "switchRef", "name")
+		_ = unstructured.SetNestedField(existing.Object, "Manage", "spec", "managementPolicy")
+		tc.want.Kind, tc.want.Name, tc.want.Policy = existing.GetKind(), "mine", "Manage"
+		res := manifests(t, importOptions(existing), tc.object)
+		if len(res.Objects) != 0 || len(res.Existing) != 1 || !reflect.DeepEqual(res.Existing[0], tc.want) {
+			t.Errorf("%s:\n got %+v\nwant %+v", name, res.Existing, tc.want)
+		}
+	}
+
+	// References are compared by the names that the mappings have in the
+	// cluster.
+	vni := importObject("VLANVNI", `{"tunnel":"vtep1","vlanID":10,"vni":100}`)
+	evpn := importObject("EVPN", `{"tunnel":"vtep1","mappingRefs":[{"name":"vlan-10"}]}`)
+	mine := existingObject("SwitchVLANVNI", "tenant", `{"switchRef":{"name":"leaf"},"tunnel":"vtep1","vlanID":10,"vni":100}`)
+	for ref, same := range map[string]bool{"tenant": true, "other": false} {
+		res := manifests(t, importOptions(mine, existingObject("SwitchEVPN", "mine", `{"switchRef":{"name":"leaf"},"tunnel":"vtep1","mappingRefs":[{"name":"`+ref+`"}]}`)), vni, evpn)
+		if len(res.Existing) != 2 || !res.Existing[0].Same() || res.Existing[1].Same() != same {
+			t.Errorf("a reference to %s: %+v", ref, res.Existing)
+		}
+	}
+}
+
+// importDefaults are the defaults of the CRDs, for every kind.
+func TestImportDefaults(t *testing.T) {
+	var walk func(node map[string]any, path string, out map[string]string)
+	walk = func(node map[string]any, path string, out map[string]string) {
+		if d, ok := node["default"]; ok {
+			raw, err := json.Marshal(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[path] = string(raw)
+		}
+		if items, ok := node["items"].(map[string]any); ok {
+			walk(items, path+"[]", out)
+		}
+		properties, _ := node["properties"].(map[string]any)
+		for name, p := range properties {
+			sub := name
+			if path != "" {
+				sub = path + "." + name
+			}
+			walk(p.(map[string]any), sub, out)
+		}
+	}
+	files, err := filepath.Glob("../../config/crd/bases/*.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]map[string]string{}
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		crd := &apiextensionsv1.CustomResourceDefinition{}
+		if err := yaml.Unmarshal(raw, crd); err != nil {
+			t.Fatal(err)
+		}
+		text, err := json.Marshal(crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		node := map[string]any{}
+		if err := json.Unmarshal(text, &node); err != nil {
+			t.Fatal(err)
+		}
+		found[crd.Spec.Names.Kind] = map[string]string{}
+		walk(node, "", found[crd.Spec.Names.Kind])
+	}
+	for kind := range importKinds {
+		defaults, ok := found[importAPIKind(kind)]
+		if !ok {
+			t.Errorf("no CRD for %s", kind)
+		}
+		maps.DeleteFunc(defaults, func(path, _ string) bool {
+			top, _, _ := strings.Cut(path, ".")
+			return slices.Contains(slices.Concat(importNotOnSwitch[""], importNotOnSwitch[kind]), top)
+		})
+		if !maps.Equal(defaults, importDefaults[kind]) {
+			t.Errorf("%s: the CRD has the defaults %v, importDefaults %v", kind, defaults, importDefaults[kind])
+		}
+	}
+}
+
+// The command says how an existing object differs, never claims to cover all when
+// one exists, and warns of the kinds that replace what is there.
+func TestImportCommandExisting(t *testing.T) {
+	system := importObject("System", `{"ntp":{"servers":["192.0.2.1","192.0.2.2"]}}`)
+	st := succeeded(t, &switchcommand.ImportReport{Objects: []switchcommand.ImportObject{system}})
+	const covers = "cover the whole running configuration"
+	const replaces = "without a ForeignConflict"
+	c := importCluster(t, interceptor.Funcs{}, st, api.SwitchConfigCapabilityImport)
+	_, stderr, err := runImport(t, c)
+	if err != nil || !strings.Contains(stderr, covers) || !strings.Contains(stderr, "SwitchSystem leaf-system to Manage replaces") || !strings.Contains(stderr, replaces) {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	for policy, warns := range map[api.NetworkManagementPolicy]bool{api.NetworkManagementPolicyObserve: true, api.NetworkManagementPolicyManage: false} {
+		c := importCluster(t, interceptor.Funcs{}, st, api.SwitchConfigCapabilityImport)
+		if err := c.Create(t.Context(), &api.SwitchSystem{ObjectMeta: metav1.ObjectMeta{Name: "mine"}, Spec: api.SwitchSystemSpec{
+			NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: "leaf"}, ManagementPolicy: policy}, NTP: &api.SystemNTP{Servers: []string{"192.0.2.1"}}}}); err != nil {
+			t.Fatal(err)
+		}
+		stdout, stderr, err := runImport(t, c)
+		if err != nil || stdout != "" || strings.Contains(stderr, covers) || strings.Contains(stderr, replaces) != warns ||
+			!strings.Contains(stderr, "  SwitchSystem mine (managementPolicy "+string(policy)+")\n    another value on the switch: ntp.servers\n") || strings.Contains(stderr, "192.0.2.") {
+			t.Errorf("%s: %v\n%s\n%s", policy, err, stdout, stderr)
+		}
+	}
+	vrf := succeeded(t, &switchcommand.ImportReport{Objects: []switchcommand.ImportObject{importObject("VRF", `{"name":"VrfBlue"}`)}})
+	if _, stderr, err := runImport(t, importCluster(t, interceptor.Funcs{}, vrf, api.SwitchConfigCapabilityImport)); err != nil || strings.Contains(stderr, replaces) {
+		t.Errorf("a VRF: %v\n%s", err, stderr)
 	}
 }

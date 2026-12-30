@@ -44,6 +44,8 @@ type fakeCommander struct {
 	output    map[api.SwitchCommandName]string
 	block     map[api.SwitchCommandName]time.Duration
 	denied    map[api.SwitchCommandName]bool
+	// beforeRead: Import blocks before it has read the switch.
+	beforeRead bool
 	// boot is the switch's boot ID; empty reads as an error.
 	boot string
 }
@@ -80,6 +82,15 @@ func (f *fakeCommander) Run(ctx context.Context, req api.SwitchCommandRequest, o
 	}
 	_, err := io.WriteString(out, text)
 	return err
+}
+
+// Import runs like any request. What takes long comes after read, or, with
+// beforeRead, before it.
+func (f *fakeCommander) Import(ctx context.Context, read func(), out io.Writer) error {
+	if !f.beforeRead {
+		read()
+	}
+	return f.Run(ctx, api.SwitchCommandRequest{ID: "import", Command: api.SwitchCommandImport}, out)
 }
 
 func (f *fakeCommander) Observe(context.Context, swtypes.SwitchConfigEntry) (*swtypes.NetworkResult, error) {
@@ -1541,5 +1552,44 @@ func TestForgedRunningRebootsDoNotFillRecord(t *testing.T) {
 	}
 	if e, err := newExecutedRecord(e.record).Lookup("legit"); err != nil || e == nil {
 		t.Fatalf("the legitimate Reboot was not recorded: %+v %v", e, err)
+	}
+}
+
+// An import keeps a generation from being applied while it reads the switch,
+// and no longer while it plans.
+func TestImportHoldsGenerationsOnlyWhileItReads(t *testing.T) {
+	e := newCommandEnv(t)
+	if err := e.admin.Create(t.Context(), &api.SwitchCommand{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: "leaf", OwnerReferences: owner(switchUID)}}); err != nil {
+		t.Fatal(err)
+	}
+	for id, reading := range map[string]bool{"reads": true, "plans": false} {
+		fc := &fakeCommander{beforeRead: reading, block: map[api.SwitchCommandName]time.Duration{api.SwitchCommandImport: 2 * time.Second}}
+		s, stop := e.startWith(fc, nopApplier{})
+		if err := e.issue(valid(api.SwitchCommandRequest{ID: id, Command: api.SwitchCommandImport})); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for len(fc.runs()) == 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("the import did not start")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		free := s.applying.TryLock()
+		if free {
+			s.applying.Unlock()
+		}
+		if free == reading {
+			t.Errorf("%s: a generation can be applied: %t", id, free)
+		}
+		if st := e.waitFor(id); st.Phase != api.SwitchCommandSucceeded {
+			t.Errorf("%s: %+v", id, st)
+		}
+		if !s.applying.TryLock() {
+			t.Errorf("%s: the lock is held after the import", id)
+		} else {
+			s.applying.Unlock()
+		}
+		stop()
 	}
 }

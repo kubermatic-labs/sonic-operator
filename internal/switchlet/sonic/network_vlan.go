@@ -196,12 +196,15 @@ func (x *networkVLANMembers) check(p *networkVLANPlan) error {
 		if err != nil {
 			return err
 		}
-		for _, vlan := range slices.Sorted(maps.Keys(x.modes[m.InterfaceName])) {
-			mode := x.modes[m.InterfaceName][vlan]
-			if vlan == p.vlan() && mode != m.TaggingMode {
-				return fmt.Errorf("%s is already a member of %s with tagging mode %q; remove it before adding it as %s", m.InterfaceName, vlan, mode, m.TaggingMode)
-			}
-			if vlan != p.vlan() && mode == "untagged" && m.TaggingMode == "untagged" && x.leaving["VLAN_MEMBER|"+vlan+"|"+m.InterfaceName] == nil {
+		modes, own := x.modes[m.InterfaceName], p.vlan()
+		if mode, member := modes[own]; member && mode != m.TaggingMode {
+			return fmt.Errorf("%s is already a member of %s with tagging mode %q; remove it before adding it as %s", m.InterfaceName, own, mode, m.TaggingMode)
+		}
+		if m.TaggingMode != "untagged" {
+			continue
+		}
+		for _, vlan := range slices.Sorted(maps.Keys(modes)) {
+			if vlan != own && modes[vlan] == "untagged" && x.leaving["VLAN_MEMBER|"+vlan+"|"+m.InterfaceName] == nil {
 				return fmt.Errorf("%s is already an untagged member of %s", m.InterfaceName, vlan)
 			}
 		}

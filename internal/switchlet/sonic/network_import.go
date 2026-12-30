@@ -96,17 +96,18 @@ const (
 )
 
 // ImportConfig reads the running configuration from one snapshot of
-// CONFIG_DB. It only reads.
-func (m *SonicBackend) ImportConfig(ctx context.Context) (*switchcommand.ImportReport, error) {
+// CONFIG_DB. It only reads. read, if not nil, is called once everything is
+// read from the switch: what follows, the planning, works on the snapshot.
+func (m *SonicBackend) ImportConfig(ctx context.Context, read func()) (*switchcommand.ImportReport, error) {
 	db, _, err := m.vlanChangeSnapshot(ctx)
 	if err != nil {
 		// The cause could carry a row.
 		return nil, errors.New("CONFIG_DB could not be read as one consistent snapshot; run the import again")
 	}
 	native := m.NewHostNative()
-	h := ImportHost{Accepts: func(q host.Request) error { return native.Accepts(ctx, q) }}
+	h := ImportHost{Accepts: func(q host.Request) error { return native.Accepts(ctx, q) }, Read: read}
 	h.MakeStep, h.MakeStepErr = native.ReadMakeStep()
-	return ImportSnapshot(db, h), nil
+	return ImportSnapshot(ctx, db, h)
 }
 
 // ImportHost is what an import knows of the switch besides CONFIG_DB.
@@ -118,23 +119,43 @@ type ImportHost struct {
 	// Accepts says why the switch would refuse host settings although they
 	// are those in CONFIG_DB. Nil when there is no switch to ask.
 	Accepts func(host.Request) error
+	// Read is called after the last call of Accepts.
+	Read func()
 }
 
-// ImportSnapshot imports a snapshot of CONFIG_DB, keyed TABLE|key.
-func ImportSnapshot(db map[string]map[string]string, h ImportHost) *switchcommand.ImportReport {
-	i := &importer{db: db, vlanMembers: newNetworkVLANMembers(db), host: h, report: &switchcommand.ImportReport{},
+// ImportSnapshot imports a snapshot of CONFIG_DB, keyed TABLE|key. It returns
+// an error, and never a part of a report, when ctx ends.
+func ImportSnapshot(ctx context.Context, db map[string]map[string]string, h ImportHost) (*switchcommand.ImportReport, error) {
+	i := &importer{ctx: ctx, db: db, vlanMembers: newNetworkVLANMembers(db), host: h, report: &switchcommand.ImportReport{},
 		covered: vlanChangeDB{}, why: vlanChangeDB{}, count: map[string]int{}, accepted: map[string]bool{}, bgpPeerSpecs: map[string]*api.SwitchBGPPeerSpec{}}
-	for _, s := range importSteps() {
-		s.run(i)
+	steps := importSteps()
+	for _, s := range steps {
+		if swtypes.HostKind(s.kind) {
+			s.run(i)
+		}
+	}
+	if h.Read != nil {
+		h.Read()
+	}
+	for _, s := range steps {
+		if !swtypes.HostKind(s.kind) && ctx.Err() == nil {
+			s.run(i)
+		}
 	}
 	i.gaps()
-	return i.report
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("the import was stopped before it was complete: %w", err)
+	}
+	return i.report, nil
 }
 
 type importer struct {
-	db vlanChangeDB
+	ctx context.Context //nolint:containedctx // one import
+	db  vlanChangeDB
 	// index holds what rows returns, by prefix.
 	index map[string][]string
+	// named holds what keyParts returns.
+	named map[string]bool
 	// vlanMembers answers for every VLAN from one pass over db.
 	vlanMembers *networkVLANMembers
 	host        ImportHost
@@ -205,6 +226,11 @@ var importCommon = api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference
 // plan returns the rows an object writes, after the same checks as a
 // delivery, or why the object does not describe the switch exactly.
 func (i *importer) plan(kind, target string, request any) (vlanChangeDB, error) {
+	// Without this check, a stopped import would go on planning; its report
+	// is dropped.
+	if err := i.ctx.Err(); err != nil {
+		return nil, err
+	}
 	raw, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
@@ -219,6 +245,14 @@ func (i *importer) plan(kind, target string, request any) (vlanChangeDB, error) 
 // importPlan returns the rows a request writes, and an error when db does not
 // hold them already or the planner refuses the request.
 func importPlan(db vlanChangeDB, r *swtypes.NetworkRequest, members *networkVLANMembers) (vlanChangeDB, error) {
+	desired, err := importDesired(db, r, members)
+	if err != nil {
+		return nil, err
+	}
+	return desired, importUnchanged(db, desired)
+}
+
+func importDesired(db vlanChangeDB, r *swtypes.NetworkRequest, members *networkVLANMembers) (vlanChangeDB, error) {
 	var desired vlanChangeDB
 	if r.Kind == networkKindVLAN {
 		p, err := decodeNetworkVLAN(r)
@@ -236,30 +270,32 @@ func importPlan(db vlanChangeDB, r *swtypes.NetworkRequest, members *networkVLAN
 		}
 		desired = p.Desired
 	}
-	if err := validateNetworkFields(r.Kind, desired); err != nil {
-		return nil, err
-	}
-	return desired, importUnchanged(db, desired)
+	return desired, validateNetworkFields(r.Kind, desired)
 }
 
-// RequestUnchanged returns nil when the request of a SwitchConfig entry would
-// write nothing to the CONFIG_DB snapshot db, and what it would do if not.
-func RequestUnchanged(db map[string]map[string]string, r *swtypes.NetworkRequest) error {
+// RequestRows returns the rows that the request of a SwitchConfig entry
+// declares, on a switch with the CONFIG_DB snapshot db. For a host request they
+// are the whole tables after it: rows that are not in them are removed. It does
+// not compare them with db.
+func RequestRows(db map[string]map[string]string, r *swtypes.NetworkRequest) (map[string]map[string]string, error) {
 	if !swtypes.HostKind(r.Kind) {
-		_, err := importPlan(db, r, newNetworkVLANMembers(db))
-		return err
+		return importDesired(db, r, newNetworkVLANMembers(db))
 	}
 	var q host.Request
 	if err := json.Unmarshal(r.Spec, &q); err != nil {
-		return errors.New("the host request cannot be read")
+		return nil, errors.New("the host request cannot be read")
 	}
-	if q.System != nil {
-		return host.SystemUnchanged(hostDatabase(db), *q.System)
+	tables, err := host.DeclaredTables(hostDatabase(db), q)
+	if err != nil {
+		return nil, err
 	}
-	if q.Management != nil {
-		return host.ManagementUnchanged(hostDatabase(db), *q.Management)
+	out := vlanChangeDB{}
+	for table, rows := range tables {
+		for key, fields := range rows {
+			out[table+"|"+key] = fields
+		}
 	}
-	return errors.New("the host request is empty")
+	return out, nil
 }
 
 // importUnchanged returns an error that names what desired would write.
@@ -340,6 +376,13 @@ func importSet(db vlanChangeDB, key, field, value string) {
 // object. The first reason for a field stays.
 func (i *importer) refuse(kind, target string, err error, keys ...string) {
 	reason := fmt.Sprintf("no Switch%s for %s: %v", importKindName(kind), target, err)
+	// The reason goes with each of the rows, and can name a value of another.
+	for _, key := range keys {
+		if importNames(reason, importRowValues(i.db[key], i.keyParts())) {
+			reason = importHidden
+			break
+		}
+	}
 	for _, key := range keys {
 		table, _, _ := strings.Cut(key, "|")
 		allowed, holds := networkKindFields[kind][table]

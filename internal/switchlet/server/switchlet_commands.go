@@ -151,7 +151,7 @@ func (c *switchletCommander) Run(ctx context.Context, req api.SwitchCommandReque
 		}
 		return writeResponse(out, neighbor, neighbor.GetStatus(), nil)
 	case api.SwitchCommandImport:
-		return c.importConfig(ctx, out)
+		return c.Import(ctx, nil, out)
 	case api.SwitchCommandReboot:
 		if err := c.reboot(ctx, "SwitchCommand request "+req.ID); err != nil {
 			return err

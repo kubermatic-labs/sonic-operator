@@ -16,15 +16,16 @@ import (
 // importBackend is what the Import command needs from the backend.
 type importBackend interface {
 	// ImportConfig returns the running configuration as specs of the
-	// operator's kinds. It only reads, and reports no secret.
-	ImportConfig(ctx context.Context) (*switchcommand.ImportReport, error)
+	// operator's kinds. It only reads, and reports no secret. It calls read
+	// once it needs nothing more from the switch.
+	ImportConfig(ctx context.Context, read func()) (*switchcommand.ImportReport, error)
 }
 
 var _ importBackend = (*sonic.SonicBackend)(nil)
 
-// importConfig writes the import report to out, whole or not at all: a
-// report that was cut would hide configuration.
-func (c *switchletCommander) importConfig(ctx context.Context, out io.Writer) error {
+// Import writes the import report to out, whole or not at all: a report that
+// was cut would hide configuration.
+func (c *switchletCommander) Import(ctx context.Context, read func(), out io.Writer) error {
 	if c.server == nil {
 		return fmt.Errorf("%w: Import", switchcommand.ErrNotSupported)
 	}
@@ -32,7 +33,7 @@ func (c *switchletCommander) importConfig(ctx context.Context, out io.Writer) er
 	if !ok {
 		return fmt.Errorf("%w: Import", switchcommand.ErrNotSupported)
 	}
-	report, err := backend.ImportConfig(ctx)
+	report, err := backend.ImportConfig(ctx, read)
 	if err != nil {
 		return err
 	}

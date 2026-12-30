@@ -81,7 +81,9 @@ var _ = Describe("kubectl sonic import", Ordered, func() {
 					continue
 				}
 				Expect(cmd.Spec.Request.Command).To(Equal(api.SwitchCommandImport))
-				out, err := switchcommand.EncodeImport(sonic.ImportSnapshot(db, sonic.ImportHost{}), switchlet.DefaultCommandOutput)
+				report, err := sonic.ImportSnapshot(ctx, db, sonic.ImportHost{})
+				Expect(err).NotTo(HaveOccurred())
+				out, err := switchcommand.EncodeImport(report, switchlet.DefaultCommandOutput)
 				Expect(err).NotTo(HaveOccurred())
 				now := metav1.Now()
 				cmd.Status = api.SwitchCommandStatus{RequestID: cmd.Spec.Request.ID, Command: cmd.Spec.Request.Command, Phase: api.SwitchCommandSucceeded, StartTime: &now, CompletionTime: &now, Output: string(out), OutputBytes: int64(len(out))}
@@ -195,7 +197,8 @@ var _ = Describe("kubectl sonic import", Ordered, func() {
 			Expect(stdout).NotTo(ContainSubstring("manage-admin-state"))
 
 			objects := decode(stdout)
-			report := sonic.ImportSnapshot(db, sonic.ImportHost{})
+			report, err := sonic.ImportSnapshot(ctx, db, sonic.ImportHost{})
+			Expect(err).NotTo(HaveOccurred())
 			Expect(objects).To(HaveLen(len(report.Objects)), stderr)
 			names := map[string]bool{}
 			for _, u := range objects {
@@ -256,7 +259,27 @@ var _ = Describe("kubectl sonic import", Ordered, func() {
 			for _, e := range d.Entries {
 				kinds[e.Network.Kind] = true
 				sent[e.Network.Kind]++
-				Expect(sonic.RequestUnchanged(db, e.Network)).To(Succeed(), e.Source)
+				// Compared here, field by field, and not with the import's
+				// own check.
+				rows, err := sonic.RequestRows(db, e.Network)
+				Expect(err).NotTo(HaveOccurred(), e.Source)
+				Expect(rows).NotTo(BeEmpty(), e.Source)
+				tables := map[string]bool{}
+				for key, fields := range rows {
+					table, _, _ := strings.Cut(key, "|")
+					tables[table] = true
+					for field, value := range fields {
+						Expect(db[key]).To(HaveKeyWithValue(field, value), e.Source+": "+key)
+					}
+				}
+				if swtypes.HostKind(e.Network.Kind) {
+					// These kinds replace whole tables.
+					for key, fields := range db {
+						if table, _, _ := strings.Cut(key, "|"); tables[table] {
+							Expect(rows).To(HaveKeyWithValue(key, fields), e.Source)
+						}
+					}
+				}
 			}
 			want := map[string]int{}
 			for _, o := range report.Objects {
@@ -268,7 +291,7 @@ var _ = Describe("kubectl sonic import", Ordered, func() {
 			stdout, stderr = run(name, db, args...)
 			Expect(stdout).To(BeEmpty())
 			for _, u := range objects {
-				Expect(stderr).To(ContainSubstring(u.GetKind() + " " + u.GetName() + " (managementPolicy Manage)"))
+				Expect(stderr).To(ContainSubstring(u.GetKind()+" "+u.GetName()+" (managementPolicy Manage)\n    no difference\n"), stderr)
 			}
 		})
 	}

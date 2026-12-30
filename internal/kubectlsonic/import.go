@@ -124,9 +124,12 @@ type ImportOptions struct {
 type ImportResult struct {
 	// Objects are the manifests, all with managementPolicy Observe.
 	Objects []*unstructured.Unstructured
-	// Existing names what is not printed because an object describes it.
-	Existing []string
-	// Gaps is configuration that is in no manifest and in no such object.
+	// Existing are the objects in the cluster that are about configuration
+	// the switch reports. That configuration is in no manifest, and is not
+	// among the gaps: how the two differ is in here.
+	Existing []ImportExisting
+	// Gaps is configuration that is in no manifest and that no such object
+	// is about.
 	Gaps []switchcommand.ImportGap
 	// CommunitySecret is the Secret, NAMESPACE/NAME, that the user has to
 	// create with the SNMP community; empty without one.
@@ -152,7 +155,7 @@ type importManifests struct {
 
 // ImportManifests turns a report into manifests. It never returns a
 // manifest whose application would change an object that declares anything:
-// what an existing object describes is named in Existing instead. The
+// an object about the same configuration is compared in Existing instead. The
 // SwitchInterfaces are the exception, because the manager creates them; one
 // is completed while it only observes and declares no speed, MTU or FEC.
 func ImportManifests(report *switchcommand.ImportReport, o ImportOptions) (*ImportResult, error) {
@@ -212,7 +215,7 @@ func (m *importManifests) add(obj switchcommand.ImportObject, spec map[string]an
 		created, name = false, found[0].GetName()
 		spec["handle"], _, _ = unstructured.NestedString(found[0].Object, "spec", "handle")
 	case len(found) > 0:
-		m.exists(obj.Kind, spec, found)
+		m.exists(obj, spec, found)
 		return "", nil
 	case m.uses[obj.Kind+"/"+name] > 1 || m.taken[obj.Kind+"/"+name]:
 		name = importName(m.Switch, obj.Kind, spec, true)
@@ -250,16 +253,21 @@ func (m *importManifests) add(obj switchcommand.ImportObject, spec map[string]an
 	return "", nil
 }
 
-// exists names the objects that describe what spec does.
-func (m *importManifests) exists(kind string, spec map[string]any, found []unstructured.Unstructured) {
+// exists compares the objects that are about the same as spec with it.
+func (m *importManifests) exists(obj switchcommand.ImportObject, spec map[string]any, found []unstructured.Unstructured) {
+	// A reference without an object stays as it is, and differs.
+	_ = importRenameMappings(spec, m.mappings)
 	for _, e := range found {
-		policy, _, _ := unstructured.NestedString(e.Object, "spec", "managementPolicy")
+		have, _, _ := unstructured.NestedMap(e.Object, "spec")
+		policy, _ := have["managementPolicy"].(string)
 		if policy == "" {
 			policy = importPolicy
 		}
-		m.res.Existing = append(m.res.Existing, fmt.Sprintf("%s %s (managementPolicy %s)", importAPIKind(kind), e.GetName(), policy))
+		out := ImportExisting{Kind: importAPIKind(obj.Kind), Name: e.GetName(), Policy: policy}
+		importCompare(obj, spec, have, &out)
+		m.res.Existing = append(m.res.Existing, out)
 	}
-	if kind == "VLANVNI" && len(found) == 1 {
+	if obj.Kind == "VLANVNI" && len(found) == 1 {
 		m.mappings[importVNIName(spec)] = found[0].GetName()
 	}
 }
@@ -421,8 +429,14 @@ the switchlet then saves the whole running configuration, with whatever somebody
 changed on the switch and did not save. Secrets are never shown: the output refers to
 the Secrets that you have to create.
 
-What an object in the cluster describes already is not printed, but named on
-standard error. Only a SwitchInterface that the manager created, and that
+Import again directly before you set a SwitchSystem or a SwitchManagement to
+Manage, and compare. These two replace what is on the switch: all NTP servers,
+the SNMP community and users, and the addresses of eth0. What somebody added after
+the import is removed, without the ForeignConflict that protects every other
+kind. The community comes from the Secret, so a typo there replaces the real one.
+
+What an object in the cluster is about already is not printed. Standard error
+names that object and the fields in which the switch differs from it. Only a SwitchInterface that the manager created, and that
 declares no speed, MTU or FEC, is printed under its existing name.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -578,14 +592,33 @@ func printImport(out, stderr io.Writer, res *ImportResult, forbidden error) erro
 		p("\nThe SNMP community is not shown. Create the Secret that the SwitchSystem refers to, with exactly the\ncommunity the switch has, before you set the object to Manage; FILE holds it without a newline at the end:\n  kubectl -n %s create secret generic %s --from-file=community=FILE\n",
 			EscapeLine(namespace), EscapeLine(name))
 	}
+	if replaces := importReplacing(res); replaces != "" {
+		p("\nSetting %s to Manage replaces what the switch has then, without a ForeignConflict.\nRun the import again directly before that, and compare:\n", replaces)
+		p("  SwitchSystem: all NTP servers, and the SNMP community and users. Check the community in the Secret.\n  SwitchManagement: all addresses of eth0.\n")
+	}
 	if len(res.Existing) > 0 {
-		p("\nNot printed, because an object in the cluster describes it already (%d). The import does not compare it with the switch:\n", len(res.Existing))
+		p("\nNot printed, because an object in the cluster is about it already (%d), compared with the switch:\n", len(res.Existing))
 		for _, e := range res.Existing {
-			p("  %s\n", EscapeLine(e))
+			p("  %s\n", EscapeLine(fmt.Sprintf("%s %s (managementPolicy %s)", e.Kind, e.Name, e.Policy)))
+			if e.Same() {
+				p("    no difference\n")
+			}
+			for _, l := range []struct {
+				text   string
+				fields []string
+			}{{"another value on the switch", e.Differs}, {"only on the switch", e.OnlySwitch}, {"only in the object", e.OnlyObject}, {"not compared", e.NotCompared}} {
+				if len(l.fields) > 0 {
+					p("    %s: %s\n", l.text, EscapeLine(strings.Join(l.fields, ", ")))
+				}
+			}
 		}
 	}
 	if len(res.Gaps) == 0 {
-		p("\nThe manifests and existing objects cover the whole running configuration.\n")
+		if len(res.Existing) > 0 {
+			p("\nThe switch reported nothing else. What the objects above do not describe is named with them.\n")
+		} else {
+			p("\nThe manifests cover the whole running configuration.\n")
+		}
 		return nil
 	}
 	p("\nConfiguration of the switch that is in no manifest. The operator leaves it as it is:\n")
@@ -604,4 +637,22 @@ func printImport(out, stderr io.Writer, res *ImportResult, forbidden error) erro
 		p("\n    %s\n", EscapeLine(g.Reason))
 	}
 	return nil
+}
+
+// importReplacing names the printed objects of the kinds that replace what is on
+// the switch, and the existing ones that do not manage it yet.
+func importReplacing(res *ImportResult) string {
+	var out []string
+	replaces := func(kind string) bool { return kind == "SwitchSystem" || kind == "SwitchManagement" }
+	for _, o := range res.Objects {
+		if replaces(o.GetKind()) {
+			out = append(out, o.GetKind()+" "+o.GetName())
+		}
+	}
+	for _, e := range res.Existing {
+		if replaces(e.Kind) && e.Policy == importPolicy {
+			out = append(out, e.Kind+" "+e.Name)
+		}
+	}
+	return EscapeLine(strings.Join(out, " or "))
 }

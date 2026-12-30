@@ -278,7 +278,8 @@ kubectl sonic import leaf-01 > leaf-01-config.yaml
    need it under the operator, [the reasons](/usage/switchcommand#importing-the-running-configuration)
    say what is missing. BGP that was configured by hand is among it.
 2. Create the Secret it names, if the switch has an SNMP community. The value must
-   be the one on the switch.
+   be the one on the switch. Nothing checks that for you: a typo replaces the real
+   community once the object is set to `Manage`.
 3. Read the file, and apply it:
 
    ```sh
@@ -304,9 +305,42 @@ kubectl wait switchvrf leaf-01-vrf-vrfblue --for=condition=Ready --timeout=5m
 ```
 
 An object needs those it refers to: a VLAN its port channels, a VLAN interface its
-VLAN, a BGP peer its BGP instance. Set those to `Manage` first, or together. Keep
-`SwitchManagement` and `SwitchSystem` for last: NTP and SNMP can restart once when
-the operator takes them over. Do the import shortly before: what somebody changes
-on the switch after it makes an object contradict the switch, and it is refused
-with `ForeignConflict`. [Ownership and
-deletes](/usage/switchlet-reference#ownership-and-deletes) has the details.
+VLAN, a BGP peer its BGP instance. Set those to `Manage` first, or together. Do the
+import shortly before: what somebody changes on the switch after it makes an
+object contradict the switch, and it is refused with `ForeignConflict`. [Ownership and
+deletes](/usage/switchlet-reference#ownership-and-deletes) has the details. This
+protection does not cover `SwitchSystem` and `SwitchManagement`.
+
+### NTP, SNMP and the management interface
+
+::: danger These objects replace what is there
+Set to `Manage`, a `SwitchSystem` and a `SwitchManagement` replace the whole set on
+the switch. There is no `ForeignConflict`: what is on the switch and not in the
+object is removed.
+
+- `SwitchSystem` with `spec.ntp`: all NTP servers.
+- `SwitchSystem` with `spec.snmp`: the SNMP community and all SNMPv3 users.
+- `SwitchManagement`: all addresses of `eth0`.
+:::
+
+Take them over last, one at a time. NTP and SNMP can restart once. Directly before
+each:
+
+1. Import again, and read what it says about the object:
+
+   ```sh
+   kubectl sonic import leaf-01 >/dev/null
+   ```
+
+   It must say `no difference` below the object. If it names a field, such as
+   `ntp.servers`, somebody changed the switch: correct the object first.
+2. For SNMP, compare the community in the Secret with the one on the switch. The
+   import cannot do that, because the community does not leave the switch:
+
+   ```sh
+   # on the switch
+   sudo sonic-db-cli CONFIG_DB KEYS 'SNMP_COMMUNITY|*'
+   # where you run kubectl
+   kubectl -n sonic-operator-system get secret leaf-01-snmp -o jsonpath='{.data.community}' | base64 -d
+   ```
+3. Set the object to `Manage`.

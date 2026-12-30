@@ -469,7 +469,8 @@ switch does not go down, for 10 minutes; a second `Reboot` in that time is
 refused.
 
 A `ReleaseClaims` and an `Import` are refused in the same cases. While one runs,
-the switchlet applies no generation.
+the switchlet applies no generation; an `Import` holds them up only while it reads
+the configuration, not while it works on what it read.
 
 `Reboot` and `ReleaseClaims` are also `Refused` while the switch is
 [paused](/usage/switch-pause), reason `SwitchPaused`, and when the switch has no
@@ -511,7 +512,10 @@ it needs the right to list every kind below, because it has to know what exists.
 
 **What is printed.** Every object has `managementPolicy: Observe`. The switch
 checks each one before it reports it, with the code that applies it: set to
-`Manage`, the object writes nothing. Kinds: `SwitchSystem`, `SwitchManagement`,
+`Manage`, the object writes nothing to CONFIG_DB. Outside CONFIG_DB, a managed
+`SwitchSystem` can rewrite the files of the daemons, such as
+`/etc/sonic/snmp.yml` for SNMP and the chrony or NTPsec configuration for NTP, and
+restart them. Kinds: `SwitchSystem`, `SwitchManagement`,
 `SwitchInterface`, `SwitchPortChannel`, `SwitchVLAN`, `SwitchVRF`,
 `SwitchL3Interface`, `SwitchStaticRoute`, `SwitchBGP`, `SwitchBGPPeer`,
 `SwitchVXLANTunnel`, `SwitchVLANVNI`, `SwitchEVPN`, `SwitchEVPNPeer`,
@@ -533,18 +537,31 @@ as it is. Common reasons:
 | `SNMP`, `SNMP_USER` | The switch has SNMPv3 users. Their names and passwords are not reported, so write `spec.snmp` yourself. |
 | `NTP`, `SNMP` or `MGMT_INTERFACE` | The switch would refuse the settings: it has no [host profile](/usage/host-resources), or one that does not cover them. One refused object rolls back the whole generation, so install the profile and import again. |
 | `MCLAG_DOMAIN` | A `SwitchMLAG` names the other node: use `--mlag-peer SWITCH`. |
+| A table with a number of rows, `keys withheld` | The table holds credentials, or it is neither the operator's nor one of SONiC's that the switchlet knows. On the switch, `sudo sonic-db-cli CONFIG_DB KEYS 'TABLE\|*'` lists its rows. |
 
-**Secrets.** No secret leaves the switch. If it has an SNMP community, the
-`SwitchSystem` refers to the Secret `<switch>-snmp`, key `community`, in the
-namespace `--secret-namespace` (default `sonic-operator-system`), and the command
-says how to create it. Rows whose keys can be secrets are counted, not named.
+**Secrets.** SNMP communities and users, passwords and keys do not leave the
+switch. If it has an SNMP community, the `SwitchSystem` refers to the Secret
+`<switch>-snmp`, key `community`, in the namespace `--secret-namespace` (default
+`sonic-operator-system`), and the command says how to create it. For what is in no
+manifest, no value is shown, and a reason that would name one is withheld. The keys
+and field names are shown for the operator's and SONiC's tables; in any other table,
+and in tables for credentials, the rows are only counted. The names of tables are
+always shown. What somebody wrote into a free text of a manifest, such as the SNMP
+location, is in the manifest.
 
-**Objects that exist.** What an object of the switch describes already, with any
-`managementPolicy`, is not printed again but named on standard error; the import
-does not compare it with the switch. To import it anew, delete the object first.
+**Objects that exist.** Configuration that an object of the switch is about
+already, with any `managementPolicy`, is not printed again. Standard error names the
+object and the fields in which it differs from the switch, without values: another
+value on the switch, only on the switch, or only in the object. A community, and
+the mappings that a `mappingSelector` selects, are not compared. To import the
+configuration anew, delete the object first.
 The exception is a `SwitchInterface` as the manager created it: observing, without
 the annotation, and without speed, MTU or FEC. It is printed under its name, and
 applying it adds those fields.
+
+**Before you set a `SwitchSystem` or `SwitchManagement` to `Manage`,** import again
+and compare: they [replace what the switch has](/installation/existing-switch#ntp-snmp-and-the-management-interface)
+instead of refusing with `ForeignConflict`.
 
 The names are `<switch>-<kind>-<what it is about>`, such as `leaf-01-vlan-10`, and
 the same in every run. Applying the output changes no setting of the switch, but it

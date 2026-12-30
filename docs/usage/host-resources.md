@@ -15,7 +15,7 @@ verified alongside the rest of your switch configuration.
 
 | Property | Behavior |
 | --- | --- |
-| Default policy | `Observe` for both kinds: nothing is written. |
+| Default policy | `Observe` for both kinds: no setting is written. Every confirmed `SwitchConfig` generation, also one with observed objects only, saves the whole running configuration of the switch, unsaved changes by hand included. |
 | Resources per switch | One `SwitchManagement` and one `SwitchSystem` may claim a Switch. |
 | Claim binding | Bound to the Kubernetes object UID. |
 | Deletion | Orphan. Native configuration is left in place. |

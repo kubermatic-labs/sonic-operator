@@ -45,3 +45,23 @@ func TestAcceptsAsksTheHostProfile(t *testing.T) {
 		t.Error("a daemon was restarted")
 	}
 }
+
+// What would change is named without values, and the SNMP tables, whose keys
+// and fields are credentials, without those too.
+func TestUnchangedNamesNoCredential(t *testing.T) {
+	db := Database{
+		"NTP_SERVER":     {"192.0.2.1": {"NULL": "NULL"}},
+		"SNMP":           {"LOCATION": {"Location": "planted-location"}, "CONTACT": {"planted-name": "planted-rest"}},
+		"SNMP_COMMUNITY": {"planted-community": {"TYPE": "RO"}},
+		"SNMP_USER":      {"planted-user": {"SNMP_USER_TYPE": "noAuthNoPriv", "SNMP_USER_PERMISSION": "RO"}},
+	}
+	err := SystemUnchanged(db, System{NTP: &NTP{Servers: []string{"192.0.2.2"}}, SNMP: &SNMP{Location: "other", Community: "planted-new"}})
+	if err == nil || strings.Contains(err.Error(), "planted") {
+		t.Fatalf("%v", err)
+	}
+	for _, want := range []string{"NTP_SERVER|192.0.2.1 (NULL)", "NTP_SERVER|192.0.2.2 (NULL)", ", SNMP,", "SNMP_COMMUNITY"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q is not in %v", want, err)
+		}
+	}
+}

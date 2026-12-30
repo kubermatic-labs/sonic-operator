@@ -38,9 +38,13 @@ type Commander interface {
 	// write ceiling does not permit the command, or
 	// switchcommand.ErrNotSupported when the switch cannot run it.
 	Permits(d switchcommand.Definition) error
-	// Run runs a validated request other than Diff and writes its output
-	// to out. It returns when ctx ends at the latest.
+	// Run runs a validated request other than Diff and Import and writes its
+	// output to out. It returns when ctx ends at the latest.
 	Run(ctx context.Context, req api.SwitchCommandRequest, out io.Writer) error
+	// Import writes the report of the running configuration to out. It calls
+	// read once it needs nothing more from the switch; a generation may be
+	// applied from then on.
+	Import(ctx context.Context, read func(), out io.Writer) error
 	// Observe reads the running configuration of one SwitchConfig entry.
 	// It never writes.
 	Observe(ctx context.Context, e swtypes.SwitchConfigEntry) (*swtypes.NetworkResult, error)
@@ -469,15 +473,7 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 	s.cfg.Logf("running SwitchCommand %s: %s", req.ID, describe(req))
 	out := &switchcommand.LimitedBuffer{Limit: s.outputLimit()}
 	runCtx, cancel := context.WithTimeout(ctx, switchcommand.Timeout(req))
-	note := ""
-	switch def.Name {
-	case api.SwitchCommandDiff:
-		note, err = s.diff(runCtx, out, out.Limit)
-	case api.SwitchCommandReleaseClaims:
-		note, err = s.releaseClaims(runCtx, req, out)
-	default:
-		err = s.cfg.Commander.Run(runCtx, *req, out)
-	}
+	note, err := s.runCommand(runCtx, def.Name, req, release, out)
 	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
 	cancel()
 	if def.Name == api.SwitchCommandReboot && err == nil {
@@ -500,6 +496,22 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 	}
 	s.cfg.Logf("SwitchCommand %s: %s %s", req.ID, st.Phase, st.Reason)
 	return s.finishCommand(ctx, cmd, st, true)
+}
+
+// runCommand runs a request that was admitted. release ends what
+// holdTransactions holds for it.
+func (s *Switchlet) runCommand(ctx context.Context, name api.SwitchCommandName, req *api.SwitchCommandRequest, release func(), out *switchcommand.LimitedBuffer) (note string, err error) {
+	switch name {
+	case api.SwitchCommandDiff:
+		return s.diff(ctx, out, out.Limit)
+	case api.SwitchCommandReleaseClaims:
+		return s.releaseClaims(ctx, req, out)
+	case api.SwitchCommandImport:
+		// The report describes what was read; planning on that can take long
+		// and must not keep a generation waiting.
+		return "", s.cfg.Commander.Import(ctx, release, out)
+	}
+	return "", s.cfg.Commander.Run(ctx, *req, out)
 }
 
 // alreadyRecordedMessage says why a destructive request that was admitted
@@ -891,7 +903,8 @@ func (s *Switchlet) holdAfterReboot(release func()) {
 const transactionCheckTimeout = 3 * time.Second
 
 // holdTransactions checks that no SwitchConfig transaction is in flight and
-// keeps the switchlet from applying a generation until release is called.
+// keeps the switchlet from applying a generation until release is called; more
+// calls of it do nothing.
 // refusal says why the command, called what in messages, cannot run now.
 func (s *Switchlet) holdTransactions(ctx context.Context, what string) (release func(), refusal string) {
 	s.mu.Lock()
@@ -915,7 +928,7 @@ func (s *Switchlet) holdTransactions(ctx context.Context, what string) (release 
 		return nil, fmt.Sprintf("SwitchConfig transaction %s of generation %s is in flight (phase %s); the %s did not run. Issue it again once the generation is confirmed or rolled back",
 			st.Entry.ID, st.Entry.Generation, st.Entry.Phase, what)
 	}
-	return s.applying.Unlock, ""
+	return sync.OnceFunc(s.applying.Unlock), ""
 }
 
 // checkCommandOwner checks that the SwitchCommand is controlled by the
