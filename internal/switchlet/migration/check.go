@@ -19,7 +19,7 @@ import (
 
 // problems lists everything that keeps the old agent from being migrated.
 func (m *Migration) problems(ctx context.Context) []string {
-	if !m.exists(AgentUnitFile) && !m.exists(AgentBinary) && m.exists(LeftoverDir) {
+	if !m.exists(AgentUnitFile) && !m.exists(AgentBinary) && m.exists(LeftoverDir) && !m.switchletEnrolled() {
 		return []string{LeftoverDir + " is from sonic-operator-agent " + FromVersion + ", but its unit and binary are not on this SONiC image: the image was changed while the old agent managed the switch, or SONiC was installed again and /host was kept. " +
 			"Do not remove single files to get on: the journals of the old agent are still on /host. Boot the image that has the old agent ('sonic-installer list', 'sonic-installer set-default <image>', reboot) and migrate there, or reinstall SONiC through ONIE (docs/usage/provisioning.md, 'If the SONiC image changes')"}
 	}

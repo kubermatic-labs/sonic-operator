@@ -80,7 +80,8 @@ func TestOldAgentGuardKnowsTheMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{migration.StateFile, migration.AgentUnitFile, migration.AgentBinary, migration.LeftoverDir} {
+	for _, path := range []string{migration.StateFile, migration.AgentUnitFile, migration.AgentBinary, migration.LeftoverDir,
+		"/etc/systemd/system/" + switchletUnit, switchletCredentialsDir + "/client.pem"} {
 		if !strings.Contains(string(data), path) {
 			t.Errorf("the guard does not know %s", path)
 		}
@@ -152,12 +153,50 @@ func TestBaseConfigurationAfterAMigration(t *testing.T) {
 			}
 			saved, live := h.read(testSaved), h.read("live.json")
 			out, err := h.run()
-			if err == nil || !strings.Contains(out, "its switchlet") || !strings.Contains(out, h.path(testMarker)+" exists") {
+			if err == nil || !strings.Contains(out, "its switchlet") || !strings.Contains(out, h.path(testMarker)+" exists") || !strings.Contains(out, "'Reinstall a switch'") {
 				t.Errorf("%s: %v: %s", name, err, out)
 			}
 			if h.read(testSaved) != saved || h.read("live.json") != live || h.calls() != "" || !h.missing(testSwitchletPath) {
 				t.Errorf("%s: the script changed the switch: %s", name, h.calls())
 			}
 		}
+	}
+}
+
+// A switch that was reinstalled with /host kept, and has its switchlet since: the
+// journals of the old agent do not keep the script from running again. Without the
+// unit or the certificate they do.
+func TestZTPKeepsAnEnrolledSwitchlet(t *testing.T) {
+	const client = "var/lib/sonic-operator/switchlet/client.pem"
+	const key = "-----BEGIN PRIVATE KEY-----\n"
+	h := newZTPHost(t)
+	if out, err := h.run(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	h.write("host/sonic-operator-vlan-journal/.lock", "", 0o600)
+	unit := h.read(testUnitPath)
+	refused := func(why string) {
+		t.Helper()
+		calls := h.calls()
+		if out, err := h.run(); err == nil || !strings.Contains(out, "If the SONiC image changes") || h.calls() != calls {
+			t.Errorf("%s: %v: %s", why, err, out)
+		}
+	}
+	refused("no key")
+	h.write(client, key, 0o600)
+	refused("no certificate")
+	h.write(client, key+"-----BEGIN CERTIFICATE-----\n", 0o600)
+	if err := os.Remove(h.path(testUnitPath)); err != nil {
+		t.Fatal(err)
+	}
+	refused("no unit")
+	h.write(testUnitPath, unit, 0o644)
+	if out, err := h.run(); err != nil {
+		t.Errorf("enrolled: %v: %s", err, out)
+	}
+	// The old agent itself is still refused.
+	h.write("usr/local/sbin/sonic-operator-agent", "agent", 0o755)
+	if out, err := h.run(); err == nil || !strings.Contains(out, "still has sonic-operator-agent") {
+		t.Errorf("with the old agent: %v: %s", err, out)
 	}
 }

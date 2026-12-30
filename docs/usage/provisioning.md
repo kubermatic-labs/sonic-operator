@@ -242,7 +242,9 @@ and names what it found:
 - a transaction journal, or `/host/sonic-operator-agent-migrated`: the switch has
   run its switchlet already.
 
-Reinstall the switch, start it without a routing preset, or remove `frrMode`.
+[Reinstall](#reinstall-a-switch) the switch, start it without a routing preset, or
+remove `frrMode`. If the script finds a journal on a switch that was just
+reinstalled, its installer kept `/host`; the same section says what to do.
 
 #### Port breakouts
 
@@ -334,6 +336,16 @@ that is to be reinstalled once.
 An installation from ONIE is expected to create `/host` again, and with it the
 switchlet's journals are gone. That is up to the installer of the platform: check
 `sudo ls -la /host/sonic-operator-*` on the first switch of each platform.
+If the installer kept them, the ZTP script takes the switch for one that ran its
+switchlet already, and refuses the first boot, a breakout or `frrMode`, or finds
+the journals of an old agent. Remove them then, and run the script again. Do this
+only on a switch that was just reinstalled and has no agent and no configuration
+yet; on any other switch these are the journals that a rollback needs:
+
+```sh
+sudo sh -c 'rm -r /host/sonic-operator-*'
+```
+
 `sonic-installer install` from a running SONiC keeps `/host` and does not replace
 a reinstall.
 
@@ -715,10 +727,17 @@ Then, for one switch after the other:
    It changes nothing. It refuses, and names what it found and what to do, for
    example while a generation is not confirmed yet, a rollback or an upgrade is
    pending, a journal cannot be read, the running configuration is not saved, or
-   there are files it does not know. Compare the serial number and MAC address it
-   prints with the `Switch`: enrollment is refused if they differ. If the running
-   configuration differs from the saved one on purpose, pass `--allow-unsaved` to
-   `check` and `run`. Keep a copy of `config_db.json`; it can hold passwords.
+   there are files it does not know.
+
+   Before step 4, set `spec.serialNumber` and `spec.macAddress` of the `Switch` to
+   the serial number and the MAC address of `eth0` that it prints. Enrollment
+   refuses other values, and after five attempts the token of the window is not
+   accepted any more: the log of the switchlet then says that the token is spent,
+   although the cause is the difference. Correct the `Switch` and open a new window
+   in that case.
+
+   If the running configuration differs from the saved one on purpose, pass
+   `--allow-unsaved` to `check` and `run`. Keep a copy of `config_db.json`; it can hold passwords.
 
 2. **Take the old agent off.**
 
@@ -850,13 +869,8 @@ install another SONiC image afterwards. Otherwise:
   the old agent, which starts with journals that are not its own any more.
   `migrate check` says so. Stop the agent, and boot the image of the migration.
 - **The image is gone.** [Reinstall](#reinstall-a-switch) the switch through ONIE.
-  If the installer of the platform kept `/host`, the same refusals come again. Then
-  remove what is left before you run the ZTP script. Do this only on a switch that
-  was just reinstalled and has no agent and no configuration yet:
-
-  ```sh
-  sudo sh -c 'rm -r /host/sonic-operator-*'
-  ```
+  If the installer of the platform kept `/host`, the same refusals come again; that
+  section says how to clean up.
 
 ##### Other limits
 

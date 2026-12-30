@@ -19,7 +19,7 @@ def check(where, db):
     if all(meta.get(f) == v for f, v in TARGET.items()):
         return
     for journal in filter(os.path.lexists, JOURNALS):
-        refuse("the switch is not in this mode, and its switchlet has run already (" + journal + " exists); the base configuration is applied only at first boot")
+        refuse("the switch is not in this mode, and its switchlet has run already (" + journal + " exists); the base configuration is applied only at first boot. If it was just reinstalled, the installer kept /host: see 'Reinstall a switch' in docs/usage/provisioning.md")
     for f, v in TARGET.items():
         if meta.get(f, "") != v and meta.get(f, "") not in DEFAULTS[f]:
             refuse("the " + where + " sets DEVICE_METADATA|localhost " + f + " to " + repr(meta.get(f)))

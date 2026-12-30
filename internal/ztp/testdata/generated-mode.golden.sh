@@ -85,8 +85,11 @@ EOF
     echo "sonic-operator: process ${found} is an agent of v0.2.0-beta.1 that no installed service belongs to, probably in a container that spec.containers of the Switch started ('docker ps' lists it). Removing the entry does not stop it: stop and remove the container ('docker rm -f <name>') and run the script again. The switchlet is not installed and enrollment does not start" >&2
     return 1
   fi
-  # Its journals without its service.
-  if [ -e /host/sonic-operator-vlan-journal ]; then
+  # Its journals without its service. A switchlet that is installed and has
+  # enrolled works with the journals on /host already, so that refusing here
+  # protects nothing.
+  if [ -e /host/sonic-operator-vlan-journal ] && ! { [ -e /etc/systemd/system/sonic-operator-switchlet.service ] &&
+    grep -qs -- '-----BEGIN CERTIFICATE-----' /var/lib/sonic-operator/switchlet/client.pem; }; then
     echo "sonic-operator: /host/sonic-operator-vlan-journal is from sonic-operator-agent, the agent of v0.2.0-beta.1, which is not on this SONiC image: the image was changed while that agent managed the switch, or SONiC was installed again and /host was kept. Do not remove single files to get on; see 'If the SONiC image changes' in docs/usage/provisioning.md. The switchlet is not installed and enrollment does not start" >&2
     return 1
   fi
@@ -119,7 +122,7 @@ JOURNALS = ("/host/sonic-operator-transaction-journal/journal.json", "/host/soni
 def refuse(why):
     sys.exit("sonic-operator: /etc/sonic/config_db.json does not exist: the switch has no saved configuration to add the hostname to, and this is not the first boot of SONiC's ZTP: " + why + ". Restore the file (for example by saving the running configuration while no sonic-operator change is pending), start SONiC's ZTP with 'ztp run -y' if the switch was never configured, or reinstall SONiC through ONIE; nothing was changed, the hostname is not saved and enrollment does not start")
 for journal in filter(os.path.lexists, JOURNALS):
-    refuse("its switchlet has applied configuration (" + journal + " exists)")
+    refuse("its switchlet has applied configuration (" + journal + " exists). If it was just reinstalled, the installer kept /host: see 'Reinstall a switch' in docs/usage/provisioning.md")
 if os.path.lexists("/etc/sonic/minigraph.xml"):
     refuse("SONiC configures it from /etc/sonic/minigraph.xml")
 try:

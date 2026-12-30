@@ -195,6 +195,13 @@ func hasCertificate(clientFile []byte) bool {
 	return bytes.Contains(clientFile, []byte("-----BEGIN CERTIFICATE-----"))
 }
 
+// switchletEnrolled reports whether the new switchlet manages this switch, as the
+// guard of the ZTP script sees it.
+func (m *Migration) switchletEnrolled() bool {
+	data, err := m.readPrivate(clientFile)
+	return err == nil && hasCertificate(data) && m.exists(unitDir+switchletUnit)
+}
+
 func (m *Migration) enrolled() error {
 	const why = ". The switch belongs to the new switchlet now, and the old agent knows nothing of what it applied. Nothing was changed; to go back, reinstall SONiC through ONIE"
 	// The file holds only the key until the certificate is issued.

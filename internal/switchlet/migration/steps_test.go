@@ -518,3 +518,15 @@ func TestRestoredAgentDoesNotStayUp(t *testing.T) {
 	}
 	restored(t, h, before, units)
 }
+
+// The journals of the old agent say nothing on a switch that the new switchlet
+// manages.
+func TestLeftoverOfAnEnrolledSwitch(t *testing.T) {
+	h := newHost(t, true)
+	h.otherImage()
+	h.installNew()
+	m := h.migration(&bytes.Buffer{})
+	refused(t, h, m.Check, "Boot the image that has the old agent")
+	h.write(clientFile, certificate, 0o600)
+	refused(t, h, m.Check, "there is no sonic-operator-agent on this switch")
+}
