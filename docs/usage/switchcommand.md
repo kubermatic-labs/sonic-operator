@@ -918,13 +918,27 @@ issue a request, create a `SwitchCommand` or touch another switch's.
   installation does not have, and its role `kubectl-sonic-claim-read` also granted
   `get` on `switches`. The new `kubectl-sonic-claim-read` does not. If you applied that
   YAML:
-  1. Delete the old RoleBinding, because kube-apiserver does not let you change the
-     role of a binding:
-     `kubectl -n sonic-switches delete rolebinding alice-switchcommand-editor`.
-  2. Apply the YAML of [Access for each command](#access-for-each-command).
+  1. If the RoleBinding still names `switchcommand-editor-role`, delete it, because
+     kube-apiserver does not let you change the role of a binding:
+     `kubectl -n sonic-switches delete rolebinding alice-switchcommand-editor`. Skip
+     this step if you already corrected the name of the role.
+  2. Apply the YAML of [Access for each command](#access-for-each-command). As printed
+     it is for the prefix `sonic-operator-`; for another one, see the note on the name
+     prefix under [Who may run commands](#who-may-run-commands).
   3. Only then apply the YAML of [Access for claims](#access-for-claims). Without
      step 2 the user can no longer read the `Switch`, and every command ends with
      `forbidden`.
+- **Bindings to roles without the name prefix grant nothing.** The docs of
+  `v0.2.0-beta.3` also named the viewer, reboot, release and claim roles without the
+  prefix, such as `switchcommand-reboot-role`. List the bindings and the roles:
+
+  ```sh
+  kubectl get rolebindings,clusterrolebindings -A -o wide | grep switchcommand-
+  kubectl get clusterroles | grep switchcommand-
+  ```
+
+  Every binding to a `switchcommand-*-role` that the second command does not show
+  grants nothing. Delete it and create it again with the name that the command shows.
 - **Commands include claims.** Whoever holds `sonic-operator-switchcommand-editor-role` can
   also claim VLANs on a switch once its switchlet reports `vlan-claim`. To limit
   that, apply `config/switchcommand-claim` before the upgrade and bind
