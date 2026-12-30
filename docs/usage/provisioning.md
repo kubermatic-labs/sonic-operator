@@ -290,7 +290,8 @@ The script does not undo a breakout by itself.
 Once the switch runs its switchlet, the script refuses to change the ports. By
 default a change of `breakouts` then has no effect until the switch is
 reinstalled. If the write ceiling of the switchlet has the group `breakout`,
-the switchlet applies the change, see
+the switchlet applies the change, also one that was made before the group was
+added. Compare the list with the switch before you add the group, see
 [Port breakouts](switchlet.md#port-breakouts).
 
 ### ONIE boot discovery

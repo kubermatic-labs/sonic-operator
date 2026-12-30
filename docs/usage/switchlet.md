@@ -426,6 +426,19 @@ For a switch without the capability the list stays a setting of the [first
 boot](provisioning.md#port-breakouts). A `SwitchConfig` with `breakouts` for a switchlet without
 the group is not applied at all, with reason `NotSupportedBySwitchlet`.
 
+**Compare the list with the switch before you add `breakout` to the write
+ceiling.** Until then a change of the list has no effect after the
+installation, so the list can be out of date. As soon as the switchlet has the
+group, the list applies:
+
+- if one port differs from its entry and nothing uses it, it is broken out, which
+  interrupts its traffic;
+- if two or more ports differ, every generation is held back, also changes that
+  have nothing to do with breakouts, until the list is corrected.
+
+Compare the entries with `show interfaces breakout current-mode` on the switch, and
+correct the list first.
+
 **Breakouts have not been tested on real hardware yet.** Try them on an unused
 port of a switch with console access first. A breakout interrupts the traffic
 of the parent port and all its child ports.
@@ -471,10 +484,15 @@ installed with an earlier release gets the new watchdog, and the new ceiling, on
 run of its ZTP script or a reinstallation. Until then the switchlet refuses the breakout.
 
 A rollback that cannot go on, because SONiC does not remove a port or somebody
-changed the ports meanwhile, says so in the log of the switchlet and of the
-watchdog, and names the rows and the manual step. It is retried, and nothing else is
-written until it is done. While the message says so, a reboot also brings the previous ports back: they
-are still in `config_db.json`.
+changed the ports meanwhile, says so in the condition `Configured` of the
+`SwitchConfig` ("previous rollback still incomplete"), in the log of the
+switchlet and in that of the watchdog. The message names the rows and the
+manual step. The rollback is retried, also with every delivery, and nothing else is
+written until it is done. While the message says so, a reboot also brings the
+previous ports back: they are still in `config_db.json`. But a reboot drops
+**every** unsaved change of CONFIG_DB on the switch, not only that of these
+ports. Compare CONFIG_DB with `config_db.json` first, and do not run
+`config save`, which would save the unfinished breakout.
 
 #### Ports
 
