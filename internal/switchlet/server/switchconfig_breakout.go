@@ -79,6 +79,16 @@ func (s *proxyServer) startsBreakout(ctx context.Context, request *pb.ApplySwitc
 	if err != nil {
 		return false, err
 	}
+	if st.Entry != nil && st.Entry.Phase == txn.PhaseRollingBack {
+		// Only the engine knows why the rollback is not done. It goes on with
+		// it, as it does for every other generation, and reports what stops it.
+		if _, err := s.transactions.Expire(ctx); err != nil {
+			return false, fmt.Errorf("previous rollback still incomplete: %w", err)
+		}
+		if st, err = s.transactions.Status(ctx); err != nil {
+			return false, err
+		}
+	}
 	generation := txn.Generation{UID: request.GetSwitchConfigUid(), Number: request.GetGeneration()}
 	if ent := st.Entry; ent != nil {
 		if ent.Phase != txn.PhaseVerified || !ent.Generation.SameNumber(generation) {

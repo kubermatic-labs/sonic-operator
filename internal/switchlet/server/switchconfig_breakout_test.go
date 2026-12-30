@@ -40,6 +40,8 @@ type layoutBackend struct {
 	breakouts, verified int
 	snapshots           int
 	planned             []swtypes.PortBreakoutRequest
+	// restoreErr stops the rollback.
+	restoreErr error
 }
 
 func (b *layoutBackend) ChangedPortBreakouts(_ context.Context, requests []swtypes.PortBreakoutRequest) ([]string, error) {
@@ -92,6 +94,9 @@ func (g layoutGroup) Snapshot(ctx context.Context) ([]byte, error) {
 }
 
 func (g layoutGroup) Restore(_ context.Context, data []byte) error {
+	if g.b.restoreErr != nil {
+		return g.b.restoreErr
+	}
 	g.b.modes = nil
 	return json.Unmarshal(data, &g.b.modes)
 }
@@ -288,6 +293,50 @@ func TestSwitchConfigBreakoutFails(t *testing.T) {
 			delete(b.applied, "a")
 			if out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c1"), request); tc.latched && out.GetStatus().GetCode() != swerrors.ROLLED_BACK {
 				t.Fatal(out.GetStatus())
+			}
+		})
+	}
+}
+
+// A rollback that cannot go on is reported with what stops it to every
+// generation with breakouts, and each delivery tries it again.
+func TestSwitchConfigBreakoutReportsUnfinishedRollback(t *testing.T) {
+	for name, breakouts := range map[string][]string{
+		"same breakout":   {"Ethernet0=" + split},
+		"nothing changes": {"Ethernet4=" + whole},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, b, _ := layoutServer(t, "VRF/a")
+			b.verifyErr = errors.New("port down")
+			b.restoreErr = errors.New("VLAN_MEMBER|Vlan1|Ethernet1 is in the way. Remove it")
+			_, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c1"), layoutRequest(t, b, 2, []string{"Ethernet0=" + split}, "VRF/a"))
+			if st, err := s.transactions.Status(t.Context()); err != nil || st.Entry == nil || st.Entry.Phase != txn.PhaseRollingBack {
+				t.Fatalf("%+v %v", st, err)
+			}
+			next := layoutRequest(t, b, 3, breakouts, "VRF/a")
+			out, _ := s.ApplySwitchConfig(onConnection(t.Context(), "c2"), next)
+			message := out.GetStatus().GetMessage()
+			if out.GetStatus().GetCode() != swerrors.SERVER_ERROR || !strings.Contains(message, "previous rollback still incomplete") || !strings.Contains(message, "VLAN_MEMBER|Vlan1|Ethernet1 is in the way. Remove it") {
+				t.Fatal(out.GetStatus())
+			}
+			if strings.Contains(message, "nothing was changed") || b.breakouts != 1 {
+				t.Fatalf("%q, %d breakouts", message, b.breakouts)
+			}
+			// Once nothing stops the rollback, the delivery finishes it and
+			// goes on with its own generation.
+			b.restoreErr, b.verifyErr = nil, nil
+			next = layoutRequest(t, b, 3, breakouts, "VRF/a")
+			b.planned = []swtypes.PortBreakoutRequest{{Port: "Ethernet0", Mode: split}}
+			out, _ = s.ApplySwitchConfig(onConnection(t.Context(), "c2"), next)
+			if out.GetStatus().GetCode() != swerrors.CONFIRMATION_REQUIRED {
+				t.Fatal(out.GetStatus())
+			}
+			want, tried := split, 2
+			if name == "nothing changes" {
+				want, tried = whole, 1
+			}
+			if b.modes["Ethernet0"] != want || b.breakouts != tried {
+				t.Fatalf("modes %v, %d breakouts", b.modes, b.breakouts)
 			}
 		})
 	}
