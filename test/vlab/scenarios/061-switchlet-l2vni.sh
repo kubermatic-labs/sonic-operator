@@ -93,12 +93,13 @@ on() { vlab::ssh "${IP[$1]}" "$2" </dev/null | tr -d '\r'; } # SWITCH COMMAND
 vtysh_on() { on "$1" "docker exec bgp vtysh -c $(printf '%q' "$2")"; } # SWITCH COMMAND
 # record SWITCH writes every state of FRR's EVPN configuration and of its rows in
 # CONFIG_DB to a file while a generation is applied: after a rollback neither
-# is left.
+# is left. It stops when its file on the switch is gone (stop_records).
+RECORDING="/tmp/vlab-l2vni-recording"
 declare -A RECORDER RECORD
 record() {
   local command
   # shellcheck disable=SC2016 # expanded on the switch
-  command='last=""; end=$((SECONDS + 420)); while [ "$SECONDS" -lt "$end" ]; do
+  command='touch '"${RECORDING}"'; last=""; end=$((SECONDS + 420)); while [ -e '"${RECORDING}"' ] && [ "$SECONDS" -lt "$end" ]; do
     now="$(docker exec bgp vtysh -c "show running-config" 2>&1 | sed -n "/^router bgp/,/^exit$/p"
       sonic-db-cli CONFIG_DB KEYS "BGP_GLOBALS*" | sort
       sonic-db-cli CONFIG_DB KEYS "VXLAN_*" | sort)"
@@ -107,6 +108,14 @@ record() {
   RECORD["$1"]="${VLAB_ARTIFACTS_DIR}/scenarios/switchlet-l2vni-frr-$1.log"
   on "$1" "${command}" >"${RECORD[$1]}" 2>&1 &
   RECORDER["$1"]=$!
+}
+stop_records() {
+  local s
+  for s in "${!RECORDER[@]}"; do
+    on "${s}" "rm -f ${RECORDING}" || true
+    wait "${RECORDER[${s}]}" || true
+    unset "RECORDER[${s}]"
+  done
 }
 dump() {
   local s
@@ -184,7 +193,7 @@ cleanup() {
   local rc=$? s
   trap '' TERM INT HUP PIPE
   set +e
-  for s in "${!RECORDER[@]}"; do kill "${RECORDER[${s}]}" 2>/dev/null; done
+  stop_records
   if [[ -n "${card_down}" ]] && ! on "${LEAF}" "sudo ip link set eth1 up"; then
     left "${LEAF}" "its network card eth1 is down. Manual step: sudo ip link set eth1 up"
   fi
