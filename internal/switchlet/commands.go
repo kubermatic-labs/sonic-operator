@@ -38,9 +38,13 @@ type Commander interface {
 	// write ceiling does not permit the command, or
 	// switchcommand.ErrNotSupported when the switch cannot run it.
 	Permits(d switchcommand.Definition) error
-	// Run runs a validated request other than Diff and writes its output
-	// to out. It returns when ctx ends at the latest.
+	// Run runs a validated request other than Diff and Import and writes its
+	// output to out. It returns when ctx ends at the latest.
 	Run(ctx context.Context, req api.SwitchCommandRequest, out io.Writer) error
+	// Import writes the report of the running configuration to out. It calls
+	// read once it needs nothing more from the switch; a generation may be
+	// applied from then on.
+	Import(ctx context.Context, read func(), out io.Writer) error
 	// Observe reads the running configuration of one SwitchConfig entry.
 	// It never writes.
 	Observe(ctx context.Context, e swtypes.SwitchConfigEntry) (*swtypes.NetworkResult, error)
@@ -422,7 +426,9 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 			release()
 		}
 	}()
-	if def.Writes != "" {
+	// An import in the middle of a transaction would describe a state that
+	// may be rolled back.
+	if def.Writes != "" || def.Name == api.SwitchCommandImport {
 		var why string
 		if release, why = s.holdTransactions(ctx, heldCommand(def.Name)); why != "" {
 			finish(&st, now, api.SwitchCommandRefused, api.SwitchCommandReasonTransactionInFlight, why, nil)
@@ -467,7 +473,7 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 	s.cfg.Logf("running SwitchCommand %s: %s", req.ID, describe(req))
 	out := &switchcommand.LimitedBuffer{Limit: s.outputLimit()}
 	runCtx, cancel := context.WithTimeout(ctx, switchcommand.Timeout(req))
-	note, err := s.runCommand(runCtx, req, out)
+	note, err := s.runCommand(runCtx, req, release, out)
 	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
 	cancel()
 	if def.Name == api.SwitchCommandReboot && err == nil {
@@ -884,7 +890,8 @@ func (s *Switchlet) holdAfterReboot(release func()) {
 const transactionCheckTimeout = 3 * time.Second
 
 // holdTransactions checks that no SwitchConfig transaction is in flight and
-// keeps the switchlet from applying a generation until release is called.
+// keeps the switchlet from applying a generation until release is called; more
+// calls of it do nothing.
 // refusal says why the command, called what in messages, cannot run now.
 func (s *Switchlet) holdTransactions(ctx context.Context, what string) (release func(), refusal string) {
 	s.mu.Lock()
@@ -908,7 +915,7 @@ func (s *Switchlet) holdTransactions(ctx context.Context, what string) (release 
 		return nil, fmt.Sprintf("SwitchConfig transaction %s of generation %s is in flight (phase %s); the %s did not run. Issue it again once the generation is confirmed or rolled back",
 			st.Entry.ID, st.Entry.Generation, st.Entry.Phase, what)
 	}
-	return s.applying.Unlock, ""
+	return sync.OnceFunc(s.applying.Unlock), ""
 }
 
 // checkCommandOwner checks that the SwitchCommand is controlled by the
@@ -949,7 +956,9 @@ func describe(req *api.SwitchCommandRequest) string {
 }
 
 // runCommand runs an admitted request and returns the message for its result.
-func (s *Switchlet) runCommand(ctx context.Context, req *api.SwitchCommandRequest, out *switchcommand.LimitedBuffer) (note string, err error) {
+// release ends what holdTransactions holds for it. Only an Import calls it: every
+// other command holds generations back until it is finished.
+func (s *Switchlet) runCommand(ctx context.Context, req *api.SwitchCommandRequest, release func(), out *switchcommand.LimitedBuffer) (note string, err error) {
 	switch req.Command {
 	case api.SwitchCommandDiff:
 		return s.diff(ctx, out, out.Limit)
@@ -957,6 +966,10 @@ func (s *Switchlet) runCommand(ctx context.Context, req *api.SwitchCommandReques
 		return s.releaseClaims(ctx, req, out)
 	case api.SwitchCommandClaimVLANs:
 		return s.claimVLANs(ctx, req, out)
+	case api.SwitchCommandImport:
+		// The report describes what was read; planning on that can take long
+		// and must not keep a generation waiting.
+		return "", s.cfg.Commander.Import(ctx, release, out)
 	}
 	return "", s.cfg.Commander.Run(ctx, *req, out)
 }

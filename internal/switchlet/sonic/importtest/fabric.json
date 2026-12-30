@@ -1,0 +1,295 @@
+{
+  "BGP_GLOBALS": {
+    "default": {
+      "default_ipv4_unicast": "false",
+      "default_shutdown": "false",
+      "local_asn": "65001",
+      "router_id": "192.0.2.1"
+    }
+  },
+  "BGP_GLOBALS_AF": {
+    "default|l2vpn_evpn": {
+      "advertise-all-vni": "true",
+      "advertise-default-gw": "false",
+      "advertise-ipv4-unicast": "false",
+      "advertise-ipv6-unicast": "false",
+      "advertise-svi-ip": "false"
+    }
+  },
+  "BGP_GLOBALS_AF_NETWORK": {
+    "default|ipv4_unicast|192.0.2.1/32": {
+      "backdoor": "false"
+    }
+  },
+  "BGP_GLOBALS_EVPN_VNI": {
+    "default|l2vpn_evpn|1010": {
+      "route-distinguisher": "192.0.2.1:10"
+    },
+    "default|l2vpn_evpn|1020": {
+      "route-distinguisher": "65001:20"
+    }
+  },
+  "BGP_GLOBALS_EVPN_VNI_RT": {
+    "default|l2vpn_evpn|1010|65001:10": {
+      "route-target-type": "both"
+    },
+    "default|l2vpn_evpn|1010|65001:11": {
+      "route-target-type": "export"
+    },
+    "default|l2vpn_evpn|1020|65001:20": {
+      "route-target-type": "both"
+    }
+  },
+  "BGP_NEIGHBOR": {
+    "default|192.0.2.2": {
+      "admin_status": "up",
+      "asn": "65100",
+      "local_addr": "192.0.2.1"
+    },
+    "default|192.0.2.3": {
+      "admin_status": "down",
+      "asn": "65100",
+      "local_addr": "192.0.2.1"
+    }
+  },
+  "BGP_NEIGHBOR_AF": {
+    "default|192.0.2.2|ipv4_unicast": {
+      "admin_status": "up",
+      "max_prefix_limit": "1000",
+      "max_prefix_warning_threshold": "100",
+      "prefix_list_out": "SONIC_OPERATOR_37a8eec1ce19687d_ipv4_unicast",
+      "send_default_route": "false"
+    },
+    "default|192.0.2.2|l2vpn_evpn": {
+      "admin_status": "up",
+      "route_map_in": [
+        "SOEV_2474541d4555629f9339_I"
+      ],
+      "route_map_out": [
+        "SOEV_2474541d4555629f9339_O"
+      ],
+      "send_community": "extended"
+    },
+    "default|192.0.2.3|ipv4_unicast": {
+      "admin_status": "up",
+      "max_prefix_limit": "1000",
+      "max_prefix_warning_threshold": "100",
+      "prefix_list_out": "SONIC_OPERATOR_37a8eec1ce19687d_ipv4_unicast",
+      "send_default_route": "false"
+    },
+    "default|192.0.2.3|l2vpn_evpn": {
+      "admin_status": "down",
+      "route_map_in": [
+        "SOEV_8f561efe0cd71f0d844b_I"
+      ],
+      "route_map_out": [
+        "SOEV_8f561efe0cd71f0d844b_O"
+      ],
+      "send_community": "extended",
+      "unchanged_nexthop": "true"
+    }
+  },
+  "DEVICE_METADATA": {
+    "localhost": {
+      "docker_routing_config_mode": "unified",
+      "frr_mgmt_framework_config": "true",
+      "hostname": "leaf-example",
+      "hwsku": "Example-8",
+      "mac": "02:00:00:00:00:01",
+      "platform": "x86_64-example-r0",
+      "type": "LeafRouter"
+    }
+  },
+  "EXTENDED_COMMUNITY_SET": {
+    "SOEV_2474541d4555629f9339_I": {
+      "community_member": [
+        "route-target:65001:10"
+      ],
+      "match_action": "ANY",
+      "set_type": "STANDARD"
+    },
+    "SOEV_2474541d4555629f9339_O": {
+      "community_member": [
+        "route-target:65001:10",
+        "route-target:65001:11"
+      ],
+      "match_action": "ANY",
+      "set_type": "STANDARD"
+    },
+    "SOEV_8f561efe0cd71f0d844b_I": {
+      "community_member": [
+        "route-target:65001:10",
+        "route-target:65001:77"
+      ],
+      "match_action": "ANY",
+      "set_type": "STANDARD"
+    },
+    "SOEV_8f561efe0cd71f0d844b_O": {
+      "community_member": [
+        "route-target:65001:20"
+      ],
+      "match_action": "ANY",
+      "set_type": "STANDARD"
+    }
+  },
+  "FEATURE": {
+    "bgp": {
+      "auto_restart": "enabled",
+      "state": "enabled"
+    },
+    "lldp": {
+      "auto_restart": "enabled",
+      "state": "enabled"
+    }
+  },
+  "INTERFACE": {
+    "Ethernet0": {
+      "NULL": "NULL"
+    },
+    "Ethernet0|198.51.100.1/31": {
+      "NULL": "NULL"
+    }
+  },
+  "LOOPBACK_INTERFACE": {
+    "Loopback0": {
+      "NULL": "NULL"
+    },
+    "Loopback0|192.0.2.1/32": {
+      "NULL": "NULL"
+    }
+  },
+  "PORT": {
+    "Ethernet0": {
+      "admin_status": "up",
+      "alias": "etp1",
+      "fec": "rs",
+      "index": "1",
+      "lanes": "0,1,2,3",
+      "mtu": "9100",
+      "speed": "100000"
+    },
+    "Ethernet12": {
+      "admin_status": "up",
+      "alias": "etp4",
+      "fec": "rs",
+      "index": "4",
+      "lanes": "12,13,14,15",
+      "mtu": "9100",
+      "speed": "100000"
+    },
+    "Ethernet4": {
+      "admin_status": "up",
+      "alias": "etp2",
+      "fec": "rs",
+      "index": "2",
+      "lanes": "4,5,6,7",
+      "mtu": "9100",
+      "speed": "100000"
+    },
+    "Ethernet8": {
+      "admin_status": "up",
+      "alias": "etp3",
+      "fec": "rs",
+      "index": "3",
+      "lanes": "8,9,10,11",
+      "mtu": "9100",
+      "speed": "100000"
+    }
+  },
+  "PREFIX": {
+    "SONIC_OPERATOR_37a8eec1ce19687d_ipv4_unicast|1|192.0.2.1/32|exact": {
+      "action": "permit"
+    },
+    "SONIC_OPERATOR_37a8eec1ce19687d_ipv4_unicast|4294967295|0.0.0.0/0|0..32": {
+      "action": "deny"
+    },
+    "SONIC_OPERATOR_37a8eec1ce19687d_ipv6_unicast|4294967295|::/0|0..128": {
+      "action": "deny"
+    }
+  },
+  "PREFIX_SET": {
+    "SONIC_OPERATOR_37a8eec1ce19687d_ipv4_unicast": {
+      "mode": "IPv4"
+    },
+    "SONIC_OPERATOR_37a8eec1ce19687d_ipv6_unicast": {
+      "mode": "IPv6"
+    }
+  },
+  "ROUTE_MAP": {
+    "SOEV_2474541d4555629f9339_I|10": {
+      "match_ext_community": "SOEV_2474541d4555629f9339_I",
+      "route_operation": "permit"
+    },
+    "SOEV_2474541d4555629f9339_I|65535": {
+      "route_operation": "deny"
+    },
+    "SOEV_2474541d4555629f9339_O|10": {
+      "match_ext_community": "SOEV_2474541d4555629f9339_O",
+      "route_operation": "permit"
+    },
+    "SOEV_2474541d4555629f9339_O|65535": {
+      "route_operation": "deny"
+    },
+    "SOEV_8f561efe0cd71f0d844b_I|10": {
+      "match_ext_community": "SOEV_8f561efe0cd71f0d844b_I",
+      "route_operation": "permit"
+    },
+    "SOEV_8f561efe0cd71f0d844b_I|65535": {
+      "route_operation": "deny"
+    },
+    "SOEV_8f561efe0cd71f0d844b_O|10": {
+      "match_ext_community": "SOEV_8f561efe0cd71f0d844b_O",
+      "route_operation": "permit"
+    },
+    "SOEV_8f561efe0cd71f0d844b_O|65535": {
+      "route_operation": "deny"
+    }
+  },
+  "VERSIONS": {
+    "DATABASE": {
+      "VERSION": "version_example"
+    }
+  },
+  "VLAN": {
+    "Vlan10": {
+      "vlanid": "10"
+    },
+    "Vlan100": {
+      "vlanid": "100"
+    },
+    "Vlan20": {
+      "vlanid": "20"
+    }
+  },
+  "VLAN_MEMBER": {
+    "Vlan100|Ethernet12": {
+      "tagging_mode": "untagged"
+    },
+    "Vlan10|Ethernet8": {
+      "tagging_mode": "tagged"
+    },
+    "Vlan20|Ethernet8": {
+      "tagging_mode": "tagged"
+    }
+  },
+  "VXLAN_EVPN_NVO": {
+    "nvo1": {
+      "source_vtep": "vtep1"
+    }
+  },
+  "VXLAN_TUNNEL": {
+    "vtep1": {
+      "src_ip": "192.0.2.1"
+    }
+  },
+  "VXLAN_TUNNEL_MAP": {
+    "vtep1|map_1010_Vlan10": {
+      "vlan": "Vlan10",
+      "vni": "1010"
+    },
+    "vtep1|map_1020_Vlan20": {
+      "vlan": "Vlan20",
+      "vni": "1020"
+    }
+  }
+}

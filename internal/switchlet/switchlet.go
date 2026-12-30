@@ -731,6 +731,10 @@ func (s *Switchlet) base(st *api.SwitchConfigStatus) {
 	if s.upgradesEnabled() {
 		drv.Capabilities = append(drv.Capabilities, api.SwitchConfigCapabilitySwitchletUpgrade)
 	}
+	if s.commands != nil {
+		// Import is a SwitchCommand: without them the switch cannot run it.
+		drv.Capabilities = append(drv.Capabilities, api.SwitchConfigCapabilityImport)
+	}
 	drv.Version = s.cfg.DriverVersion
 	st.Driver = &drv
 }
