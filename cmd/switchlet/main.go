@@ -4,14 +4,20 @@
 package main
 
 import (
+	"context"
 	"log"
+	"os"
 
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/migration"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/releaseinfo"
 	server "github.com/kubermatic-labs/sonic-operator/internal/switchlet/server"
 	"github.com/kubermatic-labs/sonic-operator/internal/version"
 )
 
 func main() {
+	if migration.Requested(os.Args) {
+		os.Exit(migration.Main(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if releaseinfo.PrintRequested() || version.PrintRequested("sonic-operator-switchlet") {
 		return
 	}

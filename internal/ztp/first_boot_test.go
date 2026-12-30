@@ -17,7 +17,6 @@ import (
 
 	networkingv1alpha1 "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	"github.com/kubermatic-labs/sonic-operator/internal/enrollment"
-	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
 )
 
 const (
@@ -184,6 +183,7 @@ func TestMissingConfigurationOutsideTheFirstBoot(t *testing.T) {
 			h.write("live.json", strings.Replace(ztpLive, "not-provisioned", "LeafRouter", 1), 0o644)
 		}, "not the one ZTP made"},
 		"ran its switchlet":   {func(h *ztpHost) { h.write(testTxnDir+"/journal.json", `{"version":1}`, 0o600) }, "its switchlet has applied configuration"},
+		"was migrated":        {func(h *ztpHost) { h.write(testMarker, "{}", 0o600) }, testMarker + " exists"},
 		"minigraph":           {func(h *ztpHost) { h.write("etc/sonic/minigraph.xml", "<x/>", 0o644) }, "minigraph.xml"},
 		"no ports":            {func(h *ztpHost) { h.write("live.json", strings.Replace(ztpLive, `"PORT"`, `"OTHER"`, 1), 0o644) }, "has no ports"},
 		"no hardware address": {func(h *ztpHost) { h.write("live.json", strings.Replace(ztpLive, "aa:bb:cc:00:00:01", "", 1), 0o644) }, "has no mac"},
@@ -298,7 +298,7 @@ func TestFirstBootCheckKnowsTheTransactionJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "JOURNAL = \"" + host.FleetTransactionJournalDir + "/journal.json\""; !strings.Contains(string(data), want) {
+	if want := journalsLine; !strings.Contains(string(data), want) {
 		t.Errorf("the template does not contain %s", want)
 	}
 }

@@ -278,6 +278,7 @@ func TestSNMPRollbackDoesNotStopSnmpdWithoutEveryStep(t *testing.T) {
 	db, files := s.state()
 	user := fixtureUSMUser(SNMPAuthPriv)
 	q := s.f.request(SNMP{Location: "rack-7", Users: []SNMPUser{user}})
+	ownSystem(t, s.f.engine, q)
 	if r, err := s.engine.Apply(ctx, s.plan(1, q), "c1"); err != nil || r.Outcome != txn.OutcomeAwaitingConfirmation {
 		t.Fatalf("%+v %v", r, err)
 	}
@@ -433,6 +434,7 @@ func TestSystemRollbackRefusedWhenADestinationIsNotWritable(t *testing.T) {
 	ctx := t.Context()
 	db, files := s.state()
 	q := s.f.request(SNMP{Location: "rack-7", Users: []SNMPUser{fixtureUSMUser(SNMPAuthPriv)}})
+	ownSystem(t, s.f.engine, q)
 	if r, err := s.engine.Apply(ctx, s.plan(1, q), "c1"); err != nil || r.Outcome != txn.OutcomeAwaitingConfirmation {
 		t.Fatalf("%+v %v", r, err)
 	}

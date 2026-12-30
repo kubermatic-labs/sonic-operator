@@ -211,6 +211,9 @@ func (n *Native) applyManagement(ctx context.Context, before Snapshot, m Managem
 	if e != nil {
 		return e
 	}
+	if e = refuseForeign(ctx, "Management", db, after); e != nil {
+		return e
+	}
 	// Render the complete candidate through the qualified native generator before
 	// changing Redis or kernel state. The full config exists in private pipes only.
 	generated, e := n.render(ctx, after, interfacesTemplate, false)

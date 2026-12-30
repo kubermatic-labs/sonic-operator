@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# This rule is not used by the project sonic-operator itself.
+# It is provided to allow the cluster admin to help manage permissions for users.
+#
+# Grants issuing a ClaimVLANs through a SwitchCommand (kubectl sonic
+# claim), on top of switchcommand-editor-role. It takes effect only with the
+# optional admission policy of config/switchcommand-claim (Kubernetes 1.30
+# or later). Without the policy, switchcommand-editor-role alone can claim
+# VLANs.
+#
+# Bind it in the sonic-switches namespace (a RoleBinding) or everywhere (a
+# ClusterRoleBinding); with a RoleBinding plus resourceNames it can be limited
+# to single switches.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: sonic-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: switchcommand-claim-role
+rules:
+- apiGroups:
+  - sonic.k8c.io
+  resources:
+  - switchcommands/claim
+  verbs:
+  - create

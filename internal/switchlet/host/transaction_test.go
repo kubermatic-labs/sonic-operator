@@ -84,7 +84,7 @@ func (s *systemTransaction) state() (Database, map[string][]byte) {
 func TestSystemTableGroupRollsBackAndPersists(t *testing.T) {
 	s := newSystemTransaction(t)
 	ctx := t.Context()
-	q := s.f.request(SNMP{Location: "rack-7", Community: "operator"})
+	q := s.f.request(SNMP{Location: "public", Community: "operator"})
 	db, files := s.state()
 	restarts := s.f.restarts
 
@@ -174,6 +174,7 @@ func TestNewRevisionOfProvenSystemDoesNotRestart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newSystemTransaction(t)
 			q := s.f.request(SNMP{Location: "rack-7", Users: []SNMPUser{fixtureUSMUser(SNMPAuthPriv)}})
+			ownSystem(t, s.f.engine, q)
 			for _, connection := range []string{"c1", "c2"} {
 				if _, err := s.engine.Apply(t.Context(), s.plan(1, q), connection); err != nil {
 					t.Fatal(err)

@@ -1299,6 +1299,14 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: numeric
       default: 30
+    - name: vlans
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchCommandVLAN
+          elementRelationship: associative
+          keys:
+          - vlanID
     - name: vrf
       type:
         scalar: string
@@ -1347,6 +1355,32 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: startTime
       type:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Time
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchCommandVLAN
+  map:
+    fields:
+    - name: members
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchCommandVLANMember
+          elementRelationship: associative
+          keys:
+          - interfaceName
+    - name: switchVLANUID
+      type:
+        scalar: string
+    - name: vlanID
+      type:
+        scalar: numeric
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchCommandVLANMember
+  map:
+    fields:
+    - name: interfaceName
+      type:
+        scalar: string
+    - name: taggingMode
+      type:
+        scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfig
   map:
     fields:
