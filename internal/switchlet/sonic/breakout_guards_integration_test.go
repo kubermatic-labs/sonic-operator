@@ -559,6 +559,37 @@ func TestBreakoutRestoreWithLostProgressReportsPortsDown(t *testing.T) {
 		}
 		r.refused(t, r.restore(t), r.sw.Running(t), "PORT|Ethernet0 was admin up")
 	})
+	t.Run("port put back by hand", func(t *testing.T) {
+		r := startBreakout(t, db, breakoutTestDB(), splitEthernet0())
+		r.apply(t, 3)
+		if err := os.Remove(path(r)); err != nil {
+			t.Fatal(err)
+		}
+		for field, value := range breakoutTestDB()["PORT|Ethernet0"] {
+			r.set(t, "PORT|Ethernet0", field, value)
+		}
+		r.orch.tick()
+		r.refused(t, r.restore(t), r.sw.Running(t), path(r)+" is lost", "Put CABLE_LENGTH|AZURE, PORT_QOS_MAP|Ethernet0 back")
+		r.set(t, "CABLE_LENGTH|AZURE", "Ethernet0", "5m")
+		for _, key := range []string{"PORT_QOS_MAP|Ethernet0", "BUFFER_PG|Ethernet0|3-4"} {
+			for field, value := range breakoutTestDB()[key] {
+				r.set(t, key, field, value)
+			}
+		}
+		r.restored(t)
+	})
+	t.Run("one of four ports put back by hand", func(t *testing.T) {
+		r := startBreakout(t, db, splitDB(), mergeEthernet0())
+		r.apply(t, 3)
+		if err := os.Remove(path(r)); err != nil {
+			t.Fatal(err)
+		}
+		for field, value := range splitDB()["PORT|Ethernet0"] {
+			r.set(t, "PORT|Ethernet0", field, value)
+		}
+		r.orch.tick()
+		r.refused(t, r.restore(t), r.sw.Running(t), "PORT|Ethernet1, PORT|Ethernet2, PORT|Ethernet3")
+	})
 	t.Run("nothing written", func(t *testing.T) {
 		r := startBreakout(t, db, breakoutTestDB(), splitEthernet0())
 		if err := os.Remove(path(r)); err != nil {

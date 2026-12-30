@@ -102,8 +102,8 @@ func (g *breakoutGroup) Restore(ctx context.Context, data []byte) error {
 // checkNothingWritten is the restore of a breakout that never wrote. What
 // somebody else changed since the snapshot is not its business. But if the
 // ports are gone or the new mode is set, the breakout did write. If the
-// progress file was lost, a port that is down now and was up at the snapshot
-// may have been shut down by the breakout, so that is reported too.
+// progress file was lost, ports that are down or gone and default rows that are
+// missing may be what the breakout did, so they are reported too.
 func (g *breakoutGroup) checkNothingWritten(ctx context.Context, c *breakoutChange, lost bool) error {
 	db, _, err := g.m.readBreakoutDB(ctx)
 	if err != nil {
@@ -113,15 +113,28 @@ func (g *breakoutGroup) checkNothingWritten(ctx context.Context, c *breakoutChan
 	present := breakoutPortNames(breakoutTarget(db, &c.Platform))
 	cfg := "BREAKOUT_CFG|" + c.Platform.Port
 	if !reflect.DeepEqual(db[cfg], c.After[cfg]) && slices.ContainsFunc(before, func(name string) bool { return slices.Contains(present, name) }) {
-		var down []string
+		var found, steps, down, missing []string
 		for _, name := range breakoutPortsUp(c.Before) {
 			if row := db["PORT|"+name]; row != nil && row["admin_status"] != "up" {
 				down = append(down, "PORT|"+name)
 			}
 		}
-		if lost && len(down) > 0 {
+		for _, name := range before {
+			if !slices.Contains(present, name) {
+				missing = append(missing, "PORT|"+name)
+			}
+		}
+		missing = append(missing, changedKeys(nil, breakoutMissingDefaults(db, c.Defaults.Remove, c.Defaults.Lossless))...)
+		if len(down) > 0 {
 			ports := strings.Join(down, ", ")
-			return fmt.Errorf("the rollback of the breakout of %s stopped: %s is lost, so it is not known whether the breakout shut ports down; %s was admin up before it and is not now; nothing was changed. Set admin_status of %s to up; the rollback is retried", c.Request.Port, g.progress.path(), ports, ports)
+			found, steps = append(found, ports+" was admin up before it and is not now"), append(steps, "Set admin_status of "+ports+" to up")
+		}
+		if len(missing) > 0 {
+			rows := strings.Join(missing, ", ")
+			found, steps = append(found, rows+" was there before it and is missing or incomplete now"), append(steps, "Put "+rows+" back as in /etc/sonic/config_db.json")
+		}
+		if lost && len(found) > 0 {
+			return fmt.Errorf("the rollback of the breakout of %s stopped: %s is lost, so it is not known what the breakout changed; %s; nothing was changed. %s; the rollback is retried", c.Request.Port, g.progress.path(), strings.Join(found, "; "), strings.Join(steps, ". "))
 		}
 		if err := g.progress.remove(); err != nil {
 			return fmt.Errorf("the breakout of %s changed nothing, but %s could not be removed: %w", c.Request.Port, g.progress.path(), err)
