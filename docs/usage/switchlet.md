@@ -216,7 +216,7 @@ read `Ready` and `observedGeneration` work.
 | `False` | `RolledBack` | The switch rolled the generation back. The switchlet's message names the entry that failed: the object of that entry says that it failed, the others name that object. If it names none (a deadline passed, for example), every object has the whole message. |
 | `False` | a reason of the SwitchConfig, such as `SecretMissing`, `InvalidSpec`, `NotSupportedBySwitchlet`, `ForeignJournalRecords` or `SwitchPaused` | The switchlet does not apply the generation. |
 | `False` | the reason of `Compiled`, such as `InvalidConfiguration`, `ConflictingClaim` or `NotRepresentable` | The object is not in the SwitchConfig. |
-| `False` | `SwitchPaused`, `RolloutPending`, `SwitchConfigTooLarge` and other reasons of a held SwitchConfig | The object as it is declared now is held back. Objects that the hold does not touch keep the status of the generation the switch has. |
+| `False` | `SwitchPaused`, `RolloutPending`, `SwitchConfigTooLarge`, `SecretReadFailed` and other reasons of a held SwitchConfig | The object as it is declared now is held back. Objects that the hold does not touch keep the status of the generation the switch has. |
 | `Unknown` | `ObserveNotReported` | The object has `managementPolicy: Observe`. The switchlet leaves its configuration alone and does not report it, so the object is neither written nor observed. This is not an error. |
 | `Unknown` | `SwitchletNotConnected` | The switchlet is not connected. The message has the last known state. |
 | `Unknown` | `SwitchletObserving` | The manager has just started and has not seen the switchlet renew its Lease yet. An object that was ready before stays ready meanwhile. |

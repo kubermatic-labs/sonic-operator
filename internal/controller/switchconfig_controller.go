@@ -26,6 +26,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	crcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
@@ -58,6 +59,8 @@ const (
 	// with get only, so they are polled, not watched, at the interval of the
 	// HostReconciler that sends the same values to the switchlet.
 	switchConfigSecretResync = 30 * time.Second
+	// switchConfigSecretReadTimeout bounds one read of a referenced Secret.
+	switchConfigSecretReadTimeout = 10 * time.Second
 )
 
 // resyncAfter polls referenced Secrets of switches that use any.
@@ -66,7 +69,7 @@ func resyncAfter(result compileResult) time.Duration {
 		return switchConfigSecretResync
 	}
 	for _, o := range result.Outcomes {
-		if o.Reason == compiledReasonSecretUnavailable {
+		if o.Reason == compiledReasonSecretUnavailable || o.Reason == compiledReasonSecretReadFailed {
 			return switchConfigSecretResync
 		}
 	}
@@ -200,6 +203,9 @@ type SwitchConfigReconciler struct {
 	// switch's batch. Without it, or for switches outside such a Fabric, the
 	// compiler writes every revision at once.
 	StagedRollout bool
+	// SecretReadTimeout bounds one read of a referenced Secret. Defaults to
+	// switchConfigSecretReadTimeout.
+	SecretReadTimeout time.Duration
 }
 
 // The compiler writes SwitchConfigs and Secrets only in sonic-switches. Those
@@ -233,6 +239,13 @@ func (r *SwitchConfigReconciler) budget() int {
 		return api.SwitchConfigSizeBudget
 	}
 	return r.SizeBudget
+}
+
+func (r *SwitchConfigReconciler) secretReadTimeout() time.Duration {
+	if r.SecretReadTimeout <= 0 {
+		return switchConfigSecretReadTimeout
+	}
+	return r.SecretReadTimeout
 }
 
 func (r *SwitchConfigReconciler) reader() client.Reader {
@@ -318,6 +331,9 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		version = 1
 	}
 	result := compileSwitchConfig(version, sources, r.resolveSecret(ctx))
+	if why := unreadableSecret(result); why != "" {
+		return ctrl.Result{}, r.secretNotRead(ctx, sw, sources, result, current, exists, why)
+	}
 	secretRevision, err := r.secretRevisions(ctx, sw, current, result.Secret)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -445,6 +461,11 @@ func (r *SwitchConfigReconciler) reject(ctx context.Context, sw *api.Switch, sou
 		if outcome.Compiled {
 			reported = compileOutcome{Reason: reason, Message: message}
 		}
+		if outcome.Reason == compiledReasonSecretReadFailed {
+			// Held back like the others, not left out: the SwitchConfig
+			// the switch has may include it.
+			outcome.Compiled = true
+		}
 		errs = append(errs, r.setSourceConditions(ctx, sw, s, outcome, compiledCondition(reported), objects))
 	}
 	return ctrl.Result{RequeueAfter: resyncAfter(result)}, errors.Join(errs...)
@@ -513,16 +534,44 @@ func selectsMappings(sources []compileSource) bool {
 	return false
 }
 
-// resolveSecret reads one referenced key with the uncached reader. Errors are
-// fixed strings and never carry Secret content.
+// resolveSecret reads referenced keys with the uncached reader. Errors are
+// fixed strings and never carry Secret content. The resolver is for one
+// reconcile: it reads every Secret once, with a time limit, because a
+// compilation asks for the same Secret in each of its passes and a read that
+// hangs blocks the only worker, and so every other switch.
 func (r *SwitchConfigReconciler) resolveSecret(ctx context.Context) secretResolver {
+	type read struct {
+		secret *corev1.Secret
+		err    error
+	}
+	reads := map[client.ObjectKey]read{}
+	get := func(ref api.HostSecretKeyReference) (*corev1.Secret, error) {
+		key := client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}
+		if done, ok := reads[key]; ok {
+			return done.secret, done.err
+		}
+		readCtx, cancel := context.WithTimeout(ctx, r.secretReadTimeout())
+		defer cancel()
+		secret := &corev1.Secret{}
+		err := r.reader().Get(readCtx, key, secret)
+		switch {
+		case err == nil:
+		case secretMissing(err):
+			err = fmt.Errorf("secret reference could not be resolved")
+		default:
+			ctrl.LoggerFrom(ctx).Info("Referenced Secret cannot be read", "secret", key, "errorTypes", errorTypes(err))
+			err = newSecretReadError(ref, err)
+		}
+		reads[key] = read{secret: secret, err: err}
+		return secret, err
+	}
 	return func(ref api.HostSecretKeyReference) ([]byte, error) {
 		if len(validation.IsDNS1123Label(ref.Namespace)) != 0 || len(validation.IsDNS1123Subdomain(ref.Name)) != 0 || len(validation.IsConfigMapKey(ref.Key)) != 0 {
 			return nil, fmt.Errorf("invalid Secret reference")
 		}
-		secret := &corev1.Secret{}
-		if err := r.reader().Get(ctx, client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}, secret); err != nil {
-			return nil, fmt.Errorf("secret reference could not be resolved")
+		secret, err := get(ref)
+		if err != nil {
+			return nil, err
 		}
 		value, ok := secret.Data[ref.Key]
 		if !ok || len(value) == 0 || !secret.DeletionTimestamp.IsZero() {
@@ -798,6 +847,7 @@ func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		switchPredicate = predicate.Or(switchPredicate, predicate.LabelChangedPredicate{})
 	}
 	b := ctrl.NewControllerManagedBy(mgr).Named("switchconfig").
+		WithOptions(crcontroller.Options{RateLimiter: switchConfigRateLimiter()}).
 		For(&api.Switch{}, builder.WithPredicates(switchPredicate)).
 		Watches(&api.SwitchConfig{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
 			if obj.GetNamespace() != r.namespace() {

@@ -37,6 +37,9 @@ const (
 	compiledReasonDependencyMissing = "DependencyMissing"
 	compiledReasonNotRepresentable  = "NotRepresentable"
 	compiledReasonSecretUnavailable = "SecretUnavailable"
+	// compiledReasonSecretReadFailed: nothing is known about a referenced
+	// Secret, so no SwitchConfig is written (see secretNotRead).
+	compiledReasonSecretReadFailed  = "SecretReadFailed"
 	compiledReasonTooLarge          = "SwitchConfigTooLarge"
 	compiledReasonUnsupportedSchema = api.SwitchConfigReasonUnsupportedSchema
 )
@@ -101,7 +104,8 @@ type compileResult struct {
 func sourceID(kind, name string) string { return kind + "/" + name }
 
 // secretResolver returns the value of one referenced Secret key. Errors must
-// never carry Secret content.
+// never carry Secret content. A *secretReadError says that the Secret could
+// not be read; any other error, that the value does not exist.
 type secretResolver func(ref api.HostSecretKeyReference) ([]byte, error)
 
 // compileError carries the condition reason for an excluded object.
@@ -709,6 +713,10 @@ func (c *compiler) secret(ref api.HostSecretKeyReference) ([]byte, error) {
 		return nil, excluded(compiledReasonSecretUnavailable, "referenced Secret key could not be resolved")
 	}
 	value, err := c.resolve(ref)
+	var unread *secretReadError
+	if errors.As(err, &unread) {
+		return nil, excluded(compiledReasonSecretReadFailed, "%w", unread)
+	}
 	if err != nil || len(value) == 0 {
 		return nil, excluded(compiledReasonSecretUnavailable, "referenced Secret key %s/%s[%s] could not be resolved", ref.Namespace, ref.Name, ref.Key)
 	}

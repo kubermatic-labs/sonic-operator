@@ -136,6 +136,13 @@ func TestMemberGoneOnASwitchletSwitch(t *testing.T) {
 	if ok, drain := gone(func(*api.SwitchVLAN, *api.SwitchConfig) {}); !ok || drain != drainDone {
 		t.Fatalf("baseline: %v %v", ok, drain)
 	}
+	for reason, want := range map[string]vlanDrain{compiledReasonSecretReadFailed: drainPending, compiledReasonConflict: drainFailed} {
+		if ok, drain := gone(func(v *api.SwitchVLAN, _ *api.SwitchConfig) {
+			v.Status.Conditions[0].Status, v.Status.Conditions[0].Reason = metav1.ConditionFalse, reason
+		}); ok || drain != want {
+			t.Errorf("not compiled, %s: gone %v, drain %v, want %v", reason, ok, drain, want)
+		}
+	}
 	if ok, _ := gone(func(_ *api.SwitchVLAN, sc *api.SwitchConfig) {
 		sc.Status.VLANs.Items[1].Members = []api.SwitchVLANObservedMember{{InterfaceName: "Ethernet00"}, {InterfaceName: "Ethernet4"}}
 	}); !ok {

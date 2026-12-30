@@ -121,9 +121,14 @@ func (d vlanDelivery) reported(v *api.SwitchVLAN) (members []string, ok bool) {
 // drainState reports how far the switchlet is with the current generation of a
 // SwitchVLAN: done once it applied it and reported the VLAN, failed when the
 // SwitchConfig compiler left that generation out, which waiting does not
-// change.
+// change. A Secret that cannot be read holds the whole SwitchConfig back and
+// says nothing about the SwitchVLAN: the drain goes on once it can be read,
+// and intentDrainTimeout bounds the wait.
 func (d vlanDelivery) drainState(v *api.SwitchVLAN) vlanDrain {
 	if c := meta.FindStatusCondition(v.Status.Conditions, ConditionCompiled); c != nil && c.ObservedGeneration == v.Generation && c.Status == metav1.ConditionFalse {
+		if c.Reason == compiledReasonSecretReadFailed {
+			return drainPending
+		}
 		return drainFailed
 	}
 	if vlanApplied(v) {
