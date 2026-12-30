@@ -346,6 +346,9 @@ func (m *SonicBackend) checkBreakoutRuntime(ctx context.Context, p *breakoutPlat
 	names := breakoutNames(p)
 	for _, key := range keys {
 		name := strings.TrimPrefix(key, "PORT_TABLE:")
+		if name == "PortInitDone" || name == "PortConfigDone" {
+			continue // Signals of portsyncd, no ports: PortInitDone has lanes=0.
+		}
 		fields, err := rdb.HGetAll(ctx, key).Result()
 		if err != nil {
 			return err

@@ -453,6 +453,29 @@ func TestBreakoutRuntimeEvidence(t *testing.T) {
 	}
 }
 
+// The signals portsyncd writes next to the ports are not ports: PortInitDone
+// has lanes=0, and many switches have a port on lane 0.
+func TestBreakoutRuntimeEvidenceLaneZero(t *testing.T) {
+	m, dbs, _ := newTestBackend(t)
+	p := &breakoutPlatform{Port: "Ethernet0", Lanes: "0,1", DefaultMode: "1x50G", Modes: map[string]vlanChangeDB{"1x50G": {"Ethernet0": {"lanes": "0,1", "speed": "50000"}}}}
+	m.linkByName = func(name string) (netlink.Link, error) {
+		return &netlink.Dummy{LinkAttrs: netlink.LinkAttrs{Name: name}}, nil
+	}
+	appl := dbs["APPL_DB"].hashes
+	appl["PORT_TABLE:Ethernet0"] = map[string]string{"lanes": "0,1", "speed": "50000"}
+	appl["PORT_TABLE:PortInitDone"] = map[string]string{"lanes": "0"}
+	appl["PORT_TABLE:PortConfigDone"] = map[string]string{"count": "32"}
+	dbs["STATE_DB"].hashes["PORT_TABLE|Ethernet0"] = map[string]string{"state": "ok"}
+	target := vlanChangeDB{"PORT|Ethernet0": {"lanes": "0,1", "speed": "50000"}}
+	if err := m.checkBreakoutRuntime(t.Context(), p, target); err != nil {
+		t.Fatal(err)
+	}
+	appl["PORT_TABLE:Ethernet99"] = map[string]string{"lanes": "0"}
+	if err := m.checkBreakoutRuntime(t.Context(), p, target); err == nil || !strings.Contains(err.Error(), "PORT_TABLE:Ethernet99 uses lanes") {
+		t.Fatalf("a port on lane 0 is not seen: %v", err)
+	}
+}
+
 // What orchagent holds on a port, also through a sub-interface by its long or
 // short name, is listed; the same on another port is not.
 func TestBreakoutRuntimeUsers(t *testing.T) {
