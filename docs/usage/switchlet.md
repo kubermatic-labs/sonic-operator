@@ -891,8 +891,24 @@ that a changed value reaches the switch, the compiler counts the changes in
 
 `bgpPeers[].passwordSecretKey` is refused as `NotSupportedBySwitchlet`, and
 nothing of the generation is applied. The field is reserved: `SwitchBGPPeer`
-has no password field, so the compiler never sets it, and the switchlet's BGP backend cannot write a password. A password that is
-set on the switch by hand is not owned by the operator.
+has no password field, so the compiler never sets it, and the switchlet's BGP
+backend cannot write a password.
+
+The reason is SONiC. In 202511 and 202611, `frrcfgd` turns the field
+`auth_password` of `BGP_NEIGHBOR` into `neighbor <IP> password <value>
+encrypted`, and so does the template that configures FRR when the `bgp`
+container starts. FRR does not know `encrypted` and rejects the whole command
+([sonic-buildimage#19946](https://github.com/sonic-net/sonic-buildimage/issues/19946);
+the fix, [#20249](https://github.com/sonic-net/sonic-buildimage/pull/20249), is
+not merged). Do not set `auth_password` by hand either:
+
+- FRR runs the peer without a password. A neighbor that has one gets no
+  session; with a neighbor that has none, the session is up but not
+  authenticated.
+- `frrcfgd` writes the value in clear text to the syslog of the switch, which
+  may forward it to a remote server.
+
+A password that is set on the switch by hand is not owned by the operator.
 
 ### Lost ownership record
 
