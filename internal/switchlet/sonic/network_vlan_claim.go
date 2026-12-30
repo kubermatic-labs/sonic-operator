@@ -43,8 +43,9 @@ type NetworkVLANClaim struct {
 //
 // The journal is replaced by one rename, so a stop at any point leaves the old
 // record or the new one. An error after the rename (ErrClaimUncertain) means
-// that the VLANs are owned now, or may be. A repeated claim settles it: taking
-// the journal's lock syncs the directory before anything is read.
+// that the VLANs are owned now, or may be; after any other error nothing was
+// recorded. A repeated claim settles it: taking the journal's lock syncs the
+// directory before anything is read.
 func (m *SonicBackend) ClaimNetworkVLANs(ctx context.Context, claims []NetworkVLANClaim) (map[uint32][]string, error) {
 	g := &networkGroup{m: m}
 	journal, unlock, err := g.lock(ctx)
@@ -119,7 +120,7 @@ func vlanClaimStoreError(journal *vlanAuthorityJournal, before, next *networkJou
 		return fmt.Errorf("%w: writing the network journal failed (%w) and it cannot be read back (%w), so the VLANs may be the operator's already. %s", ErrClaimUncertain, err, readErr, repeat)
 	}
 	if !replaced {
-		return fmt.Errorf("network journal: %w; nothing was recorded", err)
+		return fmt.Errorf("network journal update: %w", err)
 	}
 	return fmt.Errorf("%w: the VLANs are recorded as the operator's, so reconcilePolicy Owned and deletionPolicy Delete apply to them, but the network journal could not be synced to disk (%w), so a power loss may undo that. %s", ErrClaimUncertain, err, repeat)
 }

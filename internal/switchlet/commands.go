@@ -502,7 +502,8 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 }
 
 // timeoutMessage is the message for a command that failed with err after its
-// timeout. For one that changes what is owned, err says that it changed nothing.
+// timeout. An error of a release or a claim says that nothing was released or
+// recorded (see ClaimReleaser and VLANClaimer); an uncertain one is not a timeout.
 func timeoutMessage(def switchcommand.Definition, req *api.SwitchCommandRequest, err error) string {
 	msg := fmt.Sprintf("the command did not finish within %s", switchcommand.Timeout(req))
 	if def.Claims || def.VLANs {

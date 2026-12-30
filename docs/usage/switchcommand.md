@@ -635,7 +635,7 @@ kubectl sonic release leaf1 BGP/switchlet-4f1c... --yes
 
   | The message says | State | What to do |
   | --- | --- | --- |
-  | `this command released nothing` | The command changed nothing | Fix the cause it names and issue the release again |
+  | `this command released nothing` or `nothing was released` | The command changed nothing | Fix the cause it names and issue the release again |
   | `the claims are released`, but a file `could not be synced to disk` | The release took effect. A power loss may undo it: the switch then holds the claims again | Check the switch's storage and issue the release again |
   | `the claims are released`, but the ownership record `still lists them` or `cannot be read back` | The release took effect. The `SwitchConfig` may go on naming the claims, or the switch reports `OwnershipUnknown` | Check the switch's storage and issue the release again; for `OwnershipUnknown`, confirm the claims first |
   | `the claims may be released already` | Unknown: the switch cannot read its record back | Check the switch's storage and issue the release again |
@@ -699,7 +699,8 @@ spec:
 - `Failed`, reason `CommandFailed`, does not always mean that nothing was claimed.
   If the switch wrote its record but could not sync it to disk, or cannot read it
   back, the message says that the VLANs are, or may be, the operator's. Check the
-  switch's storage and issue the claim again; repeating it is safe.
+  switch's storage and issue the claim again; repeating it is safe. Any
+  other failed claim, a `Timeout` included, says `nothing was recorded`.
 - The API audit log records who issued it, with the VLANs and members.
   `status.output` lists the CONFIG_DB keys of each VLAN, and under `added` those
   that the operator did not own before.

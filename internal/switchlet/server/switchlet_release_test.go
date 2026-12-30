@@ -26,6 +26,7 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/ceiling"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/sonic"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
 	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
@@ -253,6 +254,22 @@ func TestReleaseReportsAFailedJournalWrite(t *testing.T) {
 	}
 	if got := recordedClaims(t, path); !slices.Equal(got, []string{"VRF/a"}) {
 		t.Fatalf("recorded %v", got)
+	}
+}
+
+// A release whose deadline passes while it waits for the engine's lock says that
+// it released nothing.
+func TestReleaseThatGetsNoLock(t *testing.T) {
+	s, b, _, _ := droppedClaims(t)
+	late, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := s.transactions.WhileIdle(t.Context(), func(txn.Status) error {
+		_, err := newSwitchletApplier(s, s.writes).ReleaseClaims(late, switchlet.ClaimRelease{Generation: 2, Claims: []string{"VRF/b"}})
+		return err
+	})
+	wantError(t, err, context.Canceled, "this command released nothing")
+	if b.released != 0 {
+		t.Fatalf("released %d", b.released)
 	}
 }
 

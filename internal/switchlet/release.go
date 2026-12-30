@@ -34,7 +34,7 @@ type ClaimReleaser interface {
 	// r.Generation is the applied one and every claim is held and not in
 	// r.Wanted (switchcommand.ErrNotReleasable). After
 	// switchcommand.ErrReleaseUncertain the claims are, or may be, released;
-	// after any other error nothing was released.
+	// after any other error nothing was released, and the error says so.
 	ReleaseClaims(ctx context.Context, r ClaimRelease) ([]DroppedClaim, error)
 }
 

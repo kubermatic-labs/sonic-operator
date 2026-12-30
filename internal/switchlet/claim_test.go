@@ -191,7 +191,14 @@ func (e *commandEnv) runClaim(seen *api.SwitchConfig, claimer VLANClaimer, r api
 // SwitchConfig seen, and returns the result.
 func (e *commandEnv) runWith(seen *api.SwitchConfig, mod func(*Config), r api.SwitchCommandRequest) api.SwitchCommandStatus {
 	e.t.Helper()
+	return e.runPrepared(seen, mod, func(*Switchlet) {}, r)
+}
+
+// runPrepared is runWith that passes the switchlet to pre before it starts.
+func (e *commandEnv) runPrepared(seen *api.SwitchConfig, mod func(*Config), pre func(*Switchlet), r api.SwitchCommandRequest) api.SwitchCommandStatus {
+	e.t.Helper()
 	_, stop := e.startPrepared(&fakeCommander{}, nopApplier{}, mod, func(s *Switchlet) {
+		pre(s)
 		if err := s.informer.GetStore().Add(seen); err != nil {
 			e.t.Fatal(err)
 		}

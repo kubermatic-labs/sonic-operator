@@ -153,18 +153,24 @@ func TestReleaseReportsItsOutcomeAfterATimeout(t *testing.T) {
 		id     string
 		err    error
 		reason string
+		again  int // reports of the SwitchConfig that the release asked for
 	}{
-		{"r1", fmt.Errorf("%w: released, not synced", switchcommand.ErrReleaseUncertain), api.SwitchCommandReasonCommandFailed},
-		{"r2", errors.New("this command released nothing"), api.SwitchCommandReasonTimeout},
+		{"r1", fmt.Errorf("%w: released, not synced", switchcommand.ErrReleaseUncertain), api.SwitchCommandReasonCommandFailed, 1},
+		{"r2", errors.New("this command released nothing"), api.SwitchCommandReasonTimeout, 0},
 	} {
 		releaser := &keepingReleaser{release: func(ctx context.Context) ([]DroppedClaim, error) {
 			<-ctx.Done()
 			return nil, tt.err
 		}}
-		st := e.runWith(getSwitchConfig(t, e.admin), func(c *Config) { c.Releaser = releaser },
+		var s *Switchlet
+		st := e.runPrepared(getSwitchConfig(t, e.admin), func(c *Config) { c.Releaser = releaser }, func(sl *Switchlet) { s = sl },
 			api.SwitchCommandRequest{ID: tt.id, Command: api.SwitchCommandReleaseClaims, TimeoutSeconds: 1, Claims: []string{"BGP/x"}})
 		if st.Phase != api.SwitchCommandFailed || st.Reason != tt.reason || !strings.Contains(st.Message, tt.err.Error()) {
 			t.Errorf("%s: %+v", tt.id, st)
+		}
+		// Only the command loop runs here, so a request stays in the channel.
+		if got := len(s.wake); got != tt.again {
+			t.Errorf("%s: asked %d times for a new report of the SwitchConfig, want %d", tt.id, got, tt.again)
 		}
 	}
 }
