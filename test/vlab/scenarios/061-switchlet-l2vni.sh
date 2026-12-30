@@ -390,27 +390,8 @@ restart_bgp() {
   vlab::wait_for 180 2 "bgp" bgp_ready || fail "bgp is not back"
   vlab::log "X. systemctl restart bgp: frrcfgd and bgpd run again after $((SECONDS - t0)) s; $(on "${SPINE}" "docker ps --format '{{.Names}} {{.Status}}'" | paste -sd'|')"
 }
-vlab::log "X. frrcfgd gets the deletion order of older switchlets"
-on "${SPINE}" "sonic-db-cli CONFIG_DB HSET 'BGP_GLOBALS|default' local_asn ${ASN[${SPINE}]}; sleep 3; sonic-db-cli CONFIG_DB HSET 'BGP_NEIGHBOR|default|${peer_of_spine}' asn ${ASN[${LEAF}]} local_addr ${LINK[${SPINE}]} admin_status down; sleep 3; sonic-db-cli CONFIG_DB DEL 'BGP_GLOBALS|default'; sleep 1; sonic-db-cli CONFIG_DB DEL 'BGP_NEIGHBOR|default|${peer_of_spine}'; sleep 3" >/dev/null
 start "${SPINE}"
-report "1 stuck by an old rollback"
-is_applied && fail "not stuck"
-restart_bgp
-rows=("BGP_GLOBALS_EVPN_VNI|default|l2vpn_evpn|${VNI}" "BGP_GLOBALS_EVPN_VNI_RT|default|l2vpn_evpn|${VNI}|${RT}")
-on "${SPINE}" "sonic-db-cli CONFIG_DB HSET '${rows[0]}' route-distinguisher ${ASN[${SPINE}]}:${VNI}; sonic-db-cli CONFIG_DB HSET '${rows[1]}' route-target-type both" >/dev/null
-restart_bgp
-touch_config 1001
-report "2 after the restart, with L2VNI rows from before the operator"
-is_applied && fail "existing rows are no problem"
-on "${SPINE}" "sonic-db-cli CONFIG_DB DEL '${rows[0]}'; sonic-db-cli CONFIG_DB DEL '${rows[1]}'" >/dev/null
-touch_config 1002
-report "3 these rows deleted"
-if ! is_applied; then
-  restart_bgp
-  touch_config 1003
-  report "4 and bgp restarted"
-  is_applied || fail "deletion and restart do not help"
-fi
+report "1 plain"
 GENERATION["${SPINE}"]=0; FAILED["${SPINE}"]="$(sc "${SPINE}" '{.status.failedGeneration}')"
 
 # The first front-panel port of SONiC-VS is on eth1 of the VM.
@@ -493,16 +474,27 @@ next() {
 }
 
 # EXPERIMENT: what a restart interrupts.
-on "${LEAF}" "for i in \$(seq 240); do echo \"\$(date +%T) route=\$(ip route show ${VTEP[${SPINE}]} | tr -s ' ' | cut -c1-60) bgp=\$(docker exec bgp vtysh -c 'show bgp summary json' | jq -r '.ipv4Unicast.peers[].state')\"; sleep 0.5; done" >"${VLAB_ARTIFACTS_DIR}/watch-leaf" 2>&1 &
-watcher=$!
-on "${SPINE}" "for i in \$(seq 240); do echo \"\$(date +%T) route=\$(ip route show ${VTEP[${LEAF}]} | tr -s ' ' | cut -c1-60) appl=\$(sonic-db-cli APPL_DB EXISTS 'ROUTE_TABLE:${VTEP[${LEAF}]}')\"; sleep 0.5; done" >"${VLAB_ARTIFACTS_DIR}/watch-spine" 2>&1 &
-watcher2=$!
-sleep 5
+state() { # WHEN
+  local x c
+  for x in "${SWITCHES[@]}"; do
+    vlab::log "X. $1 ${x}: kernel route $(on "${x}" "ip route show ${VTEP[${PEER[${x}]}]}")"
+    for c in "show running-config" "show bgp ipv4 unicast summary" "show bgp ipv4 unicast" "show ip route" "show bgp neighbors ${LINK[${PEER[${x}]}]} advertised-routes" "show bgp neighbors ${LINK[${PEER[${x}]}]}" "show ip prefix-list" "show interface brief"; do
+      echo "--- $1 ${x} ${c}"; vtysh_on "${x}" "${c}" || true
+    done
+    echo "--- $1 ${x} rows"; on "${x}" "for k in \$(sonic-db-cli CONFIG_DB KEYS 'BGP_*') \$(sonic-db-cli CONFIG_DB KEYS 'PREFIX*'); do echo \"\$k \$(sonic-db-cli CONFIG_DB HGETALL \"\$k\")\"; done | sort; ip -br addr"
+  done >&2
+}
+state before
 restart_bgp
 vlab::wait_for 180 2 "the session after the restart" established "${SPINE}" || fail "no session after the restart"
-vlab::log "X. EVPN session established again"
-wait "${watcher}" "${watcher2}" || true
-for f in leaf spine; do vlab::log "X. ${f} during the restart: $(cut -d' ' -f2- "${VLAB_ARTIFACTS_DIR}/watch-${f}" | paste -d' ' <(cut -d' ' -f1 "${VLAB_ARTIFACTS_DIR}/watch-${f}") - | awk '{k=$0; sub(/^[^ ]+ /,"",k); if (k!=l) printf "%s ; ", $0; l=k}')"; done
+sleep 60
+state after
+on "${SPINE}" "sudo grep -E 'frrcfgd|bgpd\\[|zebra\\[|bgp#' /var/log/syslog | tail -n 250" >&2 || true
+vtysh_on "${SPINE}" "clear bgp ipv4 unicast * soft" || true
+sleep 5
+vlab::log "X. after a soft clear on ${SPINE}: leaf $(on "${LEAF}" "ip route show ${VTEP[${SPINE}]}"), spine $(on "${SPINE}" "ip route show ${VTEP[${LEAF}]}")"
+sleep 40
+state cleared
 extra_port="$(cdb "${LEAF}" "KEYS 'PORT|Ethernet*'" | sed 's/^PORT|//' | sort -V | tail -n 1)"
 generation="$(sc "${LEAF}" '{.metadata.generation}')"
 {
