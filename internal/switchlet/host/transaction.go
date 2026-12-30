@@ -103,6 +103,10 @@ func hostRowWritable(table, row string) bool {
 		return row == "LOCATION" || row == "CONTACT"
 	case "MGMT_INTERFACE":
 		return strings.HasPrefix(row, "eth0|")
+	case syslogTable, dnsTable:
+		return true
+	case metadataTable:
+		return row == "localhost" // only its time zone (MetadataTimeZone)
 	}
 	return false
 }
@@ -136,9 +140,11 @@ type hostGroup struct {
 	n *Native
 	// management selects the management group; otherwise system.
 	management bool
+	// services selects the tables of servicesGroup, which embeds this group.
+	services bool
 }
 
-// TransactionGroups returns the management and system table groups. Their
+// TransactionGroups returns the management, system and system-services table groups. Their
 // writes never save the configuration: the network table group, which every
 // SwitchConfig plan lists first, saves it after confirmation and decides on
 // rollback whether the saved configuration has to be written again. Each
@@ -149,12 +155,15 @@ func (e *Engine) TransactionGroups() ([]txn.Group, error) {
 	if !ok || n.WithTransactionLocks == nil {
 		return nil, fmt.Errorf("the host backend does not support transactions")
 	}
-	return []txn.Group{&hostGroup{e: e, n: n, management: true}, &hostGroup{e: e, n: n}}, nil
+	return []txn.Group{&hostGroup{e: e, n: n, management: true}, &hostGroup{e: e, n: n}, &servicesGroup{hostGroup{e: e, n: n, services: true}}}, nil
 }
 
 func (g *hostGroup) Name() string {
 	if g.management {
 		return ManagementTableGroup
+	}
+	if g.services {
+		return ServicesTableGroup
 	}
 	return SystemTableGroup
 }
@@ -171,6 +180,9 @@ func (g *hostGroup) Deadline() time.Duration {
 func (g *hostGroup) tables() []string {
 	if g.management {
 		return managementTables
+	}
+	if g.services {
+		return serviceTables
 	}
 	return append(slices.Clone(ntpTables), snmpTables...)
 }
@@ -761,6 +773,12 @@ func (g *hostGroup) restartSNMP(ctx context.Context, snap *hostTxnSnapshot) erro
 	}
 }
 
+// refusalExplains reports whether a refusal says itself what the operator has
+// to do, without a value of the request.
+func refusalExplains(err error) bool {
+	return errors.Is(err, ErrProgramsMissing) || errors.Is(err, ErrForeign) || errors.Is(err, ErrServices)
+}
+
 // EnsureWithin applies q inside the switchlet's transaction engine. It records
 // the claim like Ensure but no pending transaction of its own and saves
 // nothing: the engine journals, confirms, persists and, on rollback,
@@ -821,7 +839,7 @@ func (e *Engine) EnsureWithin(ctx context.Context, q Request) (out Result, err e
 			return nil
 		}
 		if er = e.backend.Validate(write, q); er != nil {
-			if errors.Is(er, ErrProgramsMissing) || errors.Is(er, ErrForeign) {
+			if refusalExplains(er) {
 				return er
 			}
 			return fmt.Errorf("%w: the switch refused the %s configuration (host profile, templates or current state)", ErrNative, strings.ToLower(q.Kind))
@@ -834,7 +852,7 @@ func (e *Engine) EnsureWithin(ctx context.Context, q Request) (out Result, err e
 				if errors.Is(er, ErrForeign) {
 					return er
 				}
-				if errors.Is(er, ErrStartLimit) {
+				if errors.Is(er, ErrStartLimit) || errors.Is(er, ErrServices) {
 					return fmt.Errorf("applying the system configuration failed: %w", er)
 				}
 				return fmt.Errorf("%w: applying the system configuration failed", ErrNative)

@@ -41,6 +41,9 @@ func hostDatabase(db vlanChangeDB) host.Database {
 	for key, fields := range db {
 		table, row, ok := strings.Cut(key, "|")
 		if ok && slices.Contains(host.HostTables, table) {
+			if fields, ok = host.MetadataTimeZone(table, row, fields); !ok {
+				continue
+			}
 			if out[table] == nil {
 				out[table] = map[string]map[string]string{}
 			}
@@ -71,7 +74,8 @@ func hostChanges(before, after host.Database) (vlanChangeDB, vlanChangeDB, error
 			if reflect.DeepEqual(a, b) {
 				continue
 			}
-			allowed := (t == "NTP" && row == "global") || t == "NTP_SERVER" || t == "SNMP_COMMUNITY" || t == "SNMP_USER" || (t == "SNMP" && (row == "LOCATION" || row == "CONTACT")) || (t == "MGMT_INTERFACE" && strings.HasPrefix(row, "eth0|"))
+			allowed := (t == "NTP" && row == "global") || t == "NTP_SERVER" || t == "SNMP_COMMUNITY" || t == "SNMP_USER" || (t == "SNMP" && (row == "LOCATION" || row == "CONTACT")) || (t == "MGMT_INTERFACE" && strings.HasPrefix(row, "eth0|")) ||
+				t == "SYSLOG_SERVER" || t == "DNS_NAMESERVER" || (t == "DEVICE_METADATA" && row == "localhost")
 			if !allowed {
 				return nil, nil, host.ErrInvalid
 			}

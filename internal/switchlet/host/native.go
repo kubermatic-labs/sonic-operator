@@ -108,6 +108,8 @@ type Native struct {
 	// when there is none.
 	transactionDir string
 	bootNow        func() (bootClock, error)
+	// services replaces the waits for hostcfgd; tests use it.
+	services servicesTiming
 }
 
 type nativeExclusiveKey struct{}
@@ -434,13 +436,16 @@ func (n *Native) saved() (Database, error) {
 					rows[key] = map[string]string{"NULL": "NULL"}
 				}
 			}
+			if table == metadataTable {
+				rows = projectMetadata(rows)
+			}
 			db[table] = rows
 		}
 	}
 	return db, nil
 }
 
-var HostTables = []string{"MGMT_INTERFACE", "MGMT_PORT", "MGMT_VRF_CONFIG", "NTP", "NTP_SERVER", "SNMP", "SNMP_COMMUNITY", "SNMP_USER"}
+var HostTables = []string{"MGMT_INTERFACE", "MGMT_PORT", "MGMT_VRF_CONFIG", "NTP", "NTP_SERVER", "SNMP", "SNMP_COMMUNITY", "SNMP_USER", syslogTable, dnsTable, metadataTable}
 
 func (n *Native) bootMAC() (string, error) {
 	b, e := n.read(bootFile)
@@ -589,9 +594,12 @@ func (n *Native) Validate(ctx context.Context, q Request) error {
 // validateState checks q against the host profile, the templates and the
 // state of the switch. It changes nothing.
 func (n *Native) validateState(ctx context.Context, q Request) error {
-	p, e := n.profile(ctx, q.Kind)
-	if e != nil {
-		return e
+	var p NativeProfile
+	var e error
+	if q.Kind != "System" || needsProfile(*q.System) {
+		if p, e = n.profile(ctx, q.Kind); e != nil {
+			return e
+		}
 	}
 	db, e := n.Load(ctx)
 	if e != nil {

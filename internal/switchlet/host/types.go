@@ -60,6 +60,10 @@ const (
 type System struct {
 	NTP  *NTP  `json:"ntp,omitempty"`
 	SNMP *SNMP `json:"snmp,omitempty"`
+	// Syslog, DNS and TimeZone: see services.go.
+	Syslog   *Syslog `json:"syslog,omitempty"`
+	DNS      *DNS    `json:"dns,omitempty"`
+	TimeZone string  `json:"timeZone,omitempty"`
 }
 
 type Request struct {

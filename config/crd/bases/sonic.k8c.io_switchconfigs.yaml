@@ -1330,6 +1330,28 @@ spec:
               system:
                 description: System holds host-level settings.
                 properties:
+                  dns:
+                    description: SystemDNS owns the complete set of DNS servers.
+                    properties:
+                      replaceDHCP:
+                        description: |-
+                          ReplaceDHCP lets Servers take the place of the DNS servers and search
+                          domains that the management interface got from DHCP. Without it the switch
+                          refuses to replace them when the operator takes the DNS settings over.
+                        type: boolean
+                      servers:
+                        description: |-
+                          Servers are one to three IPv4 or IPv6 addresses in canonical form. The
+                          order has no meaning: SONiC sorts them.
+                        items:
+                          type: string
+                        maxItems: 3
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: set
+                    required:
+                    - servers
+                    type: object
                   frrMode:
                     description: |-
                       FRRMode is the routing configuration framework: Unified (frrcfgd) or
@@ -1480,6 +1502,67 @@ spec:
                     required:
                     - location
                     type: object
+                  syslog:
+                    description: |-
+                      Syslog, DNS and TimeZone need a switchlet with the capability
+                      system-services.
+                    properties:
+                      servers:
+                        description: |-
+                          Servers get the switch's messages. An empty list declares that there are
+                          none.
+                        items:
+                          description: |-
+                            SystemSyslogServer is a remote syslog server. A field that is not set is not
+                            written to the switch, where SONiC's default applies.
+                          properties:
+                            address:
+                              description: |-
+                                Address is an IPv4 or IPv6 address in canonical form. SONiC does not
+                                resolve names here.
+                              maxLength: 45
+                              minLength: 2
+                              type: string
+                            port:
+                              description: Port is 514 in SONiC when it is not set.
+                              format: int32
+                              maximum: 65535
+                              minimum: 1
+                              type: integer
+                            protocol:
+                              description: Protocol is udp in SONiC when it is not
+                                set.
+                              enum:
+                              - udp
+                              - tcp
+                              type: string
+                            severity:
+                              description: |-
+                                Severity is the lowest severity that is sent. When it is not set, the
+                                switch's global severity applies, by default every message.
+                              enum:
+                              - debug
+                              - info
+                              - notice
+                              - warn
+                              - error
+                              - crit
+                              type: string
+                          required:
+                          - address
+                          type: object
+                        maxItems: 8
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - address
+                        x-kubernetes-list-type: map
+                    required:
+                    - servers
+                    type: object
+                  timeZone:
+                    maxLength: 64
+                    pattern: ^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9][A-Za-z0-9_+-]*){0,3}$
+                    type: string
                 type: object
               vlans:
                 description: |-

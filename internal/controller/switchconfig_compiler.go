@@ -599,6 +599,29 @@ func (c *compiler) compileManagement(m *api.SwitchManagement) (compileOutcome, e
 	return compiledOutcome(), nil
 }
 
+// observeSystem reports the rows of an observing SwitchSystem.
+func (c *compiler) observeSystem(s *api.SwitchSystemSpec) error {
+	if s.NTP != nil {
+		desired := host.System{NTP: &host.NTP{Servers: s.NTP.Servers, AdminState: s.NTP.AdminState, DHCP: s.NTP.DHCP, ServerRole: s.NTP.ServerRole, SourceInterface: s.NTP.SourceInterface}}
+		if err := host.ValidateSystem(desired); err != nil {
+			return fmt.Errorf("invalid NTP configuration")
+		}
+		c.observe("NTP", "global")
+		c.observe("NTP_SERVER", "")
+	}
+	if s.SNMP != nil {
+		c.observe("SNMP", "")
+		c.observe("SNMP_COMMUNITY", "")
+	}
+	if s.Syslog != nil {
+		c.observe("SYSLOG_SERVER", "")
+	}
+	if s.DNS != nil {
+		c.observe("DNS_NAMESERVER", "")
+	}
+	return nil
+}
+
 // compileSystem resolves referenced Secret values into the switch's own
 // Secret and refers to them by key.
 func (c *compiler) compileSystem(s *api.SwitchSystem) (compileOutcome, error) {
@@ -607,7 +630,7 @@ func (c *compiler) compileSystem(s *api.SwitchSystem) (compileOutcome, error) {
 	if err != nil {
 		return compileOutcome{}, err
 	}
-	if s.Spec.NTP == nil && s.Spec.SNMP == nil {
+	if s.Spec.NTP == nil && s.Spec.SNMP == nil && !hasSystemServices(&s.Spec) {
 		return compileOutcome{}, fmt.Errorf("at least one system setting is required")
 	}
 	key := "System"
@@ -615,24 +638,23 @@ func (c *compiler) compileSystem(s *api.SwitchSystem) (compileOutcome, error) {
 		return compileOutcome{}, err
 	}
 	if policy == api.NetworkManagementPolicyObserve {
-		desired := host.System{}
-		if s.Spec.NTP != nil {
-			desired.NTP = &host.NTP{Servers: s.Spec.NTP.Servers, AdminState: s.Spec.NTP.AdminState, DHCP: s.Spec.NTP.DHCP, ServerRole: s.Spec.NTP.ServerRole, SourceInterface: s.Spec.NTP.SourceInterface}
-			if err := host.ValidateSystem(desired); err != nil {
-				return compileOutcome{}, fmt.Errorf("invalid NTP configuration")
-			}
-			c.observe("NTP", "global")
-			c.observe("NTP_SERVER", "")
-		}
-		if s.Spec.SNMP != nil {
-			c.observe("SNMP", "")
-			c.observe("SNMP_COMMUNITY", "")
+		if err := c.observeSystem(&s.Spec); err != nil {
+			return compileOutcome{}, err
 		}
 		c.commitClaim(key, id)
 		return observedOutcome(), nil
 	}
-	desired := host.System{}
-	out := &api.SwitchConfigSystem{}
+	desired := *host.SystemServices(s.Spec.Syslog, s.Spec.DNS, s.Spec.TimeZone)
+	out := &api.SwitchConfigSystem{Syslog: s.Spec.Syslog.DeepCopy(), DNS: s.Spec.DNS.DeepCopy(), TimeZone: s.Spec.TimeZone}
+	if out.Syslog != nil {
+		if out.Syslog.Servers == nil {
+			out.Syslog.Servers = []api.SystemSyslogServer{}
+		}
+		slices.SortFunc(out.Syslog.Servers, func(a, b api.SystemSyslogServer) int { return strings.Compare(a.Address, b.Address) })
+	}
+	if out.DNS != nil {
+		slices.Sort(out.DNS.Servers)
+	}
 	secret := map[string][]byte{}
 	if n := s.Spec.NTP; n != nil {
 		desired.NTP = &host.NTP{Servers: append([]string{}, n.Servers...), AdminState: n.AdminState, DHCP: n.DHCP, ServerRole: n.ServerRole, SourceInterface: n.SourceInterface}
@@ -697,15 +719,25 @@ func (c *compiler) compileSystem(s *api.SwitchSystem) (compileOutcome, error) {
 		out.SNMP = snmp
 	}
 	if err := host.ValidateSystem(desired); err != nil {
+		if (host.System{Syslog: desired.Syslog, DNS: desired.DNS, TimeZone: desired.TimeZone}).Invalid() {
+			return compileOutcome{}, fmt.Errorf("invalid system configuration: syslog and DNS servers must be unicast IP addresses in canonical form, each listed once, and timeZone a name such as Europe/Berlin")
+		}
 		return compileOutcome{}, fmt.Errorf("invalid system configuration")
 	}
 	c.commitClaim(key, id)
 	sys := c.ensureSystem()
 	sys.NTP, sys.SNMP = out.NTP, out.SNMP
+	sys.Syslog, sys.DNS, sys.TimeZone = out.Syslog, out.DNS, out.TimeZone
 	for k, v := range secret {
 		c.result.Secret[k] = v
 	}
 	return compiledOutcome(), nil
+}
+
+// hasSystemServices reports whether spec has a setting that only a switchlet
+// with SwitchConfigCapabilitySystemServices applies.
+func hasSystemServices(spec *api.SwitchSystemSpec) bool {
+	return spec.Syslog != nil || spec.DNS != nil || spec.TimeZone != ""
 }
 
 func (c *compiler) secret(ref api.HostSecretKeyReference) ([]byte, error) {
