@@ -9,7 +9,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"time"
@@ -18,6 +20,7 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/releaseinfo"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/sonic"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn/rehearsal"
 	"github.com/kubermatic-labs/sonic-operator/internal/version"
 )
 
@@ -28,8 +31,15 @@ func main() {
 	boot := flag.Bool("apply-boot-mac", false, "Apply only the typed persisted management MAC at local interface startup")
 	check := flag.Bool("check-installation", false, "Read-only local immutable installation qualification")
 	imported := flag.String("apply-imported-boot-mac", "", "Apply a qualified fixed imported boot adapter")
+	rehearse := flag.String("rehearse", "", "Read the switch's configuration and journals like a pass, but roll back only the scratch journal in this directory, which the artifact supervisor prepared before it installs this version. Changes nothing on the switch and writes no heartbeat")
 	flag.Parse()
-	if flag.NArg() != 0 || (*check && (*boot || *imported != "")) || (*boot && *imported != "") {
+	modes := 0
+	for _, on := range []bool{*boot, *check, *imported != "", *rehearse != ""} {
+		if on {
+			modes++
+		}
+	}
+	if flag.NArg() != 0 || modes > 1 {
 		log.Fatal("invalid local recovery mode")
 	}
 	if os.Geteuid() != 0 {
@@ -88,6 +98,12 @@ func main() {
 	if err != nil {
 		log.Fatal("host recovery journal unavailable")
 	}
+	if *rehearse != "" {
+		if err := rehearsePass(ctx, *rehearse, cfg, m, e); err != nil {
+			log.Fatalf("rehearsal of the rollback watchdog failed: %v", err)
+		}
+		return
+	}
 	failed := false
 	if e.RecoverExpired(ctx) != nil {
 		log.Print("host management recovery remains pending")
@@ -124,13 +140,37 @@ func watchTransactions(ctx context.Context, dir string, m *sonic.SonicBackend, h
 	return err
 }
 
+// groupBackend is the part of the CONFIG_DB backend that restores.
+type groupBackend interface {
+	TransactionGroups(dir string) ([]txn.Group, error)
+}
+
+// rehearsePass does what a pass does before it writes: it opens the management
+// and the transaction journal of this switch with the real table groups. It then
+// rolls back the generation of the scratch journal in dir.
+func rehearsePass(ctx context.Context, dir string, cfg host.RecoveryConfig, m groupBackend, h *host.Engine) error {
+	if cfg.TransactionJournalDir == "" {
+		return fmt.Errorf("%s names no transactionJournalDir", host.RecoveryConfigFile)
+	}
+	// A pending change is no error: the installed watchdog takes care of it.
+	if err := host.CheckPending(cfg.JournalDir); err != nil && !errors.Is(err, host.ErrConflict) {
+		return fmt.Errorf("management journal: %w", err)
+	}
+	groups, err := transactionGroups(cfg.TransactionJournalDir, m, h)
+	if err != nil {
+		return err
+	}
+	if _, err := txn.Open(cfg.TransactionJournalDir, groups, txn.Options{}); err != nil {
+		return err
+	}
+	return rehearsal.Run(ctx, dir, groups)
+}
+
 // transactionGroups returns the drivers of every table group a generation can
 // write: the CONFIG_DB groups of m, and the management and system groups of the
 // host engine h. They are the groups of the switchlet
 // (server.TransactionGroups).
-func transactionGroups(dir string, m interface {
-	TransactionGroups(dir string) ([]txn.Group, error)
-}, h *host.Engine) ([]txn.Group, error) {
+func transactionGroups(dir string, m groupBackend, h *host.Engine) ([]txn.Group, error) {
 	groups, err := m.TransactionGroups(dir)
 	if err != nil {
 		return nil, err

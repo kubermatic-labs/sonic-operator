@@ -4,6 +4,7 @@ package txn
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -390,4 +391,36 @@ func InFlight(dir string) (*Entry, error) {
 		return nil, err
 	}
 	return st.Entry, nil
+}
+
+// ErrInFlight is returned by WhileSettled while a transaction is in flight.
+var ErrInFlight = errors.New("a SwitchConfig transaction is in flight")
+
+// WhileSettled runs action under the lock of the journal directory dir, and
+// only while no transaction is in flight. No transaction can start before
+// action returns. A writer outside the switchlet that must exclude transactions
+// for longer makes its reservation in action: InFlight alone leaves a gap
+// between the check and the reservation, in which a transaction can be
+// journaled.
+//
+// The engine takes this lock before every other writer lock, so the caller
+// must not hold any of them.
+func WhileSettled(ctx context.Context, dir string, action func() error) error {
+	if err := secureDir(dir); err != nil {
+		return err
+	}
+	e := &Engine{store: store{dir: filepath.Clean(dir)}}
+	unlock, err := e.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	st, err := e.store.load()
+	if err != nil {
+		return err
+	}
+	if st.Entry != nil {
+		return fmt.Errorf("%w: %s for generation %s", ErrInFlight, st.Entry.ID, st.Entry.Generation)
+	}
+	return action()
 }
