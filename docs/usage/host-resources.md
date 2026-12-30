@@ -108,6 +108,9 @@ Declare the settings as they are first, and change them once that generation is 
   on the switch without a refusal.
 - An earlier release never gave up a claim. After the upgrade, the first generation without
   the settings does.
+- A switch that was [migrated from the old agent](provisioning.md#upgrading-a-switch-with-the-old-agent)
+  starts without claims, because the migration archives the host journal. Every setting is
+  a first claim there.
 
 ## Prerequisites
 
