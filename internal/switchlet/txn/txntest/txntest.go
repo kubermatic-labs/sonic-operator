@@ -30,6 +30,10 @@ type Switch struct {
 	// Open returns a new driver on this switch that shares no memory with
 	// earlier ones.
 	Open func(t *testing.T) txn.Group
+	// Before, if set, returns the drivers of the groups that every plan with
+	// the tested group lists before it, for example the one that saves the
+	// configuration. It is called after every Open.
+	Before func(t *testing.T) []txn.Group
 	// Steps write the generation, in order, each through the same code a
 	// SwitchConfig delivery uses. ctx is inside the transaction.
 	Steps []func(ctx context.Context) error
@@ -65,7 +69,8 @@ type run struct {
 	sw    *Switch
 	dir   string
 	clock *clock
-	group string
+	// groups are the table groups of the plan; the tested one is the last.
+	groups []string
 	// onPersist runs around the driver's Persist.
 	beforePersist, afterPersist func()
 }
@@ -100,9 +105,17 @@ func newRun(t *testing.T, newSwitch func(t *testing.T) *Switch) *run {
 func (r *run) engine(t *testing.T) *txn.Engine {
 	t.Helper()
 	g := r.sw.Open(t)
-	r.group = g.Name()
+	var groups []txn.Group
+	if r.sw.Before != nil {
+		groups = r.sw.Before(t)
+	}
+	groups = append(groups, persistHook{g, r})
+	r.groups = nil
+	for _, g := range groups {
+		r.groups = append(r.groups, g.Name())
+	}
 	// A negative settle time: the clock does not move by itself.
-	e, err := txn.Open(r.dir, []txn.Group{persistHook{g, r}}, txn.Options{Clock: r.clock, ConfirmSettle: -1, Logf: t.Logf})
+	e, err := txn.Open(r.dir, groups, txn.Options{Clock: r.clock, ConfirmSettle: -1, Logf: t.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +137,7 @@ func (r *run) plan(n int64, between func(i int)) txn.Plan {
 	sum := sha256.Sum256([]byte("generation"))
 	return txn.Plan{
 		Generation: txn.Generation{UID: "switchconfig", Number: n, Digest: hex.EncodeToString(sum[:])},
-		Groups:     []string{r.group},
+		Groups:     r.groups,
 		Apply: func(ctx context.Context) error {
 			for i, step := range r.sw.Steps {
 				between(i)
