@@ -11,9 +11,9 @@
 #    unified mode and no BGP configuration (a config reload, as in 059). Their
 #    switchlets restart with redundancy in the write ceiling, which EVPN needs.
 # 2. One generation per switch brings the whole fabric: the address on the link,
-#    a loopback as VTEP address, BGP with that loopback as prefix, a VLAN, the
-#    VXLAN tunnel, the L2VNI, the EVPN advertisement, and the BGP and EVPN peer
-#    with adminState Up. The leaf's network card behind the link is down when its
+#    a loopback as VTEP address, BGP with that loopback as prefix and the peer's
+#    as the only prefix accepted from it, a VLAN, the VXLAN tunnel, the L2VNI,
+#    the EVPN advertisement, and the BGP and EVPN peer with adminState Up. The leaf's network card behind the link is down when its
 #    switchlet starts: the kernel still reports a carrier, SONiC reports the port
 #    as down, and the generation is rolled back as not ready, with nothing of the
 #    overlay saved. With the card up again the same generation is applied. The
@@ -21,7 +21,7 @@
 #    frrcfgd, YANG model and FRR version, the VLAN/VNI map in ASIC_DB) run as on
 #    hardware.
 # 3. The EVPN session is established, each side has the VNI with the other as
-#    remote VTEP, and received its type-3 route.
+#    remote VTEP, received its type-3 route, and reaches it over the link.
 # 4. The lab client sends frames into the leaf's VLAN: the spine receives the
 #    client's MAC address as a type-2 route and the frame itself over VXLAN.
 # 5. A routed port is configured next to the overlay.
@@ -133,6 +133,7 @@ dump() {
       vlab::log "${s}: ${c}"
       vtysh_on "${s}" "${c}" >&2 || true
     done
+    on "${s}" "ip route; ip -d link show type vxlan; sudo bridge vlan; sudo bridge fdb | grep ${TUNNEL}" >&2 || true
     on "${s}" "sonic-db-cli COUNTERS_DB HGETALL COUNTERS_TUNNEL_NAME_MAP; sonic-db-cli ASIC_DB KEYS 'ASIC_STATE:SAI_OBJECT_TYPE_TUNNEL*'" >&2 || true
   done
 }
@@ -315,6 +316,7 @@ YAML
   remoteASN: ${ASN[${peer}]}
   localAddress: ${LINK[${sw}]}
   addressFamilies: ["ipv4Unicast"]
+  importPrefixes: ["${VTEP[${peer}]}/32"]
   adminState: Up
 YAML
   object SwitchEVPNPeer "${sw}"
@@ -409,11 +411,15 @@ remote_vtep() { # SWITCH: FRR has the VNI, with the peer as remote VTEP
 type3() { # SWITCH VTEP: it has the type-3 route of VTEP
   vtysh_on "$1" "show bgp l2vpn evpn route type multicast json" | jq -e --arg v "$2" '[paths(type == "object") | map(tostring) | join("/")] | any(test("\\[3\\].*\\[" + $v + "\\]$"))' >/dev/null 2>&1
 }
+underlay() { # SWITCH: the kernel reaches the peer's VTEP over the link, not over the management port's default route
+  on "$1" "ip -j route get ${VTEP[${PEER[$1]}]} from ${VTEP[$1]}" | jq -e --arg d "${PORT[$1]}" --arg g "${LINK[${PEER[$1]}]}" '.[0].dev == $d and .[0].gateway == $g' >/dev/null 2>&1
+}
 for s in "${SWITCHES[@]}"; do
   peer="${PEER[${s}]}"
   vlab::wait_for 180 5 "${s}: the EVPN session to ${peer}" established "${s}" || fail "${s}: the EVPN session to ${peer} is not established"
   vlab::wait_for 60 3 "${s}: the type-3 route of ${peer}" type3 "${s}" "${VTEP[${peer}]}" || fail "${s}: no type-3 route of ${peer}"
   vlab::wait_for 60 3 "${s}: VNI ${VNI} with the remote VTEP ${peer}" remote_vtep "${s}" || fail "${s}: VNI ${VNI} does not have ${VTEP[${peer}]} as remote VTEP"
+  vlab::wait_for 60 3 "${s}: the route to the VTEP of ${peer}" underlay "${s}" || fail "${s}: does not reach ${VTEP[${peer}]} over ${PORT[${s}]}: $(on "${s}" "ip route get ${VTEP[${peer}]} from ${VTEP[${s}]}" 2>&1)"
   vlab::log "3. ${s}: EVPN session to ${peer} established, VNI ${VNI} with the remote VTEP ${VTEP[${peer}]} from its type-3 route"
 done
 
