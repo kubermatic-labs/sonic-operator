@@ -429,7 +429,6 @@ func mergeEthernet0() []swtypes.PortBreakoutRequest {
 // with a merge: after every interruption the old ports, their default rows
 // and the ports SONiC runs are back, and the saved configuration is as it was.
 func TestBreakoutTransactionGroupSuite(t *testing.T) {
-	db := newVLANRedis(t)
 	for _, tc := range []struct {
 		name     string
 		config   vlanChangeDB
@@ -442,6 +441,8 @@ func TestBreakoutTransactionGroupSuite(t *testing.T) {
 		{"merge where buffermgrd reclaims buffers", reclaimedSplitDB(), mergeEthernet0(), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel() // They mostly wait.
+			db := newVLANRedis(t)
 			txntest.TestGroup(t, func(t *testing.T) *txntest.Switch {
 				s := newBreakoutSwitch(t, db, tc.config)
 				s.orch.reclaims = tc.reclaims
