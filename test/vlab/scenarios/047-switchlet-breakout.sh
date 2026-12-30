@@ -222,7 +222,7 @@ fail() {
   sl::switchlet_log "" | tail -n 60 >&2 || true
   vlab::ssh "${ip}" "sudo journalctl --no-pager -n 30 -u sonic-operator-host-recovery.service; sudo cat ${TXN_DIR}/breakout-progress.json 2>/dev/null" >&2 || true
   watch_print failed >&2
-  vlab::ssh "${ip}" "sudo grep -hE '($(IFS='|'; echo "${children[*]}"))([^0-9]|\$)|SAI_STATUS|hostif' /var/log/syslog | grep -iE 'orchagent|portmgrd|portsyncd|syncd|buffermgrd' | grep -v COUNTERS_ | tail -60" >&2 || true
+  vlab::ssh "${ip}" "sudo grep -ahE '($(IFS='|'; echo "${children[*]}"))([^0-9]|\$)|SAI_STATUS|hostif' /var/log/syslog | grep -iE 'orchagent|portmgrd|portsyncd|syncd|buffermgrd' | grep -v COUNTERS_ | tail -60" >&2 || true
   vlab::die "$*"
 }
 
@@ -536,12 +536,14 @@ vlab::wait_for "${VLAB_REBOOT_WAIT}" 5 "${sw} to boot" booted || vlab::die "${sw
 evidence="$(vlab::ssh "${ip}" "sudo cat ${EVIDENCE}" | tr -d '\r')" || true
 [[ "${evidence}" == '"phase":"Verified" unsaved' ]] || fail "5. the leaf was not reset with an unconfirmed breakout: ${evidence:-no evidence}"
 vlab::log "5. ${sw}: reset with an unconfirmed breakout, and booted after $((SECONDS - start))s"
+watch_start
 boot_log() { vlab::ssh "${ip}" "sudo journalctl --no-pager -o cat -b -u ${SL_UNIT} -u sonic-operator-host-recovery.service" | tr -d '\r'; }
 rolled_back() { grep -qE "for generation .*/${gen}: rolled back" <<<"$(boot_log)"; }
 vlab::wait_for 420 3 "the rollback of generation ${gen}" rolled_back || fail "5. generation ${gen} was not rolled back after the reset"
 boot_log | grep -iE 'roll|breakout' | head -n 20 || true
 vlab::wait_for 900 5 "${sw} to split ${port} after the reset" has_layout "${four}" || fail "5. ${port} was not split after the reset: $(sc_message)"
 check_split "5."
+watch_print reset
 
 # 6.
 oids() { db COUNTERS_DB HGETALL COUNTERS_PORT_NAME_MAP | python3 -c 'import ast, sys
