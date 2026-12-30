@@ -47,6 +47,11 @@ type fakeOrchagent struct {
 	// them again when it is up, as on Mellanox and Barefoot.
 	reclaims bool
 	stopped  bool
+	// late: portmgrd has not subscribed to CONFIG_DB when the first ports are
+	// deleted, and so does not learn of that.
+	late     bool
+	portmgrd *redis.PubSub
+	deleted  map[string]bool
 	// onTick, if set, runs after every operation of the switchlet, before
 	// SONiC does something.
 	onTick func()
@@ -109,6 +114,34 @@ func (o *fakeOrchagent) Now() (txn.BootTime, error) {
 	return txn.BootTime{ID: fmt.Sprint("boot-", o.boot), Seconds: 1}, nil
 }
 
+// notified reports whether portmgrd knows that PORT|name was deleted.
+func (o *fakeOrchagent) notified(name string) bool {
+	if !o.late {
+		return true
+	}
+	ctx := context.Background()
+	config := o.dbs["CONFIG_DB"]
+	if o.portmgrd == nil {
+		o.must(config.ConfigSet(ctx, "notify-keyspace-events", "KEA"))
+		o.portmgrd, o.deleted = config.PSubscribe(ctx, fmt.Sprintf("__keyspace@%d__:PORT|*", config.Options().DB)), map[string]bool{}
+		o.t.Cleanup(func() { _ = o.portmgrd.Close() })
+		if _, err := o.portmgrd.Receive(ctx); err != nil {
+			o.t.Fatal(err)
+		}
+	}
+	for !o.deleted[name] {
+		message, err := o.portmgrd.ReceiveTimeout(ctx, time.Millisecond)
+		if err != nil {
+			return false
+		}
+		if m, ok := message.(*redis.Message); ok && m.Payload == "del" {
+			_, port, _ := strings.Cut(m.Channel, "|")
+			o.deleted[port] = true
+		}
+	}
+	return true
+}
+
 // tick lets SONiC work for a moment.
 func (o *fakeOrchagent) tick() {
 	o.mu.Lock()
@@ -128,7 +161,7 @@ func (o *fakeOrchagent) tick() {
 		}
 	}
 	for name, port := range o.ports {
-		if config[name] == nil && !port.leaving {
+		if config[name] == nil && !port.leaving && o.notified(name) {
 			port.leaving, port.left = true, o.removal
 		}
 		if !port.leaving {
@@ -259,7 +292,7 @@ func newBreakoutSwitch(t *testing.T, db *redis.Client, config vlanChangeDB) *bre
 	t.Helper()
 	config = cloneVLANChangeDB(config)
 	delete(config, configDBInitialized)
-	s := &breakoutSwitch{txn: t.TempDir(), artifacts: t.TempDir(), platform: breakoutTestPlatform, timing: breakoutTiming{poll: time.Millisecond, removal: 500 * time.Millisecond, converge: 500 * time.Millisecond, oids: 100 * time.Millisecond}}
+	s := &breakoutSwitch{txn: t.TempDir(), artifacts: t.TempDir(), platform: breakoutTestPlatform, timing: breakoutTiming{poll: time.Millisecond, removal: 500 * time.Millisecond, remind: 50 * time.Millisecond, converge: 500 * time.Millisecond, oids: 100 * time.Millisecond}}
 	if err := errors.Join(os.Chmod(s.txn, 0o700), os.Chmod(s.artifacts, 0o700)); err != nil {
 		t.Fatal(err)
 	}

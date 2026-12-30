@@ -368,3 +368,33 @@ func TestBreakoutWayOut(t *testing.T) {
 		})
 	}
 }
+
+// Soon after swss started, portmgrd is not told that a port was deleted.
+func TestBreakoutBeforePortmgrdSubscribed(t *testing.T) {
+	db := newVLANRedis(t)
+	t.Run("apply", func(t *testing.T) {
+		r := startBreakout(t, db, breakoutTestDB(), splitEthernet0())
+		r.orch.late = true
+		r.apply(t, len(r.steps))
+		if got := r.orch.running(); !strings.Contains(got, "Ethernet3") {
+			t.Fatalf("SONiC runs:\n%s", got)
+		}
+	})
+	t.Run("restore", func(t *testing.T) {
+		r := startBreakout(t, db, breakoutTestDB(), splitEthernet0())
+		r.apply(t, len(r.steps))
+		r.orch.late = true
+		r.restored(t)
+	})
+	// A row that somebody added again is not deleted.
+	t.Run("port is back", func(t *testing.T) {
+		r := startBreakout(t, db, breakoutTestDB(), splitEthernet0())
+		before := r.sw.Running(t)
+		if err := r.switchlet(t).m.remindBreakoutRemoval(t.Context(), []string{"Ethernet0"}); err != nil {
+			t.Fatal(err)
+		}
+		if after := r.sw.Running(t); after != before {
+			t.Fatalf("changed:\n%s\nwas:\n%s", after, before)
+		}
+	})
+}

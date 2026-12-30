@@ -42,6 +42,9 @@ type breakoutTiming struct {
 	// removal is how long orchagent may take to remove the deleted ports
 	// (MAX_WAIT of ConfigMgmtDPB.breakOutPort).
 	removal time.Duration
+	// remind is how long portmgrd may take to act on a deleted PORT row before
+	// it is told again (remindBreakoutRemoval).
+	remind time.Duration
 	// converge is how long SONiC may take to run the added ports.
 	converge time.Duration
 	// oids is how long a rollback waits for the OIDs of ports that were
@@ -49,7 +52,7 @@ type breakoutTiming struct {
 	oids time.Duration
 }
 
-var defaultBreakoutTiming = breakoutTiming{poll: 200 * time.Millisecond, removal: 60 * time.Second, converge: 30 * time.Second, oids: 10 * time.Second}
+var defaultBreakoutTiming = breakoutTiming{poll: 200 * time.Millisecond, removal: 60 * time.Second, remind: 5 * time.Second, converge: 30 * time.Second, oids: 10 * time.Second}
 
 // breakoutWriteRetries is how often a step starts again because CONFIG_DB
 // changed between its checks and its write.
@@ -256,10 +259,48 @@ func (m *SonicBackend) breakoutRemains(ctx context.Context, p *breakoutPlatform,
 	return remain, nil
 }
 
-// waitBreakoutRemoval waits until SONiC has removed the ports names of p.
+// breakoutRemindScript repeats the notification of a deleted row. The row is
+// never visible to anybody.
+const breakoutRemindScript = `
+if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+redis.call('HSET', KEYS[1], 'NULL', 'NULL')
+return redis.call('DEL', KEYS[1])`
+
+// remindBreakoutRemoval deletes the PORT rows of those ports names again that
+// APPL_DB still has. portmgrd takes a port out of APPL_DB only when it is
+// notified that the row was deleted, and it subscribes some seconds after
+// orchagent has initialized the ports. A row deleted in between, soon after
+// swss or the switch started, would leave the port in SONiC for good. portmgrd
+// handles the notifications in order, so a port that is added later is safe.
+func (m *SonicBackend) remindBreakoutRemoval(ctx context.Context, names []string) error {
+	for _, name := range names {
+		fields, err := m.breakoutDB("APPL_DB").HGetAll(ctx, "PORT_TABLE:"+name).Result()
+		if err != nil {
+			return err
+		}
+		if !breakoutHasPort("APPL_DB", fields) {
+			continue
+		}
+		if err := m.breakoutDB("CONFIG_DB").Eval(ctx, breakoutRemindScript, []string{"PORT|" + name}).Err(); err != nil {
+			return fmt.Errorf("repeat the deletion of PORT|%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// waitBreakoutRemoval waits until SONiC has removed the ports names of p, whose
+// PORT rows are deleted.
 func (m *SonicBackend) waitBreakoutRemoval(ctx context.Context, p *breakoutPlatform, names []string, oids map[string][]string, limit time.Duration) error {
 	var last string
+	remind := m.breakoutTimes().remind
+	next := time.Now().Add(remind)
 	err := m.breakoutPoll(ctx, limit, func() (bool, error) {
+		if time.Now().After(next) {
+			if err := m.remindBreakoutRemoval(ctx, names); err != nil {
+				return false, err
+			}
+			next = time.Now().Add(remind)
+		}
 		remain, err := m.breakoutRemains(ctx, p, names, oids)
 		if err != nil {
 			return false, err
