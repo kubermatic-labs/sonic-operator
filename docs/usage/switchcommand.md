@@ -429,8 +429,9 @@ no longer serves this `SwitchCommand`.
 
 The allowlist is fixed (`internal/switchcommand`). There is no shell and no
 free-form command line. The only values a user supplies are an interface
-name, a VRF name and claims; all are checked against strict patterns by
-kube-apiserver and again on the switch before they are used.
+name, a VRF name, claims, and VLAN IDs with their members; all are checked
+against strict patterns by kube-apiserver and again on the switch before they are
+used.
 
 | Command | What runs on the switch | Arguments |
 | --- | --- | --- |
@@ -443,14 +444,16 @@ kube-apiserver and again on the switch before they are used.
 | `Diff` | the SwitchConfig, translated by the switchlet, read back entry by entry | |
 | `Reboot` | a cold reboot through SONiC's host service (D-Bus `org.SONiC.HostService.reboot`) | |
 | `ReleaseClaims` | the switchlet drops its ownership records of dropped configuration; see [Releasing kept configuration](#releasing-kept-configuration) | `claims`, 1 to 16, e.g. `BGP/switchlet-4f…` |
+| `ClaimVLANs` | the switchlet records adopted VLANs and their members as the operator's; see [Claiming adopted VLANs](#claiming-adopted-vlans) | `vlans`, 1 to 16, each with its `vlanID`, the `switchVLANUID` of its `SwitchVLAN` and all of its `members` |
 
 The exec commands run their argv directly with an empty environment. They
 need the `docker` CLI and the `bgp` container on the switch; in the
 distroless switchlet image they fail with `CommandFailed`.
 
-Every command except `Reboot` and `ReleaseClaims` only reads and runs under
-every write ceiling, `observe-only` included. `ReleaseClaims` needs the group
-`network` and the group of each claim's kind. `Reboot` runs only if the switch's
+Every command except `Reboot`, `ReleaseClaims` and `ClaimVLANs` only reads and
+runs under every write ceiling, `observe-only` included. `ReleaseClaims` needs the
+group `network` and the group of each claim's kind. `ClaimVLANs` needs the groups
+`base` and `network`. `Reboot` runs only if the switch's
 `--write-ceiling` includes the group `reboot`. No deprecated `--allow-*`
 flag and no other group implies it, and a ceiling of only `reboot` stays
 observe-only for every configuration write. Outside the ceiling the request
@@ -467,10 +470,10 @@ the switchlet applies no generation, until the process ends or, if the
 switch does not go down, for 10 minutes; a second `Reboot` in that time is
 refused.
 
-A `ReleaseClaims` is refused in the same cases. While it runs, the switchlet
-applies no generation.
+`ReleaseClaims` and `ClaimVLANs` are refused in the same cases. While one runs,
+the switchlet applies no generation.
 
-Both are also `Refused` while the switch is
+All three are also `Refused` while the switch is
 [paused](/usage/switch-pause), reason `SwitchPaused`, and when the switch has no
 `SwitchConfig` that would tell it whether it is paused, reason `PauseUnknown`.
 A refused request does not run after the resume; issue it again. A switchlet
@@ -543,6 +546,60 @@ kubectl sonic release leaf1 BGP/switchlet-4f1c... --yes
   the request id and the claims. `status.output` lists the released claims
   and their CONFIG_DB keys.
 
+### Claiming adopted VLANs
+
+The operator does not remove a VLAN or a member that was on the switch before
+its `SwitchVLAN`. `ClaimVLANs` ends that for the named VLANs: the switch records
+them and their members as the operator's, so that `reconcilePolicy: Owned` and
+`deletionPolicy: Delete` apply to them (see
+[Claiming an adopted VLAN](vlans.md#claiming-an-adopted-vlan)).
+
+```sh
+kubectl sonic claim leaf1 100 200 --yes
+```
+
+`kubectl sonic` reads the `SwitchVLAN`s, and names each one's UID and members in
+the request:
+
+```yaml
+spec:
+  request:
+    command: ClaimVLANs
+    vlans:
+    - vlanID: 100
+      switchVLANUID: 8f5c1d1e-7a40-4c0e-9d53-1f0f3f1a2b3c
+      members:
+      - interfaceName: Ethernet0
+        taggingMode: untagged
+```
+
+- **It changes no configuration**, only the switch's ownership records.
+- All VLANs of a request are claimed, or none.
+- The switch refuses the claim (`Refused`), and changes nothing:
+  - `NotClaimable`: the current generation of the `SwitchConfig` is not the one
+    the switch applied last, does not manage the VLAN, or has it for another
+    `SwitchVLAN` than the one named; the members in the
+    request, in that generation, in the switch's record and in CONFIG_DB are not
+    the same; a row of the VLAN has a field that is not the operator's; the
+    switch lost its ownership record (`OwnershipUnknown`); CONFIG_DB is being
+    loaded; or another operation on the switch is unfinished. The message
+    names the rows;
+  - `NotSupported`: the switchlet runs without `--switchconfig-ownership-file`;
+  - `TransactionInFlight`, `OutsideWriteCeiling`, `SwitchPaused` and
+    `PauseUnknown`: see [Commands](#commands).
+- A switchlet that predates claims refuses the command as `InvalidRequest`.
+  `kubectl sonic claim` does not issue it for one: it needs the capability
+  `vlan-claim` in `SwitchConfig.status.driver.capabilities`.
+- It needs `issuedAt` and `notAfter`. A claim that was cut off (`Interrupted`) is
+  recorded completely or not at all; issue it again.
+- `Failed`, reason `CommandFailed`, does not always mean that nothing was claimed.
+  If the switch wrote its record but could not sync it to disk, or cannot read it
+  back, the message says that the VLANs are, or may be, the operator's. Check the
+  switch's storage and issue the claim again; repeating it is safe.
+- The API audit log records who issued it, with the VLANs and members.
+  `status.output` lists the CONFIG_DB keys of each VLAN, and under `added` those
+  that the operator did not own before.
+
 ## Who may run commands
 
 Writing a switch's `SwitchCommand` is running a command on it. Grant it only
@@ -550,10 +607,67 @@ to operators who may do that:
 
 - `config/rbac/switchcommand_editor_role.yaml` (`switchcommand-editor-role`):
   create, update, patch and delete on `switchcommands`, and read access to
-  `Switch`, `SwitchConfig` and `SwitchCommand` for status and diff. Bind it
-  with a RoleBinding in `sonic-switches`.
+  `Switch`, `SwitchConfig`, `SwitchVLAN` and `SwitchCommand` for status, diff and
+  claim. Bind it with a RoleBinding in `sonic-switches`; for `claim`, see
+  [Access for claims](#access-for-claims).
 - `config/rbac/switchcommand_viewer_role.yaml` (`switchcommand-viewer-role`):
   `kubectl sonic status` and `result`, no commands.
+
+### Access for claims
+
+`Switch` and `SwitchVLAN` are cluster-scoped. A RoleBinding in `sonic-switches`
+does not grant reading them, also when the role lists them, and
+`kubectl sonic claim` then ends with `forbidden`. It also needs `get` on
+`switches` and `list` on `switchvlans` through a ClusterRoleBinding:
+
+<!-- claim-access -->
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: alice-switchcommand-editor
+  namespace: sonic-switches
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: alice
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: switchcommand-editor-role
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubectl-sonic-claim-read
+rules:
+- apiGroups: [sonic.k8c.io]
+  resources: [switches]
+  verbs: [get]
+- apiGroups: [sonic.k8c.io]
+  resources: [switchvlans]
+  verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: alice-kubectl-sonic-claim-read
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: alice
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubectl-sonic-claim-read
+```
+
+Do not bind `switchcommand-editor-role` itself with a ClusterRoleBinding only for
+this: that grants commands in every namespace. With the admission policy of
+`config/switchcommand-claim` (below), also bind `switchcommand-claim-role` with a
+RoleBinding in `sonic-switches`.
+
+### Separate reboots, releases and claims
 
 > **Warning:** RBAC cannot see a `SwitchCommand`'s spec. On its own,
 > `switchcommand-editor-role` grants **every** command, `Reboot` included,
@@ -580,9 +694,11 @@ still runs reads; editor plus reboot role is admitted.
 
 `config/switchcommand-release` and `config/rbac/switchcommand_release_role.yaml`
 (`switchcommand-release-role`, virtual subresource `switchcommands/release`)
-separate `ReleaseClaims` from the other commands in the same way. The two
-policies are independent; without the second one,
-`switchcommand-editor-role` alone may release claims.
+separate `ReleaseClaims` from the other commands in the same way.
+`config/switchcommand-claim` and `config/rbac/switchcommand_claim_role.yaml`
+(`switchcommand-claim-role`, virtual subresource `switchcommands/claim`) do so for
+`ClaimVLANs`. The three policies are independent; without them,
+`switchcommand-editor-role` alone may release claims and claim VLANs.
 
 The switch itself holds `get`, `list` and `watch` on its own
 `SwitchCommand` and `get`, `update` and `patch` on its status, restricted by
@@ -591,6 +707,10 @@ issue a request, create a `SwitchCommand` or touch another switch's.
 
 ## Upgrading
 
+- **Commands include claims.** Whoever holds `switchcommand-editor-role` can
+  also claim VLANs on a switch once its switchlet reports `vlan-claim`. To limit
+  that, apply `config/switchcommand-claim` before the upgrade and bind
+  `switchcommand-claim-role` to those who may.
 - **Kept configuration is reported.** A switchlet of an earlier release said
   nothing about configuration of dropped objects that the switch kept. After
   the upgrade, such a switch reports `Configured=False`, reason
@@ -642,6 +762,7 @@ cp bin/kubectl-sonic /usr/local/bin/
 | `kubectl sonic run SWITCH COMMAND [--interface] [--vrf]` | Runs any read command of the allowlist by its name. |
 | `kubectl sonic reboot SWITCH --yes` | Cold-reboots the switch (see the warning under [Who may run commands](#who-may-run-commands)). |
 | `kubectl sonic release SWITCH CLAIM... --yes` | Ends the ownership of dropped configuration that the switch kept; the configuration stays (see [Releasing kept configuration](#releasing-kept-configuration)). |
+| `kubectl sonic claim SWITCH VLAN... --yes` | Takes full ownership of adopted VLANs and their members, so that Kubernetes can remove them; the configuration does not change. Without `--yes` it prints what would be claimed (see [Claiming adopted VLANs](#claiming-adopted-vlans)). |
 | `kubectl sonic result SWITCH` | Prints the last result again. |
 | `kubectl sonic cancel SWITCH` | Removes the pending request if the switch has not reported starting it (the switch does not start it after that), or if the switch finished it, and says which. A request the switch is running cannot be cancelled: `cancel` leaves it in place and exits with 2. |
 | `kubectl sonic cancel SWITCH --abandon` | Also removes a started request that the switch has not reported by its timeout plus 15 minutes after kube-apiserver recorded its start, without stopping it, and records that in an annotation (see [A request that is never reported](#a-request-that-is-never-reported)). |
@@ -687,11 +808,11 @@ the like: escape sequences in it then drive that terminal. `diff --raw` is
 valid JSON in which the encoder escapes every control character in strings
 as `\uXXXX`, C1 and bidi controls included.
 
-The plugin reads `Switch`, `SwitchConfig` and `SwitchCommand` objects and
+The plugin reads `Switch`, `SwitchConfig`, `SwitchVLAN` and `SwitchCommand` objects and
 writes only `SwitchCommand`, with one exception: `preflight` reads other objects
 of the cluster and, with `--sign-test-certificate`, creates, approves and
 deletes one CertificateSigningRequest. The plugin never connects to a switch.
-`diff`, `show`, `run` and `reboot` need a switchlet with `--switchlet-commands`,
+`diff`, `show`, `run`, `release`, `claim` and `reboot` need a switchlet with `--switchlet-commands`,
 which the ZTP installation sets only when the manager runs with
 `--switchlet-commands`. For one switch only, see
 [Turn on operator commands on one switch](#turn-on-operator-commands-on-one-switch).

@@ -34,10 +34,8 @@ func managementDatabase(db Database, m Management) (Database, error) {
 	}
 	for key, fields := range out["MGMT_INTERFACE"] {
 		if strings.HasPrefix(key, "eth0|") {
-			for f, v := range fields {
-				if f != "gwaddr" && !(f == "NULL" && v == "NULL") {
-					return nil, ErrNative
-				}
+			if !rowDeclarable("MGMT_INTERFACE", key, fields) {
+				return nil, ErrNative
 			}
 			delete(out["MGMT_INTERFACE"], key)
 		}
@@ -81,17 +79,15 @@ func systemDatabase(db Database, s System) (Database, error) {
 			out["NTP"]["global"] = map[string]string{}
 		}
 		g := out["NTP"]["global"]
-		if g["authentication"] == "enabled" {
+		if !rowDeclarable("NTP", "global", g) {
 			return nil, ErrNative
 		}
 		g["admin_state"], g["dhcp"], g["server_role"], g["src_intf"], g["vrf"], g["authentication"] = n.AdminState, n.DHCP, n.ServerRole, n.SourceInterface, "default", "disabled"
 		// This profile owns configured server membership only. Authentication,
 		// pools or per-server options need their own typed API before adoption.
-		for _, fields := range out["NTP_SERVER"] {
-			for f, v := range fields {
-				if f != "NULL" || v != "NULL" {
-					return nil, ErrNative
-				}
+		for row, fields := range out["NTP_SERVER"] {
+			if !rowDeclarable("NTP_SERVER", row, fields) {
+				return nil, ErrNative
 			}
 		}
 		out["NTP_SERVER"] = map[string]map[string]string{}
@@ -100,14 +96,11 @@ func systemDatabase(db Database, s System) (Database, error) {
 		}
 	}
 	if s.SNMP != nil {
-		for _, fields := range out["SNMP_USER"] {
-			if !snmpUserRowAdoptable(fields) {
-				return nil, ErrNative
-			}
-		}
-		for _, fields := range out["SNMP_COMMUNITY"] {
-			if len(fields) != 1 || fields["TYPE"] != "RO" {
-				return nil, ErrNative
+		for _, table := range []string{"SNMP_USER", "SNMP_COMMUNITY"} {
+			for row, fields := range out[table] {
+				if !rowDeclarable(table, row, fields) {
+					return nil, ErrNative
+				}
 			}
 		}
 		if out["SNMP"] == nil {

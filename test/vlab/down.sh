@@ -15,6 +15,11 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 vlab::stop_manager
 vlab::stop_approver
 vlab::stop_artifact_server
+# Left behind only if 069-agent-migration was killed.
+vlab::stop_pid "${VLAB_WORK_DIR}/beta1/manager.pid" "manager of v0.2.0-beta.1"
+vlab::stop_pid "${VLAB_WORK_DIR}/beta1/approver.pid" "CSR approver of v0.2.0-beta.1"
+kind delete cluster --name "${VLAB_BETA_CLUSTER}" >/dev/null 2>&1 || true
+rm -rf "${VLAB_WORK_DIR}/beta1"
 
 if vlab::cluster_exists; then
   # destroy.sh deletes namespaces in the current kubectl context, so it only

@@ -262,7 +262,7 @@ func TestBlockedDeleteIsReportedAndReleased(t *testing.T) {
 		t.Fatalf("release without --yes: %v", err)
 	}
 
-	installReleasePolicy(t, e)
+	installCommandPolicy(t, e, "switchcommand-release")
 	eventually(t, "the release policy refuses alice", func() bool {
 		// red is still wanted, so a release admitted before the policy
 		// takes effect changes nothing.
@@ -289,12 +289,12 @@ func TestBlockedDeleteIsReportedAndReleased(t *testing.T) {
 	}
 }
 
-// installReleasePolicy creates the shipped admission policy that separates
-// ReleaseClaims from the other commands.
-func installReleasePolicy(t *testing.T, e *switchletEnv) {
+// installCommandPolicy creates the shipped admission policy of config/dir, which
+// separates one command from the others.
+func installCommandPolicy(t *testing.T, e *switchletEnv, dir string) {
 	t.Helper()
 	read := func(file string, into any) {
-		data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "switchcommand-release", file))
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", dir, file))
 		if err != nil {
 			t.Fatal(err)
 		}

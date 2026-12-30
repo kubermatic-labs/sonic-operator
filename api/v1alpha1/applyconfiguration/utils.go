@@ -143,6 +143,10 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.SwitchCommandSpecApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchCommandStatus"):
 		return &apiv1alpha1.SwitchCommandStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchCommandVLAN"):
+		return &apiv1alpha1.SwitchCommandVLANApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SwitchCommandVLANMember"):
+		return &apiv1alpha1.SwitchCommandVLANMemberApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfig"):
 		return &apiv1alpha1.SwitchConfigApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchConfigACLTable"):

@@ -50,8 +50,8 @@ again.
   resume.
 - **A written generation.** The switchlet does not start a generation that was
   written before the pause and not started yet.
-- **SwitchCommand.** The switchlet refuses `Reboot` and `ReleaseClaims`
-  (`Refused`, reason `SwitchPaused`). Commands that only read, such as
+- **SwitchCommand.** The switchlet refuses `Reboot`, `ReleaseClaims` and
+  `ClaimVLANs` (`Refused`, reason `SwitchPaused`). Commands that only read, such as
   `ShowVersion` and `Diff`, still run.
 - **Artifacts**: no new version of the switchlet is requested, and one that was
   released but not taken up is not started. A request that the switch already
@@ -88,8 +88,8 @@ that changes the switch, so the pause holds from the moment it is in the
   a restart of the switchlet or the switch. The pause is not stored on the
   switch; the switchlet reads it again when it is connected.
 - **A switch without a `SwitchConfig`**, such as one that was created paused,
-  cannot tell whether it is paused. It refuses `Reboot` and `ReleaseClaims`
-  with reason `PauseUnknown`. It does take up a release of the switchlet: the
+  cannot tell whether it is paused. It refuses `Reboot`,
+  `ReleaseClaims` and `ClaimVLANs` with reason `PauseUnknown`. It does take up a release of the switchlet: the
   manager releases none for a paused switch.
 - **A switch that enrolls again** while it is paused, because its
   `spec.provisioningGeneration` was raised, gets a new `SwitchConfig` that
@@ -105,7 +105,7 @@ that changes the switch, so the pause holds from the moment it is in the
   `Paused` condition and `kubectl sonic status` say when it does not. Upgrade
   the switchlet, and until then issue no command to a paused switch that you do
   not mean to run. A switch that v0.2.0-beta.1 or earlier installed has to be
-  [reinstalled](provisioning.md#upgrading-a-switch-with-the-old-agent) for this.
+  [migrated or reinstalled](provisioning.md#upgrading-a-switch-with-the-old-agent) for this.
 - **An older manager** does not write the annotations, and does not remove them.
   Resume every switch before you downgrade the manager, or remove the annotation
   by hand afterwards:

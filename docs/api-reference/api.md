@@ -1971,11 +1971,11 @@ log records who did.
 _Underlying type:_ _string_
 
 SwitchCommandName is one command of the fixed allowlist. Each command maps
-to a fixed read on the switch, to a reboot, or to a release of ownership
+to a fixed read on the switch, to a reboot, or to a change of ownership
 records; there is no shell and no free-form command line.
 
 _Validation:_
-- Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot ReleaseClaims]
+- Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot ReleaseClaims ClaimVLANs]
 
 _Appears in:_
 - [SwitchCommandRequest](#switchcommandrequest)
@@ -1992,6 +1992,7 @@ _Appears in:_
 | `Diff` | SwitchCommandDiff compares the switch's SwitchConfig, as the switchlet<br />translates it, with the running configuration of each entry.<br /> |
 | `Reboot` | SwitchCommandReboot cold-reboots the switch. It is a write and runs only<br />if the switch's local write ceiling includes the group "reboot".<br /> |
 | `ReleaseClaims` | SwitchCommandReleaseClaims makes the switch forget that it owns the<br />configuration of spec.request.claims, which its applied SwitchConfig<br />no longer wants and which it did not delete. The configuration itself<br />stays on the switch and is not the operator's from then on. It writes<br />only the switch's ownership records and runs only if the switch's local<br />write ceiling permits writes of the claims' kinds.<br /> |
+| `ClaimVLANs` | SwitchCommandClaimVLANs makes the switch record the VLANs of<br />spec.request.vlans and the members named there as owned by their<br />SwitchVLANs, as if the operator had added them. Nothing is recorded<br />unless the applied SwitchConfig and the switch both have exactly these<br />members. It writes only the switch's ownership records and needs the<br />same write ceiling as a SwitchVLAN.<br /> |
 
 
 #### SwitchCommandPhase
@@ -2029,13 +2030,14 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `id` _string_ | ID identifies the request. The switch runs each id at most once and<br />reports it in status.requestID. For a Reboot the switch keeps a<br />durable record of the ids it started, until an hour after their<br />notAfter, and refuses an id it holds (reason AlreadyRun), also from a<br />re-created SwitchCommand or after other requests ran in between. |  | MaxLength: 63 <br />MinLength: 1 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br /> |
-| `command` _[SwitchCommandName](#switchcommandname)_ | Command is one command of the allowlist. |  | Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot ReleaseClaims] <br /> |
+| `command` _[SwitchCommandName](#switchcommandname)_ | Command is one command of the allowlist. |  | Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot ReleaseClaims ClaimVLANs] <br /> |
 | `interface` _string_ | Interface is the interface of ShowInterface, for example Ethernet0,<br />PortChannel1, Vlan100, Loopback0 or Ethernet0.10. |  | MaxLength: 24 <br />Pattern: `^(Ethernet\|PortChannel\|Vlan\|Loopback\|Eth\|Po)[0-9]\{1,5\}(\.[0-9]\{1,4\})?$` <br /> |
 | `vrf` _string_ | VRF selects the routing table of ShowIPRoute: default, mgmt or a VRF<br />whose name starts with Vrf. |  | MaxLength: 15 <br />Pattern: `^(default\|mgmt\|Vrf[A-Za-z0-9_-]\{1,12\})$` <br /> |
 | `claims` _string array_ | Claims are the exact claims ReleaseClaims releases, KIND/OWNER as the<br />SwitchConfig's Configured condition (reason DeleteBlocked) names them.<br />All of them are released, or none. |  | MaxItems: 16 <br />MinItems: 1 <br />items:MaxLength: 289 <br />items:Pattern: ^[A-Za-z0-9]\{1,32\}/[A-Za-z0-9._-]\{1,256\}$ <br /> |
+| `vlans` _[SwitchCommandVLAN](#switchcommandvlan) array_ | VLANs are the VLANs ClaimVLANs claims, each with all of its members.<br />All of them are claimed, or none. |  | MaxItems: 16 <br />MinItems: 1 <br /> |
 | `timeoutSeconds` _integer_ | TimeoutSeconds bounds the run of the command on the switch. | 30 | Maximum: 300 <br />Minimum: 1 <br /> |
 | `issuedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | IssuedAt is when the request was issued, on the issuer's clock. The<br />switch refuses a request issued more than its clock skew tolerance<br />(2m) in the future (reason NotYetValid). Set together with notAfter. |  |  |
-| `notAfter` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | NotAfter is the last time the switch may start the request: a request<br />the switch first sees later is refused (reason Expired) and never<br />runs. At most 1h after issuedAt. Required for Reboot and<br />ReleaseClaims; a request of another command without it is valid until it is removed. |  |  |
+| `notAfter` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | NotAfter is the last time the switch may start the request: a request<br />the switch first sees later is refused (reason Expired) and never<br />runs. At most 1h after issuedAt. Required for Reboot,<br />ReleaseClaims and ClaimVLANs; a request of another command without it is valid until it is removed. |  |  |
 
 
 #### SwitchCommandSpec
@@ -2068,7 +2070,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `requestID` _string_ | RequestID is the id of the request this status describes. |  | MaxLength: 63 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br /> |
-| `command` _[SwitchCommandName](#switchcommandname)_ | Command is the command of that request. |  | Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot ReleaseClaims] <br /> |
+| `command` _[SwitchCommandName](#switchcommandname)_ | Command is the command of that request. |  | Enum: [ShowVersion ShowInterfaces ShowInterface ShowPorts ShowBGPSummary ShowIPRoute Diff Reboot ReleaseClaims ClaimVLANs] <br /> |
 | `phase` _[SwitchCommandPhase](#switchcommandphase)_ | Phase is the request's state. |  | Enum: [Running Succeeded Failed Refused] <br /> |
 | `reason` _string_ | Reason is a CamelCase reason for the phase. |  | MaxLength: 64 <br />Pattern: `^[A-Za-z][A-Za-z0-9]*$` <br /> |
 | `message` _string_ | Message explains the phase. |  | MaxLength: 4096 <br /> |
@@ -2079,6 +2081,41 @@ _Appears in:_
 | `outputTruncated` _boolean_ | OutputTruncated is true when the output was cut at the limit. |  |  |
 | `executedBy` _string_ | ExecutedBy is the identity of the switch that ran the request,<br />switch:<name>:<tag>:<generation>. |  | MaxLength: 320 <br />Pattern: `^[!-~]*$` <br /> |
 | `bootID` _string_ | BootID is the switch's kernel boot ID when it started the request. A<br />Reboot found Running after the switchlet restarted is reported as<br />Rebooted only if the switch now runs in another boot. |  | MaxLength: 64 <br />Pattern: `^[A-Za-z0-9-]*$` <br /> |
+
+
+#### SwitchCommandVLAN
+
+
+
+SwitchCommandVLAN names a VLAN to claim and what the issuer saw in it.
+
+
+
+_Appears in:_
+- [SwitchCommandRequest](#switchcommandrequest)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `vlanID` _integer_ | VLANID is the VLAN of the SwitchVLAN that is to own it. |  | Maximum: 4094 <br />Minimum: 1 <br /> |
+| `switchVLANUID` _string_ | SwitchVLANUID is the UID of the SwitchVLAN that is to own the VLAN. The<br />switch refuses the claim if its applied SwitchConfig has the VLAN for<br />another one, such as a SwitchVLAN that was created again since. |  | MaxLength: 128 <br />MinLength: 1 <br />Pattern: `^[A-Za-z0-9-]+$` <br /> |
+| `members` _[SwitchCommandVLANMember](#switchcommandvlanmember) array_ | Members are all members of the VLAN. The switch refuses the claim if it<br />has another one, lacks one, or has one with another tagging mode; only<br />the members named here can become owned. Empty: the VLAN has none. |  | MaxItems: 512 <br /> |
+
+
+#### SwitchCommandVLANMember
+
+
+
+SwitchCommandVLANMember is one member of a VLAN to claim.
+
+
+
+_Appears in:_
+- [SwitchCommandVLAN](#switchcommandvlan)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `interfaceName` _string_ | InterfaceName is the canonical SONiC Ethernet or PortChannel name. |  | MaxLength: 24 <br />Pattern: `^(Ethernet(0\|[1-9][0-9]*)\|PortChannel(0\|[1-9][0-9]\{0,3\}))$` <br /> |
+| `taggingMode` _string_ | TaggingMode is the tagging mode of the member. |  | Enum: [tagged untagged] <br /> |
 
 
 #### SwitchConfig
