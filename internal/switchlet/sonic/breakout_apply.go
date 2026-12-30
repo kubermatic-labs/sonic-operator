@@ -294,16 +294,17 @@ func (m *SonicBackend) checkBreakoutStarted(ctx context.Context, before vlanChan
 		return nil
 	}
 	for _, name := range breakoutPortNames(before) {
-		want := before["PORT|"+name]["mtu"]
+		want, hint := before["PORT|"+name]["mtu"], ""
 		if want == "" {
 			want = portmgrdDefaultMTU
+			hint = fmt.Sprintf(". CONFIG_DB PORT|%s has no mtu. If it was removed, portmgrd keeps the previous one: set mtu in PORT|%s", name, name)
 		}
 		mtu, err := m.breakoutDB("STATE_DB").HGet(ctx, "PORT_TABLE|"+name, "mtu").Result()
 		if err != nil && !errors.Is(err, redis.Nil) {
 			return err
 		}
 		if mtu != want {
-			return fmt.Errorf("portmgrd has not configured %s: STATE_DB PORT_TABLE|%s has mtu %q, not %q. Check that portmgrd runs (docker exec swss supervisorctl status)", name, name, mtu, want)
+			return fmt.Errorf("portmgrd has not configured %s: STATE_DB PORT_TABLE|%s has mtu %q, not %q. Check that portmgrd runs (docker exec swss supervisorctl status)%s", name, name, mtu, want, hint)
 		}
 	}
 	return nil

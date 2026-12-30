@@ -524,6 +524,9 @@ func TestBreakoutWaitsForTheStartOfSONiC(t *testing.T) {
 			s.orch.late = 1_000_000 // From here on the MTU of the netdev stays.
 			s.orch.must(s.orch.dbs["STATE_DB"].HSet(t.Context(), "PORT_TABLE|Ethernet2", "mtu", "1500"))
 			notReady(t, snapshot(t, s, mergeEthernet0()), "portmgrd has not configured Ethernet2")
+			if err := snapshot(t, s, mergeEthernet0()); strings.Contains(err.Error(), "set mtu in PORT|Ethernet2") != (mtu == "") {
+				t.Fatalf("the hint to set the MTU: %v", err)
+			}
 			s.orch.must(s.orch.dbs["STATE_DB"].HSet(t.Context(), "PORT_TABLE|Ethernet2", "mtu", cmp.Or(mtu, "9100")))
 			if err := snapshot(t, s, mergeEthernet0()); err != nil {
 				t.Fatal(err)
