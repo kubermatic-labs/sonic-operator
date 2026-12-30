@@ -278,7 +278,6 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err := r.clearRollout(ctx, sw); err != nil {
 		return ctrl.Result{}, err
 	}
-	sources = append(sources, baseConfigurationSource(sw)...)
 	current, exists, err := r.currentSwitchConfig(ctx, sw, sources)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -305,6 +304,8 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if moved != nil {
 		current, exists = moved, true
 	}
+
+	sources = append(sources, baseConfigurationSource(sw, current)...)
 
 	// Before anything can end this pass: the switchlet enforces the pause.
 	pause, err := r.carryPause(ctx, sw, current, exists)

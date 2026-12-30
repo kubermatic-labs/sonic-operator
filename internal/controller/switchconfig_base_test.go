@@ -3,6 +3,7 @@
 package controller
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -50,7 +51,7 @@ func TestSwitchConfigCompileBaseFRRMode(t *testing.T) {
 			f := &compileFixture{switchName: "leaf1"}
 			tc.objects(f)
 			without := compileSwitchConfig(1, f.sources, nil)
-			r := compileSwitchConfig(1, append(f.sources, baseConfigurationSource(tc.sw)...), nil)
+			r := compileSwitchConfig(1, append(f.sources, baseConfigurationSource(tc.sw, nil)...), nil)
 			got := ""
 			if r.Spec.System != nil {
 				got = r.Spec.System.FRRMode
@@ -76,7 +77,7 @@ func TestSwitchConfigCompileBaseFRRMode(t *testing.T) {
 }
 
 func TestCompileInputsCoverTheBaseFRRMode(t *testing.T) {
-	inputs := func(sw *api.Switch) string { return compileInputs(1, baseConfigurationSource(sw)) }
+	inputs := func(sw *api.Switch) string { return compileInputs(1, baseConfigurationSource(sw, nil)) }
 	none, unified := compileInputs(1, nil), inputs(baseSwitch(api.FRRModeUnified))
 	if unified == none {
 		t.Error("the mode does not change the digest")
@@ -91,6 +92,98 @@ func TestCompileInputsCoverTheBaseFRRMode(t *testing.T) {
 		t.Error("another change of the Switch changes the digest")
 	}
 }
+
+// capableConfig is the SwitchConfig of a switch whose switchlet reports
+// capabilities.
+func capableConfig(capabilities ...string) *api.SwitchConfig {
+	return &api.SwitchConfig{Status: api.SwitchConfigStatus{Driver: &api.SwitchConfigDriverStatus{Capabilities: capabilities}}}
+}
+
+func TestSwitchConfigCompileBaseBreakouts(t *testing.T) {
+	sw := baseSwitch("")
+	sw.Spec.BaseConfiguration.Breakouts = []api.BaseBreakout{{Port: "Ethernet8", Mode: "2x50G"}, {Port: "Ethernet0", Mode: "4x25G[10G]"}}
+	capable := capableConfig(api.SwitchConfigCapabilityBreakout)
+	compile := func(sw *api.Switch, current *api.SwitchConfig) *api.SwitchConfigSpec {
+		r := compileSwitchConfig(1, baseConfigurationSource(sw, current), nil)
+		if len(r.Outcomes) != 0 {
+			t.Errorf("the base configuration has outcomes: %v", r.Outcomes)
+		}
+		return &r.Spec
+	}
+	want := []api.SwitchConfigBreakout{{Port: "Ethernet0", Mode: "4x25G[10G]", ChildAdminState: api.AdminStateDown}, {Port: "Ethernet8", Mode: "2x50G", ChildAdminState: api.AdminStateDown}}
+	if got := compile(sw, capable); !slices.Equal(got.Breakouts, want) || got.System != nil {
+		t.Errorf("%+v", got)
+	}
+	// The order of the list does not matter.
+	inputs := func(sw *api.Switch, current *api.SwitchConfig) string {
+		return compileInputs(1, baseConfigurationSource(sw, current))
+	}
+	other := sw.DeepCopy()
+	slices.Reverse(other.Spec.BaseConfiguration.Breakouts)
+	if !specEqual(compile(sw, capable), compile(other, capable)) || inputs(sw, capable) != inputs(other, capable) {
+		t.Error("the order of the list changes the SwitchConfig")
+	}
+	other.Spec.BaseConfiguration.Breakouts[0].Mode = "1x100G"
+	if specEqual(compile(sw, capable), compile(other, capable)) || inputs(sw, capable) == inputs(other, capable) {
+		t.Error("another mode does not change the SwitchConfig and the digest")
+	}
+	// Without the capability the breakouts are for the first boot only, and
+	// neither the SwitchConfig nor the digest change with a manager update.
+	for _, current := range []*api.SwitchConfig{nil, {}, capableConfig(api.SwitchConfigCapabilityPause)} {
+		if got := compile(sw, current); got.Breakouts != nil || !specEqual(got, compile(baseSwitch(""), nil)) || inputs(sw, current) != compileInputs(1, nil) {
+			t.Errorf("breakouts for a switchlet that does not apply them: %+v", got)
+		}
+	}
+	unified := sw.DeepCopy()
+	unified.Spec.BaseConfiguration.FRRMode = api.FRRModeUnified
+	if inputs(unified, nil) != inputs(baseSwitch(api.FRRModeUnified), nil) || inputs(unified, capable) == inputs(unified, nil) {
+		t.Error("the digest with an FRR mode")
+	}
+}
+
+var _ = Describe("Port breakouts of the base configuration", func() {
+	BeforeEach(func() {
+		ensureSwitchConfigNamespace()
+	})
+
+	It("reach the SwitchConfig once the switchlet reports the capability", func() {
+		const name = "base-breakout-leaf"
+		sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.SwitchSpec{
+			BaseConfiguration: &api.BaseConfiguration{Breakouts: []api.BaseBreakout{{Port: "Ethernet0", Mode: "4x25G"}}}}}
+		Expect(k8sClient.Create(ctx, sw)).To(Succeed())
+		compile := func() *api.SwitchConfig {
+			GinkgoHelper()
+			r := &SwitchConfigReconciler{Client: k8sClient, APIReader: k8sClient}
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
+			Expect(err).NotTo(HaveOccurred())
+			sc := &api.SwitchConfig{}
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: name}, sc)).To(Succeed())
+			return sc
+		}
+		breakouts := func(modes []api.BaseBreakout) {
+			GinkgoHelper()
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(sw), sw)).To(Succeed())
+			sw.Spec.BaseConfiguration.Breakouts = modes
+			Expect(k8sClient.Update(ctx, sw)).To(Succeed())
+		}
+		first := compile()
+		Expect(first.Spec.Breakouts).To(BeEmpty())
+		breakouts([]api.BaseBreakout{{Port: "Ethernet0", Mode: "2x50G"}})
+		Expect(compile().Generation).To(Equal(first.Generation), "nothing for a switchlet without the capability")
+
+		first.Status.Driver = &api.SwitchConfigDriverStatus{Name: "test", Capabilities: []string{api.SwitchConfigCapabilityBreakout}}
+		Expect(k8sClient.Status().Update(ctx, first)).To(Succeed())
+		second := compile()
+		Expect(second.Generation).To(Equal(first.Generation + 1))
+		Expect(second.Spec.Breakouts).To(Equal([]api.SwitchConfigBreakout{{Port: "Ethernet0", Mode: "2x50G", ChildAdminState: api.AdminStateDown}}))
+		Expect(compile().Generation).To(Equal(second.Generation), "the same input gives no new generation")
+
+		breakouts([]api.BaseBreakout{{Port: "Ethernet0", Mode: "4x25G"}})
+		third := compile()
+		Expect(third.Generation).To(Equal(second.Generation + 1))
+		Expect(third.Spec.Breakouts).To(HaveLen(1))
+	})
+})
 
 var _ = Describe("FRR mode of the base configuration", func() {
 	BeforeEach(func() {

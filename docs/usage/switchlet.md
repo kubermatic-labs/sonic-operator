@@ -411,9 +411,33 @@ key (`switchlet-<hash>`).
 `breakouts` sets the breakout mode of parent ports. The switchlet applies it
 only if its [write ceiling](switchlet-reference.md#local-write-ceiling) has the
 group `breakout`; the default does not. It then reports the capability
-`breakout` in `status.driver.capabilities`. Without the group, nothing of a
-generation with `breakouts` is applied, and the reason is
-`NotSupportedBySwitchlet`.
+`breakout` in `status.driver.capabilities`, and the operator copies
+`spec.baseConfiguration.breakouts` of the `Switch` into the `SwitchConfig`:
+
+```yaml
+spec:
+  baseConfiguration:
+    breakouts:
+      - port: Ethernet0
+        mode: 4x25G[10G]
+```
+
+For a switch without the capability the list stays a setting of the [first
+boot](provisioning.md#port-breakouts). A `SwitchConfig` with `breakouts` for a switchlet without
+the group is not applied at all, with reason `NotSupportedBySwitchlet`.
+
+**Compare the list with the switch before you add `breakout` to the write
+ceiling.** Until then a change of the list has no effect after the
+installation, so the list can be out of date. As soon as the switchlet has the
+group, the list applies:
+
+- if one port differs from its entry and nothing uses it, it is broken out, which
+  interrupts its traffic;
+- if two or more ports differ, every generation is held back, also changes that
+  have nothing to do with breakouts, until the list is corrected.
+
+Compare the entries with `show interfaces breakout current-mode` on the switch, and
+correct the list first.
 
 **Breakouts have not been tested on real hardware yet.** Try them on an unused
 port of a switch with console access first. A breakout interrupts the traffic
@@ -428,7 +452,8 @@ these steps, one generation at a time:
 2. Change the breakout.
 3. Configure the new ports.
 
-New ports get the `childAdminState` of the breakout. The port that keeps its
+New ports are admin down (`childAdminState: Down`) until a `SwitchInterface`
+sets them up. The port that keeps its
 name (`Ethernet0`) also keeps its admin state, MTU and description. An entry of a port
 that has its mode already is only checked, and a port that is taken out of the
 list keeps its layout.

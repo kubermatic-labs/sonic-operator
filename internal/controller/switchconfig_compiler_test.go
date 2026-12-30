@@ -75,7 +75,7 @@ func leafFixture() *compileFixture {
 	i32 := func(v int32) *int32 { return &v }
 	swRef := &corev1.LocalObjectReference{Name: f.switchName}
 
-	f.sources = append(f.sources, baseConfigurationSource(baseSwitch(api.FRRModeUnified))...)
+	f.sources = append(f.sources, baseConfigurationSource(baseSwitch(api.FRRModeUnified), nil)...)
 	f.add(compileKindSystem, &api.SwitchSystem{ObjectMeta: om("leaf1-system"), Spec: api.SwitchSystemSpec{
 		NetworkResourceSpec: manage,
 		NTP: &api.SystemNTP{AdminState: "enabled", DHCP: "disabled", ServerRole: "disabled", SourceInterface: "eth0",

@@ -291,13 +291,12 @@ A breakout that fails later is reported, and `config_db.json` stays as it was:
 
 The script does not undo a breakout by itself.
 
-The base configuration is for the first boot. Changing `breakouts` does
-nothing on a switch that runs its switchlet, and the script then refuses
-instead of changing the ports. The switchlet itself can change a breakout if its
-write ceiling has the group `breakout`, see
-[Port breakouts](switchlet.md#port-breakouts). No object of the operator asks
-for that yet
-([#158](https://github.com/kubermatic-labs/sonic-operator/issues/158)).
+Once the switch runs its switchlet, the script refuses to change the ports. By
+default a change of `breakouts` then has no effect until the switch is
+reinstalled. If the write ceiling of the switchlet has the group `breakout`,
+the switchlet applies the change, also one that was made before the group was
+added. Compare the list with the switch before you add the group, see
+[Port breakouts](switchlet.md#port-breakouts).
 
 ### ONIE boot discovery
 
