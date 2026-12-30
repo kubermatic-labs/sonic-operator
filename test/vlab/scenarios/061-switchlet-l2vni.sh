@@ -331,19 +331,12 @@ YAML
 
 # 2. The whole fabric, compiled before a switchlet reads it (as in 059).
 overlay "${LEAF}" "{interfaceName: ${client_port}, taggingMode: untagged}" | kubectl apply -f - >/dev/null
-base() { # SWITCH: its overlay without EVPN, the BGP peer Down
-  local docs
-  docs="$(overlay "$1" "")"
-  awk 'BEGIN{RS="---\n"; ORS=""} NF && !/kind: SwitchEVPN/ {if (/kind: SwitchBGPPeer/) sub(/adminState: Up/, "adminState: Down"); print "---\n" $0}' <<<"${docs}"
-}
-base "${SPINE}" | kubectl apply -f - >/dev/null
-test_base() { [[ "$(sc "${SPINE}" '{.spec.bgpPeers[*].adminState} {.spec.vlans[*].l2vni.vni} {.spec.bgp[*].prefixes[*]}')" == "Down ${VNI} ${VTEP[${SPINE}]}/32" ]]; }
+overlay "${SPINE}" "" | kubectl apply -f - >/dev/null
 compiled() { # SWITCH
   [[ "$(sc "$1" '{.spec.bgpPeers[*].adminState} {.spec.evpnPeers[*].adminState} {.spec.vxlan.evpnAdminState} {.spec.vlans[*].l2vni.vni} {.spec.bgp[*].prefixes[*]}')" == "Up Up Up ${VNI} ${VTEP[$1]}/32" &&
     "$(sc "$1" '{.spec.l3Interfaces[*].addresses[*]}')" == *"${LINK[$1]}/30"* ]]
 }
-vlab::wait_for 120 3 "a SwitchConfig of ${SPINE} without EVPN" test_base || fail "${SPINE}: no base generation"
-for s in "${LEAF}"; do
+for s in "${SWITCHES[@]}"; do
   vlab::wait_for 120 3 "a SwitchConfig of ${s} with the overlay" compiled "${s}" || fail "${s}: the SwitchConfig does not have the overlay"
 done
 start() { # SWITCH: its switchlet, with redundancy in the write ceiling
@@ -390,11 +383,6 @@ report() { # WHAT
 is_applied() { [[ "$(sc "${SPINE}" '{.status.appliedGeneration}')" == "$(sc "${SPINE}" '{.metadata.generation}')" ]]; }
 touch_config() { kubectl patch switchbgppeer "${P}-${SPINE}" --type merge -p "{\"spec\":{\"maxPrefixes\":$1}}" >/dev/null; sleep 6; }
 peer_of_spine="${LINK[${LEAF}]}"
-vlab::log "X. poisoning frrcfgd with the deletion order of older switchlets"
-on "${SPINE}" "sonic-db-cli CONFIG_DB HSET 'BGP_GLOBALS|default' local_asn ${ASN[${SPINE}]}; sleep 3; sonic-db-cli CONFIG_DB HSET 'BGP_NEIGHBOR|default|${peer_of_spine}' asn ${ASN[${LEAF}]} local_addr ${LINK[${SPINE}]} admin_status down; sleep 3; sonic-db-cli CONFIG_DB DEL 'BGP_GLOBALS|default'; sleep 1; sonic-db-cli CONFIG_DB DEL 'BGP_NEIGHBOR|default|${peer_of_spine}'; sleep 3" >/dev/null
-start "${SPINE}"
-report "stuck by an old rollback"
-is_applied && vlab::log "X. NOTE: not refused"
 bgp_ready() { daemon_runs "${SPINE}" frrcfgd && daemon_runs "${SPINE}" bgpd && [[ -n "$(vtysh_on "${SPINE}" "show version" 2>/dev/null)" ]]; }
 restart_bgp() {
   local t0=${SECONDS}
@@ -402,22 +390,27 @@ restart_bgp() {
   vlab::wait_for 180 2 "bgp" bgp_ready || fail "bgp is not back"
   vlab::log "X. systemctl restart bgp: frrcfgd and bgpd run again after $((SECONDS - t0)) s; $(on "${SPINE}" "docker ps --format '{{.Names}} {{.Status}}'" | paste -sd'|')"
 }
+vlab::log "X. frrcfgd gets the deletion order of older switchlets"
+on "${SPINE}" "sonic-db-cli CONFIG_DB HSET 'BGP_GLOBALS|default' local_asn ${ASN[${SPINE}]}; sleep 3; sonic-db-cli CONFIG_DB HSET 'BGP_NEIGHBOR|default|${peer_of_spine}' asn ${ASN[${LEAF}]} local_addr ${LINK[${SPINE}]} admin_status down; sleep 3; sonic-db-cli CONFIG_DB DEL 'BGP_GLOBALS|default'; sleep 1; sonic-db-cli CONFIG_DB DEL 'BGP_NEIGHBOR|default|${peer_of_spine}'; sleep 3" >/dev/null
+start "${SPINE}"
+report "1 stuck by an old rollback"
+is_applied && fail "not stuck"
+restart_bgp
+rows=("BGP_GLOBALS_EVPN_VNI|default|l2vpn_evpn|${VNI}" "BGP_GLOBALS_EVPN_VNI_RT|default|l2vpn_evpn|${VNI}|${RT}")
+on "${SPINE}" "sonic-db-cli CONFIG_DB HSET '${rows[0]}' route-distinguisher ${ASN[${SPINE}]}:${VNI}; sonic-db-cli CONFIG_DB HSET '${rows[1]}' route-target-type both" >/dev/null
 restart_bgp
 touch_config 1001
-report "after the restart of bgp"
-is_applied || fail "the restart of bgp does not help"
-overlay "${SPINE}" "" | kubectl apply -f - >/dev/null
-sleep 8
-report "EVPN Up after the L2VNI"
-is_applied && fail "EVPN after the L2VNI was applied: nothing to recover"
-restart_bgp
+report "2 after the restart, with L2VNI rows from before the operator"
+is_applied && fail "existing rows are no problem"
+on "${SPINE}" "sonic-db-cli CONFIG_DB DEL '${rows[0]}'; sonic-db-cli CONFIG_DB DEL '${rows[1]}'" >/dev/null
 touch_config 1002
-report "EVPN Up after the L2VNI and a restart of bgp"
-is_applied && vlab::log "X. NOTE: the restart was enough"
-on "${SPINE}" "docker exec bgp vtysh -c 'configure terminal' -c 'router bgp ${ASN[${SPINE}]}' -c 'address-family l2vpn evpn' -c 'advertise-all-vni' -c 'vni ${VNI}' -c 'rd ${ASN[${SPINE}]}:${VNI}' -c 'route-target import ${RT}' -c 'route-target export ${RT}' -c 'exit' -c 'no advertise-all-vni'"
-touch_config 1003
-report "EVPN Up after the L2VNI and the vtysh step"
-is_applied || fail "the vtysh step does not help"
+report "3 these rows deleted"
+if ! is_applied; then
+  restart_bgp
+  touch_config 1003
+  report "4 and bgp restarted"
+  is_applied || fail "deletion and restart do not help"
+fi
 GENERATION["${SPINE}"]=0; FAILED["${SPINE}"]="$(sc "${SPINE}" '{.status.failedGeneration}')"
 
 # The first front-panel port of SONiC-VS is on eth1 of the VM.
