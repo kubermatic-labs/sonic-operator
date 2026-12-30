@@ -139,15 +139,7 @@ func (r *SubnetReconciler) drainSubnetVLANs(ctx context.Context, owner intentOwn
 	if len(waiting) == 0 {
 		return false, nil
 	}
-	sort.Strings(waiting)
-	// What to do comes first: a long cause is cut at the end of the message.
-	message := fmt.Sprintf("The Subnet is being deleted: its ports leave the switch through the SwitchConfig delivery first. "+
-		"After %s it releases its SwitchVLANs with the ports that are left, as without delivery", subnet.DeletionTimestamp.Add(r.drainLimit()).UTC().Format(time.RFC3339))
-	if held {
-		message += ". No change reaches a switch whose SwitchConfig is held back. Fix the cause before that time; " +
-			"otherwise the ports stay on the switch, and the VLAN ID and the ports stay blocked until the VLAN is removed from the switch and the released SwitchVLAN is deleted by hand"
-	}
-	message += ". Waiting for " + strings.Join(waiting, "; ")
+	message := drainMessage(waiting, held, subnet.DeletionTimestamp.Add(r.drainLimit()))
 	status := subnet.Status.DeepCopy()
 	meta.SetStatusCondition(&status.Conditions, metav1.Condition{
 		Type: api.IntentConditionCompiled, Status: metav1.ConditionFalse, ObservedGeneration: subnet.Generation, Reason: intentReasonPending, Message: truncateMessage(message),
@@ -159,6 +151,20 @@ func (r *SubnetReconciler) drainSubnetVLANs(ctx context.Context, owner intentOwn
 		}
 	}
 	return true, nil
+}
+
+// drainMessage says what a deleted Subnet waits for, and until when. held: the
+// SwitchConfig of at least one of the switches is held back.
+func drainMessage(waiting []string, held bool, until time.Time) string {
+	sort.Strings(waiting)
+	// What to do comes first: a long cause is cut at the end of the message.
+	message := fmt.Sprintf("The Subnet is being deleted: its ports leave the switch through the SwitchConfig delivery first. "+
+		"After %s it releases its SwitchVLANs with the ports that are left, as without delivery", until.UTC().Format(time.RFC3339))
+	if held {
+		message += ". No change reaches a switch whose SwitchConfig is held back. Fix the cause before that time; " +
+			"otherwise the ports stay on the switch, and the VLAN ID and the ports stay blocked until the VLAN is removed from the switch and the released SwitchVLAN is deleted by hand"
+	}
+	return message + ". Waiting for " + strings.Join(waiting, "; ")
 }
 
 // drainable reports whether the SwitchConfig delivery can take the members
