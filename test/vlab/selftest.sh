@@ -102,6 +102,22 @@ lab_of() {
 if grep -q 'scenarios=' <<<"$(lab_of 70)" && ! grep -q VLAB_CERT_LIFETIME <<<"$(lab_of 70)"; then ok "vlab.yml: 070 runs with the short certificates"; else fail "vlab.yml: 070 runs with the short certificates"; fi
 expect "vlab.yml: 099 runs with the artifact supervisor" grep -q 'VLAB_SWITCHLET_UPGRADE=1' <<<"$(lab_of 99)"
 
+# vlab-image.yml builds the SONiC image and vlab.yml puts it where
+# build_sonic_image.sh looks; a difference would only make every lab build its own.
+workflows="${VLAB_DIR}/../../.github/workflows"
+build="${VLAB_DIR}/../emulation/clos/build_sonic_image.sh"
+releases() { grep -o '"20[0-9]\{4\}", "20[0-9]\{4\}"' "$1"; }
+expect "vlab-image.yml: builds the SONiC branches vlab.yml tests" test "$(releases "${workflows}/vlab-image.yml")" = "$(releases "${workflows}/vlab.yml")"
+package="$(sed -n 's/^  PACKAGE: //p' "${workflows}/vlab-image.yml")"
+expect "vlab.yml: takes the image from the package of vlab-image.yml" grep -q "/${package:-none}:" "${workflows}/vlab.yml"
+name="$(sed -n 's/^REGISTRY_NAME=.*:-\(.*\)}"$/\1/p' "${build}")" port="$(sed -n 's/^REGISTRY_HOST_PORT=.*:-\(.*\)}"$/\1/p' "${build}")" repo="$(sed -n 's/^IMAGE_REPO="\(.*\)"$/\1/p' "${build}")"
+expect "vlab.yml: starts the registry build_sonic_image.sh uses" grep -qF -- "--name ${name} -p 127.0.0.1:${port}:5000" "${workflows}/vlab.yml"
+expect "vlab.yml: ... and copies the image to where it looks" grep -qF -- "localhost:${port}/${repo}:\${SONIC_BRANCH}" "${workflows}/vlab.yml"
+tag="$(SONIC_BRANCH=202611 bash "${build}" --print-tag)" || true
+expect "build_sonic_image.sh: the tag has the SONiC branch and a hash" grep -qxE '202611-[0-9a-f]{12}' <<<"${tag}"
+{ cat "${build}"; echo '# changed'; } >"${T}/build_sonic_image.sh"
+if [[ "$(SONIC_BRANCH=202611 bash "${T}/build_sonic_image.sh" --print-tag)" == "${tag}" ]]; then fail "build_sonic_image.sh: a changed script has another tag"; else ok "build_sonic_image.sh: a changed script has another tag"; fi
+
 d="${T}/afterkill"
 lab "${d}"
 scenario "${d}" 010-killed '# vlab-scenario-kill-after: 1
