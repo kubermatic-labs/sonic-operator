@@ -110,6 +110,16 @@ generation is rolled back.
 - A `SwitchVLAN` that is deleted and created again has a new UID and never
   inherits members; see [VLANs in the switchlet](switchlet.md#vlans).
 
+### The `Held` condition
+
+`Compiled=False` has two causes that need different actions. `Held` tells them apart:
+
+| `Held` | Meaning | What to do |
+| --- | --- | --- |
+| `True` | The whole `SwitchConfig` of the switch is held back. The reason and message are those of the hold, for example `SwitchConfigTooLarge`, `SecretReadFailed`, `SwitchPaused` or `RolloutPending`. During a pause or a staged rollout, `Compiled` stays `True`. A pause that was set after the change was written to the `SwitchConfig` does not set `Held`: look at `spec.paused` of the `Switch`. | Fix the cause on the switch, or wait for the rollout. The `SwitchVLAN` itself is fine. |
+| `False` | This `SwitchVLAN` is left out of the `SwitchConfig`, for the reason of `Compiled`. | Change this `SwitchVLAN`, or the object it conflicts with. |
+| absent | Neither. | |
+
 ### The `Downgraded` condition
 
 A switchlet reports

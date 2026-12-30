@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -98,6 +99,12 @@ var _ = Describe("A deleted Subnet whose ports the switchlet removes", func() {
 		switchlet        *fakeSwitchlet
 		reconcile        func() ctrl.Result
 		get              func() *api.SwitchVLAN
+		compiler         *IntentCompiler
+	}
+	// tooLarge is a SwitchConfig compiler that writes nothing, because every
+	// SwitchConfig is above its budget.
+	tooLarge := func() *SwitchConfigReconciler {
+		return &SwitchConfigReconciler{Client: k8sClient, APIReader: k8sClient, SizeBudget: 1}
 	}
 	setup := func(n int) env {
 		GinkgoHelper()
@@ -110,6 +117,7 @@ var _ = Describe("A deleted Subnet whose ports the switchlet removes", func() {
 				Name: "vtep", SourceAddress: api.RedundancyIPv4(fmt.Sprintf("10.255.249.%d", n)), EVPNNVO: "nvo"}})).To(Succeed())
 		c := &IntentCompiler{Client: k8sClient, APIReader: k8sClient, VLANMin: 3950, VLANMax: 3959, VNIMin: 7903950, VNIMax: 7903959, RouteTargetASN: 65000}
 		Expect(c.Validate()).To(Succeed())
+		e.compiler = c
 		Expect(k8sClient.Create(ctx, &api.VPC{ObjectMeta: metav1.ObjectMeta{Name: vpc}, Spec: api.VPCSpec{SwitchSelector: metav1.LabelSelector{MatchLabels: map[string]string{vpc: "y"}}}})).To(Succeed())
 		_, err := (&VPCReconciler{c}).Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: vpc}})
 		Expect(err).NotTo(HaveOccurred())
@@ -220,6 +228,129 @@ var _ = Describe("A deleted Subnet whose ports the switchlet removes", func() {
 		Expect(e.switchlet.vlans[v.Spec.VLANID]).To(BeEmpty(), "the port left the switch")
 		e.reconcile()
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: e.vlan}, &api.SwitchVLAN{}))).To(BeTrue(), "nothing is left to hold")
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: e.subnet}, &api.Subnet{}))).To(BeTrue())
+	})
+
+	// Each of these holds the whole SwitchConfig back and says nothing about
+	// the emptied SwitchVLAN.
+	DescribeTable("keeps waiting while the whole SwitchConfig is held back", func(n int, reason string, hold func(e env) (*SwitchConfigReconciler, func())) {
+		e := setup(n)
+		Expect(k8sClient.Delete(ctx, subnet(e.subnet))).To(Succeed())
+		Expect(e.reconcile().RequeueAfter).To(BeNumerically(">", 0))
+		Expect(e.get().Spec.Members).To(BeEmpty())
+
+		By("compiling the emptied SwitchVLAN while the SwitchConfig is held back")
+		r, release := hold(e)
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: e.sw}})
+		Expect(err).NotTo(HaveOccurred())
+		v := e.get()
+		Expect(meta.FindStatusCondition(v.Status.Conditions, ConditionCompiled)).To(And(
+			HaveField("Status", metav1.ConditionFalse), HaveField("Reason", reason), HaveField("ObservedGeneration", v.Generation)))
+		Expect(e.reconcile().RequeueAfter).To(BeNumerically(">", 0), "the Subnet waits")
+		v = e.get()
+		Expect(v.Spec.Members).To(BeEmpty(), "the port is not put back")
+		Expect(metav1.GetControllerOf(v)).NotTo(BeNil(), "not released")
+		s := subnet(e.subnet)
+		Expect(recordedVLANMembers(s)[e.sw]).To(HaveLen(1), "the port stays held while it is on the switch")
+		Expect(meta.FindStatusCondition(s.Status.Conditions, api.IntentConditionCompiled)).To(And(HaveField("Reason", intentReasonPending),
+			HaveField("Message", And(ContainSubstring("held back: "+reason+": "), ContainSubstring("Fix the cause")))))
+
+		By("ending the hold")
+		release()
+		e.switchlet.apply()
+		Expect(meta.FindStatusCondition(e.get().Status.Conditions, api.SwitchVLANConditionHeld)).To(BeNil())
+		Expect(e.switchlet.vlans[v.Spec.VLANID]).To(BeEmpty(), "the port left the switch")
+		e.reconcile()
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: e.vlan}, &api.SwitchVLAN{}))).To(BeTrue(), "nothing is left to hold")
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: e.subnet}, &api.Subnet{}))).To(BeTrue())
+	},
+		Entry("above the size budget", 6, compiledReasonTooLarge, func(env) (*SwitchConfigReconciler, func()) {
+			return tooLarge(), func() {}
+		}),
+		Entry("the switch's Secret belongs to somebody else", 7, compiledReasonSecretConflict, func(e env) (*SwitchConfigReconciler, func()) {
+			key := client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: e.sw}
+			own := func(change func(*corev1.Secret)) {
+				GinkgoHelper()
+				secret := &corev1.Secret{}
+				Expect(k8sClient.Get(ctx, key, secret)).To(Succeed())
+				change(secret)
+				Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+			}
+			var refs []metav1.OwnerReference
+			own(func(s *corev1.Secret) { refs, s.OwnerReferences = s.OwnerReferences, nil })
+			return &SwitchConfigReconciler{Client: k8sClient, APIReader: k8sClient}, func() {
+				own(func(s *corev1.Secret) { s.OwnerReferences = refs })
+			}
+		}),
+		Entry("the switch supports no schema version of the compiler", 8, compiledReasonUnsupportedSchema, func(e env) (*SwitchConfigReconciler, func()) {
+			support := func(versions ...int32) {
+				GinkgoHelper()
+				sc := &api.SwitchConfig{}
+				Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: e.sw}, sc)).To(Succeed())
+				sc.Status.SupportedSchemaVersions = versions
+				Expect(k8sClient.Status().Update(ctx, sc)).To(Succeed())
+			}
+			support(api.SwitchConfigSchemaVersion + 1)
+			return &SwitchConfigReconciler{Client: k8sClient, APIReader: k8sClient}, func() { support() }
+		}),
+	)
+
+	It("gives the port up when the switch confirmed the removal before the hold", func() {
+		e := setup(9)
+		Expect(k8sClient.Delete(ctx, subnet(e.subnet))).To(Succeed())
+		e.reconcile()
+		e.switchlet.apply()
+		_, err := tooLarge().Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: e.sw}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(meta.IsStatusConditionTrue(e.get().Status.Conditions, ConditionCompiled)).To(BeFalse())
+		e.reconcile()
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: e.vlan}, &api.SwitchVLAN{}))).To(BeTrue(), "nothing is left to hold")
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: e.subnet}, &api.Subnet{}))).To(BeTrue())
+	})
+
+	It("names a pause that was set after the emptied generation was written", func() {
+		e := setup(11)
+		Expect(k8sClient.Delete(ctx, subnet(e.subnet))).To(Succeed())
+		e.reconcile()
+		e.switchlet.compile()
+		pause := func(paused bool) {
+			GinkgoHelper()
+			sw := &api.Switch{}
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: e.sw}, sw)).To(Succeed())
+			sw.Spec.Paused = paused
+			Expect(k8sClient.Update(ctx, sw)).To(Succeed())
+		}
+		message := func() string {
+			GinkgoHelper()
+			return meta.FindStatusCondition(subnet(e.subnet).Status.Conditions, api.IntentConditionCompiled).Message
+		}
+		Expect(e.reconcile().RequeueAfter).To(BeNumerically(">", 0))
+		Expect(message()).NotTo(ContainSubstring("spec.paused"))
+		pause(true)
+		e.switchlet.compile()
+		Expect(meta.FindStatusCondition(e.get().Status.Conditions, api.SwitchVLANConditionHeld)).To(BeNil(), "nothing new is held")
+		Expect(e.reconcile().RequeueAfter).To(BeNumerically(">", 0), "the Subnet waits")
+		Expect(message()).To(And(ContainSubstring("spec.paused"), ContainSubstring("Fix the cause")))
+		pause(false)
+		e.switchlet.apply()
+		e.reconcile()
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: e.subnet}, &api.Subnet{}))).To(BeTrue())
+	})
+
+	It("releases at the time limit while the SwitchConfig is held back, and says why the port is left", func() {
+		e := setup(10)
+		Expect(k8sClient.Delete(ctx, subnet(e.subnet))).To(Succeed())
+		e.reconcile()
+		_, err := tooLarge().Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: e.sw}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(e.reconcile().RequeueAfter).To(BeNumerically(">", 0), "the Subnet waits")
+		e.compiler.drainTimeout = time.Nanosecond
+		Expect(e.reconcile().RequeueAfter).To(BeZero())
+		v := e.get()
+		Expect(metav1.GetControllerOf(v)).To(BeNil(), "released")
+		Expect(v.Spec.Members).To(HaveLen(1), "the released SwitchVLAN holds the port")
+		Expect(v.Annotations[IntentReleasedAnnotation]).To(And(ContainSubstring("Remove the VLAN from the switch"),
+			ContainSubstring("was held back while the Subnet was deleted"), ContainSubstring(compiledReasonTooLarge)))
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: e.subnet}, &api.Subnet{}))).To(BeTrue())
 	})
 

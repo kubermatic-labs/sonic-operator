@@ -22,11 +22,21 @@ const (
 	// intentDrainTimeout bounds how long a deleted Subnet waits for the
 	// SwitchConfig delivery to take its ports out of its SwitchVLANs. After
 	// that its SwitchVLANs are released with the ports that are left, as
-	// without delivery.
+	// without delivery. It bounds every wait, also while the SwitchConfig of
+	// the switch is held back.
 	intentDrainTimeout = 10 * time.Minute
 	// intentDrainRetry is the wait between the looks at a drain.
 	intentDrainRetry = 15 * time.Second
 )
+
+// drainLimit is how long a deleted Subnet waits: intentDrainTimeout, unless a
+// test sets another one.
+func (c *IntentCompiler) drainLimit() time.Duration {
+	if c.drainTimeout > 0 {
+		return c.drainTimeout
+	}
+	return intentDrainTimeout
+}
 
 // drainSubnetVLANs is the first step of a deleted Subnet's finalization where
 // the SwitchConfig delivery removes members (#138, #140): the ports go off
@@ -47,11 +57,11 @@ const (
 // keep its record) or has a status without member records (legacyRecord),
 // its switch is gone or has no delivery that removes members (see
 // vlanDelivery), the SwitchVLAN is not one the delivery can write (not Manage
-// and Owned, another SwitchVLAN claims its VLAN, its generation was not
-// compiled), or the drain takes longer than intentDrainTimeout.
+// and Owned, another SwitchVLAN claims its VLAN, the compiler left it out), or
+// the drain takes longer than intentDrainTimeout.
 func (r *SubnetReconciler) drainSubnetVLANs(ctx context.Context, owner intentOwner, subnet *api.Subnet) (bool, error) {
 	if !controllerutil.ContainsFinalizer(subnet, intentSubnetFinalizer) || subnetFinalized(subnet) || subnet.Status.VLANID == 0 ||
-		legacyRecord(subnet) || time.Since(subnet.DeletionTimestamp.Time) > intentDrainTimeout {
+		legacyRecord(subnet) || time.Since(subnet.DeletionTimestamp.Time) > r.drainLimit() {
 		return false, nil
 	}
 	vlans := &api.SwitchVLANList{}
@@ -59,7 +69,7 @@ func (r *SubnetReconciler) drainSubnetVLANs(ctx context.Context, owner intentOwn
 		return false, err
 	}
 	var waiting []string
-	recorded := false
+	held, recorded := false, false
 	for i := range vlans.Items {
 		v := &vlans.Items[i]
 		sw := v.Spec.SwitchRef.Name
@@ -106,7 +116,12 @@ func (r *SubnetReconciler) drainSubnetVLANs(ctx context.Context, owner intentOwn
 		case drainFailed:
 			continue
 		case drainPending:
-			waiting = append(waiting, fmt.Sprintf("the switch %s to confirm the removal of %s from SwitchVLAN %s", sw, memberNames(owner.recorded[sw]), v.Name))
+			wait := fmt.Sprintf("the switch %s to confirm the removal of %s from SwitchVLAN %s", sw, memberNames(owner.recorded[sw]), v.Name)
+			if why := delivery.waitCause(v); why != "" {
+				held = true
+				wait += " (" + why + ")"
+			}
+			waiting = append(waiting, wait)
 			continue
 		}
 		kept := slices.DeleteFunc(slices.Clone(owner.recorded[sw]), func(m api.SwitchVLANMember) bool { return delivery.memberGone(v, m.InterfaceName) })
@@ -124,9 +139,7 @@ func (r *SubnetReconciler) drainSubnetVLANs(ctx context.Context, owner intentOwn
 	if len(waiting) == 0 {
 		return false, nil
 	}
-	sort.Strings(waiting)
-	message := fmt.Sprintf("The Subnet is being deleted: its ports leave the switch through the SwitchConfig delivery first; waiting for %s. "+
-		"After %s it releases its SwitchVLANs with the ports that are left, as without delivery", strings.Join(waiting, "; "), subnet.DeletionTimestamp.Add(intentDrainTimeout).UTC().Format(time.RFC3339))
+	message := drainMessage(waiting, held, subnet.DeletionTimestamp.Add(r.drainLimit()))
 	status := subnet.Status.DeepCopy()
 	meta.SetStatusCondition(&status.Conditions, metav1.Condition{
 		Type: api.IntentConditionCompiled, Status: metav1.ConditionFalse, ObservedGeneration: subnet.Generation, Reason: intentReasonPending, Message: truncateMessage(message),
@@ -138,6 +151,20 @@ func (r *SubnetReconciler) drainSubnetVLANs(ctx context.Context, owner intentOwn
 		}
 	}
 	return true, nil
+}
+
+// drainMessage says what a deleted Subnet waits for, and until when. held: at
+// least one of the switches is paused, or its SwitchConfig is held back.
+func drainMessage(waiting []string, held bool, until time.Time) string {
+	sort.Strings(waiting)
+	// What to do comes first: a long cause is cut at the end of the message.
+	message := fmt.Sprintf("The Subnet is being deleted: its ports leave the switch through the SwitchConfig delivery first. "+
+		"After %s it releases its SwitchVLANs with the ports that are left, as without delivery", until.UTC().Format(time.RFC3339))
+	if held {
+		message += ". No change reaches a switch that is paused or whose SwitchConfig is held back. Fix the cause before that time; " +
+			"otherwise the ports stay on the switch, and the VLAN ID and the ports stay blocked until the VLAN is removed from the switch and the released SwitchVLAN is deleted by hand"
+	}
+	return message + ". Waiting for " + strings.Join(waiting, "; ")
 }
 
 // drainable reports whether the SwitchConfig delivery can take the members

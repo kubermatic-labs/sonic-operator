@@ -84,3 +84,46 @@ func setVLANDowngraded(v *api.SwitchVLAN, sw *api.Switch, sc *api.SwitchConfig) 
 		Message: message + ". " + remedy, ObservedGeneration: v.Generation,
 	})
 }
+
+// setVLANHeld sets the Held condition of a SwitchVLAN: True while the whole
+// SwitchConfig is held back, False when the SwitchVLAN itself is left out. It
+// follows from the outcome of the SwitchVLAN, never from a reason, so a new
+// reason needs no change here. That holds only as long as the caller passes the
+// object's own outcome apart from the reason of the hold, as reject, holdBack
+// and pauseHold do. A hold that sets Compiled to false in result.Outcomes would
+// look like a SwitchVLAN that is left out, and would end the wait of a deleted
+// Subnet (drainState). compiled is the Compiled condition that is written with
+// it.
+func setVLANHeld(v *api.SwitchVLAN, outcome compileOutcome, compiled metav1.Condition, objects *switchletObjects) {
+	held := metav1.Condition{Type: api.SwitchVLANConditionHeld, Status: metav1.ConditionTrue, Reason: objects.heldReason, Message: truncateMessage(objects.heldMessage), ObservedGeneration: v.Generation}
+	switch {
+	case !outcome.Compiled:
+		held.Status, held.Reason, held.Message = metav1.ConditionFalse, outcome.Reason, truncateMessage(outcome.Message)
+	case objects.heldReason != "":
+	case compiled.Status != metav1.ConditionTrue:
+		// Not compiled, but not for a reason of its own: a hold.
+		held.Reason, held.Message = compiled.Reason, truncateMessage(compiled.Message)
+	default:
+		meta.RemoveStatusCondition(&v.Status.Conditions, api.SwitchVLANConditionHeld)
+		return
+	}
+	meta.SetStatusCondition(&v.Status.Conditions, held)
+}
+
+// vlanHeld returns the Held condition of the current generation of a
+// SwitchVLAN, or nil.
+func vlanHeld(v *api.SwitchVLAN) *metav1.Condition {
+	if c := meta.FindStatusCondition(v.Status.Conditions, api.SwitchVLANConditionHeld); c != nil && c.ObservedGeneration == v.Generation {
+		return c
+	}
+	return nil
+}
+
+// heldBack returns why the whole SwitchConfig is held back, as the reason and
+// message of the hold, or "".
+func heldBack(v *api.SwitchVLAN) string {
+	if c := vlanHeld(v); c != nil && c.Status == metav1.ConditionTrue {
+		return c.Reason + ": " + c.Message
+	}
+	return ""
+}

@@ -62,6 +62,16 @@ type SwitchVLANMember struct {
 // spec.deletionPolicy ask for. It is absent otherwise.
 const SwitchVLANConditionDowngraded = "Downgraded"
 
+// SwitchVLANConditionHeld says whether a SwitchVLAN waits for its switch, or
+// was left out for a reason of its own. It is True while the compiler holds
+// the whole SwitchConfig of the switch back, whatever the reason: that says
+// nothing about this SwitchVLAN, which goes to the switch once the hold ends.
+// It is False when the SwitchVLAN itself is left out of the SwitchConfig, so
+// that waiting does not help until it, or an object it conflicts with,
+// changes. The reason and message are those of the hold, or of Compiled. It is
+// absent otherwise.
+const SwitchVLANConditionHeld = "Held"
+
 // SwitchVLANReasonSwitchletAdditive is the reason of the Downgraded condition
 // on a switch whose switchlet predates VLAN ownership and applies every VLAN
 // as Additive.

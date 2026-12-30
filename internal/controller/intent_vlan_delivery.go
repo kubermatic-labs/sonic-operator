@@ -28,6 +28,9 @@ type vlanDelivery struct {
 	// config is the SwitchConfig of the switch, whose status holds the
 	// switchlet's report, or nil when there is none.
 	config *api.SwitchConfig
+	// paused: the Switch has spec.paused. Only messages use it: a generation
+	// that was written before the pause has no Held condition.
+	paused bool
 }
 
 // vlanDelivery returns the delivery of the switch named name. A switch that
@@ -44,7 +47,7 @@ func (c *IntentCompiler) vlanDelivery(ctx context.Context, name string) (vlanDel
 		}
 		sc = nil
 	}
-	return vlanDelivery{removes: switchletCapable(sc, api.SwitchConfigCapabilityVLANOwnership), config: sc}, nil
+	return vlanDelivery{removes: switchletCapable(sc, api.SwitchConfigCapabilityVLANOwnership), config: sc, paused: sw.Spec.Paused}, nil
 }
 
 // vlanWritePath names, in messages, what cannot remove a member (!removes).
@@ -85,10 +88,12 @@ func (d vlanDelivery) memberGone(v *api.SwitchVLAN, port string) bool {
 }
 
 // vlanApplied reports whether the switchlet applied the current generation of
-// a SwitchVLAN.
+// a SwitchVLAN. A hold of the next SwitchConfig sets Compiled to False, but
+// does not undo that.
 func vlanApplied(v *api.SwitchVLAN) bool {
 	c := meta.FindStatusCondition(v.Status.Conditions, ConditionApplied)
-	return c != nil && c.ObservedGeneration == v.Generation && c.Status == metav1.ConditionTrue && meta.IsStatusConditionTrue(v.Status.Conditions, ConditionCompiled)
+	return c != nil && c.ObservedGeneration == v.Generation && c.Status == metav1.ConditionTrue &&
+		(meta.IsStatusConditionTrue(v.Status.Conditions, ConditionCompiled) || heldBack(v) != "")
 }
 
 // reported returns the members that the switchlet read back for v, and
@@ -120,15 +125,14 @@ func (d vlanDelivery) reported(v *api.SwitchVLAN) (members []string, ok bool) {
 
 // drainState reports how far the switchlet is with the current generation of a
 // SwitchVLAN: done once it applied it and reported the VLAN, failed when the
-// SwitchConfig compiler left that generation out, which waiting does not
-// change. A Secret that cannot be read holds the whole SwitchConfig back and
-// says nothing about the SwitchVLAN: the drain goes on once it can be read,
-// and intentDrainTimeout bounds the wait.
+// SwitchConfig compiler left this SwitchVLAN out, which waiting does not
+// change. Only that ends the wait (Held is False). While the whole
+// SwitchConfig is held back, for whatever reason, Compiled can be False as
+// well, but that says nothing about the SwitchVLAN: the drain goes on once the
+// hold ends. Anything unknown is pending too; intentDrainTimeout bounds every
+// wait.
 func (d vlanDelivery) drainState(v *api.SwitchVLAN) vlanDrain {
-	if c := meta.FindStatusCondition(v.Status.Conditions, ConditionCompiled); c != nil && c.ObservedGeneration == v.Generation && c.Status == metav1.ConditionFalse {
-		if c.Reason == compiledReasonSecretReadFailed {
-			return drainPending
-		}
+	if c := vlanHeld(v); c != nil && c.Status == metav1.ConditionFalse {
 		return drainFailed
 	}
 	if vlanApplied(v) {
@@ -137,6 +141,18 @@ func (d vlanDelivery) drainState(v *api.SwitchVLAN) vlanDrain {
 		}
 	}
 	return drainPending
+}
+
+// waitCause says, for messages, why the SwitchVLAN does not reach the switch
+// for now, or "".
+func (d vlanDelivery) waitCause(v *api.SwitchVLAN) string {
+	if why := heldBack(v); why != "" {
+		return "the SwitchConfig of the switch is held back: " + why
+	}
+	if d.paused {
+		return "the Switch is paused, spec.paused: its switchlet starts no new generation"
+	}
+	return ""
 }
 
 // switchletVLANsChanged passes the SwitchConfig updates that can prove that

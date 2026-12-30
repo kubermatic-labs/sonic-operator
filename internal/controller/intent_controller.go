@@ -216,6 +216,8 @@ type IntentCompiler struct {
 	// released SwitchVLAN or a placeholder (see config/intent-products). It
 	// is only named in messages.
 	ReleaseGroup string
+	// drainTimeout replaces intentDrainTimeout in tests.
+	drainTimeout time.Duration
 }
 
 // sameVLANProductSpec compares two specs of a produced SwitchVLAN without
@@ -1578,6 +1580,9 @@ func releaseAnnotations(owner intentOwner, v *api.SwitchVLAN, group string) map[
 		"Remove the VLAN from the switch, then delete this object (with config/intent-products installed, only members of the group %s may); until then its VLAN ID is not allocated again and its ports cannot be attached to another Subnet. "+
 		"While the %s exists and this object is unchanged, it takes the object back when the switch is in its VPC again",
 		owner.kind, owner.obj.GetName(), owner.obj.GetUID(), v.Spec.VLANID, strings.Join(members, ","), v.Spec.SwitchRef.Name, group, owner.kind)
+	if why := heldBack(v); why != "" && !owner.obj.GetDeletionTimestamp().IsZero() {
+		annotations[IntentReleasedAnnotation] += fmt.Sprintf(". The SwitchConfig of switch %s was held back while the %s was deleted, so the switch may not have removed the ports: %s", v.Spec.SwitchRef.Name, owner.kind, why)
+	}
 	annotations[IntentReleasedByAnnotation] = releasedBy(owner.kind, owner.obj)
 	return annotations
 }

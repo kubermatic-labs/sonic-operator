@@ -13,7 +13,10 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
@@ -136,12 +139,32 @@ func TestMemberGoneOnASwitchletSwitch(t *testing.T) {
 	if ok, drain := gone(func(*api.SwitchVLAN, *api.SwitchConfig) {}); !ok || drain != drainDone {
 		t.Fatalf("baseline: %v %v", ok, drain)
 	}
-	for reason, want := range map[string]vlanDrain{compiledReasonSecretReadFailed: drainPending, compiledReasonConflict: drainFailed} {
+	for name, tt := range map[string]struct {
+		held       metav1.ConditionStatus
+		generation int64
+		gone       bool
+		want       vlanDrain
+	}{
+		"left out":                       {metav1.ConditionFalse, 4, false, drainFailed},
+		"an earlier generation left out": {metav1.ConditionFalse, 3, false, drainPending},
+		"held, applied before":           {metav1.ConditionTrue, 4, true, drainDone},
+		"an earlier generation held":     {metav1.ConditionTrue, 3, false, drainPending},
+		"written by an earlier manager":  {"", 0, false, drainPending},
+	} {
 		if ok, drain := gone(func(v *api.SwitchVLAN, _ *api.SwitchConfig) {
-			v.Status.Conditions[0].Status, v.Status.Conditions[0].Reason = metav1.ConditionFalse, reason
-		}); ok || drain != want {
-			t.Errorf("not compiled, %s: gone %v, drain %v, want %v", reason, ok, drain, want)
+			v.Status.Conditions[0].Status = metav1.ConditionFalse
+			if tt.held != "" {
+				v.Status.Conditions = append(v.Status.Conditions, metav1.Condition{Type: api.SwitchVLANConditionHeld, Status: tt.held, ObservedGeneration: tt.generation})
+			}
+		}); ok != tt.gone || drain != tt.want {
+			t.Errorf("not compiled, %s: gone %v, drain %v, want %v", name, ok, drain, tt.want)
 		}
+	}
+	if ok, drain := gone(func(v *api.SwitchVLAN, _ *api.SwitchConfig) {
+		v.Status.Conditions[0].Status, v.Status.Conditions[1].ObservedGeneration = metav1.ConditionFalse, 3
+		v.Status.Conditions = append(v.Status.Conditions, metav1.Condition{Type: api.SwitchVLANConditionHeld, Status: metav1.ConditionTrue, ObservedGeneration: 4})
+	}); ok || drain != drainPending {
+		t.Errorf("held before it was applied: gone %v, drain %v", ok, drain)
 	}
 	if ok, _ := gone(func(_ *api.SwitchVLAN, sc *api.SwitchConfig) {
 		sc.Status.VLANs.Items[1].Members = []api.SwitchVLANObservedMember{{InterfaceName: "Ethernet00"}, {InterfaceName: "Ethernet4"}}
@@ -185,6 +208,60 @@ func TestMemberGoneOnASwitchletSwitch(t *testing.T) {
 	if ok, _ := gone(func(v *api.SwitchVLAN, _ *api.SwitchConfig) { v.DeletionTimestamp = ptrTo(metav1.Now()) }); ok {
 		t.Error("gone from a SwitchVLAN that is being deleted")
 	}
+}
+
+// A hold of the whole SwitchConfig, whatever its reason, does not end the
+// drain of a SwitchVLAN; being left out itself does, also during a hold and
+// also for the same reason.
+func TestDrainTellsAHoldFromASwitchVLANLeftOut(t *testing.T) {
+	scheme := vlanDeliveryScheme(t)
+	sw := &api.Switch{ObjectMeta: metav1.ObjectMeta{Name: "leaf-7", UID: "leaf-7-uid"}}
+	vlan := func(name string, id uint32, port string) *api.SwitchVLAN {
+		v := &api.SwitchVLAN{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID("uid-" + name), Generation: 1}, Spec: api.SwitchVLANSpec{
+			SwitchRef: api.SwitchVLANReference{Name: sw.Name}, VLANID: id, ManagementPolicy: api.VLANManagementPolicyManage, ReconcilePolicy: api.VLANReconcilePolicyOwned}}
+		if port != "" {
+			v.Spec.Members = []api.SwitchVLANMember{{InterfaceName: port, TaggingMode: "tagged"}}
+		}
+		return v
+	}
+	// The port channel is not declared: NotRepresentable by itself.
+	names := []string{"good", "bad-member", "contested-a", "contested-b"}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(sw, &api.SwitchVLAN{}, &api.SwitchConfig{}).
+		WithObjects(sw, vlan("good", 10, ""), vlan("bad-member", 11, "PortChannel9"), vlan("contested-a", 12, ""), vlan("contested-b", 12, "")).Build()
+	r := &SwitchConfigReconciler{Client: c, APIReader: c}
+	check := func(when string, held bool) {
+		t.Helper()
+		for _, name := range names {
+			v := &api.SwitchVLAN{}
+			if err := c.Get(t.Context(), client.ObjectKey{Name: name}, v); err != nil {
+				t.Fatal(err)
+			}
+			want := drainFailed
+			if name == "good" {
+				want = drainPending
+			}
+			if got := (vlanDelivery{removes: true}).drainState(v); got != want {
+				t.Errorf("%s, %s: drain %v, want %v: %+v", when, name, got, want, v.Status.Conditions)
+			}
+			if got := heldBack(v) != ""; got != (held && name == "good") {
+				t.Errorf("%s, %s: held %v", when, name, got)
+			}
+		}
+	}
+	for _, reason := range []string{compiledReasonTooLarge, compiledReasonNotRepresentable, compiledReasonConflict, "AReasonAddedLater"} {
+		sources, err := r.listSources(t.Context(), sw.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.reject(t.Context(), sw, sources, compileSwitchConfig(1, sources, r.resolveSecret(t.Context())), &api.SwitchConfig{}, reason, "nothing is written"); err != nil {
+			t.Fatal(err)
+		}
+		check(reason, true)
+	}
+	if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(sw)}); err != nil {
+		t.Fatal(err)
+	}
+	check("written", false)
 }
 
 // Whether members are removed is decided per switch, by what its switchlet
