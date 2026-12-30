@@ -18,6 +18,7 @@ const (
 	importNoObject   = "it belongs to no object that could be imported; the row it refers to may be missing"
 	importNotSet     = "the object for this row does not set it, and leaves it as it is"
 	importAdminField = "a SwitchInterface manages the admin state only with the annotation sonic.k8c.io/manage-admin-state, which acts even with managementPolicy Observe; set adminState and the annotation yourself if the operator should manage it"
+	importImageZone  = "it is the time zone that every SONiC image sets; set timeZone of a SwitchSystem yourself if the operator should manage it"
 	importHidden     = "the reason names a value and is withheld"
 	importUnknown    = "the switchlet does not know this table, so its keys and field names could be secrets; on the switch, sonic-db-cli CONFIG_DB KEYS 'TABLE|*' lists the rows"
 )
@@ -140,7 +141,7 @@ func importDefaultReason(table, field string) string {
 	if table == "DEVICE_METADATA" {
 		return importNoTable // a SwitchBGP writes it only in a mode that no SwitchConfig carries
 	}
-	known := slices.Contains([]string{"NTP", "NTP_SERVER", "SNMP", "SNMP_COMMUNITY", "SNMP_USER", "MGMT_INTERFACE"}, table)
+	known := slices.Contains([]string{"NTP", "NTP_SERVER", "SNMP", "SNMP_COMMUNITY", "SNMP_USER", "MGMT_INTERFACE", "SYSLOG_SERVER", "DNS_NAMESERVER"}, table)
 	for _, kind := range ImportedKinds() {
 		allowed, writes := networkKindFields[kind][table]
 		if !writes {
