@@ -6,6 +6,7 @@ package sonic
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -53,6 +54,7 @@ func TestBreakoutApplyStopsAtForeignRows(t *testing.T) {
 			{"PORT_QOS_MAP|Ethernet0", map[string]string{"tc_to_queue_map": "CUSTOM"}},
 			{"BUFFER_PG|Ethernet0|0", map[string]string{"profile": "custom"}},
 			{"BUFFER_PG|Ethernet0|6", map[string]string{"profile": "pg_lossless_100000_5m_profile"}},
+			{"BUFFER_PG|Ethernet0|3-4", map[string]string{"profile": "pg_lossless_100000_300m_profile"}},
 			{"PORT_QOS_MAP|Ethernet0", nil},
 			{"PORT|Ethernet0", map[string]string{"description": "changed"}},
 			{"PORT|Ethernet99", map[string]string{"lanes": "99", "description": "Ethernet0"}},
@@ -66,6 +68,7 @@ func TestBreakoutApplyStopsAtForeignRows(t *testing.T) {
 			{"VLAN_MEMBER|Vlan100|Ethernet1", map[string]string{"tagging_mode": "tagged"}},
 			{"PORT_QOS_MAP|Ethernet2", map[string]string{"tc_to_queue_map": "CUSTOM"}},
 			{"BUFFER_PG|Ethernet2|6", map[string]string{"profile": "pg_lossless_25000_5m_profile"}},
+			{"BUFFER_PG|Ethernet2|3-4", map[string]string{"profile": "pg_lossless_25000_300m_profile"}},
 			{"CABLE_LENGTH|AZURE", map[string]string{"Ethernet3": "40m"}},
 		}},
 	} {
@@ -184,7 +187,7 @@ func TestBreakoutRestoreFinishes(t *testing.T) {
 	db := newVLANRedis(t)
 	unfinished := func(t *testing.T, r *breakoutRun, want ...string) {
 		t.Helper()
-		err := r.restore(t)
+		err := r.soon(func() error { return r.restore(t) })
 		r.refused(t, err, r.sw.Running(t), want...)
 		if _, err := os.Stat(filepath.Join(r.txn, breakoutProgressFile)); err != nil {
 			t.Fatalf("the progress is forgotten: %v", err)
@@ -257,7 +260,7 @@ func TestBreakoutVerifyNeedsPortState(t *testing.T) {
 	}
 	s.orch.must(s.orch.dbs["STATE_DB"].HDel(ctx, "PORT_TABLE|Ethernet1", "state"))
 	s.orch.must(s.orch.dbs["STATE_DB"].HSet(ctx, "PORT_TABLE|Ethernet1", "NPU_SI_SETTINGS_SYNC_STATUS", "NPU_SI_SETTINGS_DEFAULT"))
-	if err := l.m.VerifyPortBreakout(ctx); err == nil || !strings.Contains(err.Error(), "STATE_DB has no PORT_TABLE|Ethernet1 with state=ok") {
+	if err := s.soon(func() error { return l.m.VerifyPortBreakout(ctx) }); err == nil || !strings.Contains(err.Error(), "STATE_DB has no PORT_TABLE|Ethernet1 with state=ok") {
 		t.Fatal(err)
 	}
 }
@@ -274,7 +277,7 @@ func TestBreakoutRestoreAfterSwssRestart(t *testing.T) {
 				oids := decodePoint(t, r.snapshot).Change.OIDs
 				if after == 4 {
 					r.orch.removal = -1
-					if err := r.restore(t); err == nil {
+					if err := r.soon(func() error { return r.restore(t) }); err == nil {
 						t.Fatal("restored although the ports are still there")
 					}
 					progress, err := breakoutProgressStore{dir: r.txn}.read()
@@ -338,7 +341,7 @@ func TestBreakoutRestoreForgetsOIDsOfAnotherBoot(t *testing.T) {
 	r.orch.must(r.orch.dbs["COUNTERS_DB"].HDel(t.Context(), "COUNTERS_PORT_NAME_MAP", "Ethernet1"))
 	r.orch.must(r.orch.dbs["COUNTERS_DB"].HSet(t.Context(), "COUNTERS_PORT_NAME_MAP", "Ethernet0", old))
 	r.orch.removal = -1
-	err := r.restore(t)
+	err := r.soon(func() error { return r.restore(t) })
 	if err == nil || !strings.Contains(err.Error(), "restart swss (systemctl restart swss)") || strings.Contains(err.Error(), "reboot the switch") {
 		t.Fatalf("the report does not name what helps: %v", err)
 	}
@@ -363,7 +366,7 @@ func TestBreakoutWayOut(t *testing.T) {
 			r := startBreakout(t, db, breakoutTestDB(), splitEthernet0())
 			r.apply(t, len(r.steps))
 			r.orch.removal = -1
-			err := r.restore(t)
+			err := r.soon(func() error { return r.restore(t) })
 			for _, want := range []string{"reboot the switch: /etc/sonic/config_db.json has the previous ports", "drops every other change of CONFIG_DB on the switch that is not saved", "do not run config save"} {
 				if err == nil || !strings.Contains(err.Error(), want) {
 					t.Fatalf("the report does not say %q: %v", want, err)
@@ -483,6 +486,29 @@ func TestBreakoutWaitsForTheStartOfSONiC(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+	t.Run("port not set up", func(t *testing.T) {
+		s := newBreakoutSwitch(t, db, breakoutTestDB())
+		s.orch.late = 1_000_000 // From here on the admin state of the netdev stays.
+		found := s.sw.Running(t)
+		s.orch.must(s.orch.dbs["STATE_DB"].HSet(t.Context(), "PORT_TABLE|Ethernet0", "admin_status", "down"))
+		notReady(t, snapshot(t, s, splitEthernet0()), "portmgrd has not set Ethernet0 up")
+		if got := s.sw.Running(t); got != found {
+			t.Fatalf("written although the breakout was not ready:\n%s", got)
+		}
+		// Up without a link.
+		s.orch.must(s.orch.dbs["STATE_DB"].HSet(t.Context(), "PORT_TABLE|Ethernet0", "admin_status", "up", "netdev_oper_status", "down"))
+		if err := snapshot(t, s, splitEthernet0()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("one port up, the others down", func(t *testing.T) {
+		config := splitDB()
+		config["PORT|Ethernet1"]["admin_status"] = "up"
+		s := newBreakoutSwitch(t, db, config)
+		if err := snapshot(t, s, mergeEthernet0()); err != nil {
+			t.Fatal(err)
+		}
+	})
 	for name, mtu := range map[string]string{"with an MTU": "9000", "without an MTU": ""} {
 		t.Run("all ports down "+name, func(t *testing.T) {
 			config := splitDB()
@@ -499,6 +525,9 @@ func TestBreakoutWaitsForTheStartOfSONiC(t *testing.T) {
 			s.orch.late = 1_000_000 // From here on the MTU of the netdev stays.
 			s.orch.must(s.orch.dbs["STATE_DB"].HSet(t.Context(), "PORT_TABLE|Ethernet2", "mtu", "1500"))
 			notReady(t, snapshot(t, s, mergeEthernet0()), "portmgrd has not configured Ethernet2")
+			if err := snapshot(t, s, mergeEthernet0()); strings.Contains(err.Error(), "set mtu in PORT|Ethernet2") != (mtu == "") {
+				t.Fatalf("the hint to set the MTU: %v", err)
+			}
 			s.orch.must(s.orch.dbs["STATE_DB"].HSet(t.Context(), "PORT_TABLE|Ethernet2", "mtu", cmp.Or(mtu, "9100")))
 			if err := snapshot(t, s, mergeEthernet0()); err != nil {
 				t.Fatal(err)
@@ -531,6 +560,37 @@ func TestBreakoutRestoreWithLostProgressReportsPortsDown(t *testing.T) {
 		}
 		r.refused(t, r.restore(t), r.sw.Running(t), "PORT|Ethernet0 was admin up")
 	})
+	t.Run("port put back by hand", func(t *testing.T) {
+		r := startBreakout(t, db, breakoutTestDB(), splitEthernet0())
+		r.apply(t, 3)
+		if err := os.Remove(path(r)); err != nil {
+			t.Fatal(err)
+		}
+		for field, value := range breakoutTestDB()["PORT|Ethernet0"] {
+			r.set(t, "PORT|Ethernet0", field, value)
+		}
+		r.orch.tick()
+		r.refused(t, r.restore(t), r.sw.Running(t), path(r)+" is lost", "Put CABLE_LENGTH|AZURE, PORT_QOS_MAP|Ethernet0 back")
+		r.set(t, "CABLE_LENGTH|AZURE", "Ethernet0", "5m")
+		for _, key := range []string{"PORT_QOS_MAP|Ethernet0", "BUFFER_PG|Ethernet0|3-4"} {
+			for field, value := range breakoutTestDB()[key] {
+				r.set(t, key, field, value)
+			}
+		}
+		r.restored(t)
+	})
+	t.Run("one of four ports put back by hand", func(t *testing.T) {
+		r := startBreakout(t, db, splitDB(), mergeEthernet0())
+		r.apply(t, 3)
+		if err := os.Remove(path(r)); err != nil {
+			t.Fatal(err)
+		}
+		for field, value := range splitDB()["PORT|Ethernet0"] {
+			r.set(t, "PORT|Ethernet0", field, value)
+		}
+		r.orch.tick()
+		r.refused(t, r.restore(t), r.sw.Running(t), "PORT|Ethernet1, PORT|Ethernet2, PORT|Ethernet3")
+	})
 	t.Run("nothing written", func(t *testing.T) {
 		r := startBreakout(t, db, breakoutTestDB(), splitEthernet0())
 		if err := os.Remove(path(r)); err != nil {
@@ -538,4 +598,43 @@ func TestBreakoutRestoreWithLostProgressReportsPortsDown(t *testing.T) {
 		}
 		r.restored(t)
 	})
+}
+
+// buffermgrd learns the speed and the cable length of a new port one after the
+// other. For a moment its row has the speed the old port of that name had. The
+// rollback does not take that for a foreign row.
+func TestBreakoutRestoreAcceptsProfileOfTheOldSpeed(t *testing.T) {
+	r := startBreakout(t, newVLANRedis(t), breakoutTestDB(), splitEthernet0())
+	r.apply(t, len(r.steps))
+	r.set(t, "BUFFER_PG|Ethernet0|3-4", "profile", "pg_lossless_100000_5m_profile")
+	r.restored(t)
+}
+
+// A default row of an old port that the rollback could not put back stops it
+// while the new ports are still in place, not only after it deleted them.
+func TestBreakoutRestoreStopsBeforeTheDeleteAtForeignOldDefaults(t *testing.T) {
+	db := newVLANRedis(t)
+	r := startBreakout(t, db, splitDB(), mergeEthernet0())
+	r.apply(t, len(r.steps))
+	r.set(t, "PORT_QOS_MAP|Ethernet1", "tc_to_queue_map", "CUSTOM")
+	r.refused(t, r.restore(t), r.sw.Running(t), "PORT_QOS_MAP|Ethernet1 has other content", "the new ports Ethernet0 are still in place")
+	if err := db.Del(t.Context(), "PORT_QOS_MAP|Ethernet1").Err(); err != nil {
+		t.Fatal(err)
+	}
+	r.restored(t)
+}
+
+// If the time of the transaction ends first, the report does not claim that
+// the whole limit of the wait has passed.
+func TestBreakoutReportsHowLongItWaited(t *testing.T) {
+	r := startBreakout(t, newVLANRedis(t), breakoutTestDB(), splitEthernet0())
+	r.timing.stop, r.timing.removal, r.timing.converge = time.Hour, time.Hour, time.Hour
+	r.orch.late = 1_000_000
+	r.apply(t, 1)
+	ctx, cancel := context.WithTimeout(txn.Within(t.Context()), 200*time.Millisecond)
+	defer cancel()
+	if err := r.steps[1](ctx); err == nil || !strings.Contains(err.Error(), "has not shut the ports down within ") || strings.Contains(err.Error(), "1h") {
+		t.Fatal(err)
+	}
+	r.orch.late = 0
 }

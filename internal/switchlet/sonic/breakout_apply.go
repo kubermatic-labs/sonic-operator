@@ -271,10 +271,10 @@ func (m *SonicBackend) breakoutRemains(ctx context.Context, p *breakoutPlatform,
 const portmgrdDefaultMTU = "9100"
 
 // checkBreakoutStarted checks that SONiC has finished its start: the ports are
-// initialized, and portmgrd, which has to remove them, works. It can start some
-// seconds after the ports are initialized. For ports that are up,
-// breakoutAwaitShutdown checks portmgrd. If all are down, their MTU in STATE_DB
-// tells: that is the MTU of the netdev, and portmgrd sets it.
+// initialized, and portmgrd, which has to remove them, has started. It can start
+// some seconds after the ports are initialized. STATE_DB tells: it has the admin
+// state and the MTU of the netdev, and portmgrd sets both. The admin state is up
+// also without a link. If all ports are down, only the MTU tells.
 func (m *SonicBackend) checkBreakoutStarted(ctx context.Context, before vlanChangeDB) error {
 	if m.verifyBreakoutRuntime != nil {
 		return nil
@@ -286,20 +286,30 @@ func (m *SonicBackend) checkBreakoutStarted(ctx context.Context, before vlanChan
 	if n == 0 {
 		return fmt.Errorf("SONiC has not finished initializing the ports (APPL_DB has no PORT_TABLE:PortInitDone)")
 	}
-	if len(breakoutPortsUp(before)) > 0 {
+	if up := breakoutPortsUp(before); len(up) > 0 {
+		for _, name := range up {
+			state, err := m.breakoutDB("STATE_DB").HGet(ctx, "PORT_TABLE|"+name, "admin_status").Result()
+			if err != nil && !errors.Is(err, redis.Nil) {
+				return err
+			}
+			if state != "up" {
+				return fmt.Errorf("portmgrd has not set %s up: STATE_DB PORT_TABLE|%s has admin_status %q. Check that portmgrd runs (docker exec swss supervisorctl status)", name, name, state)
+			}
+		}
 		return nil
 	}
 	for _, name := range breakoutPortNames(before) {
-		want := before["PORT|"+name]["mtu"]
+		want, hint := before["PORT|"+name]["mtu"], ""
 		if want == "" {
 			want = portmgrdDefaultMTU
+			hint = fmt.Sprintf(". CONFIG_DB PORT|%s has no mtu. If it was removed, portmgrd keeps the previous one: set mtu in PORT|%s", name, name)
 		}
 		mtu, err := m.breakoutDB("STATE_DB").HGet(ctx, "PORT_TABLE|"+name, "mtu").Result()
 		if err != nil && !errors.Is(err, redis.Nil) {
 			return err
 		}
 		if mtu != want {
-			return fmt.Errorf("portmgrd has not configured %s: STATE_DB PORT_TABLE|%s has mtu %q, not %q. Check that portmgrd runs (docker exec swss supervisorctl status)", name, name, mtu, want)
+			return fmt.Errorf("portmgrd has not configured %s: STATE_DB PORT_TABLE|%s has mtu %q, not %q. Check that portmgrd runs (docker exec swss supervisorctl status)%s", name, name, mtu, want, hint)
 		}
 	}
 	return nil
@@ -317,7 +327,7 @@ func breakoutPortsUp(target vlanChangeDB) []string {
 // portmgrd has subscribed to CONFIG_DB and will be told that the ports are
 // deleted.
 func (m *SonicBackend) breakoutAwaitShutdown(ctx context.Context, before vlanChangeDB) error {
-	limit := m.breakoutTimes().stop
+	limit, start := m.breakoutTimes().stop, time.Now()
 	if err := m.breakoutPoll(ctx, limit, func() (bool, error) {
 		for _, name := range breakoutPortsUp(before) {
 			state, err := m.breakoutDB("APPL_DB").HGet(ctx, "PORT_TABLE:"+name, "admin_status").Result()
@@ -330,7 +340,7 @@ func (m *SonicBackend) breakoutAwaitShutdown(ctx context.Context, before vlanCha
 		}
 		return true, nil
 	}); err != nil {
-		return fmt.Errorf("SONiC has not shut the ports down within %s, so it would not remove them either: %w. Check that portmgrd and orchagent run (docker exec swss supervisorctl status)", limit.Round(time.Millisecond), err)
+		return fmt.Errorf("SONiC has not shut the ports down within %s, so it would not remove them either: %w. Check that portmgrd and orchagent run (docker exec swss supervisorctl status)", breakoutWaited(ctx, start, limit), err)
 	}
 	return nil
 }
@@ -368,6 +378,7 @@ func (m *SonicBackend) remindBreakoutRemoval(ctx context.Context, names []string
 // PORT rows are deleted.
 func (m *SonicBackend) waitBreakoutRemoval(ctx context.Context, p *breakoutPlatform, names []string, oids map[string][]string, limit time.Duration) error {
 	var last string
+	start := time.Now()
 	remind := m.breakoutTimes().remind
 	next := time.Now().Add(remind)
 	err := m.breakoutPoll(ctx, limit, func() (bool, error) {
@@ -388,19 +399,29 @@ func (m *SonicBackend) waitBreakoutRemoval(ctx context.Context, p *breakoutPlatf
 		return nil
 	}
 	if last != "" {
-		return fmt.Errorf("SONiC has not removed these ports within %s: %s", limit.Round(time.Millisecond), last)
+		return fmt.Errorf("SONiC has not removed these ports within %s: %s", breakoutWaited(ctx, start, limit), last)
 	}
-	return fmt.Errorf("SONiC's removal of %s could not be checked within %s: %w", strings.Join(names, ", "), limit.Round(time.Millisecond), err)
+	return fmt.Errorf("SONiC's removal of %s could not be checked within %s: %w", strings.Join(names, ", "), breakoutWaited(ctx, start, limit), err)
 }
 
 // waitBreakoutRuntime waits until SONiC runs exactly the ports of target.
 func (m *SonicBackend) waitBreakoutRuntime(ctx context.Context, p *breakoutPlatform, target vlanChangeDB, limit time.Duration) error {
+	start := time.Now()
 	if err := m.breakoutPoll(ctx, limit, func() (bool, error) {
 		return true, m.checkBreakoutRuntime(ctx, p, target)
 	}); err != nil {
-		return fmt.Errorf("SONiC does not run the ports of CONFIG_DB within %s: %w", limit.Round(time.Millisecond), err)
+		return fmt.Errorf("SONiC does not run the ports of CONFIG_DB within %s: %w", breakoutWaited(ctx, start, limit), err)
 	}
 	return nil
+}
+
+// breakoutWaited is how long a wait that began at start lasted, for its report:
+// limit, or less if the time of the caller ended first.
+func breakoutWaited(ctx context.Context, start time.Time, limit time.Duration) time.Duration {
+	if ctx.Err() != nil {
+		limit = min(limit, time.Since(start))
+	}
+	return limit.Round(time.Millisecond)
 }
 
 var errBreakoutPollLimit = errors.New("time limit reached")
@@ -432,7 +453,7 @@ func (m *SonicBackend) breakoutPoll(ctx context.Context, limit time.Duration, do
 }
 
 // breakoutWithoutLossless returns the default rows without buffermgrd's.
-func breakoutWithoutLossless(defaults vlanChangeDB, lossless breakoutLosslessGroups) vlanChangeDB {
+func breakoutWithoutLossless(defaults vlanChangeDB, lossless breakoutLosslessRows) vlanChangeDB {
 	out := maps.Clone(defaults)
 	maps.DeleteFunc(out, lossless.row)
 	return out
@@ -440,7 +461,7 @@ func breakoutWithoutLossless(defaults vlanChangeDB, lossless breakoutLosslessGro
 
 // breakoutMissingDefaults returns the rows of want (of a CABLE_LENGTH row the
 // fields) that db does not have. buffermgrd's rows do not count.
-func breakoutMissingDefaults(db, want vlanChangeDB, lossless breakoutLosslessGroups) vlanChangeDB {
+func breakoutMissingDefaults(db, want vlanChangeDB, lossless breakoutLosslessRows) vlanChangeDB {
 	missing := vlanChangeDB{}
 	for key, fields := range breakoutWithoutLossless(want, lossless) {
 		if !breakoutCableRow(key) {
@@ -465,7 +486,7 @@ func breakoutMissingDefaults(db, want vlanChangeDB, lossless breakoutLosslessGro
 // breakoutPresentDefaults lists the rows of want (of a CABLE_LENGTH row the
 // fields) that db holds with other content. Rows buffermgrd writes itself do
 // not count.
-func breakoutPresentDefaults(db, want vlanChangeDB, lossless breakoutLosslessGroups) []string {
+func breakoutPresentDefaults(db, want vlanChangeDB, lossless breakoutLosslessRows) []string {
 	var out []string
 	for _, key := range slices.Sorted(maps.Keys(want)) {
 		if breakoutCableRow(key) {
@@ -487,7 +508,7 @@ func breakoutPresentDefaults(db, want vlanChangeDB, lossless breakoutLosslessGro
 // breakoutDefaultScope) into the ones that go with the ports, which are the
 // rows the breakout created, unchanged, and buffermgrd's, and the others,
 // which somebody else wrote.
-func breakoutOwnDefaults(scope vlanChangeDB, ports []string, created vlanChangeDB, lossless breakoutLosslessGroups) (own vlanChangeDB, foreign []string) {
+func breakoutOwnDefaults(scope vlanChangeDB, ports []string, created vlanChangeDB, lossless breakoutLosslessRows) (own vlanChangeDB, foreign []string) {
 	own = vlanChangeDB{}
 	for _, key := range slices.Sorted(maps.Keys(scope)) {
 		fields := scope[key]

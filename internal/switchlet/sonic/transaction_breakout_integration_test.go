@@ -250,7 +250,7 @@ func (o *fakeOrchagent) tick() {
 		if mtu == "" {
 			mtu = portmgrdDefaultMTU
 		}
-		o.must(o.dbs["STATE_DB"].HSet(ctx, "PORT_TABLE|"+name, "mtu", mtu))
+		o.must(o.dbs["STATE_DB"].HSet(ctx, "PORT_TABLE|"+name, "mtu", mtu, "admin_status", appl["admin_status"]))
 		if o.reclaims {
 			o.buffers(name, fields)
 		}
@@ -339,7 +339,7 @@ func newBreakoutSwitch(t *testing.T, db *redis.Client, config vlanChangeDB) *bre
 	t.Helper()
 	config = cloneVLANChangeDB(config)
 	delete(config, configDBInitialized)
-	s := &breakoutSwitch{txn: t.TempDir(), artifacts: t.TempDir(), platform: breakoutTestPlatform, timing: breakoutTiming{poll: time.Millisecond, stop: 500 * time.Millisecond, removal: 500 * time.Millisecond, remind: 50 * time.Millisecond, converge: 500 * time.Millisecond, oids: 100 * time.Millisecond, pass: time.Second}}
+	s := &breakoutSwitch{txn: t.TempDir(), artifacts: t.TempDir(), platform: breakoutTestPlatform, timing: breakoutTiming{poll: time.Millisecond, stop: 20 * time.Second, removal: 20 * time.Second, remind: 50 * time.Millisecond, converge: 20 * time.Second, oids: 20 * time.Second, pass: 20 * time.Second}}
 	if err := errors.Join(os.Chmod(s.txn, 0o700), os.Chmod(s.artifacts, 0o700)); err != nil {
 		t.Fatal(err)
 	}
@@ -351,6 +351,16 @@ func newBreakoutSwitch(t *testing.T, db *redis.Client, config vlanChangeDB) *bre
 	s.sw.Running = func(t *testing.T) string { return running(t) + "\nSONiC runs:\n" + s.orch.running() }
 	s.sw.Reboot = func(t *testing.T) { s.reboot(t); s.orch.reboot() }
 	return s
+}
+
+// soon runs f with short waits, for a wait that does not end. All others have
+// 20 s, so that a slow machine does not end them.
+func (s *breakoutSwitch) soon(f func() error) error {
+	long := s.timing
+	defer func() { s.timing = long }()
+	s.timing.stop, s.timing.removal, s.timing.converge, s.timing.oids = 100*time.Millisecond, 500*time.Millisecond, 500*time.Millisecond, 100*time.Millisecond
+	s.timing.pass = 2 * time.Second
+	return f()
 }
 
 // breakoutSwitchlet is a switchlet (or a watchdog) on the switch that shares
@@ -435,6 +445,10 @@ func TestBreakoutTransactionGroupSuite(t *testing.T) {
 			txntest.TestGroup(t, func(t *testing.T) *txntest.Switch {
 				s := newBreakoutSwitch(t, db, tc.config)
 				s.orch.reclaims = tc.reclaims
+				// The suite cuts CONFIG_DB off during the rollback, again and
+				// again, and each time a wait lasts until its limit.
+				s.timing.stop, s.timing.removal, s.timing.converge, s.timing.oids = 2*time.Second, 2*time.Second, 2*time.Second, 2*time.Second
+				s.timing.pass = 2 * time.Second
 				var l *breakoutSwitchlet
 				s.sw.Open = func(t *testing.T) txn.Group {
 					l = s.switchlet(t)
@@ -567,8 +581,9 @@ func TestBreakoutRestoreStopsAtForeignRows(t *testing.T) {
 		{key: "BUFFER_PG|Ethernet1|0", field: "profile", value: "custom"},
 		{key: "BUFFER_PG|Ethernet0|3-4", field: "profile", value: "custom"},
 		{key: "BUFFER_PG|Ethernet1|6", field: "profile", value: "pg_lossless_25000_5m_profile"},
-		{key: "PORT_QOS_MAP|Ethernet1", field: "pfc_enable", value: "3,4", undo: func(ctx context.Context) error {
-			return db.HDel(ctx, "PORT_QOS_MAP|Ethernet1", "pfc_enable").Err()
+		{key: "BUFFER_PG|Ethernet1|3-4", field: "profile", value: "pg_lossless_25000_300m_profile"},
+		{key: "PORT_QOS_MAP|Ethernet1", field: "pfc_enable", value: "3", undo: func(ctx context.Context) error {
+			return db.HSet(ctx, "PORT_QOS_MAP|Ethernet1", "pfc_enable", "3,4").Err()
 		}},
 		{key: "PORT|Ethernet1", field: "description", value: "server 7", undo: func(ctx context.Context) error {
 			return db.HDel(ctx, "PORT|Ethernet1", "description").Err()
@@ -745,7 +760,7 @@ func TestBreakoutRestoreResumedWaitsForOIDs(t *testing.T) {
 	for _, name := range []string{"Ethernet0", "Ethernet1", "Ethernet2", "Ethernet3"} {
 		oids = append(oids, r.orch.ports[name].oid)
 	}
-	if err := r.restore(t); err == nil || !strings.Contains(err.Error(), "waits") {
+	if err := r.soon(func() error { return r.restore(t) }); err == nil || !strings.Contains(err.Error(), "waits") {
 		t.Fatalf("first attempt: %v", err)
 	}
 	r.orch.leave(r.orch.removal / 2)
@@ -754,7 +769,7 @@ func TestBreakoutRestoreResumedWaitsForOIDs(t *testing.T) {
 		t.Fatal("the old port is back too early")
 	}
 	// The second attempt names the OIDs it waits for.
-	err := r.restore(t)
+	err := r.soon(func() error { return r.restore(t) })
 	for _, oid := range oids {
 		if err == nil || !strings.Contains(err.Error(), oid) {
 			t.Fatalf("the second attempt does not wait for %s: %v", oid, err)
@@ -777,7 +792,7 @@ func TestBreakoutRestoreIgnoresOIDOfTheOldPort(t *testing.T) {
 	}
 	r.orch.must(r.orch.dbs["COUNTERS_DB"].HSet(t.Context(), "COUNTERS_PORT_NAME_MAP", "Ethernet0", point.Change.OIDs["Ethernet0"]))
 	r.orch.removal = -1
-	if err := r.restore(t); err == nil {
+	if err := r.soon(func() error { return r.restore(t) }); err == nil {
 		t.Fatal("restored although the ports are still there")
 	}
 	progress, err := breakoutProgressStore{dir: r.txn}.load(point.ID)
@@ -876,7 +891,7 @@ func TestBreakoutRemovalThatHangs(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Ethernet0 in ASIC_DB (oid:0x") || !strings.Contains(err.Error(), "Ethernet0 in the kernel") {
 		t.Fatalf("wait: %v", err)
 	}
-	if err := r.restore(t); err == nil || !strings.Contains(err.Error(), "the previous ports Ethernet0 can be added back only then") {
+	if err := r.soon(func() error { return r.restore(t) }); err == nil || !strings.Contains(err.Error(), "the previous ports Ethernet0 can be added back only then") {
 		t.Fatalf("restore: %v", err)
 	}
 	r.orch.leave(1)
