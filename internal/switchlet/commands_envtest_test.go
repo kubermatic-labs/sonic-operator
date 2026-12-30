@@ -44,6 +44,8 @@ type fakeCommander struct {
 	output    map[api.SwitchCommandName]string
 	block     map[api.SwitchCommandName]time.Duration
 	denied    map[api.SwitchCommandName]bool
+	// beforeRead: Import blocks before it has read the switch.
+	beforeRead bool
 	// boot is the switch's boot ID; empty reads as an error.
 	boot string
 }
@@ -80,6 +82,15 @@ func (f *fakeCommander) Run(ctx context.Context, req api.SwitchCommandRequest, o
 	}
 	_, err := io.WriteString(out, text)
 	return err
+}
+
+// Import runs like any request. What takes long comes after read, or, with
+// beforeRead, before it.
+func (f *fakeCommander) Import(ctx context.Context, read func(), out io.Writer) error {
+	if !f.beforeRead {
+		read()
+	}
+	return f.Run(ctx, api.SwitchCommandRequest{ID: "import", Command: api.SwitchCommandImport}, out)
 }
 
 func (f *fakeCommander) Observe(context.Context, swtypes.SwitchConfigEntry) (*swtypes.NetworkResult, error) {
@@ -585,6 +596,11 @@ func TestRebootRefusedDuringATransaction(t *testing.T) {
 			t.Fatal(err)
 		}
 		read := e.waitFor(tc.id + "-read")
+		// An import would describe what may be rolled back.
+		if err := e.issue(api.SwitchCommandRequest{ID: tc.id + "-import", Command: api.SwitchCommandImport}); err != nil {
+			t.Fatal(err)
+		}
+		imported := e.waitFor(tc.id + "-import")
 		if tc.applies {
 			s.applying.Unlock()
 		}
@@ -594,6 +610,9 @@ func TestRebootRefusedDuringATransaction(t *testing.T) {
 		}
 		if read.Phase != api.SwitchCommandSucceeded {
 			t.Fatalf("%s read: %+v", tc.id, read)
+		}
+		if imported.Phase != api.SwitchCommandRefused || imported.Reason != api.SwitchCommandReasonTransactionInFlight || !strings.Contains(imported.Message, tc.want) {
+			t.Fatalf("%s import: %+v", tc.id, imported)
 		}
 		if got := fc.runs(); strings.Join(got, ",") != tc.id+"-read" {
 			t.Fatalf("%s: ran %v", tc.id, got)
@@ -1534,4 +1553,76 @@ func TestForgedRunningRebootsDoNotFillRecord(t *testing.T) {
 	if e, err := newExecutedRecord(e.record).Lookup("legit"); err != nil || e == nil {
 		t.Fatalf("the legitimate Reboot was not recorded: %+v %v", e, err)
 	}
+}
+
+// An import keeps a generation from being applied while it reads the switch,
+// and no longer while it plans.
+func TestImportHoldsGenerationsOnlyWhileItReads(t *testing.T) {
+	e := newCommandEnv(t)
+	if err := e.admin.Create(t.Context(), &api.SwitchCommand{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: "leaf", OwnerReferences: owner(switchUID)}}); err != nil {
+		t.Fatal(err)
+	}
+	for id, reading := range map[string]bool{"reads": true, "plans": false} {
+		fc := &fakeCommander{beforeRead: reading, block: map[api.SwitchCommandName]time.Duration{api.SwitchCommandImport: 2 * time.Second}}
+		s, stop := e.startWith(fc, nopApplier{})
+		if err := e.issue(valid(api.SwitchCommandRequest{ID: id, Command: api.SwitchCommandImport})); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for len(fc.runs()) == 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("the import did not start")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		free := s.applying.TryLock()
+		if free {
+			s.applying.Unlock()
+		}
+		if free == reading {
+			t.Errorf("%s: a generation can be applied: %t", id, free)
+		}
+		if st := e.waitFor(id); st.Phase != api.SwitchCommandSucceeded {
+			t.Errorf("%s: %+v", id, st)
+		}
+		if !s.applying.TryLock() {
+			t.Errorf("%s: the lock is held after the import", id)
+		} else {
+			s.applying.Unlock()
+		}
+		stop()
+	}
+}
+
+// A claim holds generations back until it is finished, unlike an import.
+func TestClaimHoldsGenerations(t *testing.T) {
+	e, vlan := claimEnv(t)
+	var s *Switchlet
+	ran, free := false, false
+	claimer := &fakeClaimer{run: func(context.Context) error {
+		ran = true
+		if free = s.applying.TryLock(); free {
+			s.applying.Unlock()
+		}
+		return nil
+	}}
+	seen := getSwitchConfig(t, e.admin)
+	_, stop := e.startPrepared(&fakeCommander{}, nopApplier{}, func(c *Config) { c.Claimer = claimer }, func(started *Switchlet) {
+		s = started
+		if err := s.informer.GetStore().Add(seen); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := e.issue(valid(api.SwitchCommandRequest{ID: "r1", Command: api.SwitchCommandClaimVLANs, VLANs: []api.SwitchCommandVLAN{vlan}})); err != nil {
+		t.Fatal(err)
+	}
+	st := e.waitFor("r1")
+	stop()
+	if st.Phase != api.SwitchCommandSucceeded || !ran || free {
+		t.Fatalf("ran: %t, a generation could be applied: %t, %+v", ran, free, st)
+	}
+	if !s.applying.TryLock() {
+		t.Fatal("the lock is held after the claim")
+	}
+	s.applying.Unlock()
 }

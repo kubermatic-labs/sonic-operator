@@ -27,8 +27,8 @@ import (
 // command of the estimate. Raise them only with a measurement on a switch,
 // or once the switchlet checks EVPN peers together too.
 const (
-	maxEVPNSingleEntries = 8
-	maxL2VNIs            = 64
+	maxEVPNSingleEntries = swtypes.MaxEVPNSingleEntries
+	maxL2VNIs            = swtypes.MaxL2VNIs
 )
 
 // evpnUnsupported names what of the EVPN sections is over the limits above.

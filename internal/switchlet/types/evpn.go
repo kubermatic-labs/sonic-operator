@@ -16,3 +16,11 @@ type EVPNMappingSnapshot struct {
 	ImportRouteTargets []string `json:"importRouteTargets"`
 	ExportRouteTargets []string `json:"exportRouteTargets"`
 }
+
+// Limits of the EVPN entries of one generation: MaxEVPNSingleEntries for the
+// tunnel, its advertisement and the EVPN peers together, and MaxL2VNIs for
+// the mappings. The switchlet refuses a generation over them.
+const (
+	MaxEVPNSingleEntries = 8
+	MaxL2VNIs            = 64
+)

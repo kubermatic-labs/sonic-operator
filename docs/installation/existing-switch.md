@@ -253,8 +253,7 @@ see](/installation/first-switch#5-what-you-should-see), and on the switch
 ## 6. Take over configuration
 
 Until you create objects with `managementPolicy: Manage`, the switchlet
-configures nothing. What is on the switch stays there and is not imported into
-the cluster.
+configures nothing. What is on the switch stays there.
 
 - An object that describes what the switch already has **adopts** it. Deleting
   the object later leaves what was there before.
@@ -271,12 +270,97 @@ The admin state of a port is the exception to `managementPolicy`: it is set
 whenever the `SwitchInterface` has the annotation
 `sonic.k8c.io/manage-admin-state: "true"`, also with `Observe`.
 
-`kubectl sonic diff` compares the declared with the running configuration. It needs a
-switchlet with `--switchlet-commands`, which the script sets only if the manager runs
-with its own flag `--switchlet-commands`; without it the command times out. See
-[Operator commands](/usage/switchcommand).
+`kubectl sonic import` writes the objects for you, and `kubectl sonic diff` compares
+the declared with the running configuration. Both need a switchlet with `--switchlet-commands`, which the script sets only if the manager runs
+with its own flag `--switchlet-commands`. For a single switch, see [Turn on operator
+commands on one switch](/usage/switchcommand#turn-on-operator-commands-on-one-switch).
 
-Start with one object that carries no traffic, as in [Manage one
-object](/installation/first-switch#6-manage-one-object), and then take over the
-rest step by step. [Ownership and
+### Import the running configuration
+
+```sh
+kubectl sonic import leaf-01 > leaf-01-config.yaml
+```
+
+1. Read what the command prints on the terminal. It lists the configuration that is
+   in no object, by table, key and field. The operator leaves that as it is; if you
+   need it under the operator, [the reasons](/usage/switchcommand#importing-the-running-configuration)
+   say what is missing. BGP that was configured by hand is among it.
+2. Create the Secret it names, if the switch has an SNMP community. The value must
+   be the one on the switch. With another one, the switch refuses the object with
+   `ForeignConflict` once you set it to `Manage`.
+3. Read the file, and apply it:
+
+   ```sh
+   kubectl apply -f leaf-01-config.yaml
+   ```
+
+   Every object has `managementPolicy: Observe`, so the operator changes no setting
+   of the switch yet. The switch does get a new `SwitchConfig` generation that names
+   the objects as observed, and once that is confirmed the switchlet saves the whole
+   running configuration. What somebody changed and did not save is saved with it,
+   so compare the running with the saved configuration [as
+   above](#2-check-the-switch) first. For the `SwitchInterface` objects, `kubectl apply` warns that they were not
+   created by it; that is expected.
+
+### Set the objects to Manage
+
+Start with one object that carries no traffic, and then take over the rest step by
+step:
+
+```sh
+kubectl patch switchvrf leaf-01-vrf-vrfblue --type merge -p '{"spec":{"managementPolicy":"Manage"}}'
+kubectl wait switchvrf leaf-01-vrf-vrfblue --for=condition=Ready --timeout=5m
+```
+
+An object needs those it refers to: a VLAN its port channels, a VLAN interface its
+VLAN, a BGP peer its BGP instance. Set those to `Manage` first, or together. Do the
+import shortly before: what somebody changes on the switch after it makes an
+object contradict the switch, and it is refused with `ForeignConflict`. [Ownership and
 deletes](/usage/switchlet-reference#ownership-and-deletes) has the details.
+
+### NTP, SNMP and the management interface
+
+A `SwitchSystem` and a `SwitchManagement` hold whole sets, and must have everything
+that the switch has:
+
+- `SwitchSystem` with `spec.ntp`: all NTP servers.
+- `SwitchSystem` with `spec.snmp`: the SNMP community and all SNMPv3 users.
+- `SwitchManagement`: all addresses of `eth0`.
+
+An imported object has them, so the switch accepts it and changes nothing in
+CONFIG_DB. If somebody adds an NTP server on the switch after the import, or the
+community in the Secret has a typo, the switch refuses the object with
+`ForeignConflict` and changes nothing. That rolls back the whole generation, with
+the other objects in it, and it is not attempted again until an object changes. See
+[Taking over existing settings](/usage/host-resources#taking-over-existing-settings).
+
+::: warning The refusal is for the first claim only
+Once the switch has applied the object, the object replaces the whole set with every
+change. The same is true from the start if the switch applied such an object
+before, also one that is deleted now. Compare before you set it to `Manage`.
+:::
+
+Take them over last, one at a time. NTP and SNMP can restart once. Directly before
+each:
+
+1. Import again, and read what it says about the object:
+
+   ```sh
+   kubectl sonic import leaf-01 >/dev/null
+   ```
+
+   It must say `no difference` below the object. If it names a field, such as
+   `ntp.servers`, somebody changed the switch: correct the object first. A field
+   under `not compared` is no difference, so leave it in the object and check it by
+   hand: the community as in the next step, and `mac` of a `SwitchManagement`, which
+   the import does not read, against `cat /sys/class/net/eth0/address` on the switch.
+2. For SNMP, compare the community in the Secret with the one on the switch. The
+   import cannot do that, because the community does not leave the switch:
+
+   ```sh
+   # on the switch
+   sudo sonic-db-cli CONFIG_DB KEYS 'SNMP_COMMUNITY|*'
+   # where you run kubectl
+   kubectl -n sonic-operator-system get secret leaf-01-snmp -o jsonpath='{.data.community}' | base64 -d
+   ```
+3. Set the object to `Manage`.

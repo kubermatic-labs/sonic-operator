@@ -336,3 +336,23 @@ func TestNetworkLAGL3RuntimeOutputBound(t *testing.T) {
 		t.Fatal("runtime output bypassed size bound")
 	}
 }
+
+// A key without a table name is no row of an interface table. An L3 interface
+// is refused beside one that is malformed or has its address.
+func TestL3InterfaceRefusesAKeyWithoutATable(t *testing.T) {
+	request := evpnTestRequest("L3Interface", `{"name":"Vlan10","addresses":["192.0.2.1/24"]}`)
+	db := func() vlanChangeDB { return vlanChangeDB{"VLAN|Vlan10": {"vlanid": "10"}} }
+	if _, err := planNetworkL3Interface(db(), request); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{
+		"|foo|bar":          "malformed existing interface prefix",
+		"|foo|192.0.2.1/24": "address already assigned",
+	} {
+		rows := db()
+		rows[key] = map[string]string{"NULL": "NULL"}
+		if _, err := planNetworkL3Interface(rows, request); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", key, err)
+		}
+	}
+}

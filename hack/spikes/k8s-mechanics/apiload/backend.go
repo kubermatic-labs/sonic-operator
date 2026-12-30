@@ -96,6 +96,10 @@ func (b *backend) GetDeviceInfo(context.Context) (*swtypes.SwitchDevice, *swtype
 	return &swtypes.SwitchDevice{LocalMacAddress: "02:00:00:00:00:01", Hwsku: "load", SonicOSVersion: "load"}, nil
 }
 
+func (b *backend) Import(context.Context, func(), io.Writer) error {
+	return switchcommand.ErrNotSupported
+}
+
 func (b *backend) ListInterfaces(context.Context) (*swtypes.InterfaceList, *swtypes.Status) {
 	out := &swtypes.InterfaceList{}
 	for i := range ports {
