@@ -434,8 +434,10 @@ Manage, and compare. These two hold whole sets: all NTP servers, the SNMP commun
 and users, and the addresses of eth0. If the switch has one that the object does not
 have, for example because somebody added it after the import or because of a typo in
 the Secret with the community, the switch refuses the object with ForeignConflict
-and rolls the whole generation back. Once it has applied them, or if it did so for
-an earlier object, the object replaces the set instead.
+and rolls the whole generation back. Once it has applied the object, the object
+replaces the set instead, until a generation without these settings is applied:
+the object is deleted, set to Observe, or left out, for example because its Secret
+is missing. The next object is then checked like the first one.
 
 What an object in the cluster is about already is not printed. Standard error
 names that object and the fields in which the switch differs from it. Only a SwitchInterface that the manager created, and that
@@ -597,7 +599,7 @@ func printImport(out, stderr io.Writer, res *ImportResult, forbidden error) erro
 	if sets := importWholeSets(res); sets != "" {
 		p("\nSet to Manage, %s must have everything of its kind that the switch has then:\n", sets)
 		p("  SwitchSystem: all NTP servers, and the SNMP community and users. Check the community in the Secret.\n  SwitchManagement: all addresses of eth0.\n")
-		p("Otherwise the switch refuses it with ForeignConflict and rolls the generation back; if it applied such an\nobject before, it replaces its settings instead. Run the import again directly before, and compare.\n")
+		p("Otherwise the switch refuses it with ForeignConflict and rolls the generation back; if it still\nholds the claim of such an object, it replaces its settings instead. Run the import again directly before,\nand compare.\n")
 	}
 	if len(res.Existing) > 0 {
 		p("\nNot printed, because an object in the cluster is about it already (%d), compared with the switch:\n", len(res.Existing))

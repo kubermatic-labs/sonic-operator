@@ -544,9 +544,14 @@ Also:
   that sets NTP, SNMP or the management interface is rolled back with
   `ForeignConflict` if it would change or remove what is on the switch. See [Taking
   over existing settings](/usage/host-resources#taking-over-existing-settings).
-- **Settings of an earlier owner are not taken over.** The switch's host record
-  (`--host-journal-dir`) keeps who set `system` or `management`, also after
-  the object is deleted. A record of the same switch name is continued. With a record
+- **A deleted object leaves its settings and gives up the claim.** Once a generation
+  without `system` or `management` is confirmed, these settings are no longer the
+  operator's. A new object is then refused with `ForeignConflict` if it would change them.
+  See [Deleting an object and creating it
+  again](/usage/host-resources#deleting-an-object-and-creating-it-again).
+- **Settings of another owner are not taken over.** The switch's host record
+  (`--host-journal-dir`) keeps who set `system` or `management`. A record of the same
+  switch name is continued. With a record
   of another switch name or of a manager that wrote the settings itself, the
   generation is rolled back (`claimed by another object`). Reprovision the switch.
 

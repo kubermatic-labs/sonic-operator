@@ -19,7 +19,7 @@ verified alongside the rest of your switch configuration.
 | Resources per switch | One `SwitchManagement` and one `SwitchSystem` may claim a Switch. |
 | First claim | Refused with `ForeignConflict` when it would change or remove settings that are on the switch. See [Taking over existing settings](#taking-over-existing-settings). |
 | Claim binding | Bound to the switch's name and the setting, not to the Kubernetes object. |
-| Deletion | Orphan. Native configuration is left in place. |
+| Deletion | Orphan. Native configuration is left in place, and the claim ends. See [Deleting an object and creating it again](#deleting-an-object-and-creating-it-again). |
 | Not provided | Command execution, raw database replacement, ownership transfer, delete RPC. |
 
 ## Taking over existing settings
@@ -66,8 +66,9 @@ There are two ways to go on:
   into CONFIG_DB whenever the SNMP container starts. A refused generation is not
   attempted again, so change the object afterwards, or set it to `Observe` and back to
   `Manage`. Use this also for what an object cannot declare, such as a second
-  community. Do not remove the `eth0` address you reach the switch on: take it over
-  and change it in the object.
+  community. Do not do this with the management interface: take its addresses over and
+  change them in the object. For fields that an object cannot declare, see [Settings of
+  eth0 that an object cannot declare](#settings-of-eth0-that-an-object-cannot-declare).
 
 After the first claim, the object owns the whole set: a change replaces it, and
 rows that somebody adds by hand are removed with the next change.
@@ -75,14 +76,85 @@ rows that somebody adds by hand are removed with the next change.
 - NTP and SNMP are claimed separately. If you add `spec.snmp` to a `SwitchSystem` that
   only had `spec.ntp`, that is a first claim of SNMP. So is adding it again after a
   generation without it.
-- The claim is kept in the switch's host journal. It stays when the object is deleted, so
-  an object that you create later for the same switch replaces what is there without a
-  refusal.
+- The claim is kept in the switch's host journal. It ends with the first applied
+  generation that does not have the settings, see [Deleting an object and creating it
+  again](#deleting-an-object-and-creating-it-again).
 - A switch that was managed before this check existed keeps its claims. Upgrading the
   switchlet refuses nothing that it has applied before. One case cannot be told apart:
   if a release without this check rolled back the generation that added `spec.ntp` to a
   `SwitchSystem`, or if `spec.ntp` or `spec.snmp` was removed from one, that part still
   counts as claimed at the first change after the upgrade.
+
+### Settings of eth0 that an object cannot declare
+
+A `SwitchManagement` can declare the addresses of `eth0` and their gateways. If a
+`MGMT_INTERFACE` row has another field, such as `forced_mgmt_routes@`, the switch refuses
+the object. **Leave the object on `Observe` then**, and the management interface as it is.
+
+Removing such a field by hand can cut the switch off:
+
+- `forced_mgmt_routes@` lists networks that SONiC reaches over `eth0`. If the cluster, or
+  another server the switch connects to, is in one of them, the switchlet can lose its
+  connection although the address stays.
+- Redis deletes a row together with its last field, and the address goes with it.
+
+If you have to remove it, use the console, not SSH:
+
+1. Look at the row, and make sure that neither the cluster nor you reach the switch
+   through these routes:
+
+   ```sh
+   sudo sonic-db-cli CONFIG_DB HGETALL 'MGMT_INTERFACE|eth0|192.0.2.10/24'
+   ```
+
+2. If the row has no `gwaddr`, add the placeholder first, so that a field remains:
+
+   ```sh
+   sudo sonic-db-cli CONFIG_DB HSET 'MGMT_INTERFACE|eth0|192.0.2.10/24' NULL NULL
+   ```
+
+3. Remove the field:
+
+   ```sh
+   sudo sonic-db-cli CONFIG_DB HDEL 'MGMT_INTERFACE|eth0|192.0.2.10/24' 'forced_mgmt_routes@'
+   ```
+
+4. Check that the switch still has its address and reaches the cluster. Then declare the
+   addresses and gateways as they are, and set the object to `Manage`.
+
+### Deleting an object and creating it again
+
+When you delete a `SwitchSystem` or `SwitchManagement`, its settings stay on the switch.
+The next generation is without them. Once the switch has confirmed it, the settings are
+no longer the operator's: you can change them on the switch by hand, and an object that
+you create later is a first claim. It is refused with `ForeignConflict` if it would change
+or remove anything that is on the switch then, also what the deleted object had set.
+Declare the settings as they are first, and change them once that generation is applied.
+A refusal rolls back the whole generation of the switch, with the network changes in it,
+and it is not attempted again until an object changes.
+
+- The same happens whenever a generation is without the settings: the object is set to
+  `Observe`, or it is left out because it is invalid, conflicts with another object or
+  refers to a missing Secret (`Compiled` is `False`). To change an SNMP community, change
+  the value in the Secret. Do not delete the Secret and create it again.
+- If the object is deleted and created again before the switch applies a generation
+  without it, it keeps the claim and there is no first claim.
+- If the generation is rolled back, the claim is restored with it.
+- The switch gives up a claim only if its switchlet has `host` in its write ceiling, keeps
+  the [ownership record](switchlet-reference.md#ownership-and-deletes), and can read the
+  settings for a rollback. Otherwise the generation is applied without that and the claim
+  stays. If the settings cannot be read, the switchlet log names the cause. A generation
+  that changes a port breakout gives up no claim either. The log names each claim that an
+  applied generation left. It names none if `host` is not in the write ceiling, if the
+  ownership record is unknown or not kept, or if the switchlet did not make the claim,
+  for example if a manager wrote the settings itself.
+  The next generation tries again. An object that you create before that replaces what is
+  on the switch without a refusal.
+- An earlier release never gave up a claim. After the upgrade, the first generation without
+  the settings does.
+- A switch that was [migrated from the old agent](provisioning.md#upgrading-a-switch-with-the-old-agent)
+  starts without claims, because the migration archives the host journal. Every setting is
+  a first claim there.
 
 ## Prerequisites
 
@@ -380,7 +452,9 @@ directory private (0700).
 - **In place already.** A setting that the switch holds for the object and that is
   verified (configuration, runtime, gateway, persistence) is not sent again.
 - **Claims.** A setting that the switch's host record holds for another object is
-  refused (`ConflictingClaim`). The configuration stays when its object is deleted.
+  refused (`ConflictingClaim`). The configuration stays when its object is deleted, and the
+  claim is given up, inside the transaction of the generation that drops it. That
+  generation has the 120-second deadline too.
 - **Unfinished management change.** While the host journal holds a management
   change that awaits its recovery, no generation is applied. The watchdog rolls it back
   at its deadline.

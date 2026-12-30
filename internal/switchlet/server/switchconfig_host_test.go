@@ -132,7 +132,7 @@ func TestPlanGroups(t *testing.T) {
 		{[]*pb.SwitchConfigEntry{hostEntry(t, systemRequest()), hostEntry(t, managementRequest())}, []string{sonic.NetworkTableGroup, host.ManagementTableGroup, host.SystemTableGroup}},
 	} {
 		request := &pb.ApplySwitchConfigRequest{Entries: tt.entries}
-		if got := planGroups(request); !slices.Equal(got, tt.want) {
+		if got := planGroups(request, nil); !slices.Equal(got, tt.want) {
 			t.Fatalf("%v, want %v", got, tt.want)
 		}
 		if writesHost(request) != (len(tt.want) > 1) {

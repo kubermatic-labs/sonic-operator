@@ -237,6 +237,64 @@ func TestManagementFirstClaimRefusesForeignAddresses(t *testing.T) {
 	}
 }
 
+// After a generation without the management interface, an address that somebody
+// adds by hand is not the operator's: the next object is refused. A release
+// that is not confirmed is rolled back without touching the interface.
+func TestManagementReleaseMakesTheNextClaimAFirstClaim(t *testing.T) {
+	const extra = "MGMT_INTERFACE|eth0|10.0.0.12/24"
+	k := newManagementTransaction(t)
+	claims, err := k.host.ReleasableClaims(t.Context(), func(host.Claim) bool { return true })
+	if err != nil || len(claims) != 1 || claims[0] != (host.Claim{Kind: "Management", Owner: "host-owner"}) {
+		t.Fatalf("%v %v", claims, err)
+	}
+	release := func(number int64, connection string) {
+		t.Helper()
+		p := k.plan(number, host.Request{})
+		p.Apply = func(ctx context.Context) error { return k.host.ReleaseWithin(ctx, claims[0]) }
+		p.Verify = func(context.Context) error { return nil }
+		if _, err := k.engine.Apply(t.Context(), p, connection); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := func() string {
+		t.Helper()
+		b, err := os.ReadFile(k.record())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	before := k.state(t)
+	release(1, "c1")
+	if got := record(); got != "{}" {
+		t.Fatalf("not released: %s", got)
+	}
+	k.clock.seconds += host.ManagementDeadline.Seconds()
+	if done, err := k.engine.Expire(t.Context()); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	if got := record(); got != managementClaim {
+		t.Fatalf("the claim is not restored: %s", got)
+	}
+	release(2, "c1")
+	release(2, "c2")
+	if got := record(); got != "{}" {
+		t.Fatalf("not released: %s", got)
+	}
+	if after := k.state(t); !reflect.DeepEqual(before.kernel, after.kernel) || !reflect.DeepEqual(before.db, after.db) {
+		t.Fatalf("the release changed the interface:\n%+v\n%+v", before, after)
+	}
+	if err := k.rdb.HSet(t.Context(), extra, "NULL", "NULL").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if r := k.apply(t, 3, hostChangeRequest(), "c1"); r.Outcome != txn.OutcomeRolledBack || !strings.Contains(r.Reason, "ForeignConflict") || !strings.Contains(r.Reason, extra) {
+		t.Fatalf("not refused with the row: %+v", r)
+	}
+	if k.state(t).db[extra] == nil {
+		t.Fatal("the address added by hand is gone")
+	}
+}
+
 // The independent watchdog opens the same journal with the same groups and
 // restores an expired management change when the switchlet is gone.
 func TestManagementTransactionWatchdogRestores(t *testing.T) {

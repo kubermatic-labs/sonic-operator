@@ -379,3 +379,36 @@ func TestForeignManagementRows(t *testing.T) {
 		}
 	}
 }
+
+// The refusal of the management interface never tells anybody to remove an
+// address or a field by hand: that can cut the switch off.
+func TestForeignManagementAdvice(t *testing.T) {
+	const address = "eth0|192.0.2.10/24"
+	ctx := withFirstClaim(t.Context(), managementTables)
+	db := Database{"MGMT_INTERFACE": {address: {"gwaddr": "192.0.2.1"}}}
+	declarable := refuseForeign(ctx, "Management", db, Database{})
+	db["MGMT_INTERFACE"][address]["forced_mgmt_routes"] = "x"
+	for name, tc := range map[string]struct {
+		err  error
+		want []string
+	}{
+		"an address the object does not have": {declarable, []string{"Declare the addresses and gateways in the object as they are on the switch, and change them in the object after that generation is applied", "Do not remove an address on the switch by hand"}},
+		"a field an object cannot declare":    {refuseUndeclarable(ctx, "Management", db), []string{"Set the object to Observe", "Do not remove these rows or their fields by hand", "\"Settings of eth0 that an object cannot declare\" in docs/usage/host-resources.md"}},
+	} {
+		if !errors.Is(tc.err, ErrForeign) || strings.Contains(tc.err.Error(), "To give them up") {
+			t.Errorf("%s: %v", name, tc.err)
+			continue
+		}
+		for _, want := range append(tc.want, "MGMT_INTERFACE|"+address) {
+			if !strings.Contains(tc.err.Error(), want) {
+				t.Errorf("%s: no %q in %v", name, want, tc.err)
+			}
+		}
+	}
+	if docs, err := os.ReadFile("../../../docs/usage/host-resources.md"); err != nil || !strings.Contains(string(docs), "\n### Settings of eth0 that an object cannot declare\n") {
+		t.Errorf("the message names a section that the docs do not have: %v", err)
+	}
+	if err := refuseForeign(withFirstClaim(t.Context(), ntpTables), "System", Database{"NTP_SERVER": {"192.0.2.7": {"NULL": "NULL"}}}, Database{}); err == nil || !strings.Contains(err.Error(), "To give them up, remove them from CONFIG_DB on the switch by hand, then") {
+		t.Errorf("system settings: %v", err)
+	}
+}

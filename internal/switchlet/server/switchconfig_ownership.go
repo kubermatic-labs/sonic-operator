@@ -180,6 +180,9 @@ type ownershipRound struct {
 	previous  []string
 	// removed are the claims to delete, in delete order.
 	removed []string
+	// hostReleases are the claims of the switch's host record to release
+	// (prepareHostRelease).
+	hostReleases []host.Claim
 	// deleted and blocked are filled when the call applies the generation.
 	deleted, blocked []string
 }
@@ -243,8 +246,7 @@ func (s *proxyServer) deleteClaims(ctx context.Context, round *ownershipRound) e
 		kind, owner, _ := strings.Cut(claim, "/")
 		if swtypes.HostKind(kind) {
 			// Management and System configuration stays when its object
-			// goes, as on the host write path: the claim is only dropped
-			// from the record.
+			// goes; its claim is released below.
 			continue
 		}
 		if !s.writes.AllowsNetworkKind(kind) {
@@ -261,7 +263,7 @@ func (s *proxyServer) deleteClaims(ctx context.Context, round *ownershipRound) e
 			return fmt.Errorf("delete %s: %w", claim, err)
 		}
 	}
-	return nil
+	return s.releaseHostClaims(ctx, round.hostReleases)
 }
 
 // recordOwnership saves the claims of an applied generation: its own claims

@@ -33,7 +33,7 @@ func withFirstClaim(ctx context.Context, tables []string) context.Context {
 // appears after the check fails the write.
 func refuseForeign(ctx context.Context, kind string, db, after Database) error {
 	tables, _ := ctx.Value(firstClaimKey{}).([]string)
-	return foreignError(kind, foreignRows(db, after, tables))
+	return foreignError(kind, foreignRows(db, after, tables), true)
 }
 
 // refuseUndeclarable returns an ErrForeign when a table that ctx claims for the
@@ -43,7 +43,7 @@ func refuseUndeclarable(ctx context.Context, kind string, db Database) error {
 	tables, _ := ctx.Value(firstClaimKey{}).([]string)
 	return foreignError(kind, describeRows(db, tables, func(table, row string) (bool, string) {
 		return !rowDeclarable(table, row, db[table][row]), "has settings that an object cannot declare"
-	}))
+	}), false)
 }
 
 // rowDeclarable reports whether an object can declare the row: a row with
@@ -72,7 +72,9 @@ func rowDeclarable(table, row string, fields map[string]string) bool {
 	return true
 }
 
-func foreignError(kind string, rows []string) error {
+// foreignError refuses to change or remove rows. declarable says whether an
+// object can declare them as they are.
+func foreignError(kind string, rows []string, declarable bool) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -84,10 +86,22 @@ func foreignError(kind string, rows []string) error {
 	if more := len(rows) - limit; more > 0 {
 		rows = append(rows[:limit:limit], fmt.Sprintf("and %d more", more))
 	}
-	return fmt.Errorf("%w: the switch has %s settings that are not the operator's and that the object would change or remove; none of them was changed: %s. "+
-		"To take them over, declare them in the object as they are on the switch, and change them after that generation is applied. "+
-		"To give them up, remove them from CONFIG_DB on the switch by hand%s, then change the object so that there is a new generation",
-		ErrForeign, strings.ToLower(kind), strings.Join(rows, ", "), hint)
+	steps := "To take them over, declare them in the object as they are on the switch, and change them after that generation is applied. " +
+		"To give them up, remove them from CONFIG_DB on the switch by hand" + hint + ", then change the object so that there is a new generation"
+	// Never advise to remove an address or a field: the switch may be reached on
+	// the address, forced_mgmt_routes may be its way to the cluster, and Redis
+	// deletes a row with its last field.
+	if kind == "Management" {
+		steps = "Declare the addresses and gateways in the object as they are on the switch, and change them in the object after that generation is applied. " +
+			"Do not remove an address on the switch by hand: you may reach the switch on it"
+		if !declarable {
+			steps = "Set the object to Observe, so that there is a new generation, and leave the management interface as it is. " +
+				"Do not remove these rows or their fields by hand: that can cut the switch off. " +
+				"See \"Settings of eth0 that an object cannot declare\" in docs/usage/host-resources.md"
+		}
+	}
+	return fmt.Errorf("%w: the switch has %s settings that are not the operator's and that the object would change or remove; none of them was changed: %s. %s",
+		ErrForeign, strings.ToLower(kind), strings.Join(rows, ", "), steps)
 }
 
 // foreignRows describes the writable rows of tables in db that after does not

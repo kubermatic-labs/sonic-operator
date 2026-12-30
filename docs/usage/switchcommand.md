@@ -569,8 +569,9 @@ applying it adds those fields.
 **Before you set a `SwitchSystem` or `SwitchManagement` to `Manage`,** import again
 and compare: they hold whole sets, and the switch [refuses them with
 `ForeignConflict`](/installation/existing-switch#ntp-snmp-and-the-management-interface),
-or replaces its settings if it applied such an object before, when it has something
-that they do not.
+or replaces its settings if it [still holds the claim of such an
+object](/usage/host-resources#deleting-an-object-and-creating-it-again), when it has
+something that they do not.
 
 The names are `<switch>-<kind>-<what it is about>`, such as `leaf-01-vlan-10`, and
 the same in every run. Applying the output changes no setting of the switch, but it

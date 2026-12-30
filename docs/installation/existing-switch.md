@@ -336,8 +336,13 @@ the other objects in it, and it is not attempted again until an object changes. 
 
 ::: warning The refusal is for the first claim only
 Once the switch has applied the object, the object replaces the whole set with every
-change. The same is true from the start if the switch applied such an object
-before, also one that is deleted now. Compare before you set it to `Manage`.
+change. That ends with the first applied generation that is without the settings:
+the object is deleted, set back to `Observe`, or left out, for example because its
+Secret is missing. The settings stay on the switch, and the next object is checked
+like the first one. In a few cases the switch still holds the claim, and an object
+replaces the set from the start; see [Deleting an object and creating it
+again](/usage/host-resources#deleting-an-object-and-creating-it-again). So compare
+every time before you set it to `Manage`.
 :::
 
 Take them over last, one at a time. NTP and SNMP can restart once. Directly before

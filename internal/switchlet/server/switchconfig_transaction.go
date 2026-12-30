@@ -146,12 +146,12 @@ func (f *inflightSwitchConfig) containedIn(request *pb.ApplySwitchConfigRequest,
 }
 
 // switchConfigPlan is the transaction plan of a validated request. Its apply
-// first deletes the claims round drops, if any. The responses of its apply
-// and verify are stored in applied and verified.
+// first deletes or releases the claims round drops, if any. The responses of its
+// apply and verify are stored in applied and verified.
 func (s *proxyServer) switchConfigPlan(request *pb.ApplySwitchConfigRequest, digest string, round *ownershipRound, applied, verified **pb.ApplySwitchConfigResponse) txn.Plan {
 	return txn.Plan{
 		Generation: txn.Generation{UID: request.GetSwitchConfigUid(), Number: request.GetGeneration(), Digest: digest},
-		Groups:     planGroups(request),
+		Groups:     planGroups(request, round),
 		Apply: func(ctx context.Context) error {
 			began := time.Now()
 			ctx, meter := txn.WithWaitMeter(ctx)
@@ -300,6 +300,9 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 		}
 	}
 	round := s.prepareOwnership(request)
+	if !request.GetConfirmOnly() {
+		s.prepareHostRelease(ctx, request, round)
+	}
 	var applied, verified *pb.ApplySwitchConfigResponse
 	ctx, plan, err := s.transactionPlan(ctx, request, digest, round, &applied, &verified)
 	if err != nil {
@@ -409,7 +412,8 @@ func (s *proxyServer) confirmedOnly(ctx context.Context, request, prior *pb.Appl
 }
 
 // recordAppliedOwnership saves the ownership record of an applied
-// generation, if the switchlet keeps one and ownership is known or confirmed.
+// generation, if the switchlet keeps one and ownership is known or confirmed,
+// and logs the host claims that the generation drops and the switch still holds.
 func (s *proxyServer) recordAppliedOwnership(ctx context.Context, request *pb.ApplySwitchConfigRequest, round *ownershipRound) error {
 	if round == nil || (!round.known && !round.confirmed) {
 		return nil
@@ -417,6 +421,7 @@ func (s *proxyServer) recordAppliedOwnership(ctx context.Context, request *pb.Ap
 	if err := s.recordOwnership(ctx, request, round); err != nil {
 		return fmt.Errorf("generation %d applied, but the ownership record was not saved: %v", request.GetGeneration(), err)
 	}
+	s.logKeptHostClaims(ctx, request, round)
 	return nil
 }
 
