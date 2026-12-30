@@ -66,6 +66,54 @@ func (m *SonicBackend) vlanChangeSnapshot(ctx context.Context) (vlanChangeDB, st
 	return db, raw, nil
 }
 
+// configDBDelta is the change of one row in vlanChangeCASScript.
+type configDBDelta struct {
+	Key    string            `json:"key"`
+	Remove []string          `json:"remove"`
+	Set    map[string]string `json:"set"`
+}
+
+// sortConfigDBDeltas orders the rows of one atomic change. SONiC's daemons get
+// one event per row, in this order. Members go before the parent that is
+// removed and after the one that is created.
+func sortConfigDBDeltas(changes []configDBDelta, removal bool) {
+	sort.Slice(changes, func(i, j int) bool {
+		if a, b := bgpInstanceRank(changes[i]), bgpInstanceRank(changes[j]); a != b {
+			return a < b
+		}
+		iParent := strings.HasPrefix(changes[i].Key, "VLAN|")
+		jParent := strings.HasPrefix(changes[j].Key, "VLAN|")
+		if iParent != jParent {
+			if removal {
+				return !iParent
+			}
+			return iParent
+		}
+		return changes[i].Key < changes[j].Key
+	})
+}
+
+// bgpInstanceRank puts a BGP instance, and then its address families, before
+// every other row when they are set, and after every other row when they are
+// removed or advertise-all-vni is turned off. frrcfgd ignores the rows of an instance that it does not have, also
+// their removal: it keeps such a row in its cache, and when the row is written
+// again, as a transaction does after a rollback, it sees no change and
+// configures nothing. FRR refuses "no rd" in the same way once advertise-all-vni
+// is off.
+func bgpInstanceRank(d configDBDelta) int {
+	rank := 0
+	switch {
+	case strings.HasPrefix(d.Key, "BGP_GLOBALS|"):
+		rank = 2
+	case strings.HasPrefix(d.Key, "BGP_GLOBALS_AF|"):
+		rank = 1
+	}
+	if len(d.Set) > 0 && d.Set["advertise-all-vni"] != "false" {
+		return -rank
+	}
+	return rank
+}
+
 func (m *SonicBackend) casVLANChange(ctx context.Context, raw string, from, to vlanChangeDB) (bool, error) {
 	if err := m.artifactAdmission(ctx); err != nil {
 		return false, err
@@ -75,11 +123,6 @@ func (m *SonicBackend) casVLANChange(ctx context.Context, raw string, from, to v
 			return false, err
 		}
 	}
-	type delta struct {
-		Key    string            `json:"key"`
-		Remove []string          `json:"remove"`
-		Set    map[string]string `json:"set"`
-	}
 	keys := map[string]bool{}
 	for k := range from {
 		keys[k] = true
@@ -87,9 +130,9 @@ func (m *SonicBackend) casVLANChange(ctx context.Context, raw string, from, to v
 	for k := range to {
 		keys[k] = true
 	}
-	changes := []delta{}
+	changes := []configDBDelta{}
 	for k := range keys {
-		d := delta{Key: k, Remove: []string{}, Set: map[string]string{}}
+		d := configDBDelta{Key: k, Remove: []string{}, Set: map[string]string{}}
 		for field := range from[k] {
 			if _, ok := to[k][field]; !ok {
 				d.Remove = append(d.Remove, field)
@@ -105,18 +148,7 @@ func (m *SonicBackend) casVLANChange(ctx context.Context, raw string, from, to v
 			changes = append(changes, d)
 		}
 	}
-	// Remove members before deleting their parent; create the parent first for adds.
-	sort.Slice(changes, func(i, j int) bool {
-		iParent := strings.HasPrefix(changes[i].Key, "VLAN|")
-		jParent := strings.HasPrefix(changes[j].Key, "VLAN|")
-		if iParent != jParent {
-			if len(to) == 0 {
-				return !iParent
-			}
-			return iParent
-		}
-		return changes[i].Key < changes[j].Key
-	})
+	sortConfigDBDeltas(changes, len(to) == 0)
 	payload, err := json.Marshal(changes)
 	if err != nil {
 		return false, err
