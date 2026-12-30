@@ -268,3 +268,32 @@ A new scenario runs in the job its number falls into. Every scenario must also
 pass on a fresh lab, without the ones before it: `switchlet-2` starts with `058`
 and `upgrade` with `070`. A dispatch that names scenarios runs them in one
 `switchlet` job per release branch, with the defaults of `lib.sh`.
+
+### The SONiC image
+
+`.github/workflows/vlab-image.yml` builds the SONiC image of each release branch
+every night before the lab, and when `build_sonic_image.sh` changes on `main`, and
+pushes it to `ghcr.io/<owner>/sonic-vs-vlab`. The lab jobs copy it from there. The
+tag holds a hash of `build_sonic_image.sh`, so a pull request that changes the
+script builds its own image and tests it. A job that finds no image, or may not
+read it, warns and builds its own too, which takes about ten minutes longer.
+Images older than a week are deleted, except the current ones.
+
+The package is private: it contains SONiC, and nobody has decided to redistribute
+that. A workflow in a public repository creates a package as public, so
+`vlab-image.yml` pushes only to a package that exists and is private. An
+organization member creates it once, from the command line, where a new package is
+private:
+
+```sh
+gh auth refresh -h github.com -s write:packages
+gh auth token | docker login ghcr.io -u <user> --password-stdin
+printf 'FROM scratch\nWORKDIR /setup\n' | docker build --provenance=false -t ghcr.io/<owner>/sonic-vs-vlab:setup -
+docker push ghcr.io/<owner>/sonic-vs-vlab:setup
+docker logout ghcr.io
+```
+
+Then, in the package's settings, check that the visibility is *Private* and add
+this repository with the role *Admin* under *Manage Actions access* (the workflow
+also deletes old images), and start `vlab-image.yml` by hand. A public package
+cannot be made private again.

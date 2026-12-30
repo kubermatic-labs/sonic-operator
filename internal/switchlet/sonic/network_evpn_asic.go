@@ -15,12 +15,19 @@ const evpnASICPrefix = "ASIC_STATE:SAI_OBJECT_TYPE_"
 // Name -> consumer OID -> SAI attributes -> translated hardware RID, including
 // the term object pointing back at that exact tunnel. Similar ASIC content for
 // a different tunnel never counts as this resource's runtime or capability.
+// Only while SONiC names no tunnel at all, the source address stands in for the
+// name (evpnTunnelBySource).
 func evpnTunnelASIC(ctx context.Context, read qosRead, name, source string) (string, map[string]string, error) {
 	names, err := read.hash(ctx, "COUNTERS_DB", "COUNTERS_TUNNEL_NAME_MAP")
 	if err != nil {
 		return "", nil, err
 	}
 	oid := names[name]
+	if len(names) == 0 {
+		if oid, err = evpnTunnelBySource(ctx, read, source); err != nil {
+			return "", nil, err
+		}
+	}
 	if !qosValidOID(oid) {
 		return "", nil, nil
 	}
@@ -82,6 +89,37 @@ func evpnTunnelASIC(ctx context.Context, read qosRead, name, source string) (str
 		return "", nil, nil
 	}
 	return oid, attrs, nil
+}
+
+// evpnTunnelBySource returns the OID of the only VXLAN tunnel in ASIC_DB that
+// encapsulates from source, or "" if there is none or more than one. orchagent
+// names tunnels in COUNTERS_TUNNEL_NAME_MAP only while tunnel counters are
+// polled ("counterpoll tunnel enable", off by default); without a single name,
+// the source address identifies the tunnel, because a switch has one VTEP.
+//
+// A tunnel with a destination is not a candidate: orchagent creates one per
+// remote VTEP, from the same source address.
+func evpnTunnelBySource(ctx context.Context, read qosRead, source string) (string, error) {
+	prefix := evpnASICPrefix + "TUNNEL:"
+	keys, err := read.keys(ctx, "ASIC_DB", prefix+"*")
+	if err != nil {
+		return "", err
+	}
+	found := ""
+	for _, key := range keys {
+		attrs, err := read.hash(ctx, "ASIC_DB", key)
+		if err != nil {
+			return "", err
+		}
+		if attrs["SAI_TUNNEL_ATTR_TYPE"] != "SAI_TUNNEL_TYPE_VXLAN" || attrs["SAI_TUNNEL_ATTR_ENCAP_SRC_IP"] != source || attrs["SAI_TUNNEL_ATTR_ENCAP_DST_IP"] != "" {
+			continue
+		}
+		if found != "" {
+			return "", nil
+		}
+		found = strings.TrimPrefix(key, prefix)
+	}
+	return found, nil
 }
 
 func evpnOIDList(value string) ([]string, error) {

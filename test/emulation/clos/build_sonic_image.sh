@@ -9,6 +9,14 @@
 #
 # The image is the official SONiC virtual switch (sonic-vs.img.gz) wrapped by
 # vrnetlab, as described at https://containerlab.dev/manual/kinds/sonic-vm/.
+#
+#   build_sonic_image.sh                 build the image for the local lab
+#   build_sonic_image.sh --publish REF   build it and push it to REF instead;
+#                                        needs no kind cluster
+#   build_sonic_image.sh --print-tag     print the tag under which CI keeps it:
+#                                        the SONiC branch and a hash of this
+#                                        script, so that a changed build never
+#                                        gets the image of another one
 
 set -euo pipefail
 
@@ -23,25 +31,46 @@ IMAGE_URL="https://sonic-build.azurewebsites.net/api/sonic/artifacts?branchName=
 
 PUSH_REF="localhost:${REGISTRY_HOST_PORT}/${IMAGE_REPO}:${SONIC_BRANCH}"
 
-if ! docker network inspect kind > /dev/null 2>&1; then
-  echo "The 'kind' Docker network does not exist. Create the kind cluster first (deploy.sh does)."
-  exit 1
-fi
+case "${1:-}" in
+  "") PUBLISH="" ;;
+  --publish)
+    PUBLISH="${2:?--publish needs an image reference}"
+    PUSH_REF="${PUBLISH}"
+    ;;
+  --print-tag)
+    echo "${SONIC_BRANCH}-$(sha256sum "${BASH_SOURCE[0]}" | cut -c 1-12)"
+    exit 0
+    ;;
+  *)
+    echo "Unknown option: $1"
+    exit 1
+    ;;
+esac
 
-# The registry listens on the kind network for the cluster and on localhost for
-# the push below; Docker accepts a plain-HTTP registry on localhost.
-if [ -z "$(docker ps -q --filter "name=^${REGISTRY_NAME}$")" ]; then
-  echo "Starting local registry '${REGISTRY_NAME}'..."
-  docker rm -f "${REGISTRY_NAME}" > /dev/null 2>&1 || true
-  docker run -d --restart unless-stopped --name "${REGISTRY_NAME}" --network kind \
-    -p "127.0.0.1:${REGISTRY_HOST_PORT}:5000" registry:2 > /dev/null
-  until curl -fsS "http://localhost:${REGISTRY_HOST_PORT}/v2/" > /dev/null 2>&1; do sleep 1; done
-fi
+if [ -z "${PUBLISH}" ]; then
+  if ! docker network inspect kind > /dev/null 2>&1; then
+    echo "The 'kind' Docker network does not exist. Create the kind cluster first (deploy.sh does)."
+    exit 1
+  fi
 
-TAGS=$(curl -fsS "http://localhost:${REGISTRY_HOST_PORT}/v2/${IMAGE_REPO}/tags/list" 2> /dev/null || true)
-if [[ "${TAGS}" == *"\"${SONIC_BRANCH}\""* ]]; then
-  echo "Registry already holds ${IMAGE_REPO}:${SONIC_BRANCH}. Nothing to build."
-  exit 0
+  # The registry listens on the kind network for the cluster and on localhost for
+  # the push below; Docker accepts a plain-HTTP registry on localhost.
+  if [ -z "$(docker ps -q --filter "name=^${REGISTRY_NAME}$")" ]; then
+    echo "Starting local registry '${REGISTRY_NAME}'..."
+    docker rm -f "${REGISTRY_NAME}" > /dev/null 2>&1 || true
+    docker run -d --restart unless-stopped --name "${REGISTRY_NAME}" --network kind \
+      -p "127.0.0.1:${REGISTRY_HOST_PORT}:5000" registry:2 > /dev/null
+    until curl -fsS "http://localhost:${REGISTRY_HOST_PORT}/v2/" > /dev/null 2>&1; do sleep 1; done
+  elif [ "$(docker inspect -f '{{if index .NetworkSettings.Networks "kind"}}yes{{end}}' "${REGISTRY_NAME}")" != yes ]; then
+    # CI starts it, with the image CI keeps, before there is a kind network.
+    docker network connect kind "${REGISTRY_NAME}"
+  fi
+
+  TAGS=$(curl -fsS "http://localhost:${REGISTRY_HOST_PORT}/v2/${IMAGE_REPO}/tags/list" 2> /dev/null || true)
+  if [[ "${TAGS}" == *"\"${SONIC_BRANCH}\""* ]]; then
+    echo "Registry already holds ${IMAGE_REPO}:${SONIC_BRANCH}. Nothing to build."
+    exit 0
+  fi
 fi
 
 mkdir -p "${CACHE_DIR}"
@@ -82,8 +111,10 @@ make -C "${VRNETLAB_DIR}/sonic" IMAGE_GLOB="$(basename "${DISK}")" > "${CACHE_DI
 }
 
 # One layer instead of a dozen: less to pull and unpack in every launcher.
+# Without provenance the image is a single manifest, so that CI can delete old
+# images without looking for the parts of newer ones.
 echo "Flattening and pushing ${PUSH_REF}..."
-docker build --quiet -t "${PUSH_REF}" - << EOF > /dev/null
+docker build --quiet --provenance=false -t "${PUSH_REF}" - << EOF > /dev/null
 FROM ${IMAGE_REPO}:${SONIC_BRANCH} AS src
 FROM scratch
 COPY --from=src / /
@@ -97,4 +128,4 @@ docker push --quiet "${PUSH_REF}" > /dev/null
 # The registry keeps the image; the host copies only take up disk space.
 docker rmi "${PUSH_REF}" "${IMAGE_REPO}:${SONIC_BRANCH}" > /dev/null 2>&1 || true
 
-echo "Pushed ${IMAGE_REPO}:${SONIC_BRANCH} to registry '${REGISTRY_NAME}'."
+echo "Pushed ${PUSH_REF}."
