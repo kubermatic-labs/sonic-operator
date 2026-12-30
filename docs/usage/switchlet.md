@@ -444,17 +444,20 @@ The switchlet refuses the breakout, changes nothing and tries again later if:
 - the platform files do not offer the mode, or the present ports are not
   exactly those of a mode;
 - SONiC does not run the present ports, or still uses one of them, for example
-  as a router interface.
+  as a router interface;
+- SONiC has not finished its start: `APPL_DB` has no `PORT_TABLE:PortInitDone`, or,
+  if all the present ports are down, `portmgrd` has not set their MTU yet.
 
 **Until the reason is gone, the whole generation waits**, with reason
 `NotApplied`, and so does every later one with the same breakout. Take the
 breakout back if something else is urgent.
 
-The switchlet shuts the old ports down, deletes them, waits until SONiC has
-removed them, adds the new ones and checks that SONiC runs them. Only then is
+The switchlet shuts the old ports down, waits up to 20 seconds until SONiC has
+done that, deletes them, waits until SONiC has removed them, adds the new ones and checks that SONiC runs them. Only then is
 the generation confirmed and saved. The transaction has 150 seconds. If something fails
 or the deadline passes, the switchlet or the rollback watchdog puts
-the previous ports back. The watchdog must know the group `breakout`: a switch
+the previous ports back. If SONiC does not shut the ports down, nothing is
+deleted, and they are only set up again. The watchdog must know the group `breakout`: a switch
 installed with an earlier release gets the new watchdog, and the new ceiling, only from another
 run of its ZTP script or a reinstallation. Until then the switchlet refuses the breakout.
 
