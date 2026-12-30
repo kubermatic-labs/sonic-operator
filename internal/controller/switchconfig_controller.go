@@ -773,6 +773,7 @@ func (r *SwitchConfigReconciler) setSourceConditions(ctx context.Context, sw *ap
 			sc = nil
 		}
 		setVLANDowngraded(v, sw, sc)
+		setVLANHeld(v, outcome, compiled, objects)
 	}
 	if equality.Semantic.DeepEqual(original, obj) {
 		return nil
