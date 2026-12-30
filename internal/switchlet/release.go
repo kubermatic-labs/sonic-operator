@@ -5,6 +5,7 @@ package switchlet
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -31,7 +32,9 @@ type ClaimReleaser interface {
 	// in flight (switchcommand.ErrTransactionInFlight), for a kind outside
 	// the write ceiling (switchcommand.ErrOutsideWriteCeiling), and unless
 	// r.Generation is the applied one and every claim is held and not in
-	// r.Wanted (switchcommand.ErrNotReleasable).
+	// r.Wanted (switchcommand.ErrNotReleasable). After
+	// switchcommand.ErrReleaseUncertain the claims are, or may be, released;
+	// after any other error nothing was released.
 	ReleaseClaims(ctx context.Context, r ClaimRelease) ([]DroppedClaim, error)
 }
 
@@ -225,6 +228,10 @@ func (s *Switchlet) releaseClaims(ctx context.Context, req *api.SwitchCommandReq
 		return "", fmt.Errorf("%w: the claims of generation %d cannot be derived: %w; nothing was released", switchcommand.ErrNotReleasable, sc.Generation, err)
 	}
 	released, err := s.cfg.Releaser.ReleaseClaims(ctx, ClaimRelease{SwitchConfigUID: string(sc.UID), Generation: sc.Generation, Wanted: wanted, Claims: req.Claims})
+	if errors.Is(err, switchcommand.ErrReleaseUncertain) {
+		// Report the SwitchConfig again with what the switch holds now.
+		s.poke()
+	}
 	if err != nil {
 		return "", err
 	}
@@ -238,5 +245,15 @@ func (s *Switchlet) releaseClaims(ctx context.Context, req *api.SwitchCommandReq
 	if _, err := out.Write(append(b, '\n')); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("released %d claims; CONFIG_DB was not changed: their configuration stays on the switch and is no longer the operator's", len(released)), nil
+	note = fmt.Sprintf("released %d claims; CONFIG_DB was not changed: their configuration stays on the switch and is no longer the operator's", len(released))
+	var before []string
+	for _, c := range released {
+		if len(c.Keys) == 0 {
+			before = append(before, c.Claim)
+		}
+	}
+	if len(before) > 0 {
+		note += fmt.Sprintf(". The switch had no CONFIG_DB keys on record any more for %s: an earlier release may have dropped them", strings.Join(before, ", "))
+	}
+	return note, nil
 }

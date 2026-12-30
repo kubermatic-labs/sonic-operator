@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -106,26 +105,21 @@ func (m *SonicBackend) ClaimNetworkVLANs(ctx context.Context, claims []NetworkVL
 		return added, nil
 	}
 	if err := storeNetworkJournal(journal, &next); err != nil {
-		return nil, vlanClaimStoreError(journal, &next, claims, err)
+		return nil, vlanClaimStoreError(journal, state, &next, err)
 	}
 	return added, nil
 }
 
-// vlanClaimStoreError says what the journal holds after storing next failed
-// with err. The journal's lock is still held, so what it reads is what this
-// claim left.
-func vlanClaimStoreError(journal *vlanAuthorityJournal, next *networkJournalState, claims []NetworkVLANClaim, err error) error {
+// vlanClaimStoreError says what the journal holds after storing next over
+// before failed with err.
+func vlanClaimStoreError(journal *vlanAuthorityJournal, before, next *networkJournalState, err error) error {
 	const repeat = "Check the switch's storage and issue the claim again: repeating it is safe"
-	now, readErr := loadNetworkJournal(journal)
+	replaced, readErr := networkJournalReplaced(journal, before, next)
 	if readErr != nil {
 		return fmt.Errorf("%w: writing the network journal failed (%w) and it cannot be read back (%w), so the VLANs may be the operator's already. %s", ErrClaimUncertain, err, readErr, repeat)
 	}
-	for _, c := range claims {
-		identity := fmt.Sprintf("VLAN|%d", c.ID)
-		if !reflect.DeepEqual(now.Records[identity], next.Records[identity]) {
-			// One rename replaces the journal: none of it is in place.
-			return fmt.Errorf("network journal: %w; nothing was recorded", err)
-		}
+	if !replaced {
+		return fmt.Errorf("network journal: %w; nothing was recorded", err)
 	}
 	return fmt.Errorf("%w: the VLANs are recorded as the operator's, so reconcilePolicy Owned and deletionPolicy Delete apply to them, but the network journal could not be synced to disk (%w), so a power loss may undo that. %s", ErrClaimUncertain, err, repeat)
 }

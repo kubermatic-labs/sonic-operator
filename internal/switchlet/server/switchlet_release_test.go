@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -33,7 +35,8 @@ type releaseBackend struct {
 	*ownBackend
 	extra    map[string][]string
 	released int
-	refuse   error
+	refuse   error // before the records are dropped
+	fail     error // after they are dropped
 }
 
 func (b *releaseBackend) NetworkClaimKeys(ctx context.Context) (map[string][]string, error) {
@@ -74,6 +77,9 @@ func (b *releaseBackend) ReleaseNetworkClaims(ctx context.Context, claims []stri
 			delete(b.extra, c)
 			delete(b.applied, strings.TrimPrefix(c, "VRF/"))
 		}
+	}
+	if b.fail != nil {
+		return nil, b.fail
 	}
 	return out, nil
 }
@@ -191,6 +197,145 @@ func TestReleaseClaims(t *testing.T) {
 	}
 	if dropped, err := a.DroppedClaims(t.Context(), nil); err != nil || dropped != nil {
 		t.Fatalf("lost record: %v %v", dropped, err)
+	}
+}
+
+// droppedClaims is a switch whose applied generation 2 dropped the claims
+// VRF/b and VRF/c, which it still holds. release releases claims.
+func droppedClaims(t *testing.T) (s *proxyServer, b *releaseBackend, path string, release func(claims ...string) ([]switchlet.DroppedClaim, error)) {
+	t.Helper()
+	s, own, _, path := ownServer(t)
+	b = &releaseBackend{ownBackend: own}
+	s.SwitchBackend = b
+	b.blocked["b"], b.blocked["c"] = true, true
+	apply(t, s, ownedRequest(1, []string{"VRF/a", "VRF/b", "VRF/c"}, "a", "b", "c"))
+	r := ownedRequest(2, []string{"VRF/a"}, "a")
+	apply(t, s, r)
+	a := newSwitchletApplier(s, s.writes)
+	return s, b, path, func(claims ...string) ([]switchlet.DroppedClaim, error) {
+		return a.ReleaseClaims(t.Context(), switchlet.ClaimRelease{SwitchConfigUID: r.GetSwitchConfigUid(), Generation: 2, Wanted: []string{"VRF/a"}, Claims: claims})
+	}
+}
+
+func wantError(t *testing.T, err, want error, texts ...string) {
+	t.Helper()
+	if !errors.Is(err, want) {
+		t.Fatalf("got %v, want %v", err, want)
+	}
+	for _, text := range texts {
+		if !strings.Contains(err.Error(), text) {
+			t.Fatalf("got %v, want %q", err, text)
+		}
+	}
+}
+
+// A release whose write of the network journal failed says whether the claims
+// may be released, and repeating it finishes it.
+func TestReleaseReportsAFailedJournalWrite(t *testing.T) {
+	_, b, path, release := droppedClaims(t)
+	b.refuse = errors.New("no space left")
+	_, err := release("VRF/b", "VRF/c")
+	wantError(t, err, b.refuse, "this command released nothing", "repeating it is safe")
+	if errors.Is(err, switchcommand.ErrReleaseUncertain) || errors.Is(err, switchcommand.ErrNotReleasable) {
+		t.Fatal(err)
+	}
+	b.refuse, b.fail = nil, fmt.Errorf("%w: not synced", sonic.ErrReleaseUncertain)
+	_, err = release("VRF/b")
+	wantError(t, err, switchcommand.ErrReleaseUncertain, "not synced")
+	if got := recordedClaims(t, path); !slices.Equal(got, []string{"VRF/a", "VRF/b", "VRF/c"}) {
+		t.Fatalf("recorded %v", got)
+	}
+	b.fail = nil
+	// Of VRF/b only the entry in the ownership record is left.
+	out, err := release("VRF/b", "VRF/c")
+	if err != nil || len(out) != 2 || len(out[0].Keys) != 0 || out[0].Keys == nil || len(out[1].Keys) != 1 {
+		t.Fatalf("the repeated release: %+v %v", out, err)
+	}
+	if got := recordedClaims(t, path); !slices.Equal(got, []string{"VRF/a"}) {
+		t.Fatalf("recorded %v", got)
+	}
+}
+
+// The ownership record goes second. When its write fails, the claims are
+// released already, and the error says so and what is left.
+func TestReleaseReportsAFailedOwnershipWrite(t *testing.T) {
+	for name, tt := range map[string]struct {
+		// after changes the record between the rename and the failed sync.
+		after func(path string) error
+		text  string
+		// repeat is what the repeated release says; empty when it succeeds.
+		repeat string
+	}{
+		"in place":   {func(string) error { return nil }, "the ownership record could not be synced to disk", "does not hold VRF/b: released already"},
+		"unreadable": {func(p string) error { return os.Chmod(p, 0o644) }, "cannot be read back", swtypes.OwnershipUnknown},
+		"gone":       {os.Remove, "it is missing", swtypes.OwnershipUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, b, path, release := droppedClaims(t)
+			old, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.ownership.syncDir = func(*os.File) error {
+				if now, err := os.ReadFile(path); err != nil || bytes.Equal(now, old) {
+					return err // the sync before the checks
+				}
+				return errors.Join(syscall.EIO, tt.after(path))
+			}
+			_, err = release("VRF/b")
+			wantError(t, err, switchcommand.ErrReleaseUncertain, "the claims are released", tt.text, "repeating it is safe")
+			wantError(t, err, syscall.EIO)
+			if b.applied["b"] || b.released != 1 {
+				t.Fatalf("applied %v, released %d", b.applied, b.released)
+			}
+			s.ownership.syncDir = nil
+			_, err = release("VRF/b")
+			wantError(t, err, switchcommand.ErrNotReleasable, tt.repeat)
+		})
+	}
+
+	t.Run("not replaced", func(t *testing.T) {
+		s, _, path, release := droppedClaims(t)
+		// A directory in the way of the temporary file fails the write.
+		if err := os.MkdirAll(filepath.Join(path+".tmp", "x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, err := release("VRF/b")
+		wantError(t, err, switchcommand.ErrReleaseUncertain, "the claims are released", "still lists them", "repeating it is safe")
+		if err := os.RemoveAll(path + ".tmp"); err != nil {
+			t.Fatal(err)
+		}
+		// Without a sync a repeat reports nothing but that.
+		s.ownership.syncDir = func(*os.File) error { return syscall.EIO }
+		_, err = release("VRF/b")
+		wantError(t, err, syscall.EIO, "this command released nothing", "repeating it is safe")
+		s.ownership.syncDir = nil
+		if _, err := release("VRF/b"); err != nil {
+			t.Fatal(err)
+		}
+		if got := recordedClaims(t, path); !slices.Equal(got, []string{"VRF/a", "VRF/c"}) {
+			t.Fatalf("recorded %v", got)
+		}
+	})
+}
+
+// A release that names claims the switch no longer holds releases none of the
+// others, and names all that are gone, so that the rest can be released.
+func TestReleaseOfSomeClaimsThatAreGone(t *testing.T) {
+	_, b, _, release := droppedClaims(t)
+	if _, err := release("VRF/b"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := release("VRF/b", "VRF/c", "VRF/d")
+	wantError(t, err, switchcommand.ErrNotReleasable, "does not hold VRF/b, VRF/d: released already, or never held", "released nothing", "issue the release for them alone")
+	if b.released != 1 || !b.applied["c"] {
+		t.Fatalf("applied %v, released %d", b.applied, b.released)
+	}
+	if _, err := release("VRF/c"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = release("VRF/c"); err == nil || strings.Contains(err.Error(), "for them alone") {
+		t.Fatalf("a repeated release: %v", err)
 	}
 }
 

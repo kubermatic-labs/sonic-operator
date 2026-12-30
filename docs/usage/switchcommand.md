@@ -613,7 +613,9 @@ kubectl sonic release leaf1 BGP/switchlet-4f1c... --yes
 - The switch refuses the release (`Refused`), and changes nothing:
   - `NotReleasable`: the current generation of the `SwitchConfig` is not the
     one the switch applied last; that generation still wants a claim; the
-    switch does not hold a claim; the switch lost its ownership record
+    switch does not hold a claim, because it is released already or was never
+    held (the message names all such claims; issue the release for the others
+    alone); the switch lost its ownership record
     (`OwnershipUnknown`: confirm the claims first); the switchlet runs without
     `--switchconfig-ownership-file`; another operation on the switch is
     unfinished; or a record that stays needs the claim's (an ACL binding its
@@ -627,8 +629,23 @@ kubectl sonic release leaf1 BGP/switchlet-4f1c... --yes
   a generation that applies, release the claims, and then make the change.
 - Like a `Reboot`, it needs `issuedAt` and `notAfter`. It is not in the record
   of executed Reboots: a repeated release finds nothing to release. A release
-  that was cut off (`Interrupted`) can be issued again; the claims that
-  `Configured` still names are not released yet.
+  that was cut off (`Interrupted`) can be issued again.
+- `Failed` does not always mean that nothing was released. The message says which
+  it is, also when the release took longer than its timeout:
+
+  | The message says | State | What to do |
+  | --- | --- | --- |
+  | `this command released nothing` | The command changed nothing | Fix the cause it names and issue the release again |
+  | `the claims are released`, but a file `could not be synced to disk` | The release took effect. A power loss may undo it: the switch then holds the claims again | Check the switch's storage and issue the release again |
+  | `the claims are released`, but the ownership record `still lists them` or `cannot be read back` | The release took effect. The `SwitchConfig` may go on naming the claims, or the switch reports `OwnershipUnknown` | Check the switch's storage and issue the release again; for `OwnershipUnknown`, confirm the claims first |
+  | `the claims may be released already` | Unknown: the switch cannot read its record back | Check the switch's storage and issue the release again |
+
+  Repeating the release is safe in every case: it never touches CONFIG_DB, and the
+  switch syncs its records to disk before it answers. If the answer is
+  `NotReleasable` because the switch does not hold a claim that you released
+  before, that claim is released.
+- A claim listed with empty `keys` in the result had no records left, usually
+  because an earlier release dropped them.
 - The API audit log records who issued it, with the claims, and the switchlet logs
   the request id and the claims. `status.output` lists the released claims
   and their CONFIG_DB keys.
