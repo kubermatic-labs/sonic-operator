@@ -535,7 +535,7 @@ generation no longer lists keeps its configuration; only the record goes.
 
 #### System and management
 
-`system.ntp` and `system.snmp` become one request, `management` another. The
+The settings of `system` (NTP, SNMP, syslog, DNS and the time zone) become one request, `management` another. The
 switchlet applies them as described in
 [How it is applied](/usage/host-resources#how-it-is-applied):
 a 120-second deadline for the generation, and a rollback of the tables, the
@@ -553,7 +553,7 @@ Also:
   passphrase changes under the same key, the switchlet applies it like any
   other change; see [Changed Secret values](#changed-secret-values).
 - **Settings that are not the operator's are not replaced.** The first generation
-  that sets NTP, SNMP or the management interface is rolled back with
+  that sets NTP, SNMP, syslog, DNS, the time zone or the management interface is rolled back with
   `ForeignConflict` if it would change or remove what is on the switch. See [Taking
   over existing settings](/usage/host-resources#taking-over-existing-settings).
 - **A deleted object leaves its settings and gives up the claim.** Once a generation

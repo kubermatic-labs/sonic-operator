@@ -542,6 +542,8 @@ as it is. Common reasons:
 | A static route | Its key has no VRF, or its `distance` is `0`, as `config route add` stores it. |
 | `SNMP`, `SNMP_USER` | The switch has SNMPv3 users. Their names and passwords are not reported, so write `spec.snmp` yourself. |
 | `NTP`, `SNMP` or `MGMT_INTERFACE` | The switch would refuse the settings: it has no [host profile](/usage/host-resources), or one that does not cover them. One refused object rolls back the whole generation, so install the profile and import again. |
+| `SYSLOG_SERVER` | A server has a source address, a VRF or a filter, or is a name; a `SwitchSystem` cannot declare that. |
+| `DEVICE_METADATA`: `timezone` | It is `UTC`, which every image sets. Set `spec.timeZone` yourself if the operator should manage it. |
 | `MCLAG_DOMAIN` | A `SwitchMLAG` names the other node: use `--mlag-peer SWITCH`. |
 | A table with a number of rows, `keys withheld` | The table holds credentials, or it is neither the operator's nor one of SONiC's that the switchlet knows. On the switch, `sudo sonic-db-cli CONFIG_DB KEYS 'TABLE\|*'` lists its rows. |
 

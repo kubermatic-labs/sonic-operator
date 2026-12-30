@@ -237,7 +237,7 @@ EVPN peer that is `Up` and lacks this field, for example with
 |---|---|
 | Typed network, VLAN and port fields | The network resources on this page and `SwitchInterface`. Omitted fields stay unowned. |
 | Management addresses, routes and explicit MAC | `SwitchManagement`. An omitted MAC is retained with `macOwned: false`; the observed MAC is reported separately. |
-| Supported NTP and SNMP fields | `SwitchSystem`. Credentials are not included in published artifacts. |
+| Supported NTP and SNMP fields, syslog servers, DNS servers and the time zone | `SwitchSystem`. Credentials are not included in published artifacts. |
 | `AUTO_TECHSUPPORT`, `BANNER_MESSAGE`, `CRM`, `FEATURE`, `FLEX_COUNTER_TABLE`, `KDUMP`, `LOGGER` | Not covered. Not owned and not verified against image defaults. |
 | Password hardening, `SYSLOG_CONFIG`, `SYSTEM_DEFAULTS`, `VERSIONS` | Not covered. Not owned and not verified against image defaults. |
 
