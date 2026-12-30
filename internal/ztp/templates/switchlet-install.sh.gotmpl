@@ -93,8 +93,47 @@ except Exception:
 EOF
 }
 
+# so_watchdog_state is the same for the upgrades of the rollback watchdog, which
+# have a journal of their own: "none", "busy", "unreadable" or "kept SHA256".
+# /host is common to the SONiC images of a switch, the installed file is not:
+# "other NAME" is an upgrade that only the image NAME can end, and a version is
+# kept in the image that confirmed it.
+so_watchdog_state() {
+  python3 - {{ shellQuote .WatchdogUpgradeJournal }} "${so_image}" <<'EOF' || echo unreadable
+import json, re, sys
+try:
+    with open(sys.argv[1]) as f:
+        j = json.load(f)
+    if j["phase"] and not j.get("released"):
+        if j["image"] == sys.argv[2]:
+            print("busy")
+        else:
+            name = j.get("imageName", "")
+            print("other", name if re.fullmatch(r"SONiC-OS-[A-Za-z0-9._+-]+", name) else "unknown")
+    elif j.get("kept", {}).get(sys.argv[2]):
+        print("kept", j["kept"][sys.argv[2]])
+    else:
+        print("none")
+except FileNotFoundError:
+    print("none")
+except Exception:
+    print("unreadable")
+EOF
+}
+# so_watchdog_stops STATE stops in a state that waiting does not change.
+so_watchdog_stops() {
+  case "$1" in
+  other\ *) so_fail "an upgrade of the rollback watchdog that began in another SONiC image (${1#other }) did not end, and only that image can end it: boot it (see sonic-installer list; sonic-installer set-default, then reboot), wait until {{ .WatchdogUpgradeJournal }} says \"released\":true, and boot this image again; if that image is gone, reinstall SONiC through ONIE" ;;
+  unreadable) ;;
+  *) return 0 ;;
+  esac
+  so_fail "the journal {{ .WatchdogUpgradeJournal }} of the artifact supervisor cannot be read, so which rollback watchdog belongs on this switch is unknown; reinstall SONiC through ONIE"
+}
+so_watchdog_stops "$(so_watchdog_state)"
+so_kept_watchdog=none
+
 # so_check PATH SHA256 stops unless PATH is missing, has that content, or has
-# content this script wrote (recorded in so_record).
+# content this script wrote (recorded in so_record) or an upgrade confirmed.
 so_check() {
   local have
   if [ ! -e "$1" ] && [ ! -L "$1" ]; then
@@ -105,6 +144,10 @@ so_check() {
   fi
   have="$(so_sha "$1")" || so_fail "cannot read $1"
   if [ "${have}" = "$2" ] || grep -qxF -- "${have}  $1" "${so_record}" 2>/dev/null; then
+    return 0
+  fi
+  # The supervisor confirmed this one.
+  if [ "$1" = {{ shellQuote .Watchdog.Path }} ] && [ "kept ${have}" = "${so_kept_watchdog}" ]; then
     return 0
   fi
   if [ "$1" = {{ shellQuote .ProfileFile }} ]; then
@@ -168,7 +211,52 @@ so_switchlet() {
 {{ with .Unit }}  "$1" {{ .Name }} {{ shellQuote .Path }} {{ .Mode }}
 {{ end }}{{ with .Policy }}  "$1" {{ .Name }} {{ shellQuote .Path }} {{ .Mode }}
 {{ end }}}
-{{ end }}so_conflict() { so_check "$2" "$(so_sha "${so_tmp}/$1")"; }
+{{ end }}# so_switchlet_stays succeeds if this run does not replace the switchlet: an
+# upgrade confirmed it, or it is the one of this script.
+so_switchlet_stays() {
+  local state i
+  for ((i = 0; i < 120; i++)); do
+    state="$(so_supervisor_state)"
+    case "${state}" in
+    busy) sleep 5 ;;
+    kept\ *) return 0 ;;
+    *)
+      if [ "$(so_sha {{ shellQuote .Switchlet.Path }} 2>/dev/null)" = {{ .Switchlet.SHA256 }} ]; then
+        return 0
+      fi
+      return 1
+      ;;
+    esac
+  done
+  so_fail "an upgrade of the switchlet is still in flight after 10 minutes (see journalctl -u sonic-operator-artifact-supervisor.service)"
+}
+# An upgrade of the watchdog from the cluster ends first. A version that it
+# confirmed is kept, as long as it is the installed one and the switchlet stays
+# too. Next to another switchlet it is replaced by the one of this script: it may
+# be older than that switchlet and not know all of its table groups. The checks
+# below refuse a file that was changed by hand since.
+for ((so_try = 0; so_try < 120; so_try++)); do
+  so_kept_watchdog="$(so_watchdog_state)"
+  if [ "${so_kept_watchdog}" != busy ]; then
+    break
+  fi
+  sleep 5
+done
+case "${so_kept_watchdog}" in
+busy) so_fail "an upgrade of the rollback watchdog is still in flight after 10 minutes (see journalctl -u sonic-operator-artifact-supervisor.service)" ;;
+kept\ *)
+  if [ -f {{ shellQuote .Watchdog.Path }} ] && [ ! -L {{ shellQuote .Watchdog.Path }} ] && [ "kept $(so_sha {{ shellQuote .Watchdog.Path }})" = "${so_kept_watchdog}" ] && [ "${so_kept_watchdog}" != "kept {{ .Watchdog.SHA256 }}" ]; then
+    if so_switchlet_stays; then
+      cp -- {{ shellQuote .Watchdog.Path }} "${so_tmp}/watchdog" || so_fail "cannot copy {{ .Watchdog.Path }}"
+      echo "sonic-operator: keeping the rollback watchdog that an upgrade from the cluster confirmed; to change it, declare a release in the SwitchArtifact of this switch"
+    else
+      echo "sonic-operator: replacing the rollback watchdog that an upgrade from the cluster confirmed, because this run replaces the switchlet too"
+    fi
+  fi
+  ;;
+*) so_watchdog_stops "${so_kept_watchdog}" ;;
+esac
+so_conflict() { so_check "$2" "$(so_sha "${so_tmp}/$1")"; }
 so_watchdog so_conflict
 {{ if .Supervisor }}so_supervisor so_conflict
 {{ end }}case "$(so_supervisor_state)" in
@@ -190,7 +278,7 @@ done
 # so_settled waits until no SwitchConfig generation is in flight, so that
 # neither the watchdog nor the switchlet is replaced in the middle of one.
 so_settled() {
-  local journal={{ shellQuote (printf "%s/journal.json" .TxnJournal) }} state i
+  local journal={{ shellQuote (printf "%s/journal.json" .TxnJournal) }} state i watchdog
   for ((i = 0; i < 60; i++)); do
     state="$(python3 - "${journal}" <<'EOF'
 import json, sys
@@ -210,6 +298,11 @@ EOF
       busy) state=upgrade ;;
       unreadable) so_fail "the journal {{ .SupervisorJournal }} of the artifact supervisor cannot be read, so whether an upgrade is in flight is unknown" ;;
       esac
+      watchdog="$(so_watchdog_state)"
+      if [ "${watchdog}" = busy ]; then
+        state=upgrade
+      fi
+      so_watchdog_stops "${watchdog}"
     fi
     case "${state}" in
     settled) return 0 ;;

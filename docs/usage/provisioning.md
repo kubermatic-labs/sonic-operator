@@ -535,6 +535,32 @@ When the script runs again:
 - **A switchlet that an upgrade from the cluster confirmed is kept**, also if
   the manager's flags name another version. The script says so. To change it,
   declare a release in the `SwitchArtifact` of the switch.
+- The same holds for a rollback watchdog that an
+  [upgrade](../design/watchdog-upgrade.md) confirmed, as long as the script does
+  not replace the switchlet. If it does, it installs its own watchdog too and says
+  so: the confirmed one may be older and not know every table group of the new
+  switchlet. If the installed file was
+  changed by hand since, the script stops and leaves it unchanged. It also stops
+  if the journal of these upgrades
+  (`/host/sonic-operator-artifacts/watchdog/journal.json`) cannot be read; then
+  reinstall SONiC through ONIE.
+- It stops at once if an upgrade of the watchdog began in another SONiC image and
+  did not end (`an upgrade of the rollback watchdog that began in another SONiC
+  image (...) did not end`). `/host` with the state of the upgrade is common to all
+  images, but only that image can end it. Boot it, wait until the supervisor has
+  ended the upgrade, boot the new image again, and run the script:
+
+  ```sh
+  sudo sonic-installer list
+  sudo sonic-installer set-default <image>
+  sudo reboot
+  # in that image, until this prints "released":true
+  sudo grep -o '"released":true' /host/sonic-operator-artifacts/watchdog/journal.json
+  ```
+
+  Until then the switch applies no configuration in the new image either, if the
+  new watchdog was installed already. If the image is gone, reinstall SONiC through
+  ONIE.
 - It stops if the kept switchlet runs with another write ceiling than
   `--switchlet-write-ceiling`. The ceiling of such a switch changes only with a
   reinstallation of SONiC.

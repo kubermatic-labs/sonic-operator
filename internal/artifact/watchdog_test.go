@@ -313,6 +313,11 @@ func TestWatchdogUpgrade(t *testing.T) {
 	if j := w.finish(); j.Phase != watchdogConfirmed || j.Passes != 3 || j.Kept[j.Image] != Digest(w.new) || j.Reason != "" {
 		t.Fatalf("%+v", j)
 	}
+	// The ZTP script reads these fields.
+	raw, err := os.ReadFile(filepath.Join(w.root, w.e.watchdogState("journal.json")))
+	if err != nil || !strings.Contains(string(raw), `"released":true`) || !strings.Contains(string(raw), `"kept":{"`+w.e.Policy.ImageSHA256+`":"`+Digest(w.new)+`"}`) || !strings.Contains(string(raw), `"image":"`+w.e.Policy.ImageSHA256+`","imageName":"SONiC-OS-one"`) {
+		t.Fatalf("%s %v", raw, err)
+	}
 	// Asked again it does nothing, and the next release starts from this one.
 	w.stageNew()
 	if !w.state().Released {
