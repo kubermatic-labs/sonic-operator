@@ -58,6 +58,17 @@ type SonicBackend struct {
 	// transaction (checkConfigSavePath), for tests.
 	configSaveReady func(context.Context) error
 
+	// The breakout fields replace what a port breakout reads, for tests:
+	// the platform files (their directory, or the parsed capability),
+	// CONFIG_DB, the port OIDs in COUNTERS_DB, what still uses a port, and
+	// the ports SONiC runs.
+	breakoutDeviceRoot    string
+	resolveBreakout       func(context.Context, string, map[string]string) (*breakoutPlatform, error)
+	breakoutSnapshot      func(context.Context) (vlanChangeDB, string, error)
+	breakoutOIDs          func(context.Context, []string) (map[string]string, error)
+	breakoutBusy          func(context.Context, []string, map[string]string) ([]string, error)
+	verifyBreakoutRuntime func(context.Context, *breakoutPlatform, vlanChangeDB) error
+
 	readDaemons    func(context.Context) (map[string]string, error) // Optional systemd reader, for tests.
 	daemonRestarts ownRestarts
 
