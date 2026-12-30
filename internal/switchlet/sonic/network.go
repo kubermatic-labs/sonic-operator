@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/netip"
 	"reflect"
 	"regexp"
@@ -936,8 +937,9 @@ func (m *SonicBackend) networkRecordSaved(ctx context.Context, db vlanChangeDB, 
 }
 
 // networkPreflightWait is how long the checks before the writes of one
-// transaction may wait in total for the switch to converge, and
-// networkPreflightRetry the time between two attempts.
+// transaction may take in total for the switch to converge, with the time the
+// repeated checks need themselves, and networkPreflightRetry the time between
+// two attempts.
 const (
 	networkPreflightWait  = 15 * time.Second
 	networkPreflightRetry = time.Second
@@ -948,25 +950,48 @@ const (
 // wrote a moment ago and SONiC has not taken over yet, for example a BGP
 // instance that FRR does not run yet. A failed check is therefore repeated
 // for a bounded time, which all entries of the transaction share, before it
-// fails the generation.
+// fails the generation. On a slow switch one check can take most of that time:
+// an entry that may wait at all is checked at least twice.
+//
+// A check that the end of the transaction's time cut short says nothing about
+// the switch. The result of the last complete one is returned instead, which
+// names what the switch was not ready for.
 func (m *SonicBackend) networkPreflight(ctx context.Context, p *networkPlan) error {
 	if p.Preflight == nil {
 		return nil
 	}
+	var last error
+	mayWait := m.txnPreflightWait > 0
 	for {
+		start := time.Now()
 		err := p.Preflight(ctx, m)
+		if last != nil && cutShort(ctx, err) {
+			return last
+		}
 		// Container access does not appear by waiting.
-		if err == nil || errors.Is(err, ErrContainerAccessOff) || !txn.IsWithin(ctx) || m.txnPreflightWait < networkPreflightRetry || ctx.Err() != nil {
+		if err == nil || errors.Is(err, ErrContainerAccessOff) || !txn.IsWithin(ctx) || !mayWait || ctx.Err() != nil {
 			return err
 		}
-		m.txnPreflightWait -= networkPreflightRetry
+		m.txnPreflightWait -= time.Since(start)
+		if last != nil && m.txnPreflightWait <= 0 {
+			return err
+		}
+		last = err
 		forgetSharedReads(ctx)
 		// A dependency that is not ready yet is the switch being busy, not
 		// the generation's own work (txn.WaitMeter).
+		m.txnPreflightWait -= networkPreflightRetry
 		if txn.Backoff(ctx, networkPreflightRetry) != nil {
 			return err
 		}
 	}
+}
+
+// cutShort reports whether err is only that of a read that ended because the
+// time of ctx ran out: a timeout, as context.DeadlineExceeded is one.
+func cutShort(ctx context.Context, err error) bool {
+	var timeout net.Error
+	return errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.As(err, &timeout) && timeout.Timeout()
 }
 
 // errNetworkNotReady marks a failed preflight check of a runtime state
