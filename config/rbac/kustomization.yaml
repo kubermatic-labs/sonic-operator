@@ -33,3 +33,4 @@ resources:
 - switchcommand_viewer_role.yaml
 - switchcommand_reboot_role.yaml
 - switchcommand_release_role.yaml
+- switchcommand_claim_role.yaml
