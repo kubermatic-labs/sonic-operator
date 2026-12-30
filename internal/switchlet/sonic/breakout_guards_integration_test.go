@@ -6,6 +6,7 @@ package sonic
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -621,4 +622,19 @@ func TestBreakoutRestoreStopsBeforeTheDeleteAtForeignOldDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.restored(t)
+}
+
+// If the time of the transaction ends first, the report does not claim that
+// the whole limit of the wait has passed.
+func TestBreakoutReportsHowLongItWaited(t *testing.T) {
+	r := startBreakout(t, newVLANRedis(t), breakoutTestDB(), splitEthernet0())
+	r.timing.stop, r.timing.removal, r.timing.converge = time.Hour, time.Hour, time.Hour
+	r.orch.late = 1_000_000
+	r.apply(t, 1)
+	ctx, cancel := context.WithTimeout(txn.Within(t.Context()), 200*time.Millisecond)
+	defer cancel()
+	if err := r.steps[1](ctx); err == nil || !strings.Contains(err.Error(), "has not shut the ports down within ") || strings.Contains(err.Error(), "1h") {
+		t.Fatal(err)
+	}
+	r.orch.late = 0
 }

@@ -322,7 +322,7 @@ func breakoutPortsUp(target vlanChangeDB) []string {
 // portmgrd has subscribed to CONFIG_DB and will be told that the ports are
 // deleted.
 func (m *SonicBackend) breakoutAwaitShutdown(ctx context.Context, before vlanChangeDB) error {
-	limit := m.breakoutTimes().stop
+	limit, start := m.breakoutTimes().stop, time.Now()
 	if err := m.breakoutPoll(ctx, limit, func() (bool, error) {
 		for _, name := range breakoutPortsUp(before) {
 			state, err := m.breakoutDB("APPL_DB").HGet(ctx, "PORT_TABLE:"+name, "admin_status").Result()
@@ -335,7 +335,7 @@ func (m *SonicBackend) breakoutAwaitShutdown(ctx context.Context, before vlanCha
 		}
 		return true, nil
 	}); err != nil {
-		return fmt.Errorf("SONiC has not shut the ports down within %s, so it would not remove them either: %w. Check that portmgrd and orchagent run (docker exec swss supervisorctl status)", limit.Round(time.Millisecond), err)
+		return fmt.Errorf("SONiC has not shut the ports down within %s, so it would not remove them either: %w. Check that portmgrd and orchagent run (docker exec swss supervisorctl status)", breakoutWaited(ctx, start, limit), err)
 	}
 	return nil
 }
@@ -373,6 +373,7 @@ func (m *SonicBackend) remindBreakoutRemoval(ctx context.Context, names []string
 // PORT rows are deleted.
 func (m *SonicBackend) waitBreakoutRemoval(ctx context.Context, p *breakoutPlatform, names []string, oids map[string][]string, limit time.Duration) error {
 	var last string
+	start := time.Now()
 	remind := m.breakoutTimes().remind
 	next := time.Now().Add(remind)
 	err := m.breakoutPoll(ctx, limit, func() (bool, error) {
@@ -393,19 +394,29 @@ func (m *SonicBackend) waitBreakoutRemoval(ctx context.Context, p *breakoutPlatf
 		return nil
 	}
 	if last != "" {
-		return fmt.Errorf("SONiC has not removed these ports within %s: %s", limit, last)
+		return fmt.Errorf("SONiC has not removed these ports within %s: %s", breakoutWaited(ctx, start, limit), last)
 	}
-	return fmt.Errorf("SONiC's removal of %s could not be checked within %s: %w", strings.Join(names, ", "), limit, err)
+	return fmt.Errorf("SONiC's removal of %s could not be checked within %s: %w", strings.Join(names, ", "), breakoutWaited(ctx, start, limit), err)
 }
 
 // waitBreakoutRuntime waits until SONiC runs exactly the ports of target.
 func (m *SonicBackend) waitBreakoutRuntime(ctx context.Context, p *breakoutPlatform, target vlanChangeDB, limit time.Duration) error {
+	start := time.Now()
 	if err := m.breakoutPoll(ctx, limit, func() (bool, error) {
 		return true, m.checkBreakoutRuntime(ctx, p, target)
 	}); err != nil {
-		return fmt.Errorf("SONiC does not run the ports of CONFIG_DB within %s: %w", limit, err)
+		return fmt.Errorf("SONiC does not run the ports of CONFIG_DB within %s: %w", breakoutWaited(ctx, start, limit), err)
 	}
 	return nil
+}
+
+// breakoutWaited is how long a wait that began at start lasted, for its report:
+// limit, or less if the time of the caller ended first.
+func breakoutWaited(ctx context.Context, start time.Time, limit time.Duration) time.Duration {
+	if ctx.Err() != nil {
+		limit = min(limit, time.Since(start))
+	}
+	return limit.Round(time.Millisecond)
 }
 
 var errBreakoutPollLimit = errors.New("time limit reached")
