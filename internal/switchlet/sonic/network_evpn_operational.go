@@ -17,11 +17,15 @@ func evpnConfiguredPeerPolicy(db vlanChangeDB, peer string) (*evpnPeerPolicy, er
 	row := db["BGP_NEIGHBOR_AF|default|"+peer+"|"+evpnAF]
 	in, out := row["route_map_in@"], row["route_map_out@"]
 	transit := row["unchanged_nexthop"] == "true"
-	count := 4
+	count := 3
 	if transit {
-		count = 5
+		count++
 	}
-	if len(row) != count || !evpnPolicyName.MatchString(in) || !evpnPolicyName.MatchString(out) || !strings.HasSuffix(in, "_I") || out != strings.TrimSuffix(in, "_I")+"_O" || row["send_community"] != "extended" || (row["admin_status"] != "up" && row["admin_status"] != "down") {
+	community, set := row["send_community"]
+	if set {
+		count++
+	}
+	if len(row) != count || !evpnPolicyName.MatchString(in) || !evpnPolicyName.MatchString(out) || !strings.HasSuffix(in, "_I") || out != strings.TrimSuffix(in, "_I")+"_O" || (set && community != "extended") || (row["admin_status"] != "up" && row["admin_status"] != "down") {
 		return nil, fmt.Errorf("incomplete EVPN AF policy")
 	}
 	p := &evpnPeerPolicy{In: in, Out: out, Transit: transit, Rows: vlanChangeDB{}}

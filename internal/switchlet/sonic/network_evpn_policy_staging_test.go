@@ -4,6 +4,8 @@ package sonic
 
 import (
 	"encoding/json"
+	"maps"
+	"reflect"
 	"testing"
 
 	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
@@ -37,8 +39,30 @@ func TestEVPNPeerPolicyStaging(t *testing.T) {
 		t.Fatal(err)
 	}
 	af := p.Desired["BGP_NEIGHBOR_AF|default|192.0.2.2|l2vpn_evpn"]
-	if af["route_map_in@"] == "" || af["route_map_out@"] == "" || af["send_community"] != "extended" || af["admin_status"] != "down" {
+	if af["route_map_in@"] == "" || af["route_map_out@"] == "" || af["admin_status"] != "down" {
 		t.Fatalf("missing staged policy: %v", af)
+	}
+	// With the field, FRR reads the rest of SONiC's start-up configuration
+	// outside the EVPN address family.
+	if _, ok := af["send_community"]; ok {
+		t.Fatalf("send_community is set: %v", af)
+	}
+	// The row of an older switchlet keeps it.
+	older := maps.Clone(db)
+	maps.Copy(older, p.Desired)
+	older["BGP_NEIGHBOR_AF|default|192.0.2.2|l2vpn_evpn"] = maps.Clone(af)
+	older["BGP_NEIGHBOR_AF|default|192.0.2.2|l2vpn_evpn"]["send_community"] = "extended"
+	if o, err := planNetworkEVPNPeer(older, evpnTestRequest("EVPNPeer", string(raw))); err != nil || !reflect.DeepEqual(o.Desired["BGP_NEIGHBOR_AF|default|192.0.2.2|l2vpn_evpn"], older["BGP_NEIGHBOR_AF|default|192.0.2.2|l2vpn_evpn"]) {
+		t.Fatalf("the row of an older switchlet: %v %v", o, err)
+	}
+	for _, rows := range []vlanChangeDB{older, p.Desired} {
+		if _, err := evpnConfiguredPeerPolicy(rows, "192.0.2.2"); err != nil {
+			t.Fatalf("staged policy not recognized: %v", err)
+		}
+	}
+	older["BGP_NEIGHBOR_AF|default|192.0.2.2|l2vpn_evpn"]["send_community"] = "none"
+	if _, err := evpnConfiguredPeerPolicy(older, "192.0.2.2"); err == nil {
+		t.Fatal("a policy without extended communities accepted")
 	}
 	if err := validateNetworkFields("EVPNPeer", p.Desired); err != nil {
 		t.Fatal(err)
