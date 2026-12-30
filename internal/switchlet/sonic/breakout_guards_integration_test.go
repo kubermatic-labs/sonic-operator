@@ -608,3 +608,17 @@ func TestBreakoutRestoreAcceptsProfileOfTheOldSpeed(t *testing.T) {
 	r.set(t, "BUFFER_PG|Ethernet0|3-4", "profile", "pg_lossless_100000_5m_profile")
 	r.restored(t)
 }
+
+// A default row of an old port that the rollback could not put back stops it
+// while the new ports are still in place, not only after it deleted them.
+func TestBreakoutRestoreStopsBeforeTheDeleteAtForeignOldDefaults(t *testing.T) {
+	db := newVLANRedis(t)
+	r := startBreakout(t, db, splitDB(), mergeEthernet0())
+	r.apply(t, len(r.steps))
+	r.set(t, "PORT_QOS_MAP|Ethernet1", "tc_to_queue_map", "CUSTOM")
+	r.refused(t, r.restore(t), r.sw.Running(t), "PORT_QOS_MAP|Ethernet1 has other content", "the new ports Ethernet0 are still in place")
+	if err := db.Del(t.Context(), "PORT_QOS_MAP|Ethernet1").Err(); err != nil {
+		t.Fatal(err)
+	}
+	r.restored(t)
+}
