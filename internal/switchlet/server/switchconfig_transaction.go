@@ -412,7 +412,8 @@ func (s *proxyServer) confirmedOnly(ctx context.Context, request, prior *pb.Appl
 }
 
 // recordAppliedOwnership saves the ownership record of an applied
-// generation, if the switchlet keeps one and ownership is known or confirmed.
+// generation, if the switchlet keeps one and ownership is known or confirmed,
+// and logs the host claims that the generation drops and the switch still holds.
 func (s *proxyServer) recordAppliedOwnership(ctx context.Context, request *pb.ApplySwitchConfigRequest, round *ownershipRound) error {
 	if round == nil || (!round.known && !round.confirmed) {
 		return nil
@@ -420,6 +421,7 @@ func (s *proxyServer) recordAppliedOwnership(ctx context.Context, request *pb.Ap
 	if err := s.recordOwnership(ctx, request, round); err != nil {
 		return fmt.Errorf("generation %d applied, but the ownership record was not saved: %v", request.GetGeneration(), err)
 	}
+	s.logKeptHostClaims(ctx, request, round)
 	return nil
 }
 

@@ -3,9 +3,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +33,8 @@ type hostReleaseServer struct {
 	ownership          string
 	system, management string
 	unreadable         bool
+	// onResolve runs once, before the host engine is used next.
+	onResolve func()
 }
 
 func newHostReleaseServer(t *testing.T) *hostReleaseServer {
@@ -83,7 +87,13 @@ func newHostReleaseServer(t *testing.T) *hostReleaseServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolve := func(ctx context.Context) (*host.Engine, error) { return engine, ctx.Err() }
+	resolve := func(ctx context.Context) (*host.Engine, error) {
+		if f := s.onResolve; f != nil {
+			s.onResolve = nil
+			f()
+		}
+		return engine, ctx.Err()
+	}
 	s.proxyServer = &proxyServer{SwitchBackend: b}
 	s.hostEngine.Store(&resolve)
 	s.transactions, err = txn.Open(dirs["txn"], append([]txn.Group{txGroup{b.txBackend}}, hostTransactionGroups(s.resolveHostEngine)...), txn.Options{Clock: s.clock, Logf: t.Logf, ConfirmSettle: -1})
@@ -106,6 +116,12 @@ func newHostReleaseServer(t *testing.T) *hostReleaseServer {
 		t.Fatal(err)
 	}
 	return s
+}
+
+func (s *hostReleaseServer) passDeadline() {
+	s.clock.mu.Lock()
+	defer s.clock.mu.Unlock()
+	s.clock.sec += host.SystemDeadline.Seconds()
 }
 
 func (s *hostReleaseServer) claims() []string {
@@ -183,9 +199,7 @@ func TestRolledBackGenerationKeepsHostClaims(t *testing.T) {
 	if got := s.claimed(t); got != "" {
 		t.Fatalf("the release is not part of the transaction: %q", got)
 	}
-	s.clock.mu.Lock()
-	s.clock.sec += host.SystemDeadline.Seconds()
-	s.clock.mu.Unlock()
+	s.passDeadline()
 	if done, err := s.transactions.Expire(t.Context()); !done || err != nil {
 		t.Fatal(done, err)
 	}
@@ -194,6 +208,48 @@ func TestRolledBackGenerationKeepsHostClaims(t *testing.T) {
 	}
 	if got := recordedClaims(t, s.ownership); !slices.Equal(got, s.claims()) {
 		t.Fatalf("ownership record %v", got)
+	}
+}
+
+// A generation that arrives after the deadline of an unconfirmed one, before
+// the timer rolled that one back, still releases the claims the rollback
+// restores. If the deadline passes only after the claims were read, they stay,
+// the log names them, and the next generation releases them.
+func TestReleaseAfterAnExpiredGeneration(t *testing.T) {
+	for name, tc := range map[string]struct {
+		late bool
+		want string
+	}{
+		"expired before the generation": {false, ""},
+		"expires while it is prepared":  {true, "management,system"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logged bytes.Buffer
+			log.SetOutput(&logged)
+			defer log.SetOutput(os.Stderr)
+			s := newHostReleaseServer(t)
+			if out, err := s.ApplySwitchConfig(onConnection(t.Context(), "c1"), ownedRequest(2, []string{"VRF/a"}, "a")); err != nil || out.GetStatus().GetCode() != swerrors.CONFIRMATION_REQUIRED {
+				t.Fatalf("%+v %v", out, err)
+			}
+			if tc.late {
+				s.onResolve = s.passDeadline
+			} else {
+				s.passDeadline()
+			}
+			apply(t, s.proxyServer, ownedRequest(3, []string{"VRF/a"}, "a"))
+			if got := s.claimed(t); got != tc.want {
+				t.Fatalf("host.json claims %q, want %q", got, tc.want)
+			}
+			for _, claim := range s.claims() {
+				if got := strings.Contains(logged.String(), "generation 3 is applied without") && strings.Contains(logged.String(), "still holds the claim "+claim+". The next generation"); got != tc.late {
+					t.Fatalf("%s logged %v, want %v:\n%s", claim, got, tc.late, logged.String())
+				}
+			}
+			apply(t, s.proxyServer, ownedRequest(4, []string{"VRF/a"}, "a"))
+			if got := s.claimed(t); got != "" {
+				t.Fatalf("host.json still claims %q", got)
+			}
+		})
 	}
 }
 

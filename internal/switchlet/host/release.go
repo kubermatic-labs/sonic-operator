@@ -13,17 +13,8 @@ import (
 // Claim names the claim of one host kind in the host record.
 type Claim struct{ Kind, Owner string }
 
-// ReleasableClaims returns the claims of the host record that dropped selects
-// and that a transaction can release now. For a claim it cannot release, err
-// says why; the others are still returned.
-//
-// A release needs the restore point of its table group, like every change. The
-// restore point is read here once before the transaction, because its
-// failure there would refuse the whole generation: a management interface
-// without an address, for example, must not hold up the network settings of a
-// generation that has no management settings at all.
-func (e *Engine) ReleasableClaims(ctx context.Context, dropped func(Claim) bool) (out []Claim, err error) {
-	var held []Claim
+// Claims returns the claims of the host record.
+func (e *Engine) Claims(ctx context.Context) (held []Claim, err error) {
 	if err := e.withRecord(ctx, func(r *record) error {
 		if r.Management != nil {
 			held = append(held, Claim{"Management", r.Management.Owner})
@@ -34,6 +25,23 @@ func (e *Engine) ReleasableClaims(ctx context.Context, dropped func(Claim) bool)
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("read the host record: %w", err)
+	}
+	return held, nil
+}
+
+// ReleasableClaims returns the claims of the host record that dropped selects
+// and that a transaction can release now. For a claim it cannot release, err
+// says why; the others are still returned.
+//
+// A release needs the restore point of its table group, like every change. The
+// restore point is read here once before the transaction, because its
+// failure there would refuse the whole generation: a management interface
+// without an address, for example, must not hold up the network settings of a
+// generation that has no management settings at all.
+func (e *Engine) ReleasableClaims(ctx context.Context, dropped func(Claim) bool) (out []Claim, err error) {
+	held, err := e.Claims(ctx)
+	if err != nil {
+		return nil, err
 	}
 	var failed []error
 	for _, c := range held {

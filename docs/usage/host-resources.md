@@ -92,6 +92,8 @@ no longer the operator's: you can change them on the switch by hand, and an obje
 you create later is a first claim. It is refused with `ForeignConflict` if it would change
 or remove anything that is on the switch then, also what the deleted object had set.
 Declare the settings as they are first, and change them once that generation is applied.
+A refusal rolls back the whole generation of the switch, with the network changes in it,
+and it is not attempted again until an object changes.
 
 - The same happens whenever a generation is without the settings: the object is set to
   `Observe`, or it is left out because it is invalid, conflicts with another object or
@@ -104,7 +106,8 @@ Declare the settings as they are first, and change them once that generation is 
   the [ownership record](switchlet-reference.md#ownership-and-deletes), and can read the
   settings for a rollback. Otherwise the generation is applied without that and the claim
   stays. If the settings cannot be read, the switchlet log names the cause. A generation
-  that changes a port breakout gives up no claim either.
+  that changes a port breakout gives up no claim either. The log names each claim that an
+  applied generation left, unless `host` is not in the write ceiling.
   The next generation tries again. An object that you create before that replaces what is
   on the switch without a refusal.
 - An earlier release never gave up a claim. After the upgrade, the first generation without

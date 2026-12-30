@@ -262,9 +262,34 @@ const hostReleaseTimeout = 30 * time.Second
 //
 // A claim that cannot be released now stays, and does not hold up the
 // generation, which writes no host settings.
+//
+// A transaction that passed its deadline, or whose rollback is not done, is
+// rolled back first, as Apply would do next: its rollback can restore a claim
+// that it had released. If that fails, Apply tries it again and reports why.
 func (s *proxyServer) prepareHostRelease(ctx context.Context, request *pb.ApplySwitchConfigRequest, round *ownershipRound) {
-	if round == nil || round.state() != swtypes.OwnershipKnown || s.hostEngine.Load() == nil || !s.writes.Allows(ceiling.Host) {
+	dropped := s.droppedHostClaims(request, round)
+	if dropped == nil {
 		return
+	}
+	if _, err := s.transactions.Expire(ctx); err != nil {
+		log.Printf("generation %d: the previous transaction could not be rolled back yet: %v", request.GetGeneration(), err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, hostReleaseTimeout)
+	defer cancel()
+	engine, err := s.resolveHostEngine(ctx)
+	if err == nil {
+		round.hostReleases, err = engine.ReleasableClaims(ctx, dropped)
+	}
+	if err != nil {
+		log.Printf("generation %d has no management or no system settings, and the switch may still hold the claim of an earlier generation, which could not be released: %v. Until a later generation releases it, a new object replaces these settings without a check", request.GetGeneration(), err)
+	}
+}
+
+// droppedHostClaims selects the claims of the host record that request drops,
+// or returns nil if this switchlet releases none for it.
+func (s *proxyServer) droppedHostClaims(request *pb.ApplySwitchConfigRequest, round *ownershipRound) func(host.Claim) bool {
+	if round == nil || round.state() != swtypes.OwnershipKnown || s.hostEngine.Load() == nil || !s.writes.Allows(ceiling.Host) {
+		return nil
 	}
 	claimed := map[string]bool{}
 	for _, c := range request.GetOwnership().GetClaims() {
@@ -272,18 +297,32 @@ func (s *proxyServer) prepareHostRelease(ctx context.Context, request *pb.ApplyS
 		claimed[kind] = true
 	}
 	if claimed[kindManagement] && claimed[kindSystem] {
+		return nil
+	}
+	return func(c host.Claim) bool { return !claimed[c.Kind] && swtypes.IsSwitchletOwner(c.Owner) }
+}
+
+// logKeptHostClaims logs the host claims that an applied generation drops and
+// the switch still holds. They were not releasable, a breakout generation
+// releases none, or a rollback restored them after prepareHostRelease looked.
+func (s *proxyServer) logKeptHostClaims(ctx context.Context, request *pb.ApplySwitchConfigRequest, round *ownershipRound) {
+	dropped := s.droppedHostClaims(request, round)
+	if dropped == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, hostReleaseTimeout)
-	defer cancel()
 	engine, err := s.resolveHostEngine(ctx)
-	if err == nil {
-		round.hostReleases, err = engine.ReleasableClaims(ctx, func(c host.Claim) bool {
-			return !claimed[c.Kind] && swtypes.IsSwitchletOwner(c.Owner)
-		})
-	}
 	if err != nil {
-		log.Printf("generation %d has no management or no system settings, and the switch may still hold the claim of an earlier generation, which could not be released: %v. Until a later generation releases it, a new object replaces these settings without a check", request.GetGeneration(), err)
+		return // Without the engine nothing can be read; prepareHostRelease logged it.
+	}
+	held, err := engine.Claims(ctx)
+	if err != nil {
+		log.Printf("generation %d is applied, but whether the switch still holds a claim of host settings that it drops is unknown: %v", request.GetGeneration(), err)
+		return
+	}
+	for _, c := range held {
+		if dropped(c) {
+			log.Printf("generation %d is applied without %s settings, but the switch still holds the claim %s/%s. The next generation without these settings releases it. Until then, a new object replaces them without a check", request.GetGeneration(), strings.ToLower(c.Kind), c.Kind, c.Owner)
+		}
 	}
 }
 
