@@ -227,6 +227,10 @@ network journal of the switch. A switchlet that predates these record types cann
 load the journal. Do not delete journals or drop records to make an older switchlet
 run.
 
+A switchlet that still sets `send_community` on EVPN peers refuses a switch with an
+EVPN peer that is `Up` and lacks this field, for example with
+`disable EVPN AF before policy changes`.
+
 ## CONFIG_DB ownership reference
 
 | CONFIG_DB scope | Owner |
