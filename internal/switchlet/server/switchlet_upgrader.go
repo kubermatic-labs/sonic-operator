@@ -25,13 +25,14 @@ const switchletDownloadTimeout = 15 * time.Minute
 // supervisorUpgrader is the switchlet.Upgrader of a switch with the artifact
 // supervisor.
 type supervisorUpgrader struct {
-	root    string
-	request func(context.Context, artifact.SwitchletRequest) (*artifact.SwitchletState, error)
-	running func() (string, error)
+	root     string
+	request  func(context.Context, artifact.SwitchletRequest) (*artifact.SwitchletState, error)
+	watchdog func(context.Context, artifact.WatchdogRequest) (*artifact.WatchdogState, error)
+	running  func() (string, error)
 }
 
 func newSupervisorUpgrader() *supervisorUpgrader {
-	return &supervisorUpgrader{root: "/", request: artifact.RequestSwitchlet, running: sync.OnceValues(runningDigest)}
+	return &supervisorUpgrader{root: "/", request: artifact.RequestSwitchlet, watchdog: artifact.RequestWatchdog, running: sync.OnceValues(runningDigest)}
 }
 
 // runningDigest is the digest of the executable this process runs, also after
@@ -64,6 +65,26 @@ func (u *supervisorUpgrader) State(ctx context.Context) (*switchlet.UpgradeState
 
 func (u *supervisorUpgrader) Install(ctx context.Context, r switchlet.UpgradeRequest) (*switchlet.UpgradeState, error) {
 	return upgradeState(u.request(ctx, artifact.SwitchletRequest{Owner: r.Owner, Target: r.Target, Generation: r.Generation, SHA256: r.SHA256}))
+}
+
+func watchdogState(s *artifact.WatchdogState, err error) (*switchlet.WatchdogState, error) {
+	if err != nil {
+		return nil, err
+	}
+	return &switchlet.WatchdogState{Enabled: s.Enabled, Installed: s.Installed, Owner: s.Owner, Generation: s.Generation, SHA256: s.SHA256, Phase: s.Phase, Reason: s.Reason, Detail: s.Detail, Settled: s.Settled, Final: s.Final}, nil
+}
+
+func (u *supervisorUpgrader) WatchdogState(ctx context.Context) (*switchlet.WatchdogState, error) {
+	s, err := u.watchdog(ctx, artifact.WatchdogRequest{})
+	if errors.Is(err, artifact.ErrUnsupportedRequest) {
+		// An older supervisor never has an upgrade of the watchdog in flight.
+		return &switchlet.WatchdogState{Settled: true}, nil
+	}
+	return watchdogState(s, err)
+}
+
+func (u *supervisorUpgrader) InstallWatchdog(ctx context.Context, r switchlet.UpgradeRequest) (*switchlet.WatchdogState, error) {
+	return watchdogState(u.watchdog(ctx, artifact.WatchdogRequest{Owner: r.Owner, Target: r.Target, Generation: r.Generation, SHA256: r.SHA256}))
 }
 
 func (u *supervisorUpgrader) Fetch(ctx context.Context, from, digest string) error {

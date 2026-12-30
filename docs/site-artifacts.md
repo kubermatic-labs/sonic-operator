@@ -3,9 +3,9 @@
 A `SwitchArtifact` declares which version of the switchlet a switch runs. A
 `SwitchArtifactRollout` declares it for many switches, in batches.
 
-Nothing else on a switch is replaced this way. The rollback watchdog and the
-artifact supervisor are upgraded [with
-ZTP](usage/provisioning.md#installing-the-switchlet). Other files of a site,
+It can also declare the version of the [rollback watchdog](#watchdog-upgrade).
+Nothing else on a switch is replaced this way. The artifact supervisor is
+upgraded [with ZTP](usage/provisioning.md#installing-the-switchlet). Other files of a site,
 such as platform packages, are part of the SONiC image or of the installation:
 they change when the switch is installed again.
 
@@ -46,7 +46,7 @@ object. Bind the ClusterRole `switchartifact-editor-role`
 `sonic-switches`, and only to those who release software for the fleet.
 
 - A switch can only read the `SwitchArtifact` of its own name and report in
-  `status.switchlet`. It can neither declare nor change a release
+  `status.switchlet` and `status.watchdog`. It can neither declare nor change a release
   (`config/switch-access/switch_policy.yaml`).
 - The manager's ServiceAccount can write `SwitchArtifact` objects too, because
   a rollout does.
@@ -91,11 +91,13 @@ reason. Each generation is carried out at most once.
 | `Preparing` | `DigestMismatch` | The file is not the declared one. It was deleted, not run. Correct `sha256` or the file; it is tried again |
 | `Preparing` | `Refused` | The supervisor refused; the message says why. Tried again |
 | `Preparing` | `WaitingForPreviousRelease` | A release of an earlier `SwitchArtifact` still ends on the switch |
+| `Preparing` | `WaitingForWatchdog` | The [rollback watchdog](#watchdog-upgrade) of the same generation goes first; see `status.watchdog` |
 | `Staged` to `AwaitingConfirmation` | | The supervisor works; see below |
 | `Confirmed` | none or `AlreadyRunning` | The switch runs the release |
 | `RolledBack` | `HealthUnverified`, `SwitchletUnproven` | The previous version was restored; see below |
+| `RolledBack` | `WatchdogFailed` | The declared rollback watchdog was not installed, so the switchlet was not replaced either; see `status.watchdog` |
 | `Conflict` | | The installed files changed after the release was staged. Nothing was installed. Find out what changed them, then declare a new generation |
-| `Withdrawn` | | The release was changed, set to `Observe` or deleted before anything was installed |
+| `Withdrawn` | | The release was changed, set to `Observe` or deleted before the switchlet was installed. The message says whether its rollback watchdog was |
 
 `final: true` means that the switch does not try this generation again.
 `runningSHA256` is the switchlet that runs now. When it differs from a
@@ -114,7 +116,8 @@ is no longer connected. Deleting never changes the installed version.
 
 **Only the binary changes.** The unit keeps its options and flags; the
 credentials of the enrollment, the watchdog and every journal stay as they
-are. The supervisor and the watchdog are upgraded [with
+are. The watchdog changes only if the release [declares
+one](#watchdog-upgrade), and the supervisor only [with
 ZTP](usage/provisioning.md#installing-the-switchlet).
 
 **The new version proves itself.** After the restart the new switchlet asks
@@ -157,11 +160,106 @@ generate, and a request from any process but the running switchlet.
 **After a reboot** the supervisor restores the version confirmed last before
 the switchlet starts.
 
+## Watchdog upgrade
+
+The rollback watchdog puts the previous configuration back when the switchlet
+cannot. It is a program of its own, so a new switchlet does not change it. A
+`SwitchArtifact` can declare a version of it next to the switchlet:
+
+```yaml
+spec:
+  switchName: leaf-01
+  managementPolicy: Manage
+  switchlet:
+    url: https://files.example/v0.3.0/host-artifact-switchlet-linux-amd64
+    sha256: <64 hex digits>
+  watchdog:
+    url: https://files.example/v0.3.0/host-artifact-watchdog-linux-amd64
+    sha256: <64 hex digits>
+```
+
+It has been tested without a switch only: neither on hardware nor in the virtual
+lab yet.
+
+**Turning it on.** Start the manager with `--allow-watchdog-upgrades` in addition
+to `--allow-switchlet-upgrades`. The switch must list `watchdog-upgrade` in
+`status.driver.capabilities` of its `SwitchConfig`. For that both its switchlet and
+its supervisor must know this feature: upgrade the switchlet first, without
+`spec.watchdog`, and run ZTP with the supervisor of a release that has it. The
+rules for [who may declare a release](#who-may-declare-a-release) are the same.
+
+`spec.switchlet` is required. To replace only the watchdog, declare the switchlet
+that runs already. It is then not replaced.
+
+**The order.** The watchdog goes first. The switchlet is replaced only after the
+new watchdog is confirmed, and never at the same time. If the watchdog fails, the
+generation ends there and the switchlet stays.
+
+**What the switch does:**
+
+1. It checks that the installed watchdog works and is one that ZTP installed or
+   an upgrade confirmed. There must be something to go back to.
+2. It rehearses the new version: the new watchdog has to roll back a prepared
+   change in a scratch directory. It reads the journals of the switch with it, and
+   writes nothing outside that directory.
+3. It waits until no SwitchConfig transaction is in flight, for at most five
+   minutes, and until the installed watchdog completes its passes, and installs the new version. From then on no transaction starts.
+4. It keeps the new version after three good passes of the timer within three
+   minutes. After the first bad pass, a reboot, or too much time it puts the
+   previous version back.
+
+At every moment, also after a power loss, a complete watchdog is installed. The
+[design](design/watchdog-upgrade.md) says what happens after a crash at every
+step. Only the program changes, not its systemd units or its configuration. If a
+release needs other units, run ZTP; the switch refuses the upgrade when the
+installed units are not the ones its supervisor knows.
+
+`status.watchdog` is what the switch reports:
+
+| Phase | Reason | Meaning and what to do |
+| --- | --- | --- |
+| `Preparing` | none, `DownloadFailed`, `DigestMismatch`, `Refused`, `WaitingForPreviousRelease` | As for the switchlet. Tried again |
+| `Staged`, `Rehearsed` | | Nothing is installed; it waits for a transaction in flight |
+| `Rehearsing` | | The new version rolls back the prepared change |
+| `Installing`, `Proving` | | It is installed and must make three good passes |
+| `Confirmed` | none or `AlreadyInstalled` | The declared version is installed |
+| `RollingBack` | the reason below | The previous version is being restored |
+| `RollingBack` | `PreviousDamaged` | It cannot be restored, because its saved copy is damaged. The switch applies no configuration any more. Reinstall SONiC through ONIE |
+| `RolledBack` | `NotStarted` | A transaction did not end in time, the installed watchdog did not work, for example because Redis was down, or the switch rebooted before the installation. Tried again |
+| `RolledBack` | `RehearsalFailed`, `RehearsalInterrupted` | The new version was never installed |
+| `RolledBack` | `ProofFailed`, `ProofTimeout`, `ProofInterrupted` | The previous version was restored |
+| `RolledBack` | `RestoredUnproven` | The previous version was restored but does not work either. The switch applies no configuration until it does. See `journalctl -u sonic-operator-host-recovery.service` |
+| `Conflict` | `SourceConflict` | Somebody else changed the installed file. Nothing was installed |
+| `Withdrawn` | | The release was withdrawn before the watchdog was requested |
+| any | `OtherImage` | The upgrade began in another SONiC image; see below |
+
+**A failed version is not tried again.** Except for `NotStarted`, `final` is then
+`true`; declare another generation. `installedSHA256` is the watchdog that is
+installed now. If it differs from a confirmed release, for example after a
+reinstallation, `Ready` is False with reason `WatchdogNotInstalled`: set
+`managementPolicy` to `Observe` and back to `Manage`.
+
+A version also fails if something else breaks its rehearsal or one of its three
+passes, for example a restart of Redis at that moment. The switch cannot tell the
+two apart safely. Look at the log, and declare another generation.
+
+**Another SONiC image.** `/host` with the state of an upgrade is common to the SONiC
+images of a switch, but the installed watchdog is not. If the switch boots another
+image before an upgrade has ended, for example after a power loss, that image
+changes nothing, and applies no configuration if the new version may be installed
+in the first image. The message names the image to boot (`sudo sonic-installer
+set-default <image>`, then `sudo reboot`). The upgrade ends there, and you can go back.
+If that image is gone, reinstall SONiC through ONIE. A confirmed version is installed
+in the image that confirmed it only; the other one has the watchdog of its ZTP run.
+
+The supervisor logs every step (`journalctl -u
+sonic-operator-artifact-supervisor.service`).
+
 ## Fleet rollout
 
 A `SwitchArtifactRollout` releases one declaration to many switches in batches and pauses when a switch rolls it back. It does not talk to a switch: it writes the `SwitchArtifact` of each switch it releases, and the switchlet and the supervisor of the switch do the rest as for a single `SwitchArtifact`. An unconfirmed candidate is still rolled back by the supervisor at its deadline, whatever the rollout does.
 
-The controller runs when the manager has `--observe-only=false` and `--allow-switchlet-upgrades`.
+The controller runs when the manager has `--observe-only=false` and `--allow-switchlet-upgrades`. A rollout with `template.watchdog` also needs `--allow-watchdog-upgrades`; without it the rollout is `Degraded` with reason `InvalidSpec`. A watchdog that fails counts as a rolled back switch.
 
 ```yaml
 apiVersion: sonic.k8c.io/v1alpha1

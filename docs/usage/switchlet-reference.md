@@ -475,8 +475,8 @@ A watchdog of an earlier release does not know table groups that were added
 later, such as `breakout`. Generations without them are applied as before. A
 generation with one is refused, with nothing written:
 `the rollback watchdog cannot restore table group "breakout"; upgrade it`.
-Upgrading the watchdog needs a ZTP run; see the [known
-gaps](switchlet.md#known-gaps).
+Upgrade the watchdog with a [`SwitchArtifact`](../site-artifacts.md#watchdog-upgrade)
+or with a ZTP run.
 
 The watchdog takes the journal lock. The switchlet holds it while it applies and
 verifies a generation, not while the generation waits for confirmation, so a

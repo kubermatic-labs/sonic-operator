@@ -297,15 +297,15 @@ spec:
                     type: string
                   phase:
                     description: |-
-                      Phase is Preparing or a phase of the switch's supervisor: Staged,
-                      Rehearsing, Rehearsed, Installing, Proving, Confirmed, RollingBack,
-                      RolledBack or Conflict.
+                      Phase is Preparing, Withdrawn or a phase of the switch's supervisor:
+                      Staged, Rehearsing, Rehearsed, Installing, Proving, Confirmed,
+                      RollingBack, RolledBack or Conflict.
                     maxLength: 64
                     type: string
                   reason:
                     description: |-
                       Reason is why the release is not installed, for example DownloadFailed,
-                      RehearsalFailed or ProofFailed.
+                      RehearsalFailed, ProofFailed or OtherImage.
                     maxLength: 64
                     type: string
                   sha256:

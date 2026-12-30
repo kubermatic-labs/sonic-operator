@@ -505,7 +505,8 @@ deleted, and they are only set up again. A breakout whose deadline passed, for e
 because only the watchdog was left to put the ports back, is not tried again until the
 `SwitchConfig` changes. If the switchlet restarts before the deadline, it puts the ports
 back and tries the breakout again, until it was interrupted twice. The watchdog must know the group `breakout`: a switch
-installed with an earlier release gets the new watchdog, and the new ceiling, only from another
+installed with an earlier release needs a new watchdog ([upgrade](../site-artifacts.md#watchdog-upgrade) or
+another run of its ZTP script), and gets the new ceiling only from another
 run of its ZTP script or a reinstallation. Until then the switchlet refuses the breakout.
 
 A rollback that cannot go on, because SONiC does not remove a port or somebody
@@ -1064,7 +1065,9 @@ once the token was refused).
 - **Re-enrollment needs a ZTP run.** After expiry the switchlet uses the
   join token of its bootstrap and does not fetch a new one. An operator has
   to reopen the window and run ZTP on the switch again.
-- **The watchdog and the artifact supervisor need a ZTP run to be upgraded.**
+- **The artifact supervisor needs a ZTP run to be upgraded.** So does the
+  watchdog, unless [watchdog upgrades](../site-artifacts.md#watchdog-upgrade) are
+  turned on.
   Once a switchlet was upgraded from the cluster, its write ceiling changes
   only with a reinstallation of SONiC. The switchlet itself is upgraded through a `SwitchArtifact`, if that was turned on; see
   [Switchlet upgrade](../site-artifacts.md#switchlet-upgrade).

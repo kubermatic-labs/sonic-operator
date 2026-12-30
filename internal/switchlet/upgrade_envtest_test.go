@@ -27,6 +27,10 @@ type fakeSupervisor struct {
 	fetchErr error
 	onFetch  func()
 	installs []UpgradeRequest
+
+	watchdog    WatchdogState
+	watchdogErr error
+	watchdogs   []UpgradeRequest
 }
 
 func (f *fakeSupervisor) State(context.Context) (*UpgradeState, error) {

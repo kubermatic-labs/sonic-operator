@@ -15,12 +15,12 @@ type ArtifactWatchdogStatusApplyConfiguration struct {
 	Generation *int64 `json:"generation,omitempty"`
 	// SHA256 of the declared binary.
 	SHA256 *string `json:"sha256,omitempty"`
-	// Phase is Preparing or a phase of the switch's supervisor: Staged,
-	// Rehearsing, Rehearsed, Installing, Proving, Confirmed, RollingBack,
-	// RolledBack or Conflict.
+	// Phase is Preparing, Withdrawn or a phase of the switch's supervisor:
+	// Staged, Rehearsing, Rehearsed, Installing, Proving, Confirmed,
+	// RollingBack, RolledBack or Conflict.
 	Phase *string `json:"phase,omitempty"`
 	// Reason is why the release is not installed, for example DownloadFailed,
-	// RehearsalFailed or ProofFailed.
+	// RehearsalFailed, ProofFailed or OtherImage.
 	Reason  *string `json:"reason,omitempty"`
 	Message *string `json:"message,omitempty"`
 	// Final says that the switch does nothing more for this generation.
