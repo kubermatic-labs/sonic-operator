@@ -205,7 +205,7 @@ func breakoutPortRows(db vlanChangeDB, table, port string) map[string]map[string
 // judged one by one, and buffermgrd deletes its own on Mellanox and Barefoot
 // while a port is admin down (doSpeedUpdateTask in buffermgr.cpp of sonic-swss
 // 202511), so two ports with the same defaults can differ in them.
-func breakoutRowSignature(table string, rows map[string]map[string]string, port string) string {
+func breakoutRowSignature(rows map[string]map[string]string, port string) string {
 	norm := map[string]map[string]string{}
 	for suffix, fields := range rows {
 		if breakoutHasLossless(fields) {
@@ -227,7 +227,7 @@ func breakoutDefaultTemplate(db vlanChangeDB, table string, unaffected []string)
 	counts := map[string]int{}
 	example := map[string]string{}
 	for _, port := range unaffected {
-		sig := breakoutRowSignature(table, breakoutPortRows(db, table, port), port)
+		sig := breakoutRowSignature(breakoutPortRows(db, table, port), port)
 		counts[sig]++
 		if example[sig] == "" {
 			example[sig] = port
@@ -420,7 +420,7 @@ func breakoutDependencies(db vlanChangeDB, p *breakoutPlatform, currentMode, tar
 			port, _, _ := strings.Cut(identity, "|")
 			sig, _, _ := template(table)
 			rows := breakoutPortRows(db, table, port)
-			if isDeleted[port] && (lossless.row(key, fields) || !breakoutHasLossless(fields) && sig != "" && breakoutRowSignature(table, rows, port) == sig) {
+			if isDeleted[port] && (lossless.row(key, fields) || !breakoutHasLossless(fields) && sig != "" && breakoutRowSignature(rows, port) == sig) {
 				defaults.Remove[key] = maps.Clone(fields)
 				continue
 			}
