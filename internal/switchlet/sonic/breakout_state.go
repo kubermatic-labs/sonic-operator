@@ -290,7 +290,8 @@ func breakoutSavedRows(data []byte) (vlanChangeDB, error) {
 // breakoutSavedDiffers lists the rows of the parent (its PORT, BREAKOUT_CFG
 // and per-port default rows) that differ between CONFIG_DB and the saved
 // configuration. Rows buffermgrd writes itself do not count.
-func breakoutSavedDiffers(running, saved vlanChangeDB, p *breakoutPlatform, lossless breakoutLosslessGroups) []string {
+func breakoutSavedDiffers(running, saved vlanChangeDB, p *breakoutPlatform) []string {
+	lossless := breakoutLosslessOf(running, slices.Collect(maps.Keys(breakoutNames(p))))
 	rows := func(db vlanChangeDB) vlanChangeDB {
 		out := breakoutTarget(db, p)
 		for key, fields := range breakoutDefaultScope(db, p) {
@@ -357,6 +358,9 @@ func (m *SonicBackend) checkBreakoutRuntime(ctx context.Context, p *breakoutPlat
 	names := breakoutNames(p)
 	for _, key := range keys {
 		name := strings.TrimPrefix(key, "PORT_TABLE:")
+		if name == "PortInitDone" || name == "PortConfigDone" {
+			continue // Signals of portsyncd, no ports: PortInitDone has lanes=0.
+		}
 		fields, err := rdb.HGetAll(ctx, key).Result()
 		if err != nil {
 			return err
@@ -572,7 +576,7 @@ func (m *SonicBackend) planPortBreakout(ctx context.Context, db vlanChangeDB, re
 	}
 	// A reboot during the change must bring back the old layout, and the
 	// rollback must recognise it.
-	if differ := breakoutSavedDiffers(db, saved, p, defaults.Lossless); len(differ) > 0 {
+	if differ := breakoutSavedDiffers(db, saved, p); len(differ) > 0 {
 		return nil, fmt.Errorf("breakout of %s refused: %s differ between CONFIG_DB and the saved configuration, so a reboot would not bring back the present ports; save the configuration (config save) or undo the unsaved change first; nothing was changed", p.Port, strings.Join(differ, ", "))
 	}
 	notReady := func(err error) error {
