@@ -282,3 +282,4 @@ The produced device resources' status-only updates that cannot change their inte
 - **No route leaking.** `VPCPeering` is validated but produces nothing; an `External` serves exactly one VPC.
 - **A deleted Subnet removes nothing from the switch**: its VLANs are released with their members (see [Ports and attachments](#ports-and-attachments)). A removed attachment is removed when the switchlet reports `vlan-ownership`.
 - **At most 64 Subnets per leaf, less the platform's own mappings** (63 with one), from the limits of 64 route targets per EVPN peer and 64 L2VNIs per switch (see [The fabric underlay](#the-fabric-underlay)). Not measured on switch hardware.
+- **Remote VTEPs and MAC addresses are not limited.** A leaf may see 512 remote VTEPs and thousands of remote MAC addresses per VLAN; their number does not affect whether a generation is verified (see [Readiness](evpn-vxlan.md#readiness)). What the hardware can hold depends on the platform.
