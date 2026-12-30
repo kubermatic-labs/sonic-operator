@@ -238,7 +238,8 @@ The other conditions and fields:
 
 The FRR mode and port breakouts are set when the switch is installed, see
 [Base configuration](provisioning.md#base-configuration). The switchlet does not
-change them.
+change the FRR mode, and changes a breakout only if its write ceiling permits it
+(see [Port breakouts](#port-breakouts)).
 
 ## Flags
 
@@ -396,14 +397,90 @@ Schema version 1, these sections only:
 - `qos`
 - `buffers`
 - `mlag`, once it is released (see [MLAG](#mlag))
+- `breakouts`, with the group `breakout` in the write ceiling (see [Port
+  breakouts](#port-breakouts))
 
-A generation with any other section (`breakouts`, which the [base
-configuration](provisioning.md#port-breakouts) sets at first boot), with
-`system.hostname`, or an ACL table with another stage
+A generation with any other section, with `system.hostname`, or an ACL table with another stage
 (`aclTables[<name>].stage Egress`) is refused as a whole with
 reason `NotSupportedBySwitchlet`, and nothing of it is applied. The message
 names each refused part. Records carry owner IDs derived from the kind and
 key (`switchlet-<hash>`).
+
+#### Port breakouts
+
+`breakouts` sets the breakout mode of parent ports. The switchlet applies it
+only if its [write ceiling](switchlet-reference.md#local-write-ceiling) has the
+group `breakout`; the default does not. It then reports the capability
+`breakout` in `status.driver.capabilities`. Without the group, nothing of a
+generation with `breakouts` is applied, and the reason is
+`NotSupportedBySwitchlet`.
+
+**Breakouts have not been tested on real hardware yet.** Try them on an unused
+port of a switch with console access first. A breakout interrupts the traffic
+of the parent port and all its child ports.
+
+A generation can break out one parent port, and must change nothing else. Take
+these steps, one generation at a time:
+
+1. Remove everything that uses the port and its child ports: IP addresses, VLAN
+   and port channel memberships, ACL bindings, QoS and buffer settings, and
+   managed fields of its `SwitchInterface`.
+2. Change the breakout.
+3. Configure the new ports.
+
+New ports get the `childAdminState` of the breakout. The port that keeps its
+name (`Ethernet0`) also keeps its admin state, MTU and description. An entry of a port
+that has its mode already is only checked, and a port that is taken out of the
+list keeps its layout.
+
+The switchlet refuses the breakout, changes nothing and tries again later if:
+
+- the generation also adds, changes or drops something else;
+- a row of CONFIG_DB refers to a port that the breakout deletes or creates and is not one
+  of the default rows that SONiC writes for every port. The message names the
+  rows, also those that the operator does not manage. A `BUFFER_PG` row with a
+  `pg_lossless_…` profile counts as a default only if `buffermgrd` writes it: its
+  group is in the port's `pfc_enable`, its profile is the one of the port's speed
+  and cable length, the cable length is not `0m`, and the buffer model is not
+  dynamic. Remove any other one first. If only the field `pfc_enable` was deleted
+  from the port's `PORT_QOS_MAP` row, `buffermgrd` keeps the old value in memory
+  and writes the row again, so the breakout can fail repeatedly until swss is
+  restarted, which interrupts all traffic;
+- the ports differ between CONFIG_DB and `config_db.json`: a reboot would not
+  bring the present ports back. Save or undo the change;
+- the platform files do not offer the mode, or the present ports are not
+  exactly those of a mode;
+- SONiC does not run the present ports, or still uses one of them, for example
+  as a router interface;
+- SONiC has not finished its start: `APPL_DB` has no `PORT_TABLE:PortInitDone`,
+  `portmgrd` has not set the ports up yet, or, if all are down, not their MTU. If
+  `mtu` was removed from a port in CONFIG_DB, set it again: `portmgrd` keeps the
+  previous one. If somebody set a port down with `ip link`, run
+  `config interface startup <port>`: `portmgrd` does not correct it by itself.
+
+**Until the reason is gone, the whole generation waits**, with reason
+`NotApplied`, and so does every later one with the same breakout. Take the
+breakout back if something else is urgent.
+
+The switchlet shuts the old ports down, waits up to 20 seconds until SONiC has
+done that, deletes them, waits until SONiC has removed them, adds the new ones and checks that SONiC runs them. Only then is
+the generation confirmed and saved. The transaction has 150 seconds. If something fails
+or the deadline passes, the switchlet or the rollback watchdog puts
+the previous ports back. If SONiC does not shut the ports down, nothing is
+deleted, and they are only set up again. The watchdog must know the group `breakout`: a switch
+installed with an earlier release gets the new watchdog, and the new ceiling, only from another
+run of its ZTP script or a reinstallation. Until then the switchlet refuses the breakout.
+
+A rollback that cannot go on, because SONiC does not remove a port or somebody
+changed the ports meanwhile, says so in the condition `Configured` of the
+`SwitchConfig` ("previous rollback still incomplete"), in the log of the
+switchlet and in that of the watchdog. The message names the rows and the
+manual step. The rollback is retried, also with every delivery, and nothing else is
+written until it is done. While the message says so, a reboot also brings the
+previous ports back: they are still in `config_db.json`. But a reboot drops
+**every** unsaved change of CONFIG_DB on the switch, not only that of these
+ports. Compare CONFIG_DB with `config_db.json` first, and do not run
+`config save`, which would save the unfinished breakout.
 
 #### Ports
 

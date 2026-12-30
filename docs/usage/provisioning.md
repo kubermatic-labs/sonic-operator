@@ -293,10 +293,11 @@ The script does not undo a breakout by itself.
 
 The base configuration is for the first boot. Changing `breakouts` does
 nothing on a switch that runs its switchlet, and the script then refuses
-instead of changing the ports. Changing a breakout on a running switchlet
-switch is not supported yet
-([#158](https://github.com/kubermatic-labs/sonic-operator/issues/158)); it
-needs a reinstall.
+instead of changing the ports. The switchlet itself can change a breakout if its
+write ceiling has the group `breakout`, see
+[Port breakouts](switchlet.md#port-breakouts). No object of the operator asks
+for that yet
+([#158](https://github.com/kubermatic-labs/sonic-operator/issues/158)).
 
 ### ONIE boot discovery
 
@@ -407,8 +408,8 @@ URL must be `http` or `https` without a user name or password; the script
 prints it without its query.
 
 `--switchlet-write-ceiling` (default `base,network`) is the local write ceiling
-of the installed switchlets. `traffic-policy`, `redundancy`, `host` and
-`reboot` can be added.
+of the installed switchlets. `traffic-policy`, `redundancy`, `breakout`, `host`
+and `reboot` can be added.
 
 `--switchlet-commands` (default `false`) installs the switchlets with
 `--switchlet-commands`, so that each runs the requests of its switch's

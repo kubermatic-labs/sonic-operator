@@ -280,7 +280,7 @@ func startSwitchlet(ctx context.Context, server *proxyServer, writes ceiling.Cei
 	applier := newSwitchletApplier(server, writes)
 	s, err := switchlet.New(switchlet.Config{
 		Endpoint: switchlet.EndpointOf(b), Credentials: creds, Name: b.Switch, ObjectName: objects, Username: username,
-		Applier: applier, Releaser: applier, Claimer: applier, Facts: server.SwitchBackend, VLANs: applier, MLAGChecker: applier, VLANDeletion: server.ownership != nil, DriverVersion: releaseinfo.Current().SourceCommit, Renewal: renewal,
+		Applier: applier, Releaser: applier, Claimer: applier, Facts: server.SwitchBackend, VLANs: applier, MLAGChecker: applier, VLANDeletion: server.ownership != nil, Breakouts: writes.AllowsNetworkKind(swtypes.KindBreakout), DriverVersion: releaseinfo.Current().SourceCommit, Renewal: renewal,
 		Commander: commander, Upgrader: o.Upgrader, MaxCommandOutput: o.CommandOutput, CommandRecordDir: o.CommandRecordDir, Logf: o.Logf,
 	})
 	if err != nil {

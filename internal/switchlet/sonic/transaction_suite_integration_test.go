@@ -29,6 +29,8 @@ type suiteBackend struct {
 	db    *redis.Client
 	dir   string
 	saved string
+	// loaded: SONiC's marker of a loaded CONFIG_DB is set.
+	loaded bool
 
 	mu     sync.Mutex
 	limit  int // operations until failure; negative: no limit
@@ -75,6 +77,9 @@ func (b *suiteBackend) running(ctx context.Context) (vlanChangeDB, error) {
 	}
 	out := vlanChangeDB{}
 	for _, key := range keys {
+		if key == configDBInitialized {
+			continue // A string, and never saved.
+		}
 		if out[key], err = b.db.HGetAll(ctx, key).Result(); err != nil {
 			return nil, err
 		}
@@ -130,6 +135,11 @@ func (b *suiteBackend) seed(t *testing.T, db vlanChangeDB) {
 	}
 	for key, fields := range db {
 		if err := b.db.HSet(t.Context(), key, fields).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b.loaded {
+		if err := b.db.Set(t.Context(), configDBInitialized, "1", 0).Err(); err != nil {
 			t.Fatal(err)
 		}
 	}

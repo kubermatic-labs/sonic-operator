@@ -574,7 +574,7 @@ func TestSwitchletInstallValidate(t *testing.T) {
 		"password in URL":  func(i *SwitchletInstall) { i.Watchdog.URL = "https://u:secret@files.example/a" },
 		"no digest":        func(i *SwitchletInstall) { i.Switchlet.Digest = "" },
 		"observe-only":     func(i *SwitchletInstall) { i.WriteCeiling = "observe-only" },
-		"unused group":     func(i *SwitchletInstall) { i.WriteCeiling = "base,network,breakout" },
+		"unused group":     func(i *SwitchletInstall) { i.WriteCeiling = "base,network,artifacts" },
 		"ceiling argument": func(i *SwitchletInstall) { i.WriteCeiling = "base,network --allow-artifacts" },
 	} {
 		i := valid

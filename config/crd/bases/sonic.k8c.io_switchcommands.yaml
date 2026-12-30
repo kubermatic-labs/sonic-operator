@@ -102,6 +102,7 @@ spec:
                     - Reboot
                     - ReleaseClaims
                     - ClaimVLANs
+                    - Import
                     type: string
                   id:
                     description: |-
@@ -272,6 +273,7 @@ spec:
                 - Reboot
                 - ReleaseClaims
                 - ClaimVLANs
+                - Import
                 type: string
               completionTime:
                 description: CompletionTime is when the request finished, failed or

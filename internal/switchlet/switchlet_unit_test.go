@@ -535,12 +535,12 @@ func TestTranslate(t *testing.T) {
 		t.Fatal("owner IDs must be stable and prefixed")
 	}
 
-	sc.Spec.Breakouts = []api.SwitchConfigBreakout{{}}
+	sc.Spec.System = &api.SwitchConfigSystem{Hostname: "leaf1"}
 	var unsupported *UnsupportedError
-	if _, err := Translate(sc, 0, nil); !errors.As(err, &unsupported) || !slices.Contains(unsupported.Parts, "breakouts") {
+	if _, err := Translate(sc, 0, nil); !errors.As(err, &unsupported) || !slices.Contains(unsupported.Parts, "system.hostname") {
 		t.Fatalf("unsupported: %v", err)
 	}
-	sc.Spec.Breakouts = nil
+	sc.Spec.System = nil
 	sc.Spec.SchemaVersion = 9
 	if _, err := Translate(sc, 0, nil); err == nil {
 		t.Fatal("unknown schema must be refused")

@@ -114,6 +114,17 @@ func breakoutForeignLanes(db vlanChangeDB, p *breakoutPlatform) []string {
 // mode: its ports with their lanes, speed, index and subport, no other port
 // of the parent, no other port on its lanes, and the BREAKOUT_CFG row.
 func breakoutConfigMatches(db vlanChangeDB, p *breakoutPlatform, mode string) error {
+	return breakoutPortsMatch(db, p, mode, "lanes", "speed", "index", "subport")
+}
+
+// breakoutLayoutMatches is breakoutConfigMatches without the fields that a
+// generation may set on a port, such as its speed. It is for a parent port
+// that a generation leaves as it is.
+func breakoutLayoutMatches(db vlanChangeDB, p *breakoutPlatform, mode string) error {
+	return breakoutPortsMatch(db, p, mode, "lanes")
+}
+
+func breakoutPortsMatch(db vlanChangeDB, p *breakoutPlatform, mode string, compared ...string) error {
 	expected, ok := p.Modes[mode]
 	if !ok {
 		return fmt.Errorf("BREAKOUT_CFG|%s has the mode %q, which the platform files do not offer", p.Port, mode)
@@ -130,7 +141,7 @@ func breakoutConfigMatches(db vlanChangeDB, p *breakoutPlatform, mode string) er
 		case want != nil && len(row) == 0:
 			return fmt.Errorf("PORT|%s of the mode %s is missing", name, mode)
 		}
-		for _, field := range []string{"lanes", "speed", "index", "subport"} {
+		for _, field := range compared {
 			if value, present := want[field]; present && row[field] != value {
 				return fmt.Errorf("PORT|%s has %s %q, not %q of the mode %s", name, field, row[field], value, mode)
 			}
@@ -233,14 +244,6 @@ func breakoutDefaultScope(db vlanChangeDB, p *breakoutPlatform) vlanChangeDB {
 	return out
 }
 
-// breakoutLosslessRow reports a row buffermgrd writes itself: a BUFFER_PG
-// row whose only field is profile, naming a lossless priority-group profile.
-// A row with any other field, or in another table, is not buffermgrd's, even
-// if one of its values looks like a lossless profile.
-func breakoutLosslessRow(key string, fields map[string]string) bool {
-	return strings.HasPrefix(key, "BUFFER_PG|") && len(fields) == 1 && breakoutLossless.MatchString(fields["profile"])
-}
-
 // breakoutSavedRows decodes the rows of the saved configuration
 // (config_db.json) that a breakout changes. Other tables are not decoded.
 // Values are converted to their CONFIG_DB form: a list is the field "name@",
@@ -288,10 +291,11 @@ func breakoutSavedRows(data []byte) (vlanChangeDB, error) {
 // and per-port default rows) that differ between CONFIG_DB and the saved
 // configuration. Rows buffermgrd writes itself do not count.
 func breakoutSavedDiffers(running, saved vlanChangeDB, p *breakoutPlatform) []string {
+	lossless := breakoutLosslessOf(running, slices.Collect(maps.Keys(breakoutNames(p))))
 	rows := func(db vlanChangeDB) vlanChangeDB {
 		out := breakoutTarget(db, p)
 		for key, fields := range breakoutDefaultScope(db, p) {
-			if !breakoutLosslessRow(key, fields) {
+			if !lossless.row(key, fields) {
 				out[key] = fields
 			}
 		}
@@ -354,6 +358,9 @@ func (m *SonicBackend) checkBreakoutRuntime(ctx context.Context, p *breakoutPlat
 	names := breakoutNames(p)
 	for _, key := range keys {
 		name := strings.TrimPrefix(key, "PORT_TABLE:")
+		if name == "PortInitDone" || name == "PortConfigDone" {
+			continue // Signals of portsyncd, no ports: PortInitDone has lanes=0.
+		}
 		fields, err := rdb.HGetAll(ctx, key).Result()
 		if err != nil {
 			return err
@@ -367,7 +374,7 @@ func (m *SonicBackend) checkBreakoutRuntime(ctx context.Context, p *breakoutPlat
 			seen[name] = true
 			continue
 		}
-		if names[name] {
+		if names[name] && breakoutHasPort("APPL_DB", fields) {
 			return fmt.Errorf("APPL_DB still has %s", key)
 		}
 		for lane := range strings.SplitSeq(fields["lanes"], ",") {
@@ -383,12 +390,12 @@ func (m *SonicBackend) checkBreakoutRuntime(ctx context.Context, p *breakoutPlat
 			return fmt.Errorf("APPL_DB has no PORT_TABLE:%s", name)
 		}
 		// portsyncd records every port it has created in STATE_DB.
-		n, err := state.Exists(ctx, "PORT_TABLE|"+name).Result()
+		fields, err := state.HGetAll(ctx, "PORT_TABLE|"+name).Result()
 		if err != nil {
 			return err
 		}
-		if wanted && n == 0 {
-			return fmt.Errorf("STATE_DB has no PORT_TABLE|%s", name)
+		if wanted && !breakoutHasPort("STATE_DB", fields) {
+			return fmt.Errorf("STATE_DB has no PORT_TABLE|%s with state=ok", name)
 		}
 		link, err := m.getLinkByName(name)
 		if wanted {
@@ -536,16 +543,12 @@ type breakoutChange struct {
 	OIDs map[string]string `json:"oids"`
 }
 
-// planPortBreakout checks requests against the switch and returns the one
-// change they need. It only reads. It refuses, naming the rows and the manual
+// planPortBreakout checks requests against the switch, with db as the whole
+// CONFIG_DB, and returns the one change they need. It only reads. It refuses, naming the rows and the manual
 // step, unless exactly one parent changes its mode and nothing but SONiC's
 // per-port defaults refers to its ports. A refusal because SONiC is not ready
 // yet is txn.ErrNotReady. network is the network journal.
-func (m *SonicBackend) planPortBreakout(ctx context.Context, requests []swtypes.PortBreakoutRequest, network *networkJournalState) (*breakoutChange, error) {
-	db, _, err := m.readBreakoutDB(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (m *SonicBackend) planPortBreakout(ctx context.Context, db vlanChangeDB, requests []swtypes.PortBreakoutRequest, network *networkJournalState) (*breakoutChange, error) {
 	change, err := m.changedBreakout(ctx, db, requests)
 	if err != nil {
 		return nil, err
@@ -557,7 +560,7 @@ func (m *SonicBackend) planPortBreakout(ctx context.Context, requests []swtypes.
 	}
 	defaults, err := breakoutDependencies(db, p, breakoutMode(db, p), change.Request.Mode, owners)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w; nothing was changed", err)
 	}
 	change.Defaults = *defaults
 	if change.After, err = breakoutTargets(db, p, change.Request); err != nil {
@@ -581,6 +584,9 @@ func (m *SonicBackend) planPortBreakout(ctx context.Context, requests []swtypes.
 	}
 	if err := m.checkBreakoutRuntime(ctx, p, change.Before); err != nil {
 		return nil, notReady(fmt.Errorf("SONiC does not run the present ports as configured: %w", err))
+	}
+	if err := m.checkBreakoutStarted(ctx, change.Before); err != nil {
+		return nil, notReady(err)
 	}
 	old := slices.Sorted(maps.Keys(p.Modes[breakoutMode(db, p)]))
 	if change.OIDs, err = m.breakoutRequireOIDs(ctx, old); err != nil {
@@ -613,7 +619,11 @@ func (m *SonicBackend) changedBreakout(ctx context.Context, db vlanChangeDB, req
 		if p.Modes[r.Mode] == nil {
 			return nil, fmt.Errorf("breakout of %s refused: the platform does not offer the mode %s, only %s; nothing was changed", r.Port, r.Mode, strings.Join(slices.Sorted(maps.Keys(p.Modes)), ", "))
 		}
-		if err := breakoutConfigMatches(db, p, breakoutMode(db, p)); err != nil {
+		matches := breakoutConfigMatches
+		if breakoutMode(db, p) == r.Mode {
+			matches = breakoutLayoutMatches // This port does not change.
+		}
+		if err := matches(db, p, breakoutMode(db, p)); err != nil {
 			return nil, fmt.Errorf("breakout of %s refused: its present ports are not exactly those of a mode: %w; nothing was changed", r.Port, err)
 		}
 		if breakoutMode(db, p) != r.Mode {

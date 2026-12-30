@@ -22,6 +22,8 @@ func TestParse(t *testing.T) {
 		{in: "traffic-policy", err: "requires"},
 		{in: "redundancy,base", err: "requires"},
 		{in: "frr-migration", err: "requires"},
+		{in: "base,breakout", err: "requires"},
+		{in: "network,breakout", want: "network,breakout"},
 		{in: "network,", err: "unknown"},
 	} {
 		t.Run(tt.in, func(t *testing.T) {
@@ -44,7 +46,7 @@ func TestParse(t *testing.T) {
 func TestFromLegacyPermitsExactlyWhatTheFlagsDid(t *testing.T) {
 	for mask := range 1 << 9 {
 		bit := func(i int) bool { return mask&(1<<i) != 0 }
-		l := Legacy{ReadOnly: bit(0), AuthoritativeVLANs: bit(1), Breakout: bit(2), Network: bit(3), FRRMigration: bit(4), TrafficPolicy: bit(5), Redundancy: bit(6), Host: bit(7), Artifacts: bit(8)}
+		l := Legacy{ReadOnly: bit(0), AuthoritativeVLANs: bit(1), Network: bit(3), FRRMigration: bit(4), TrafficPolicy: bit(5), Redundancy: bit(6), Host: bit(7), Artifacts: bit(8)}
 		c := FromLegacy(l)
 		writable := !l.ReadOnly
 		// The gates as server.go, host.go and artifact.go applied them.
@@ -55,7 +57,6 @@ func TestFromLegacyPermitsExactlyWhatTheFlagsDid(t *testing.T) {
 			Redundancy:         writable && l.Network && l.Redundancy,
 			FRRMigration:       writable && l.Network && l.FRRMigration,
 			AuthoritativeVLANs: writable && l.AuthoritativeVLANs,
-			Breakout:           writable && l.Breakout,
 			Host:               writable && l.Host,
 			Artifacts:          writable && l.Artifacts,
 		}
@@ -91,8 +92,9 @@ func TestResolveNeverWidensTheDeprecatedFlags(t *testing.T) {
 		{name: "ceiling only", value: "network,redundancy", ceilingSet: true, legacy: Legacy{ReadOnly: true}, want: "network,redundancy"},
 		{name: "ceiling wider than legacy", value: all, ceilingSet: true, legacy: Legacy{ReadOnly: true}, legacySet: true, want: "observe-only", warn: true},
 		{name: "ceiling wider than legacy network", value: all, ceilingSet: true, legacy: Legacy{Network: true}, legacySet: true, want: "base,network", warn: true},
-		{name: "ceiling narrower than legacy", value: "observe-only", ceilingSet: true, legacy: Legacy{Network: true, Breakout: true}, legacySet: true, want: "observe-only", warn: true},
-		{name: "equal", value: "base,breakout", ceilingSet: true, legacy: Legacy{Breakout: true}, legacySet: true, want: "base,breakout"},
+		{name: "ceiling narrower than legacy", value: "observe-only", ceilingSet: true, legacy: Legacy{Network: true, Host: true}, legacySet: true, want: "observe-only", warn: true},
+		{name: "equal", value: "base,host", ceilingSet: true, legacy: Legacy{Host: true}, legacySet: true, want: "base,host"},
+		{name: "breakout has no deprecated flag", value: "base,network,breakout", ceilingSet: true, legacy: Legacy{Network: true}, legacySet: true, want: "base,network", warn: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c, warning, err := Resolve(tt.value, tt.ceilingSet, tt.legacy, tt.legacySet)
@@ -119,10 +121,13 @@ func TestNetworkKindGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for kind, want := range map[string]bool{"VRF": true, "BGPPeer": true, "ACLPolicy": false, "VXLANTunnel": false, "FRRMigration": false} {
+	for kind, want := range map[string]bool{"VRF": true, "BGPPeer": true, "ACLPolicy": false, "VXLANTunnel": false, "Breakout": false, "FRRMigration": false} {
 		if c.AllowsNetworkKind(kind) != want {
 			t.Errorf("AllowsNetworkKind(%s) = %t", kind, !want)
 		}
+	}
+	if c, err = Parse("network,breakout"); err != nil || !c.AllowsNetworkKind("Breakout") {
+		t.Errorf("the ceiling network,breakout does not permit a breakout: %v", err)
 	}
 	if (Ceiling{}).AllowsNetworkKind("VRF") {
 		t.Error("observe-only permits a network kind")
@@ -136,7 +141,7 @@ func TestRebootGroup(t *testing.T) {
 	if err != nil || !c.Allows(Reboot) || !c.ObserveOnly() || c.String() != "reboot" {
 		t.Fatalf("Parse(reboot) = %q, %v; observe-only %v", c, err, c.ObserveOnly())
 	}
-	all := FromLegacy(Legacy{AuthoritativeVLANs: true, Breakout: true, Network: true, FRRMigration: true, TrafficPolicy: true, Redundancy: true, Host: true, Artifacts: true})
+	all := FromLegacy(Legacy{AuthoritativeVLANs: true, Network: true, FRRMigration: true, TrafficPolicy: true, Redundancy: true, Host: true, Artifacts: true})
 	if all.Allows(Reboot) {
 		t.Fatal("the deprecated flags permit reboot")
 	}

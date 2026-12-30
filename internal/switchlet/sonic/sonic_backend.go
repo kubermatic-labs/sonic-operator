@@ -18,6 +18,7 @@ import (
 	errors "github.com/kubermatic-labs/sonic-operator/internal/switchlet/errors"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/host"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/nativeprog"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
 	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 
 	"github.com/redis/go-redis/v9"
@@ -68,6 +69,8 @@ type SonicBackend struct {
 	breakoutOIDs          func(context.Context, []string) (map[string]string, error)
 	breakoutBusy          func(context.Context, []string, map[string]string) ([]string, error)
 	verifyBreakoutRuntime func(context.Context, *breakoutPlatform, vlanChangeDB) error
+	breakoutTiming        *breakoutTiming // Shorter waits, for tests.
+	breakoutClock         txn.Clock       // Optional boot clock, for tests.
 
 	readDaemons    func(context.Context) (map[string]string, error) // Optional systemd reader, for tests.
 	daemonRestarts ownRestarts
@@ -91,6 +94,9 @@ type SonicBackend struct {
 	// answered NOT_READY (noteNotReady). Only the transaction uses it, one
 	// entry at a time.
 	txnNotReady []*swtypes.NetworkRequest
+	// txnBreakout is the breakout of the transaction in flight, set by the
+	// breakout group's snapshot; guarded by configMutex.
+	txnBreakout *breakoutTransaction
 }
 
 func getRedisDBIDByName(name string) int {

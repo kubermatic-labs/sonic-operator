@@ -108,6 +108,9 @@ func (s *Switchlet) wantedClaims(ctx context.Context, sc *api.SwitchConfig) ([]s
 	}
 	wanted := make([]string, 0, len(d.Entries))
 	for _, e := range d.Entries {
+		if e.Network.Kind == swtypes.KindBreakout {
+			continue // It has no claim.
+		}
 		wanted = append(wanted, swtypes.ClaimID(e.Network.Kind, e.Network.OwnerID))
 	}
 	wanted = append(wanted, heldVLANClaims(&sc.Spec)...)

@@ -15,7 +15,7 @@ verified alongside the rest of your switch configuration.
 
 | Property | Behavior |
 | --- | --- |
-| Default policy | `Observe` for both kinds: nothing is written. |
+| Default policy | `Observe` for both kinds: no setting is written. Every confirmed `SwitchConfig` generation, also one with observed objects only, saves the whole running configuration of the switch, unsaved changes by hand included. |
 | Resources per switch | One `SwitchManagement` and one `SwitchSystem` may claim a Switch. |
 | First claim | Refused with `ForeignConflict` when it would change or remove settings that are on the switch. See [Taking over existing settings](#taking-over-existing-settings). |
 | Claim binding | Bound to the switch's name and the setting, not to the Kubernetes object. |

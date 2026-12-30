@@ -304,15 +304,18 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 		s.prepareHostRelease(ctx, request, round)
 	}
 	var applied, verified *pb.ApplySwitchConfigResponse
-	plan := s.switchConfigPlan(request, digest, round, &applied, &verified)
+	ctx, plan, err := s.transactionPlan(ctx, request, digest, round, &applied, &verified)
+	if err != nil {
+		return switchConfigNotAttempted(request, err.Error())
+	}
 	var report txn.Report
 	if request.GetConfirmOnly() {
-		report, err = s.transactions.Confirm(withHostCandidates(ctx, request), plan, conn)
+		report, err = s.transactions.Confirm(ctx, plan, conn)
 		if errors.Is(err, txn.ErrNotInFlight) {
 			return switchConfigNotInFlight(request, fmt.Sprintf("generation %d is not in flight with these entries, and the request is confirm-only; it is not applied as a new transaction", request.GetGeneration()))
 		}
 	} else {
-		report, err = s.transactions.Apply(withHostCandidates(ctx, request), plan, conn)
+		report, err = s.transactions.Apply(ctx, plan, conn)
 	}
 	if err != nil && report.Outcome == "" {
 		out := switchConfigNotAttempted(request, "transaction: "+err.Error())
@@ -357,7 +360,11 @@ func (s *proxyServer) applySwitchConfigTransaction(ctx context.Context, request 
 func (s *proxyServer) confirmContained(ctx context.Context, request, prior *pb.ApplySwitchConfigRequest, priorDigest, conn string) (out *pb.ApplySwitchConfigResponse, confirmed bool) {
 	round := s.prepareOwnership(prior)
 	var applied, verified *pb.ApplySwitchConfigResponse
-	report, err := s.transactions.Confirm(ctx, s.switchConfigPlan(prior, priorDigest, round, &applied, &verified), conn)
+	planCtx, plan, err := s.transactionPlan(ctx, prior, priorDigest, round, &applied, &verified)
+	if err != nil {
+		return switchConfigNotAttempted(request, err.Error()), false
+	}
+	report, err := s.transactions.Confirm(planCtx, plan, conn)
 	if report.Outcome != "" && report.Outcome != txn.OutcomeAwaitingConfirmation {
 		s.inflight.clear(priorDigest)
 	}
@@ -464,6 +471,26 @@ func switchConfigTransactionResponse(out *pb.ApplySwitchConfigResponse, request 
 	return out
 }
 
+// configDBGroups is a backend with the drivers of the CONFIG_DB table groups.
+type configDBGroups interface {
+	TransactionGroups(dir string) ([]txn.Group, error)
+}
+
+// TransactionGroups returns the drivers of the table groups the switchlet
+// registers in the transaction engine over dir: those of CONFIG_DB and, with
+// hostEngine, the management and system groups. The independent rollback
+// watchdog (cmd/host-recovery) must register the same ones.
+func TransactionGroups(backend configDBGroups, dir string, hostEngine func(context.Context) (*host.Engine, error)) ([]txn.Group, error) {
+	groups, err := backend.TransactionGroups(dir)
+	if err != nil {
+		return nil, err
+	}
+	if hostEngine != nil {
+		groups = append(groups, hostTransactionGroups(hostEngine)...)
+	}
+	return groups, nil
+}
+
 // configureTransactions opens the transaction engine for SwitchConfig
 // generations, installs its write guard and starts recovery and the deadline
 // timer. Writes are refused until recovery completes.
@@ -481,27 +508,30 @@ func configureTransactions(ctx context.Context, backend any, server *proxyServer
 		return fmt.Errorf("--switchconfig-transactions requires --transaction-journal-dir")
 	}
 	b, ok := backend.(interface {
-		NetworkTransactionGroup() (txn.Group, error)
+		configDBGroups
 		SetTransactionGuard(func(context.Context) error)
 	})
 	if !ok {
 		return fmt.Errorf("backend does not support transactions")
 	}
-	group, err := b.NetworkTransactionGroup()
+	var hostEngine func(context.Context) (*host.Engine, error)
+	if o.HostGroups {
+		hostEngine = server.resolveHostEngine
+	}
+	groups, err := TransactionGroups(b, o.Dir, hostEngine)
 	if err != nil {
 		return err
-	}
-	groups := []txn.Group{group}
-	if o.HostGroups {
-		groups = append(groups, hostTransactionGroups(server.resolveHostEngine)...)
 	}
 	opts := txn.Options{Deadline: o.Deadline, ConfirmSettle: o.ConfirmSettle, Confirm: o.Confirm, Reachable: o.Reachable}
 	if o.AllowWithoutWatchdog {
 		log.Printf("WARNING: --allow-transactions-without-watchdog: SwitchConfig generations are applied without the independent rollback watchdog")
 	} else {
 		// The engine refuses to apply unless the independent watchdog has
-		// recently completed a pass over this journal.
-		heartbeat := &txn.HeartbeatWatchdog{Dir: o.Dir, Groups: []string{group.Name()}}
+		// recently completed a pass over this journal. Every generation has
+		// the network group. The watchdog is asked for the others when a
+		// generation has them (txn.HeartbeatWatchdog.Arm), so that one of
+		// an earlier release refuses only those.
+		heartbeat := &txn.HeartbeatWatchdog{Dir: o.Dir, Groups: []string{sonic.NetworkTableGroup}}
 		opts.Watchdog = heartbeat
 		if o.WatchdogConfig != nil {
 			opts.Watchdog = &installedWatchdog{HeartbeatWatchdog: heartbeat, config: o.WatchdogConfig}

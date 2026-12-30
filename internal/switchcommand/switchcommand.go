@@ -67,6 +67,7 @@ var definitions = []Definition{
 	{Name: api.SwitchCommandReboot, Kind: Builtin, Writes: ceiling.Reboot, Once: true, Help: "cold reboot; needs the write ceiling group reboot on the switch"},
 	{Name: api.SwitchCommandReleaseClaims, Kind: Builtin, Claims: true, Writes: ceiling.Network, Help: "end the ownership of dropped configuration that the switch kept; the configuration stays"},
 	{Name: api.SwitchCommandClaimVLANs, Kind: Builtin, VLANs: true, Writes: ceiling.Network, Help: "record adopted VLANs and their members as the operator's; the configuration stays"},
+	{Name: api.SwitchCommandImport, Kind: Builtin, Help: "running configuration as specs of the operator's kinds; kubectl sonic import prints manifests"},
 }
 
 // Definitions returns the allowlist.

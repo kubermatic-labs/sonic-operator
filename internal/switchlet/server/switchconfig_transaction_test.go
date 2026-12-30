@@ -411,8 +411,8 @@ func TestSwitchConfigTransactionReplacementAfterAnUnseenRollbackIsNotApplied(t *
 // txConfigBackend supports transactions like the SONiC backend.
 type txConfigBackend struct{ *txBackend }
 
-func (b txConfigBackend) NetworkTransactionGroup() (txn.Group, error) {
-	return txGroup{b.txBackend}, nil
+func (b txConfigBackend) TransactionGroups(string) ([]txn.Group, error) {
+	return []txn.Group{txGroup{b.txBackend}}, nil
 }
 func (b txConfigBackend) SetTransactionGuard(g func(context.Context) error) {
 	b.guard = g

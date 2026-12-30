@@ -138,7 +138,6 @@ func TestTranslateVLANRefusals(t *testing.T) {
 		mod  func(*api.SwitchConfigSpec)
 		part string
 	}{
-		{"breakouts", func(s *api.SwitchConfigSpec) { s.Breakouts = []api.SwitchConfigBreakout{{}} }, "breakouts"},
 		{"hostname", func(s *api.SwitchConfigSpec) { s.System = &api.SwitchConfigSystem{Hostname: "leaf1"} }, "system.hostname"},
 	}
 	for _, tc := range unsupported {

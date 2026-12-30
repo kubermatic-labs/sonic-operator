@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -72,6 +73,115 @@ var breakoutLossless = regexp.MustCompile(`^(\[BUFFER_PROFILE(_TABLE)?\|)?pg_los
 type breakoutDefaults struct {
 	Remove vlanChangeDB `json:"remove,omitempty"`
 	Create vlanChangeDB `json:"create,omitempty"`
+	// Lossless are the rows buffermgrd writes itself, for the old and the new
+	// ports.
+	Lossless breakoutLosslessRows `json:"lossless,omitempty"`
+}
+
+// breakoutLosslessRows are the BUFFER_PG rows buffermgrd writes itself: per key
+// the profiles it writes there.
+type breakoutLosslessRows map[string][]string
+
+// row reports a row buffermgrd writes itself. Its only field is profile. A row
+// with any other field, of another group or with another profile is not
+// buffermgrd's.
+func (l breakoutLosslessRows) row(key string, fields map[string]string) bool {
+	return len(fields) == 1 && slices.Contains(l[key], fields["profile"])
+}
+
+// breakoutHasLossless reports a row that names a lossless profile, whoever
+// wrote it.
+func breakoutHasLossless(fields map[string]string) bool {
+	for _, value := range fields {
+		if breakoutLossless.MatchString(value) {
+			return true
+		}
+	}
+	return false
+}
+
+// breakoutPFCGroups returns the priority groups buffermgrd writes for
+// pfc_enable, one for every run of consecutive priorities
+// (generateIdListFromMap in sonic-swss): "3,4,6" gives "3-4" and "6".
+func breakoutPFCGroups(pfcEnable string) []string {
+	enabled := map[int]bool{}
+	for value := range strings.SplitSeq(pfcEnable, ",") {
+		if id, err := strconv.ParseUint(value, 10, 8); err == nil {
+			enabled[int(id)] = true
+		}
+	}
+	var out []string
+	for _, first := range slices.Sorted(maps.Keys(enabled)) {
+		if enabled[first-1] {
+			continue
+		}
+		last := first
+		for enabled[last+1] {
+			last++
+		}
+		if last == first {
+			out = append(out, strconv.Itoa(first))
+		} else {
+			out = append(out, fmt.Sprintf("%d-%d", first, last))
+		}
+	}
+	return out
+}
+
+// breakoutLosslessOf returns the rows buffermgrd writes for ports, as
+// BufferMgr::doSpeedUpdateTask of sonic-swss does: for the priority groups in
+// the port's pfc_enable, the profile of the port's speed and cable length. It
+// writes none for the cable length 0m or with the dynamic buffer model.
+func breakoutLosslessOf(db vlanChangeDB, ports []string) breakoutLosslessRows {
+	out := breakoutLosslessRows{}
+	if db["DEVICE_METADATA|localhost"]["buffer_model"] == "dynamic" {
+		return out
+	}
+	for _, port := range ports {
+		speed, cable := db["PORT|"+port]["speed"], breakoutCableLength(db, port)
+		if speed == "" || cable == "" || cable == "0m" {
+			continue
+		}
+		for _, group := range breakoutPFCGroups(db["PORT_QOS_MAP|"+port]["pfc_enable"]) {
+			out["BUFFER_PG|"+port+"|"+group] = []string{"pg_lossless_" + speed + "_" + cable + "_profile"}
+		}
+	}
+	return out
+}
+
+// breakoutCableLength returns the cable length of port, or "" if CABLE_LENGTH
+// has none or different ones.
+func breakoutCableLength(db vlanChangeDB, port string) string {
+	length := ""
+	for key, fields := range db {
+		value, ok := fields[port]
+		if !breakoutCableRow(key) || !ok {
+			continue
+		}
+		if length != "" && value != length {
+			return ""
+		}
+		length = value
+	}
+	return length
+}
+
+// breakoutLosslessAfter returns the rows buffermgrd writes for the ports of a
+// breakout: before, those of the old ports, and those of the new ports with
+// their default rows create. A port of both layouts can have the profile of
+// either for a moment: buffermgrd takes the new speed and cable length from
+// two notifications.
+func breakoutLosslessAfter(db, ports, create vlanChangeDB, before breakoutLosslessRows) breakoutLosslessRows {
+	after := maps.Clone(create)
+	after["DEVICE_METADATA|localhost"] = db["DEVICE_METADATA|localhost"]
+	for name, fields := range ports {
+		after["PORT|"+name] = fields
+	}
+	out := maps.Clone(before)
+	for key, profiles := range breakoutLosslessOf(after, slices.Collect(maps.Keys(ports))) {
+		out[key] = append(slices.Clone(out[key]), profiles...)
+	}
+	return out
 }
 
 // breakoutPortRows returns the rows of table that belong to port, keyed by
@@ -91,15 +201,18 @@ func breakoutPortRows(db vlanChangeDB, table, port string) map[string]map[string
 }
 
 // breakoutRowSignature is a comparable form of a port's rows in one table:
-// the port name is replaced, lossless profiles are reduced to a marker.
+// the port name is replaced. Rows with a lossless profile are left out: they are
+// judged one by one, and buffermgrd deletes its own on Mellanox and Barefoot
+// while a port is admin down (doSpeedUpdateTask in buffermgr.cpp of sonic-swss
+// 202511), so two ports with the same defaults can differ in them.
 func breakoutRowSignature(rows map[string]map[string]string, port string) string {
 	norm := map[string]map[string]string{}
 	for suffix, fields := range rows {
+		if breakoutHasLossless(fields) {
+			continue
+		}
 		f := map[string]string{}
 		for k, v := range fields {
-			if breakoutLossless.MatchString(v) {
-				v = "<lossless>"
-			}
 			f[k] = strings.ReplaceAll(v, port, "<port>")
 		}
 		norm[suffix] = f
@@ -220,6 +333,7 @@ func breakoutDependencies(db vlanChangeDB, p *breakoutPlatform, currentMode, tar
 	sort.Strings(unaffected)
 
 	defaults := &breakoutDefaults{Remove: vlanChangeDB{}, Create: vlanChangeDB{}}
+	lossless := breakoutLosslessOf(db, deleted)
 	var blocking []string
 	block := func(entry, why string) { blocking = append(blocking, entry+" ("+why+")") }
 	templates := map[string]struct {
@@ -306,8 +420,12 @@ func breakoutDependencies(db vlanChangeDB, p *breakoutPlatform, currentMode, tar
 			port, _, _ := strings.Cut(identity, "|")
 			sig, _, _ := template(table)
 			rows := breakoutPortRows(db, table, port)
-			if isDeleted[port] && sig != "" && breakoutRowSignature(rows, port) == sig {
+			if isDeleted[port] && (lossless.row(key, fields) || !breakoutHasLossless(fields) && sig != "" && breakoutRowSignature(rows, port) == sig) {
 				defaults.Remove[key] = maps.Clone(fields)
+				continue
+			}
+			if breakoutHasLossless(fields) {
+				block(key, "foreign: buffermgrd does not write this row for the port's speed, cable length and pfc_enable")
 				continue
 			}
 			block(key, "foreign: not the per-port default of this switch")
@@ -316,9 +434,11 @@ func breakoutDependencies(db vlanChangeDB, p *breakoutPlatform, currentMode, tar
 		block(key, "foreign")
 	}
 	// Create the default rows of every table that all deleted ports carried.
+	own := breakoutWithoutLossless(defaults.Remove, lossless)
+	hasDefault := func(table, port string) bool { return len(breakoutPortRows(own, table, port)) > 0 }
 	for _, port := range deleted {
 		for table := range breakoutDefaultTables {
-			if len(breakoutPortRows(defaults.Remove, table, port)) > 0 {
+			if hasDefault(table, port) {
 				defaultTables[table]++
 			}
 		}
@@ -328,7 +448,7 @@ func breakoutDependencies(db vlanChangeDB, p *breakoutPlatform, currentMode, tar
 		if n > 0 && n < len(deleted) {
 			// Removing the rows some deleted ports carry and creating none
 			// would drop the default; refuse instead of guessing.
-			reason := partialDefault(deleted, func(port string) bool { return len(breakoutPortRows(defaults.Remove, table, port)) > 0 })
+			reason := partialDefault(deleted, func(port string) bool { return hasDefault(table, port) })
 			for _, key := range slices.Sorted(maps.Keys(defaults.Remove)) {
 				if strings.HasPrefix(key, table+"|") {
 					block(key, reason)
@@ -342,17 +462,14 @@ func breakoutDependencies(db vlanChangeDB, p *breakoutPlatform, currentMode, tar
 		_, rows, example := template(table)
 		for _, name := range created {
 			for suffix, fields := range rows {
+				if breakoutHasLossless(fields) {
+					continue
+				}
 				out := map[string]string{}
-				lossless := false
 				for k, v := range fields {
-					if breakoutLossless.MatchString(v) {
-						lossless = true
-					}
 					out[k] = strings.ReplaceAll(v, example, name)
 				}
-				if !lossless {
-					defaults.Create[table+"|"+name+suffix] = out
-				}
+				defaults.Create[table+"|"+name+suffix] = out
 			}
 		}
 	}
@@ -367,8 +484,9 @@ func breakoutDependencies(db vlanChangeDB, p *breakoutPlatform, currentMode, tar
 		if len(blocking) > len(shown) {
 			more = fmt.Sprintf(" and %d more", len(blocking)-len(shown))
 		}
-		return nil, fmt.Errorf("breakout of %s refused: CONFIG_DB entries refer to ports it deletes or creates: %s%s. Remove or move them first; the switchlet deletes no configuration it does not own; nothing was changed", p.Port, strings.Join(shown, ", "), more)
+		return nil, fmt.Errorf("breakout of %s refused: CONFIG_DB entries refer to ports it deletes or creates: %s%s. Remove or move them first; the switchlet deletes no configuration it does not own", p.Port, strings.Join(shown, ", "), more)
 	}
+	defaults.Lossless = breakoutLosslessAfter(db, p.Modes[targetMode], defaults.Create, lossless)
 	return defaults, nil
 }
 

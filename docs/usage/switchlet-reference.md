@@ -294,10 +294,11 @@ switch-local setting: the cluster cannot raise it.
 | `network` | Network kinds and SwitchConfig generations | `--allow-network-config` |
 | `traffic-policy` | ACL, QoS and buffer kinds; requires `network` | `--allow-traffic-policy` |
 | `redundancy` | MLAG and EVPN/VXLAN kinds; requires `network` | `--allow-redundancy` |
+| `breakout` | [Port breakouts](switchlet.md#port-breakouts); requires `network` | none |
 | `host` | Management and system configuration | `--allow-host-config` |
 | `reboot` | The `Reboot` command of a `SwitchCommand` ([Operator commands](switchcommand.md)). It is not a configuration write: a ceiling of only `reboot` stays observe-only for every table | none |
 
-The groups `frr-migration`, `authoritative-vlans`, `breakout` and `artifacts` of
+The groups `frr-migration`, `authoritative-vlans` and `artifacts` of
 earlier releases are still accepted and cover nothing. Take them
 out: some of them make the switchlet ask for their journal directory.
 
@@ -455,7 +456,10 @@ table group drivers as the switchlet:
 - A generation that passed its deadline on this boot without confirmation is
   restored from its snapshot and latched as failed. The watchdog waits 3
   seconds past the deadline, so a running switchlet rolls back first.
-- An incomplete rollback is resumed.
+- An incomplete rollback is resumed. One run lasts at most 40 seconds, so a
+  rollback that waits longer for SONiC, for example until it has removed the
+  ports of a breakout, goes on over several runs. Each run logs what it waits
+  for.
 - An entry from an earlier boot is rolled back and counted as a crash, as the
   switchlet does on start.
 - A generation inside its deadline is left alone, also when the switchlet is not
@@ -466,6 +470,13 @@ After every successful pass the watchdog writes a heartbeat
 to apply a generation unless the heartbeat is from this boot, at most 20
 seconds old and covers every table group it writes; with the watchdog's
 timer stopped, apply is refused within 20 seconds.
+
+A watchdog of an earlier release does not know table groups that were added
+later, such as `breakout`. Generations without them are applied as before. A
+generation with one is refused, with nothing written:
+`the rollback watchdog cannot restore table group "breakout"; upgrade it`.
+Upgrading the watchdog needs a ZTP run; see the [known
+gaps](switchlet.md#known-gaps).
 
 The watchdog takes the journal lock. The switchlet holds it while it applies and
 verifies a generation, not while the generation waits for confirmation, so a
@@ -529,11 +540,14 @@ journal it cannot restore.
 - **Waiting for SONiC.** Some of the switchlet's checks read FRR, the kernel and the
   ASIC database, which lag behind entries written a moment ago. Inside
   a transaction a failed check is repeated for up to 15 seconds, shared by all
-  entries of the generation. If it still fails, the generation is rolled back
-  and, like every rolled-back generation, not attempted again until the
-  `SwitchConfig` changes. That includes a port whose speed, MTU or FEC differs
-  from the configured value: ports are adopted, not changed. It also includes
-  an EVPN underlay that is down while the generation is applied.
+  entries of the generation and with the time the checks take themselves. On a
+  slow switch a check is made at least twice, which can take longer. If it still
+  fails, the generation is rolled back and, like every rolled-back generation,
+  not attempted again until the `SwitchConfig` changes. That includes a port
+  whose speed, MTU or FEC differs from the configured value: ports are adopted,
+  not changed. An EVPN underlay that is down while the generation is applied is
+  different: the message says `switch not ready` and names the link, and the
+  generation is attempted up to 5 times.
 - **Port admin state** of a `SwitchInterface` with the annotation
   `sonic.k8c.io/manage-admin-state: "true"` is part of its Port entry
   (`managedAdminState`), so it is verified, rolled back and staged with the

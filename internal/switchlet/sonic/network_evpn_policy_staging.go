@@ -50,7 +50,16 @@ func planNetworkEVPNPolicyPeer(db vlanChangeDB, r *swtypes.NetworkRequest, s evp
 		return nil, err
 	}
 	desired := maps.Clone(policy.Rows)
-	desired[key] = map[string]string{"admin_status": strings.ToLower(s.AdminState), "route_map_in@": policy.In, "route_map_out@": policy.Out, "send_community": "extended"}
+	desired[key] = map[string]string{"admin_status": strings.ToLower(s.AdminState), "route_map_in@": policy.In, "route_map_out@": policy.Out}
+	// FRR sends extended communities to an EVPN neighbor by default. The field
+	// is not set: SONiC 202511 writes a line for it into the configuration that
+	// the bgp container loads at its start, which FRR does not know in the EVPN
+	// address family. FRR takes all lines after it at the level of the BGP
+	// instance, and the route maps end up on the IPv4 session. A row that an
+	// older switchlet wrote keeps the field.
+	if v := db[key]["send_community"]; v == "extended" {
+		desired[key]["send_community"] = v
+	}
 	policy.Transit = transit
 	if transit {
 		desired[key]["unchanged_nexthop"] = "true"
@@ -120,7 +129,7 @@ func planNetworkEVPNPolicyPeer(db vlanChangeDB, r *swtypes.NetworkRequest, s evp
 			return fmt.Errorf("disable EVPN AF before policy changes")
 		}
 		if !networkSubset(current, policy.Rows) && !strings.Contains(string(config), " neighbor "+s.Address+" shutdown\n") {
-			return fmt.Errorf("native parent must be shutdown before policy staging")
+			return fmt.Errorf("native parent must be shutdown before policy staging: FRR does not have the neighbor, or has it enabled; %s", evpnStaleHint)
 		}
 		return evpnUnderlay(ctx, qosRedisRead{m}, current, s.LocalAddress, s.Address)
 	}

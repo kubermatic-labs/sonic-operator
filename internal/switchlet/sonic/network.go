@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/netip"
 	"reflect"
 	"regexp"
@@ -282,36 +283,40 @@ func bgpDefaultShutdownMigration(kind, key, field, old, value string) bool {
 	return kind == "BGP" && strings.HasPrefix(key, "BGP_GLOBALS|") && field == "default_shutdown" && old == "true" && value == "false"
 }
 
+// networkKindFields are the tables and fields of CONFIG_DB that each kind may
+// write; an empty list stands for every field of the table.
+var networkKindFields = map[string]map[string]string{
+	"Port":         {"PORT": "speed mtu fec admin_status"},
+	"FRRMigration": {"DEVICE_METADATA": "frr_mgmt_framework_config docker_routing_config_mode"},
+	"PortChannel":  {"PORTCHANNEL": "admin_status mtu min_links fast_rate", "PORTCHANNEL_MEMBER": "NULL"},
+	"VRF":          {"VRF": "NULL"},
+	"VLAN":         {"VLAN": "vlanid", "VLAN_MEMBER": "tagging_mode"},
+	"L3Interface":  {"INTERFACE": "NULL vrf_name", "PORTCHANNEL_INTERFACE": "NULL vrf_name", "VLAN_INTERFACE": "NULL vrf_name", "LOOPBACK_INTERFACE": "NULL vrf_name"},
+	"StaticRoute":  {"STATIC_ROUTE": "nexthop ifname distance advertise"},
+	"BGP":          {"DEVICE_METADATA": "bgp_asn type", "BGP_GLOBALS": "local_asn router_id default_ipv4_unicast default_shutdown", "BGP_GLOBALS_AF_NETWORK": "backdoor", "PREFIX_SET": "mode", "PREFIX": "action"},
+	"BGPPeer":      {"BGP_NEIGHBOR": "asn local_addr admin_status", "BGP_NEIGHBOR_AF": "admin_status max_prefix_limit max_prefix_warning_threshold prefix_list_out prefix_list_in send_default_route", "PREFIX_SET": "mode", "PREFIX": "action"},
+	"DHCPRelay":    {"VLAN": "dhcp_servers@", "DHCP_RELAY": "dhcpv6_servers@", "DHCPV4_RELAY": "dhcpv4_servers@"},
+	"MLAG":         {"MCLAG_DOMAIN": "source_ip peer_ip peer_link keepalive_interval session_timeout", "MCLAG_INTERFACE": "if_type"},
+	"EVPN":         {"BGP_GLOBALS_AF": "advertise-all-vni advertise-svi-ip advertise-default-gw advertise-ipv4-unicast advertise-ipv6-unicast"},
+	"VXLANTunnel":  {"VXLAN_TUNNEL": "src_ip", "VXLAN_EVPN_NVO": "source_vtep"},
+	"VLANVNI":      {"VXLAN_TUNNEL_MAP": "vlan vni", "BGP_GLOBALS_EVPN_VNI": "route-distinguisher", "BGP_GLOBALS_EVPN_VNI_RT": "route-target-type"},
+	"EVPNPeer":     {"BGP_NEIGHBOR_AF": "admin_status route_map_in@ route_map_out@ send_community unchanged_nexthop", "ROUTE_MAP": "route_operation match_ext_community", "EXTENDED_COMMUNITY_SET": "set_type match_action community_member@"},
+	// Policy and binding deliberately reserve disjoint fields on ACL_TABLE.
+	"ACLPolicy":  {"ACL_TABLE": "type stage policy_desc", "ACL_RULE": "PRIORITY PACKET_ACTION IP_TYPE SRC_IP DST_IP SRC_IPV6 DST_IPV6 IP_PROTOCOL NEXT_HEADER L4_SRC_PORT L4_DST_PORT"},
+	"ACLBinding": {"ACL_TABLE": "ports@"},
+	"QoSMap":     {"DSCP_TO_TC_MAP": "", "DOT1P_TO_TC_MAP": "", "TC_TO_QUEUE_MAP": "", "TC_TO_PRIORITY_GROUP_MAP": ""},
+	"Scheduler":  {"SCHEDULER": "type weight meter_type cir pir cbs pbs"},
+	"QoSBinding": {"PORT_QOS_MAP": "dscp_to_tc_map dot1p_to_tc_map tc_to_queue_map tc_to_pg_map", "QUEUE": "scheduler"},
+
+	"BufferPool":    {"BUFFER_POOL": "type mode size xoff"},
+	"BufferProfile": {"BUFFER_PROFILE": "pool size dynamic_th static_th xon xoff xon_offset"},
+	"BufferPG":      {"BUFFER_PG": "profile"},
+	"BufferQueue":   {"BUFFER_QUEUE": "profile"},
+}
+
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
 func validateNetworkFields(kind string, desired vlanChangeDB) error {
-	allowed := map[string]map[string]string{
-		"Port":         {"PORT": "speed mtu fec admin_status"},
-		"FRRMigration": {"DEVICE_METADATA": "frr_mgmt_framework_config docker_routing_config_mode"},
-		"PortChannel":  {"PORTCHANNEL": "admin_status mtu min_links fast_rate", "PORTCHANNEL_MEMBER": "NULL"},
-		"VRF":          {"VRF": "NULL"},
-		"VLAN":         {"VLAN": "vlanid", "VLAN_MEMBER": "tagging_mode"},
-		"L3Interface":  {"INTERFACE": "NULL vrf_name", "PORTCHANNEL_INTERFACE": "NULL vrf_name", "VLAN_INTERFACE": "NULL vrf_name", "LOOPBACK_INTERFACE": "NULL vrf_name"},
-		"StaticRoute":  {"STATIC_ROUTE": "nexthop ifname distance advertise"},
-		"BGP":          {"DEVICE_METADATA": "bgp_asn type", "BGP_GLOBALS": "local_asn router_id default_ipv4_unicast default_shutdown", "BGP_GLOBALS_AF_NETWORK": "backdoor", "PREFIX_SET": "mode", "PREFIX": "action"},
-		"BGPPeer":      {"BGP_NEIGHBOR": "asn local_addr admin_status", "BGP_NEIGHBOR_AF": "admin_status max_prefix_limit max_prefix_warning_threshold prefix_list_out prefix_list_in send_default_route", "PREFIX_SET": "mode", "PREFIX": "action"},
-		"DHCPRelay":    {"VLAN": "dhcp_servers@", "DHCP_RELAY": "dhcpv6_servers@", "DHCPV4_RELAY": "dhcpv4_servers@"},
-		"MLAG":         {"MCLAG_DOMAIN": "source_ip peer_ip peer_link keepalive_interval session_timeout", "MCLAG_INTERFACE": "if_type"},
-		"EVPN":         {"BGP_GLOBALS_AF": "advertise-all-vni advertise-svi-ip advertise-default-gw advertise-ipv4-unicast advertise-ipv6-unicast"},
-		"VXLANTunnel":  {"VXLAN_TUNNEL": "src_ip", "VXLAN_EVPN_NVO": "source_vtep"},
-		"VLANVNI":      {"VXLAN_TUNNEL_MAP": "vlan vni", "BGP_GLOBALS_EVPN_VNI": "route-distinguisher", "BGP_GLOBALS_EVPN_VNI_RT": "route-target-type"},
-		"EVPNPeer":     {"BGP_NEIGHBOR_AF": "admin_status route_map_in@ route_map_out@ send_community unchanged_nexthop", "ROUTE_MAP": "route_operation match_ext_community", "EXTENDED_COMMUNITY_SET": "set_type match_action community_member@"},
-		// Policy and binding deliberately reserve disjoint fields on ACL_TABLE.
-		"ACLPolicy":  {"ACL_TABLE": "type stage policy_desc", "ACL_RULE": "PRIORITY PACKET_ACTION IP_TYPE SRC_IP DST_IP SRC_IPV6 DST_IPV6 IP_PROTOCOL NEXT_HEADER L4_SRC_PORT L4_DST_PORT"},
-		"ACLBinding": {"ACL_TABLE": "ports@"},
-		"QoSMap":     {"DSCP_TO_TC_MAP": "", "DOT1P_TO_TC_MAP": "", "TC_TO_QUEUE_MAP": "", "TC_TO_PRIORITY_GROUP_MAP": ""},
-		"Scheduler":  {"SCHEDULER": "type weight meter_type cir pir cbs pbs"},
-		"QoSBinding": {"PORT_QOS_MAP": "dscp_to_tc_map dot1p_to_tc_map tc_to_queue_map tc_to_pg_map", "QUEUE": "scheduler"},
-
-		"BufferPool":    {"BUFFER_POOL": "type mode size xoff"},
-		"BufferProfile": {"BUFFER_PROFILE": "pool size dynamic_th static_th xon xoff xon_offset"},
-		"BufferPG":      {"BUFFER_PG": "profile"},
-		"BufferQueue":   {"BUFFER_QUEUE": "profile"},
-	}[kind]
+	allowed := networkKindFields[kind]
 	if allowed == nil || len(desired) == 0 {
 		return fmt.Errorf("empty or unsupported network plan")
 	}
@@ -932,8 +937,9 @@ func (m *SonicBackend) networkRecordSaved(ctx context.Context, db vlanChangeDB, 
 }
 
 // networkPreflightWait is how long the checks before the writes of one
-// transaction may wait in total for the switch to converge, and
-// networkPreflightRetry the time between two attempts.
+// transaction may take in total for the switch to converge, with the time the
+// repeated checks need themselves, and networkPreflightRetry the time between
+// two attempts.
 const (
 	networkPreflightWait  = 15 * time.Second
 	networkPreflightRetry = time.Second
@@ -944,25 +950,48 @@ const (
 // wrote a moment ago and SONiC has not taken over yet, for example a BGP
 // instance that FRR does not run yet. A failed check is therefore repeated
 // for a bounded time, which all entries of the transaction share, before it
-// fails the generation.
+// fails the generation. On a slow switch one check can take most of that time:
+// an entry that may wait at all is checked at least twice.
+//
+// A check that the end of the transaction's time cut short says nothing about
+// the switch. The result of the last complete one is returned instead, which
+// names what the switch was not ready for.
 func (m *SonicBackend) networkPreflight(ctx context.Context, p *networkPlan) error {
 	if p.Preflight == nil {
 		return nil
 	}
+	var last error
+	mayWait := m.txnPreflightWait > 0
 	for {
+		start := time.Now()
 		err := p.Preflight(ctx, m)
+		if last != nil && cutShort(ctx, err) {
+			return last
+		}
 		// Container access does not appear by waiting.
-		if err == nil || errors.Is(err, ErrContainerAccessOff) || !txn.IsWithin(ctx) || m.txnPreflightWait < networkPreflightRetry || ctx.Err() != nil {
+		if err == nil || errors.Is(err, ErrContainerAccessOff) || !txn.IsWithin(ctx) || !mayWait || ctx.Err() != nil {
 			return err
 		}
-		m.txnPreflightWait -= networkPreflightRetry
+		m.txnPreflightWait -= time.Since(start)
+		if last != nil && m.txnPreflightWait <= 0 {
+			return err
+		}
+		last = err
 		forgetSharedReads(ctx)
 		// A dependency that is not ready yet is the switch being busy, not
 		// the generation's own work (txn.WaitMeter).
+		m.txnPreflightWait -= networkPreflightRetry
 		if txn.Backoff(ctx, networkPreflightRetry) != nil {
 			return err
 		}
 	}
+}
+
+// cutShort reports whether err is only that of a read that ended because the
+// time of ctx ran out: a timeout, as context.DeadlineExceeded is one.
+func cutShort(ctx context.Context, err error) bool {
+	var timeout net.Error
+	return errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.As(err, &timeout) && timeout.Timeout()
 }
 
 // errNetworkNotReady marks a failed preflight check of a runtime state

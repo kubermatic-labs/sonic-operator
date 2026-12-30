@@ -49,7 +49,7 @@ func breakoutTestDB() vlanChangeDB {
 	for i, name := range []string{"Ethernet0", "Ethernet4", "Ethernet8", "Ethernet12"} {
 		l := 49 + 4*i
 		db["PORT|"+name] = map[string]string{"lanes": fmt.Sprintf("%d,%d,%d,%d", l, l+1, l+2, l+3), "speed": "100000", "alias": fmt.Sprint("etp", i+1), "index": fmt.Sprint(i + 1), "subport": "0", "admin_status": "up", "mtu": "9100"}
-		db["PORT_QOS_MAP|"+name] = map[string]string{"tc_to_queue_map": "AZURE"}
+		db["PORT_QOS_MAP|"+name] = map[string]string{"tc_to_queue_map": "AZURE", "pfc_enable": "3,4"}
 		db["BUFFER_PG|"+name+"|3-4"] = map[string]string{"profile": "pg_lossless_100000_5m_profile"}
 		db["CABLE_LENGTH|AZURE"][name] = "5m"
 	}
@@ -102,6 +102,16 @@ func readonlyBreakout(t *testing.T, p *breakoutPlatform, db vlanChangeDB) *Sonic
 	}
 }
 
+// planBreakout plans requests on the CONFIG_DB m reads, as a snapshot does.
+func planBreakout(t *testing.T, m *SonicBackend, requests []swtypes.PortBreakoutRequest, network *networkJournalState) (*breakoutChange, error) {
+	t.Helper()
+	db, _, err := m.readBreakoutDB(t.Context())
+	if err != nil {
+		return nil, err
+	}
+	return m.planPortBreakout(t.Context(), db, requests, network)
+}
+
 func splitEthernet0() []swtypes.PortBreakoutRequest {
 	return []swtypes.PortBreakoutRequest{{Port: "Ethernet0", Mode: breakoutSplit, ChildAdminState: "down"}}
 }
@@ -109,7 +119,7 @@ func splitEthernet0() []swtypes.PortBreakoutRequest {
 func TestPlanPortBreakoutSplit(t *testing.T) {
 	db := breakoutTestDB()
 	m := readonlyBreakout(t, breakoutTestPlatform(), db)
-	got, err := m.planPortBreakout(t.Context(), splitEthernet0(), nil)
+	got, err := planBreakout(t, m, splitEthernet0(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +138,7 @@ func TestPlanPortBreakoutSplit(t *testing.T) {
 	if want := (vlanChangeDB{"BREAKOUT_CFG|Ethernet0": db["BREAKOUT_CFG|Ethernet0"], "PORT|Ethernet0": db["PORT|Ethernet0"]}); !reflect.DeepEqual(got.Before, want) {
 		t.Errorf("before: %v", got.Before)
 	}
-	if want := (vlanChangeDB{"PORT_QOS_MAP|Ethernet0": {"tc_to_queue_map": "AZURE"}, "BUFFER_PG|Ethernet0|3-4": {"profile": "pg_lossless_100000_5m_profile"}, "CABLE_LENGTH|AZURE": {"Ethernet0": "5m"}}); !reflect.DeepEqual(got.Defaults.Remove, want) {
+	if want := (vlanChangeDB{"PORT_QOS_MAP|Ethernet0": {"tc_to_queue_map": "AZURE", "pfc_enable": "3,4"}, "BUFFER_PG|Ethernet0|3-4": {"profile": "pg_lossless_100000_5m_profile"}, "CABLE_LENGTH|AZURE": {"Ethernet0": "5m"}}); !reflect.DeepEqual(got.Defaults.Remove, want) {
 		t.Errorf("defaults to remove: %v", got.Defaults.Remove)
 	}
 	// buffermgrd writes the lossless priority group for the new speed.
@@ -153,7 +163,7 @@ func splitDB() vlanChangeDB {
 		db["PORT|"+name] = maps.Clone(fields)
 		db["PORT|"+name]["admin_status"] = "down"
 		db["PORT|"+name]["mtu"] = "9100"
-		db["PORT_QOS_MAP|"+name] = map[string]string{"tc_to_queue_map": "AZURE"}
+		db["PORT_QOS_MAP|"+name] = map[string]string{"tc_to_queue_map": "AZURE", "pfc_enable": "3,4"}
 		db["BUFFER_PG|"+name+"|3-4"] = map[string]string{"profile": "pg_lossless_25000_5m_profile"}
 		db["CABLE_LENGTH|AZURE"][name] = "5m"
 	}
@@ -168,7 +178,7 @@ func TestPlanPortBreakoutMerge(t *testing.T) {
 		db := splitDB()
 		db["PORT|Ethernet0"]["alias"] = tc.alias
 		m := readonlyBreakout(t, breakoutTestPlatform(), db)
-		got, err := m.planPortBreakout(t.Context(), []swtypes.PortBreakoutRequest{{Port: "Ethernet0", Mode: breakoutWhole, ChildAdminState: "up"}}, nil)
+		got, err := planBreakout(t, m, []swtypes.PortBreakoutRequest{{Port: "Ethernet0", Mode: breakoutWhole, ChildAdminState: "up"}}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -223,7 +233,7 @@ func TestPlanPortBreakoutForeignReferences(t *testing.T) {
 		t.Run(row.key, func(t *testing.T) {
 			db := breakoutTestDB()
 			db[row.key] = row.fields
-			got, err := readonlyBreakout(t, breakoutTestPlatform(), db).planPortBreakout(t.Context(), splitEthernet0(), nil)
+			got, err := planBreakout(t, readonlyBreakout(t, breakoutTestPlatform(), db), splitEthernet0(), nil)
 			if err == nil || !strings.Contains(err.Error(), row.key) || !strings.Contains(err.Error(), "nothing was changed") {
 				t.Fatalf("plan %+v, error %v", got, err)
 			}
@@ -306,7 +316,7 @@ func TestPlanPortBreakoutRefusals(t *testing.T) {
 			if requests == nil {
 				requests = split
 			}
-			got, err := m.planPortBreakout(t.Context(), requests, tc.network)
+			got, err := planBreakout(t, m, requests, tc.network)
 			if err == nil {
 				t.Fatalf("accepted: %+v", got)
 			}
@@ -326,13 +336,14 @@ func TestPlanPortBreakoutRefusals(t *testing.T) {
 func TestPlanPortBreakoutDifferentMTUs(t *testing.T) {
 	db := splitDB()
 	db["PORT|Ethernet2"]["mtu"] = "1500"
-	_, err := readonlyBreakout(t, breakoutTestPlatform(), db).planPortBreakout(t.Context(), []swtypes.PortBreakoutRequest{{Port: "Ethernet0", Mode: breakoutWhole, ChildAdminState: "up"}}, nil)
+	_, err := planBreakout(t, readonlyBreakout(t, breakoutTestPlatform(), db), []swtypes.PortBreakoutRequest{{Port: "Ethernet0", Mode: breakoutWhole, ChildAdminState: "up"}}, nil)
 	if err == nil || !strings.Contains(err.Error(), `PORT|Ethernet2 mtu "1500"`) {
 		t.Fatal(err)
 	}
 }
 
-// Only a BUFFER_PG row whose only field is a lossless profile is buffermgrd's.
+// Only a BUFFER_PG row of one of its keys whose only field is a profile it
+// writes there is buffermgrd's.
 func TestBreakoutLosslessRowIsNarrow(t *testing.T) {
 	for _, tc := range []struct {
 		key    string
@@ -340,13 +351,17 @@ func TestBreakoutLosslessRowIsNarrow(t *testing.T) {
 		want   bool
 	}{
 		{"BUFFER_PG|Ethernet0|3-4", map[string]string{"profile": "pg_lossless_25000_5m_profile"}, true},
-		{"BUFFER_PG|Ethernet0|3-4", map[string]string{"profile": "[BUFFER_PROFILE|pg_lossless_25000_5m_profile]"}, true},
+		{"BUFFER_PG|Ethernet0|3-4", map[string]string{"profile": "pg_lossless_25000_300m_profile"}, false},
+		{"BUFFER_PG|Ethernet4|3-4", map[string]string{"profile": "pg_lossless_25000_5m_profile"}, false},
 		{"BUFFER_PG|Ethernet0|3-4", map[string]string{"profile": "pg_lossless_25000_5m_profile", "xoff": "1"}, false},
 		{"BUFFER_PG|Ethernet0|3-4", map[string]string{"profile": "ingress_lossy_profile"}, false},
 		{"BUFFER_PG|Ethernet0|3-4", map[string]string{"other": "pg_lossless_25000_5m_profile"}, false},
 		{"BUFFER_QUEUE|Ethernet0|3-4", map[string]string{"profile": "pg_lossless_25000_5m_profile"}, false},
+		{"BUFFER_PG|Ethernet0|6", map[string]string{"profile": "pg_lossless_25000_5m_profile"}, false},
+		{"BUFFER_PG|Ethernet0|3", map[string]string{"profile": "pg_lossless_25000_5m_profile"}, false},
+		{"BUFFER_PG|Ethernet0", map[string]string{"profile": "pg_lossless_25000_5m_profile"}, false},
 	} {
-		if got := breakoutLosslessRow(tc.key, tc.fields); got != tc.want {
+		if got := (breakoutLosslessRows{"BUFFER_PG|Ethernet0|3-4": {"pg_lossless_100000_5m_profile", "pg_lossless_25000_5m_profile"}}).row(tc.key, tc.fields); got != tc.want {
 			t.Errorf("%s %v: %v, want %v", tc.key, tc.fields, got, tc.want)
 		}
 	}
@@ -439,6 +454,29 @@ func TestBreakoutRuntimeEvidence(t *testing.T) {
 	}
 }
 
+// The signals portsyncd writes next to the ports are not ports: PortInitDone
+// has lanes=0, and many switches have a port on lane 0.
+func TestBreakoutRuntimeEvidenceLaneZero(t *testing.T) {
+	m, dbs, _ := newTestBackend(t)
+	p := &breakoutPlatform{Port: "Ethernet0", Lanes: "0,1", DefaultMode: "1x50G", Modes: map[string]vlanChangeDB{"1x50G": {"Ethernet0": {"lanes": "0,1", "speed": "50000"}}}}
+	m.linkByName = func(name string) (netlink.Link, error) {
+		return &netlink.Dummy{LinkAttrs: netlink.LinkAttrs{Name: name}}, nil
+	}
+	appl := dbs["APPL_DB"].hashes
+	appl["PORT_TABLE:Ethernet0"] = map[string]string{"lanes": "0,1", "speed": "50000"}
+	appl["PORT_TABLE:PortInitDone"] = map[string]string{"lanes": "0"}
+	appl["PORT_TABLE:PortConfigDone"] = map[string]string{"count": "32"}
+	dbs["STATE_DB"].hashes["PORT_TABLE|Ethernet0"] = map[string]string{"state": "ok"}
+	target := vlanChangeDB{"PORT|Ethernet0": {"lanes": "0,1", "speed": "50000"}}
+	if err := m.checkBreakoutRuntime(t.Context(), p, target); err != nil {
+		t.Fatal(err)
+	}
+	appl["PORT_TABLE:Ethernet99"] = map[string]string{"lanes": "0"}
+	if err := m.checkBreakoutRuntime(t.Context(), p, target); err == nil || !strings.Contains(err.Error(), "PORT_TABLE:Ethernet99 uses lanes") {
+		t.Fatalf("a port on lane 0 is not seen: %v", err)
+	}
+}
+
 // What orchagent holds on a port, also through a sub-interface by its long or
 // short name, is listed; the same on another port is not.
 func TestBreakoutRuntimeUsers(t *testing.T) {
@@ -459,5 +497,26 @@ func TestBreakoutRuntimeUsers(t *testing.T) {
 	want := []string{"APPL_DB INTF_TABLE:Eth0.10", "APPL_DB INTF_TABLE:Ethernet0", "APPL_DB INTF_TABLE:Ethernet0.20:203.0.113.190", "APPL_DB NEIGH_TABLE:Eth0.10:203.0.113.191", "ASIC_DB lag member on Ethernet0", "ASIC_DB router interface on Ethernet0"}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v\n%v, want\n%v", err, got, want)
+	}
+}
+
+func TestBreakoutPFCGroups(t *testing.T) {
+	for in, want := range map[string][]string{
+		"": nil, "3,4": {"3-4"}, "4,3": {"3-4"}, "3": {"3"}, "3,4,6": {"3-4", "6"}, "0,2,3,x,7": {"0", "2-3", "7"},
+	} {
+		if got := breakoutPFCGroups(in); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: %v, want %v", in, got, want)
+		}
+	}
+}
+
+// Rows of buffermgrd need not be saved; a lossless row of another group must.
+func TestBreakoutSavedDiffersLossless(t *testing.T) {
+	saved, running := breakoutTestDB(), breakoutTestDB()
+	delete(saved, "BUFFER_PG|Ethernet0|3-4")
+	running["BUFFER_PG|Ethernet0|6"] = map[string]string{"profile": "pg_lossless_100000_5m_profile"}
+	got := breakoutSavedDiffers(running, saved, breakoutTestPlatform())
+	if want := []string{"BUFFER_PG|Ethernet0|6"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v, want %v", got, want)
 	}
 }

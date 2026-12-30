@@ -296,6 +296,12 @@ type SwitchConfigManagement struct {
 	RollbackSeconds int32 `json:"rollbackSeconds"`
 }
 
+// SwitchConfigCapabilityBreakout in status.driver.capabilities says that the
+// switchlet applies spec.breakouts: its local write ceiling has the group
+// breakout. A switchlet without it applies nothing of a generation that has
+// breakouts.
+const SwitchConfigCapabilityBreakout = "breakout"
+
 // SwitchConfigBreakout sets the layout of one parent port.
 type SwitchConfigBreakout struct {
 	// +required
