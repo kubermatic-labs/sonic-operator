@@ -409,6 +409,9 @@ func evpnOperationalAFLine(db vlanChangeDB, line string) bool {
 	return (line == "neighbor "+f[1]+" activate" && row["admin_status"] == "up") || line == "neighbor "+f[1]+" route-map "+p.In+" in" || line == "neighbor "+f[1]+" route-map "+p.Out+" out" || line == "neighbor "+f[1]+" send-community extended"
 }
 
+// evpnStaleHint ends a refusal that a stale cache of frrcfgd can cause.
+const evpnStaleHint = "if this stays, see \"FRR lacks configuration that CONFIG_DB has\" in docs/usage/evpn-vxlan.md"
+
 func evpnFRRVNI(config []byte, asn string, s evpnMapSpec, required bool) error {
 	// Parse instance/VNI here independently of defaults (checked by preflight).
 	inside, af, vni := false, false, ""
@@ -484,7 +487,7 @@ func evpnFRRVNI(config []byte, asn string, s evpnMapSpec, required bool) error {
 	slices.Sort(want)
 	slices.Sort(actual)
 	if !slices.Equal(want, actual) {
-		return fmt.Errorf("actual FRR VNI RD/RT differs; no additive repair of unknown export policy: VNI %d in FRR has [%s], the configuration has [%s]", s.VNI, strings.Join(actual, ", "), strings.Join(want, ", "))
+		return fmt.Errorf("actual FRR VNI RD/RT differs; no additive repair of unknown export policy: VNI %d in FRR has [%s], the configuration has [%s]; %s", s.VNI, strings.Join(actual, ", "), strings.Join(want, ", "), evpnStaleHint)
 	}
 	return nil
 }
