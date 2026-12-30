@@ -48,6 +48,7 @@ func NewNativeEngine(root, state string, policy Policy, fence WriterFence) (*Eng
 	}
 	e.ActivateSwitchletRecovery, e.SwitchletRecoveryHealth = n.ActivateSwitchletRecovery, n.SwitchletRecoveryHealth
 	e.BootRuntimeRestore = n.RestoreBootRuntime
+	e.Watchdog = n
 	return e, n, nil
 }
 

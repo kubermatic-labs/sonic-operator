@@ -36,6 +36,9 @@ switchlet, with a journal of its own.
    upgrade is confirmed or rolled back there is nothing on the switch that the
    watchdog could have to roll back.
 4. **What is not certain is refused**, or goes back to the previous version.
+5. **An upgrade ends in the SONiC image it began in.** `/host`, with the journal
+   and the reservation, is common to the images of a switch. The installed files
+   are not. The journal names its image, and in any other one it is left alone.
 
 Rules 2 and 3 need one step that is atomic for both sides. The supervisor takes
 the lock of the transaction journal (`txn.WhileSettled`), checks that there is
@@ -75,9 +78,9 @@ directory also holds a copy of the new and of the previous binary.
 
 | Phase | What happens | Next |
 | --- | --- | --- |
-| `Staged` | Both copies are stored. The supervisor waits until no transaction is in flight | `Rehearsing`; after 5 minutes `RolledBack`, `NotStarted` |
+| `Staged` | Both copies are stored. The supervisor waits until no transaction is in flight and the installed watchdog works | `Rehearsing`; after 5 minutes `RolledBack`, `NotStarted` |
 | `Rehearsing` | The new version rolls back a prepared generation in a scratch directory; see below | `Rehearsed`, or `RolledBack`, `RehearsalFailed` |
-| `Rehearsed` | The supervisor waits for the locks. Under them it checks that no transaction is in flight and that the installed file is still the one it saw, and makes the reservation | `Installing`; `Conflict`; after 5 minutes `RolledBack`, `NotStarted` |
+| `Rehearsed` | The supervisor waits for the locks, and until the installed watchdog works. Under the locks it checks that no transaction is in flight and that the installed file is still the one it saw, and makes the reservation | `Installing`; `Conflict`; after 5 minutes `RolledBack`, `NotStarted` |
 | `Installing` | The new binary is written, synced and renamed into place | `Proving` |
 | `Proving` | Three good passes in a row, started by the timer after the rename, within 3 minutes | `Confirmed`, or `RollingBack` after the first bad pass or at the deadline |
 | `RollingBack` | The previous binary is renamed into place. The supervisor waits up to 5 minutes for one good pass of it | `RolledBack` |
@@ -103,6 +106,14 @@ every table group of the installed watchdog's heartbeat
 The supervisor reads the result from the files: the entry is gone, every group
 has its saved value, the heartbeat covers all groups. A new version that cannot
 restore a group that the installed one can restore fails here.
+
+Before the rehearsal, and again before the installation, the installed version
+must have completed its last pass. If it did not, for example because Redis is
+down, the supervisor waits, and after 5 minutes the upgrade ends `NotStarted`.
+A failure that begins later, during the rehearsal or the proof, cannot be told
+apart safely from a failure that the new version caused. It counts against the
+new version, and the generation is not tried again: a Redis restart in the wrong
+second needs a new generation.
 
 The rehearsal does not show that the new version restores CONFIG_DB correctly.
 The tests of the release do that.
@@ -143,6 +154,35 @@ If the supervisor never comes back, the reservation stays. The switchlet then
 refuses every new generation and says so. The configuration on the switch stays
 as it is.
 
+### Another SONiC image boots
+
+After a power loss, or because somebody chose it, the switch may boot another
+image than the one of the upgrade. That image has a watchdog of its own, which
+its ZTP run installed, and which this upgrade never touched.
+
+| Journal | Installed in the image of the upgrade | In the other image |
+| --- | --- | --- |
+| `Staged`, `Rehearsing`, `Rehearsed` | previous | Nothing is changed. Transactions may run, because nothing unproven is installed anywhere, unless the reservation was made already |
+| `Installing`, `Proving`, `RollingBack` | previous or new | Nothing is changed. The reservation keeps transactions out |
+| `Confirmed`, `RolledBack`, `Conflict`, not released | the version that stays | Nothing is changed. The reservation, if still held, keeps transactions out |
+| released | the version that stays | The upgrade has ended; a new one may begin |
+
+In the first three rows the supervisor changes neither the watchdog of this
+image, nor the journal, nor the reservation, and starts no upgrade of either
+program. It does not restore a confirmed switchlet either. It logs, and
+answers every request with, the name of the image to boot. Once that one runs, the
+upgrade ends there as after any power loss, and the other image can be booted
+again.
+
+If the image of the upgrade is gone, nobody can end it, and SONiC has to be
+reinstalled through ONIE.
+
+A confirmed version is recorded per image (`kept`). In another image it is
+neither installed nor known: a file with its digest there counts as changed by
+hand unless ZTP or an upgrade installed it there. The release may be installed
+there with the same generation, if the switchlet of that generation is not
+installed yet, and with a new one otherwise.
+
 ## An open transaction
 
 - **Before the rename** the upgrade waits, at most 5 minutes, and then ends
@@ -163,12 +203,13 @@ as it is.
   back. The upgrade ends with the reason `RestoredUnproven`. The switchlet
   applies nothing without a recent heartbeat, so this is safe, but somebody has
   to look at the watchdog's log.
+- The upgrade belongs to another SONiC image; see above.
 - The journal cannot be read. The supervisor then starts no upgrade of either
   program.
 
 ## Installation
 
-`Confirmed` records the digest. A later ZTP run keeps such a watchdog, as it
+`Confirmed` records the digest for this SONiC image. A later ZTP run keeps such a watchdog, as it
 keeps an upgraded switchlet, and waits for an upgrade in flight.
 
 ## Not part of this

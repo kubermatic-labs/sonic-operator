@@ -120,6 +120,14 @@ type Engine struct {
 	Preflight                 func(Bundle) error
 	ProcessID                 func() string
 	Uptime                    func() time.Duration
+	// Watchdog is what an upgrade of the rollback watchdog needs from the
+	// switch; without it there is none.
+	Watchdog WatchdogHost
+	// Logf reports the steps of that upgrade.
+	Logf func(format string, args ...any)
+	// onWrite is called before and after every file replacement. Tests crash
+	// the supervisor there.
+	onWrite func(path string)
 }
 
 func Open(root, state string, policy Policy, health, activate func() error) (*Engine, error) {
@@ -235,6 +243,10 @@ func (e *Engine) atomic(p string, b []byte, mode fs.FileMode) error {
 	}
 	if err := e.safe(p); err != nil {
 		return err
+	}
+	if e.onWrite != nil {
+		e.onWrite(p)
+		defer e.onWrite(p)
 	}
 	dir := path.Dir(p)
 	if err := e.mkdirDurable(dir); err != nil {
@@ -378,6 +390,9 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 	if err := b.Validate(); err != nil {
 		return nil, err
 	}
+	if err := e.watchdogBusy(); err != nil {
+		return nil, err
+	}
 	if e.Preflight != nil {
 		if err := e.Preflight(b); err != nil {
 			return nil, err
@@ -434,11 +449,11 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 	if err := validateCandidates(files); err != nil {
 		return nil, err
 	}
-	token := make([]byte, 16)
-	if _, err := rand.Read(token); err != nil {
+	token, err := newToken()
+	if err != nil {
 		return nil, err
 	}
-	j := &journal{Version: 1, Owner: b.Owner, Target: b.Target, Baseline: b.Baseline, Generation: b.Generation, Identity: b.Identity(), Token: hex.EncodeToString(token), Phase: "Staged", Deadline: now.Add(5 * time.Minute), Provisioned: b.Provisioned}
+	j := &journal{Version: 1, Owner: b.Owner, Target: b.Target, Baseline: b.Baseline, Generation: b.Generation, Identity: b.Identity(), Token: token, Phase: "Staged", Deadline: now.Add(5 * time.Minute), Provisioned: b.Provisioned}
 	if err := e.armDeadline(j, now); err != nil {
 		return nil, err
 	}
@@ -522,20 +537,36 @@ func (e *Engine) ensure(ctx context.Context, b Bundle, now time.Time) (result *R
 	return &Result{Phase: j.Phase, Token: j.Token, Identity: j.Identity}, nil
 }
 
+// newToken returns a random identity for an upgrade.
+func newToken() (string, error) {
+	token := make([]byte, 16)
+	if _, err := rand.Read(token); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(token), nil
+}
+
 func validateCandidates(files []File) error {
 	for _, f := range files {
 		if f.Slot != slotBinary {
 			continue
 		}
-		binary, err := elf.NewFile(bytes.NewReader(f.Data))
-		if err != nil {
-			return fmt.Errorf("switchlet candidate is not a valid ELF executable")
+		if err := validateExecutable("switchlet", f.Data); err != nil {
+			return err
 		}
-		valid := (binary.Type == elf.ET_EXEC || binary.Type == elf.ET_DYN) && binary.Machine == elf.EM_X86_64 && binary.Class == elf.ELFCLASS64 && len(binary.Progs) > 0
-		_ = binary.Close()
-		if !valid {
-			return fmt.Errorf("switchlet candidate does not match supported x86-64 baseline")
-		}
+	}
+	return nil
+}
+
+func validateExecutable(what string, data []byte) error {
+	binary, err := elf.NewFile(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("%s candidate is not a valid ELF executable", what)
+	}
+	valid := (binary.Type == elf.ET_EXEC || binary.Type == elf.ET_DYN) && binary.Machine == elf.EM_X86_64 && binary.Class == elf.ELFCLASS64 && len(binary.Progs) > 0
+	_ = binary.Close()
+	if !valid {
+		return fmt.Errorf("%s candidate does not match supported x86-64 baseline", what)
 	}
 	return nil
 }
