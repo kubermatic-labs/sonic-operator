@@ -41,7 +41,7 @@ func hostDatabase(db vlanChangeDB) host.Database {
 	for key, fields := range db {
 		table, row, ok := strings.Cut(key, "|")
 		if ok && slices.Contains(host.HostTables, table) {
-			if fields, ok = host.MetadataTimeZone(table, row, fields); !ok {
+			if fields, ok = host.HostRow(table, row, fields); !ok {
 				continue
 			}
 			if out[table] == nil {

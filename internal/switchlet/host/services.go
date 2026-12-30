@@ -57,6 +57,9 @@ const (
 	syslogTable   = "SYSLOG_SERVER"
 	dnsTable      = "DNS_NAMESERVER"
 	metadataTable = "DEVICE_METADATA"
+	// syslogConfigTable is read only, for the severity of the syslog servers
+	// whose rows have none.
+	syslogConfigTable = "SYSLOG_CONFIG"
 
 	rsyslogConfigService = "rsyslog-config.service"
 	rsyslogService       = "rsyslog.service"
@@ -67,7 +70,7 @@ const (
 
 // serviceTables are the tables of the three settings. Of DEVICE_METADATA the
 // host database holds only the field timezone of the row localhost
-// (MetadataTimeZone).
+// (HostRow).
 var serviceTables = []string{syslogTable, dnsTable, metadataTable}
 
 var (
@@ -75,18 +78,23 @@ var (
 	syslogSeverities = []string{"debug", "info", "notice", "warn", "error", "crit"}
 )
 
-// MetadataTimeZone returns the part of a CONFIG_DB row that the host database
-// holds: the row itself, except for DEVICE_METADATA, of which only the time
-// zone is a host setting. ok is false when nothing of the row is.
-func MetadataTimeZone(table, row string, fields map[string]string) (map[string]string, bool) {
-	if table != metadataTable {
+// partialRows are the tables of which the host database holds only one field of
+// one row.
+var partialRows = map[string][2]string{metadataTable: {"localhost", "timezone"}, syslogConfigTable: {"GLOBAL", "severity"}}
+
+// HostRow returns the part of a CONFIG_DB row that the host database holds:
+// the row itself, except for the tables in partialRows. ok is false when
+// nothing of the row is.
+func HostRow(table, row string, fields map[string]string) (map[string]string, bool) {
+	only, partial := partialRows[table]
+	if !partial {
 		return fields, true
 	}
-	zone, ok := fields["timezone"]
-	if row != "localhost" || !ok {
+	v, ok := fields[only[1]]
+	if row != only[0] || !ok {
 		return nil, false
 	}
-	return map[string]string{"timezone": zone}, true
+	return map[string]string{only[1]: v}, true
 }
 
 // SystemServices returns the host settings of the syslog servers, the DNS servers
@@ -252,7 +260,11 @@ type forwarder struct {
 	Target   string `json:"target"`
 	Port     string `json:"port"`
 	Protocol string `json:"protocol"`
+	// Severity is that of a selector for all facilities (*.warn); of another
+	// one it is the whole selector, and "" when there is none.
 	Severity string `json:"severity"`
+	// Via is the device or the source address it is bound to.
+	Via string `json:"via,omitempty"`
 }
 
 func (f forwarder) key() string { return f.Target + " " + f.Port + " " + f.Protocol }
@@ -268,16 +280,18 @@ import json, os, re, sys, time
 ZONES = '/usr/share/zoneinfo/'
 def read(path):
     with open(path, encoding='utf-8', errors='replace') as f: return f.read()
+def severity(selector):
+    return selector[2:] if re.fullmatch(r'\*\.[^.;,\s]+', selector) else selector
 def forwarders(text):
     text = '\n'.join(l for l in text.splitlines() if not l.lstrip().startswith('#'))
     out = []
     for m in re.finditer(r'\baction\s*\(((?:[^()"]|"(?:[^"\\]|\\.)*")*)\)', text):
         p = {k.lower(): v for k, v in re.findall(r'([\w.]+)\s*=\s*"((?:[^"\\]|\\.)*)"', m.group(1))}
         if p.get('type', '').lower() != 'omfwd': continue
-        s = re.search(r'\*\.(\S+)\s*$', text[:m.start()])
-        out.append(dict(target=p.get('target', ''), port=p.get('port', '514'), protocol=p.get('protocol', 'udp').lower(), severity=s.group(1) if s else ''))
+        s = re.search(r'(?:^|\n)[ \t]*(\S+)\s*$', text[:m.start()])
+        out.append(dict(target=p.get('target', ''), port=p.get('port', '514'), protocol=p.get('protocol', 'udp').lower(), severity=severity(s.group(1)) if s else '', via=p.get('device') or p.get('address') or ''))
     for m in re.finditer(r'^[ \t]*(\S+)[ \t]+(@@?)(?:\([^)]*\))?(\[[^\]]+\]|[^:;\s]+)(?::(\d+))?', text, re.M):
-        out.append(dict(target=m.group(3).strip('[]'), port=m.group(4) or '514', protocol='tcp' if m.group(2) == '@@' else 'udp', severity=m.group(1).rpartition('.')[2]))
+        out.append(dict(target=m.group(3).strip('[]'), port=m.group(4) or '514', protocol='tcp' if m.group(2) == '@@' else 'udp', severity=severity(m.group(1))))
     return out
 def resolver(path):
     servers, search = [], []
@@ -430,8 +444,8 @@ func (n *Native) admitServices(ctx context.Context, s System, db Database) error
 }
 
 // refuseRunning returns an ErrForeign when the first claim of a setting would
-// replace what the switch runs without a CONFIG_DB row: servers from DHCP, or
-// set by hand in the daemon's file.
+// replace what the switch runs and CONFIG_DB does not say: servers from DHCP,
+// or set by hand in the daemon's file.
 func refuseRunning(s System, db Database, state servicesState, unclaimed []string) error {
 	var found []string
 	missing := func(what string, running []string, known func(string) bool) {
@@ -444,14 +458,13 @@ func refuseRunning(s System, db Database, state servicesState, unclaimed []strin
 			}
 		}
 	}
+	rendered := ""
 	if s.Syslog != nil && slices.Contains(unclaimed, syslogTable) {
-		targets := make([]string, 0, len(state.Forwarders))
-		for _, f := range state.Forwarders {
-			targets = append(targets, f.Target)
+		var stale bool
+		found, stale = foreignForwarders(*s.Syslog, db, state)
+		if stale {
+			rendered = ". `systemctl restart rsyslog-config` on the switch makes /etc/rsyslog.conf follow CONFIG_DB again"
 		}
-		missing("the syslog server in /etc/rsyslog.conf", targets, func(v string) bool {
-			return db[syslogTable][v] != nil || slices.ContainsFunc(s.Syslog.Servers, func(w SyslogServer) bool { return w.Address == v })
-		})
 	}
 	dhcp := 0
 	if s.DNS != nil && slices.Contains(unclaimed, dnsTable) {
@@ -479,8 +492,106 @@ func refuseRunning(s System, db Database, state servicesState, unclaimed []strin
 	}
 	return fmt.Errorf("%w: the switch runs system settings that are not the operator's and that the object would replace; none of them was changed: %s. "+
 		"To take them over, declare them in the object and change them after that generation is applied. "+
-		"To give up a setting made by hand, remove it on the switch, then change the object so that there is a new generation%s",
-		ErrForeign, strings.Join(found, ", "), hint)
+		"To give up a setting made by hand, remove it on the switch, then change the object so that there is a new generation%s%s",
+		ErrForeign, strings.Join(found, ", "), rendered, hint)
+}
+
+// renderedForwarder is what SONiC renders for v on a switch with db: a server
+// without a severity gets the switch's own, by default every severity
+// (rsyslog.conf.j2).
+func renderedForwarder(v SyslogServer, db Database) forwarder {
+	out := wantedForwarder(v)
+	if out.Severity == "" {
+		out.Severity = db[syslogConfigTable]["GLOBAL"]["severity"]
+	}
+	out.Severity = sameSeverity(out.Severity)
+	return out
+}
+
+// sameSeverity gives the names that mean the same to rsyslogd one name.
+func sameSeverity(v string) string {
+	switch v = strings.ToLower(v); v {
+	case "", "debug":
+		return "*"
+	case "warning":
+		return "warn"
+	case "err":
+		return "error"
+	}
+	return v
+}
+
+// foreignForwarders describes the servers that the first claim of want would
+// change or remove: those in /etc/rsyslog.conf, and the rows that want would
+// give another port, protocol or severity by adding a field. Only a server that
+// want renders to exactly is known. A row is no excuse for a forwarder to its
+// address: SONiC renders the two alike, so one that differs was set by hand.
+// stale reports such a forwarder.
+func foreignForwarders(want Syslog, db Database, state servicesState) (found []string, stale bool) {
+	known := map[forwarder]bool{}
+	for _, v := range want.Servers {
+		known[renderedForwarder(v, db)] = true
+	}
+	running := map[forwarder]bool{}
+	for _, f := range state.Forwarders {
+		if f.Severity != "" { // Without a selector it is no severity.
+			f.Severity = sameSeverity(f.Severity)
+		}
+		if !known[f] && !running[f] {
+			found = append(found, "the syslog server in /etc/rsyslog.conf "+f.describe())
+			stale = stale || db[syslogTable][f.Target] != nil
+		}
+		running[f] = true
+	}
+	for _, address := range slices.Sorted(maps.Keys(db[syslogTable])) {
+		fields := db[syslogTable][address]
+		port, _ := strconv.Atoi(fields["port"])
+		f := renderedForwarder(SyslogServer{Address: address, Port: port, Protocol: fields["protocol"], Severity: fields["severity"]}, db)
+		if !known[f] && !running[f] {
+			found = append(found, "the syslog server of the row "+syslogTable+"|"+f.describe())
+		}
+	}
+	return found, stale
+}
+
+// describe names what an object has to declare for f.
+func (f forwarder) describe() string {
+	show := func(v string) string {
+		if !safeID.MatchString(v) {
+			return "(not shown)"
+		}
+		return v
+	}
+	out := fmt.Sprintf("%s (port %s, protocol %s, ", show(f.Target), show(f.Port), show(f.Protocol))
+	switch {
+	case f.Severity == "*":
+		out += "severity debug, which is every message"
+	case slices.Contains(syslogSeverities, f.Severity):
+		out += "severity " + f.Severity
+	default:
+		out += "with a selector that an object cannot declare"
+	}
+	if f.Via != "" {
+		out += ", bound to " + show(f.Via) + ", which an object cannot declare"
+	}
+	return out + ")"
+}
+
+// claimUnchanged calls claim for settings that are in effect already. That
+// writes nothing to the switch, but from then on the owner replaces the whole
+// set, so a first claim is checked with admitServices all the same.
+func (n *Native) claimUnchanged(ctx context.Context, q Request, unclaimed []string, claim func() error) error {
+	if len(unclaimed) == 0 || q.System == nil || !hasServices(*q.System) {
+		return claim()
+	}
+	db, err := n.Load(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: the host tables could not be read", ErrNative)
+	}
+	if err := n.admitServices(ctx, *q.System, db); err != nil {
+		return err
+	}
+	return claim()
 }
 
 // servicesTiming bounds the wait for hostcfgd, and for the switchlet's own
@@ -605,16 +716,13 @@ func (n *Native) activateServices(ctx context.Context, s System) error {
 	return err
 }
 
-// projectMetadata keeps of the saved DEVICE_METADATA what hostDatabase keeps
-// of the running one.
-func projectMetadata(rows map[string]map[string]string) map[string]map[string]string {
-	rows = maps.Clone(rows)
+// projectRows keeps of a saved table what hostDatabase keeps of the running one.
+func projectRows(table string, rows map[string]map[string]string) map[string]map[string]string {
+	out := map[string]map[string]string{}
 	for row, fields := range rows {
-		if kept, ok := MetadataTimeZone(metadataTable, row, fields); ok {
-			rows[row] = kept
-		} else {
-			delete(rows, row)
+		if kept, ok := HostRow(table, row, fields); ok {
+			out[row] = kept
 		}
 	}
-	return rows
+	return out
 }

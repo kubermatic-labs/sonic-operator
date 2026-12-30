@@ -485,6 +485,13 @@ confirmed only when the switch runs the declared settings.
   switch's global severity. An empty list declares that there are no servers. A server on
   the switch with a source address, a VRF or a filter cannot be declared, and a first claim
   is refused. Forwarding rules in `/etc/rsyslog.d` are neither read nor changed.
+- **Taking syslog servers over.** The first claim is refused unless every server in
+  `/etc/rsyslog.conf` and in `SYSLOG_SERVER` has the same address, port, protocol and
+  severity as a declared one. A server for which you declare no severity must run with the
+  switch's global severity (`SYSLOG_CONFIG|GLOBAL`, or every message if that is not set).
+  The message names the address, port, protocol and severity to declare. If somebody
+  edited `/etc/rsyslog.conf` so that it differs from CONFIG_DB, and you want to give that
+  up, run `sudo systemctl restart rsyslog-config` on the switch, then change the object.
 - **DNS servers** are one to three IP addresses. SONiC sorts them, so their order has no
   meaning.
 - **DNS servers from DHCP.** With a static DNS server, SONiC no longer uses the servers and

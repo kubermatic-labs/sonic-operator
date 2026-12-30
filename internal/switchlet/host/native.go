@@ -436,16 +436,13 @@ func (n *Native) saved() (Database, error) {
 					rows[key] = map[string]string{"NULL": "NULL"}
 				}
 			}
-			if table == metadataTable {
-				rows = projectMetadata(rows)
-			}
-			db[table] = rows
+			db[table] = projectRows(table, rows)
 		}
 	}
 	return db, nil
 }
 
-var HostTables = []string{"MGMT_INTERFACE", "MGMT_PORT", "MGMT_VRF_CONFIG", "NTP", "NTP_SERVER", "SNMP", "SNMP_COMMUNITY", "SNMP_USER", syslogTable, dnsTable, metadataTable}
+var HostTables = []string{"MGMT_INTERFACE", "MGMT_PORT", "MGMT_VRF_CONFIG", "NTP", "NTP_SERVER", "SNMP", "SNMP_COMMUNITY", "SNMP_USER", syslogTable, dnsTable, metadataTable, syslogConfigTable}
 
 func (n *Native) bootMAC() (string, error) {
 	b, e := n.read(bootFile)

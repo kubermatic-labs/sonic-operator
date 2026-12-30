@@ -106,7 +106,7 @@ func hostRowWritable(table, row string) bool {
 	case syslogTable, dnsTable:
 		return true
 	case metadataTable:
-		return row == "localhost" // only its time zone (MetadataTimeZone)
+		return row == "localhost" // only its time zone (HostRow)
 	}
 	return false
 }
@@ -831,7 +831,7 @@ func (e *Engine) EnsureWithin(ctx context.Context, q Request) (out Result, err e
 		}
 		current, er := e.backend.Observe(locked, q)
 		if er == nil && current.ConfigurationVerified && current.RuntimeVerified && current.GatewayVerified {
-			if er = claimIt(); er != nil {
+			if er = n.claimUnchanged(write, q, unclaimed, claimIt); er != nil {
 				return er
 			}
 			out = current

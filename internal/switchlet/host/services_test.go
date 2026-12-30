@@ -68,6 +68,9 @@ func (s *servicesSwitch) renderSyslog() {
 	for _, a := range slices.Sorted(maps.Keys(s.db[syslogTable])) {
 		row := s.db[syslogTable][a]
 		f := forwarder{Target: a, Port: "514", Protocol: "udp", Severity: "*"}
+		if v := s.db[syslogConfigTable]["GLOBAL"]["severity"]; v != "" {
+			f.Severity = v
+		}
 		for field, to := range map[string]*string{"port": &f.Port, "protocol": &f.Protocol, "severity": &f.Severity} {
 			if row[field] != "" {
 				*to = row[field]
@@ -376,6 +379,79 @@ func TestServicesFirstClaimRefusesForeignSettings(t *testing.T) {
 	}
 }
 
+// A server in /etc/rsyslog.conf or in a row is known to a first claim only if a
+// declared server renders to exactly it. What SONiC rendered from a declared
+// row always does.
+func TestServicesFirstClaimComparesSyslogServers(t *testing.T) {
+	const a = "192.0.2.10"
+	row := func(fields map[string]string) Database { return Database{syslogTable: {a: fields}} }
+	with := func(db Database, severity string) Database {
+		db[syslogConfigTable] = map[string]map[string]string{"GLOBAL": {"severity": severity}}
+		return db
+	}
+	plain := map[string]string{"NULL": "NULL"}
+	for name, tt := range map[string]struct {
+		db   Database
+		conf []forwarder // instead of what SONiC renders
+		want SyslogServer
+		// names is what the refusal has; none: it is accepted.
+		names []string
+	}{
+		"another port and protocol":     {conf: []forwarder{{a, "1514", "tcp", "*", ""}}, names: []string{a + " (port 1514, protocol tcp, severity debug"}},
+		"another port":                  {conf: []forwarder{{a, "1514", "udp", "*", ""}}, names: []string{"port 1514"}},
+		"another protocol":              {conf: []forwarder{{a, "514", "tcp", "*", ""}}, names: []string{"protocol tcp"}},
+		"another severity":              {conf: []forwarder{{a, "514", "udp", "crit", ""}}, want: SyslogServer{Severity: "warn"}, names: []string{"severity crit"}},
+		"undeclared severity":           {conf: []forwarder{{a, "514", "udp", "warn", ""}}, names: []string{"severity warn"}},
+		"undeclared, not the switch's":  {db: with(Database{}, "warn"), conf: []forwarder{{a, "514", "udp", "*", ""}}, names: []string{"severity debug"}},
+		"a selector for one facility":   {conf: []forwarder{{a, "514", "udp", "auth.info", ""}}, want: SyslogServer{Severity: "info"}, names: []string{"cannot declare"}},
+		"no selector":                   {conf: []forwarder{{a, "514", "udp", "", ""}}, names: []string{"cannot declare"}},
+		"bound to a device":             {conf: []forwarder{{a, "514", "udp", "*", "mgmt"}}, names: []string{"bound to mgmt"}},
+		"two to one address":            {conf: []forwarder{{a, "514", "udp", "*", ""}, {a, "1514", "tcp", "*", ""}}, names: []string{"port 1514, protocol tcp"}},
+		"two to one address, both else": {conf: []forwarder{{a, "515", "udp", "*", ""}, {a, "1514", "tcp", "*", ""}}, names: []string{"port 515, protocol udp", "port 1514, protocol tcp"}},
+		"not what the row says":         {db: row(plain), conf: []forwarder{{a, "1514", "tcp", "*", ""}}, names: []string{"port 1514, protocol tcp", "systemctl restart rsyslog-config"}},
+		"a severity the row has not":    {db: row(plain), conf: []forwarder{{a, "514", "udp", "crit", ""}}, names: []string{"severity crit"}},
+		"a port the row has not":        {db: row(plain), want: SyslogServer{Port: 1514}, names: []string{"port 514"}},
+		"the same, not rendered yet":    {db: row(plain), conf: []forwarder{}, want: SyslogServer{Port: 1514}, names: []string{"SYSLOG_SERVER|" + a + " (port 514"}},
+
+		"the same without a row":       {conf: []forwarder{{a, "514", "udp", "*", ""}}},
+		"the same with every field":    {conf: []forwarder{{a, "1514", "tcp", "warning", ""}}, want: SyslogServer{Port: 1514, Protocol: "tcp", Severity: "warn"}},
+		"every message is debug":       {conf: []forwarder{{a, "514", "udp", "*", ""}}, want: SyslogServer{Severity: "debug"}},
+		"the switch's severity":        {db: with(Database{}, "warn"), conf: []forwarder{{a, "514", "udp", "warn", ""}}},
+		"a rendered row":               {db: row(plain)},
+		"a rendered row, global":       {db: with(row(plain), "notice")},
+		"a rendered row, every field":  {db: row(map[string]string{"port": "1514", "protocol": "tcp", "severity": "warn"}), want: SyslogServer{Port: 1514, Protocol: "tcp", Severity: "warn"}},
+		"a rendered row, port spelled": {db: row(plain), want: SyslogServer{Port: 514, Protocol: "udp"}},
+		"a row not rendered yet":       {db: row(plain), conf: []forwarder{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newServicesSwitch(t, tt.db)
+			if tt.conf != nil {
+				s.forwarders = tt.conf
+			}
+			before := s.running(t)
+			tt.want.Address = a
+			_, err := s.ensure(t, servicesRequest(System{Syslog: &Syslog{Servers: []SyslogServer{tt.want}}}))
+			if len(tt.names) == 0 {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrForeign) {
+				t.Fatalf("not refused: %v", err)
+			}
+			for _, v := range tt.names {
+				if !strings.Contains(err.Error(), v) {
+					t.Errorf("%q does not name %q", err, v)
+				}
+			}
+			if s.running(t) != before || s.writes != 0 || len(s.calls) != 0 {
+				t.Error("the refused claim changed the switch")
+			}
+		})
+	}
+}
+
 // A newly installed switch gets its settings back without a manual step: the
 // time zone of the image and, if the object says so, the servers from DHCP are
 // replaced by the first claim.
@@ -390,7 +466,7 @@ func TestServicesRestoredAfterAReinstall(t *testing.T) {
 	if out.PersistenceVerified {
 		t.Fatal("an unconfirmed change is reported as saved")
 	}
-	if len(s.forwarders) != 2 || s.forwarders[1] != (forwarder{"2001:db8::10", "1514", "tcp", "warn"}) || !slices.Equal(s.nameservers, []string{"192.0.2.53", "2001:db8::53"}) || s.zone != berlin {
+	if len(s.forwarders) != 2 || s.forwarders[1] != (forwarder{Target: "2001:db8::10", Port: "1514", Protocol: "tcp", Severity: "warn"}) || !slices.Equal(s.nameservers, []string{"192.0.2.53", "2001:db8::53"}) || s.zone != berlin {
 		t.Fatal(s.running(t))
 	}
 	if len(s.calls) != 0 {
@@ -544,6 +620,8 @@ action(type="omfwd" Target="192.0.2.10" Port="514" Protocol="udp" Template="SONi
 :msg, !ereregex, "a (b) c"
 *.warn
 action(type="omfwd" Target="2001:db8::10" Port="1514" Protocol="tcp" Template="SONiCForwardFormat" action.resumeRetryCount="60" queue.type="LinkedList" queue.size="20000" Device="mgmt")
+mail.*;*.warn action(type="omfwd" Target="192.0.2.12")
+if $programname == "x" then action(type="omfwd" Target="192.0.2.13")
 action(type="omprog" binary="/usr/bin/syslog-counter")
 *.* @192.0.2.11
 auth.info	@@(o)[2001:db8::11]:601;RSYSLOG_SyslogProtocol23Format
@@ -554,7 +632,10 @@ $IncludeConfig /etc/rsyslog.d/*.conf
 	if err := json.Unmarshal([]byte(run("forwarders(sys.stdin.read())", conf)), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := []forwarder{{"192.0.2.10", "514", "udp", "*"}, {"2001:db8::10", "1514", "tcp", "warn"}, {"192.0.2.11", "514", "udp", "*"}, {"2001:db8::11", "601", "tcp", "info"}}
+	want := []forwarder{
+		{"192.0.2.10", "514", "udp", "*", ""}, {"2001:db8::10", "1514", "tcp", "warn", "mgmt"}, {"192.0.2.12", "514", "udp", "mail.*;*.warn", ""},
+		{"192.0.2.13", "514", "udp", "", ""}, {"192.0.2.11", "514", "udp", "*", ""}, {"2001:db8::11", "601", "tcp", "auth.info", ""},
+	}
 	if !slices.Equal(got, want) {
 		t.Errorf("forwarders %+v", got)
 	}
