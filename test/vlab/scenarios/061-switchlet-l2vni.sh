@@ -331,12 +331,19 @@ YAML
 
 # 2. The whole fabric, compiled before a switchlet reads it (as in 059).
 overlay "${LEAF}" "{interfaceName: ${client_port}, taggingMode: untagged}" | kubectl apply -f - >/dev/null
-overlay "${SPINE}" "" | kubectl apply -f - >/dev/null
+base() { # SWITCH: its overlay without EVPN, the BGP peer Down
+  local docs
+  docs="$(overlay "$1" "")"
+  awk 'BEGIN{RS="---\n"; ORS=""} NF && !/kind: SwitchEVPN/ {if (/kind: SwitchBGPPeer/) sub(/adminState: Up/, "adminState: Down"); print "---\n" $0}' <<<"${docs}"
+}
+base "${SPINE}" | kubectl apply -f - >/dev/null
+test_base() { [[ "$(sc "${SPINE}" '{.spec.bgpPeers[*].adminState} {.spec.vlans[*].l2vni.vni} {.spec.bgp[*].prefixes[*]}')" == "Down ${VNI} ${VTEP[${SPINE}]}/32" ]]; }
 compiled() { # SWITCH
   [[ "$(sc "$1" '{.spec.bgpPeers[*].adminState} {.spec.evpnPeers[*].adminState} {.spec.vxlan.evpnAdminState} {.spec.vlans[*].l2vni.vni} {.spec.bgp[*].prefixes[*]}')" == "Up Up Up ${VNI} ${VTEP[$1]}/32" &&
     "$(sc "$1" '{.spec.l3Interfaces[*].addresses[*]}')" == *"${LINK[$1]}/30"* ]]
 }
-for s in "${SWITCHES[@]}"; do
+vlab::wait_for 120 3 "a SwitchConfig of ${SPINE} without EVPN" test_base || fail "${SPINE}: no base generation"
+for s in "${LEAF}"; do
   vlab::wait_for 120 3 "a SwitchConfig of ${s} with the overlay" compiled "${s}" || fail "${s}: the SwitchConfig does not have the overlay"
 done
 start() { # SWITCH: its switchlet, with redundancy in the write ceiling
@@ -370,6 +377,49 @@ if [[ "${SONIC_BRANCH:-202511}" != 202511 ]]; then
   exit 0
 fi
 
+# EXPERIMENT: ways out for a switch that is stuck.
+ended() { # SWITCH: its newest generation is applied or failed
+  local g; g="$(sc "$1" '{.metadata.generation}')"
+  [[ "$(sc "$1" '{.status.appliedGeneration}')" == "${g}" || "$(sc "$1" '{.status.failedGeneration}')" == "${g}" ]]
+}
+report() { # WHAT
+  vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 3 "$1" ended "${SPINE}" || fail "$1: no result"
+  vlab::log "X. $1: generation $(sc "${SPINE}" '{.metadata.generation}'), applied $(sc "${SPINE}" '{.status.appliedGeneration}'), failed $(sc "${SPINE}" '{.status.failedGeneration}'): $(sc "${SPINE}" '{.status.conditions[?(@.type=="Configured")].message}')"
+  vlab::log "X. FRR: $(vtysh_on "${SPINE}" "show running-config" | sed -n '/^router bgp/,/^exit$/p' | paste -sd'~' | sed 's/~/ ~ /g')"
+}
+is_applied() { [[ "$(sc "${SPINE}" '{.status.appliedGeneration}')" == "$(sc "${SPINE}" '{.metadata.generation}')" ]]; }
+touch_config() { kubectl patch switchbgppeer "${P}-${SPINE}" --type merge -p "{\"spec\":{\"maxPrefixes\":$1}}" >/dev/null; sleep 6; }
+peer_of_spine="${LINK[${LEAF}]}"
+vlab::log "X. poisoning frrcfgd with the deletion order of older switchlets"
+on "${SPINE}" "sonic-db-cli CONFIG_DB HSET 'BGP_GLOBALS|default' local_asn ${ASN[${SPINE}]}; sleep 3; sonic-db-cli CONFIG_DB HSET 'BGP_NEIGHBOR|default|${peer_of_spine}' asn ${ASN[${LEAF}]} local_addr ${LINK[${SPINE}]} admin_status down; sleep 3; sonic-db-cli CONFIG_DB DEL 'BGP_GLOBALS|default'; sleep 1; sonic-db-cli CONFIG_DB DEL 'BGP_NEIGHBOR|default|${peer_of_spine}'; sleep 3" >/dev/null
+start "${SPINE}"
+report "stuck by an old rollback"
+is_applied && vlab::log "X. NOTE: not refused"
+bgp_ready() { daemon_runs "${SPINE}" frrcfgd && daemon_runs "${SPINE}" bgpd && [[ -n "$(vtysh_on "${SPINE}" "show version" 2>/dev/null)" ]]; }
+restart_bgp() {
+  local t0=${SECONDS}
+  on "${SPINE}" "sudo systemctl reset-failed bgp; sudo systemctl restart bgp" || fail "restart of bgp"
+  vlab::wait_for 180 2 "bgp" bgp_ready || fail "bgp is not back"
+  vlab::log "X. systemctl restart bgp: frrcfgd and bgpd run again after $((SECONDS - t0)) s; $(on "${SPINE}" "docker ps --format '{{.Names}} {{.Status}}'" | paste -sd'|')"
+}
+restart_bgp
+touch_config 1001
+report "after the restart of bgp"
+is_applied || fail "the restart of bgp does not help"
+overlay "${SPINE}" "" | kubectl apply -f - >/dev/null
+sleep 8
+report "EVPN Up after the L2VNI"
+is_applied && fail "EVPN after the L2VNI was applied: nothing to recover"
+restart_bgp
+touch_config 1002
+report "EVPN Up after the L2VNI and a restart of bgp"
+is_applied && vlab::log "X. NOTE: the restart was enough"
+on "${SPINE}" "docker exec bgp vtysh -c 'configure terminal' -c 'router bgp ${ASN[${SPINE}]}' -c 'address-family l2vpn evpn' -c 'advertise-all-vni' -c 'vni ${VNI}' -c 'rd ${ASN[${SPINE}]}:${VNI}' -c 'route-target import ${RT}' -c 'route-target export ${RT}' -c 'exit' -c 'no advertise-all-vni'"
+touch_config 1003
+report "EVPN Up after the L2VNI and the vtysh step"
+is_applied || fail "the vtysh step does not help"
+GENERATION["${SPINE}"]=0; FAILED["${SPINE}"]="$(sc "${SPINE}" '{.status.failedGeneration}')"
+
 # The first front-panel port of SONiC-VS is on eth1 of the VM.
 card_down=yes
 on "${LEAF}" "sudo ip link set eth1 down"
@@ -377,7 +427,7 @@ port_down() { [[ "$(on "${LEAF}" "sonic-db-cli APPL_DB HGET 'PORT_TABLE:${PORT[$
 vlab::wait_for 60 3 "${LEAF}: ${PORT[${LEAF}]} down" port_down || fail "${LEAF}: ${PORT[${LEAF}]} is not down in PORT_TABLE with eth1 down"
 vlab::log "2. ${LEAF}: eth1 is down; the kernel's ${PORT[${LEAF}]}: $(on "${LEAF}" "ip -o link show ${PORT[${LEAF}]}")"
 since="$(on "${LEAF}" "date -u +%Y-%m-%dT%H:%M:%SZ")"
-for s in "${SWITCHES[@]}"; do start "${s}"; done
+start "${LEAF}"
 broken=""
 not_ready() { # fails early if the broken underlay was accepted
   [[ "$(sc "${LEAF}" '{.status.appliedGeneration}')" != "$(sc "${LEAF}" '{.metadata.generation}')" ]] || fail "${LEAF}: the overlay was applied over a broken underlay"
@@ -449,7 +499,17 @@ next() {
   vlab::log "$1: $3: generation $(sc "$1" '{.metadata.generation}') applied"
 }
 
-# 5. A routed port next to the overlay.
+# EXPERIMENT: what a restart interrupts.
+on "${LEAF}" "for i in \$(seq 240); do echo \"\$(date +%T) route=\$(ip route show ${VTEP[${SPINE}]} | tr -s ' ' | cut -c1-60) bgp=\$(docker exec bgp vtysh -c 'show bgp summary json' | jq -r '.ipv4Unicast.peers[].state')\"; sleep 0.5; done" >"${VLAB_ARTIFACTS_DIR}/watch-leaf" 2>&1 &
+watcher=$!
+on "${SPINE}" "for i in \$(seq 240); do echo \"\$(date +%T) route=\$(ip route show ${VTEP[${LEAF}]} | tr -s ' ' | cut -c1-60) appl=\$(sonic-db-cli APPL_DB EXISTS 'ROUTE_TABLE:${VTEP[${LEAF}]}')\"; sleep 0.5; done" >"${VLAB_ARTIFACTS_DIR}/watch-spine" 2>&1 &
+watcher2=$!
+sleep 5
+restart_bgp
+vlab::wait_for 180 2 "the session after the restart" established "${SPINE}" || fail "no session after the restart"
+vlab::log "X. EVPN session established again"
+wait "${watcher}" "${watcher2}" || true
+for f in leaf spine; do vlab::log "X. ${f} during the restart: $(cut -d' ' -f2- "${VLAB_ARTIFACTS_DIR}/watch-${f}" | paste -d' ' <(cut -d' ' -f1 "${VLAB_ARTIFACTS_DIR}/watch-${f}") - | awk '{k=$0; sub(/^[^ ]+ /,"",k); if (k!=l) printf "%s ; ", $0; l=k}')"; done
 extra_port="$(cdb "${LEAF}" "KEYS 'PORT|Ethernet*'" | sed 's/^PORT|//' | sort -V | tail -n 1)"
 generation="$(sc "${LEAF}" '{.metadata.generation}')"
 {
