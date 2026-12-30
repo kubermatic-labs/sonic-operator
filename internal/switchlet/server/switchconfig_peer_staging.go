@@ -105,8 +105,8 @@ func (s *proxyServer) dispatchSteps(ctx context.Context, request *pb.ApplySwitch
 	return out.GetStatus().GetCode() == 0
 }
 
-// maxNotInEffect bounds the entries notInEffect explains: the message ends up
-// in the status of the SwitchConfig.
+// maxNotInEffect bounds the entries notInEffect names: the message ends up in
+// the status of the SwitchConfig.
 const maxNotInEffect = 10
 
 // requireInEffect fails unless the entries are in effect at runtime: FRR
@@ -118,12 +118,14 @@ func requireInEffect(response *pb.ApplySwitchConfigResponse, entries []int) erro
 
 // notInEffect names every entry whose verification failed, and those of
 // entries that are not in effect at runtime. If there is none, it returns
-// other.
+// other. The number and names of several entries come first: the status cuts
+// a long message at its end.
 func notInEffect(response *pb.ApplySwitchConfigResponse, entries []int, other error) error {
-	var problems []string
+	var problems, names []string
 	for i, r := range response.GetResults() {
 		switch {
 		case r.GetStatus().GetCode() != 0:
+			names = append(names, r.GetSource())
 			problems = append(problems, r.GetSource()+": "+r.GetStatus().GetMessage())
 		case slices.Contains(entries, i) && !r.GetNetwork().GetRuntimeVerified():
 			message := r.GetSource() + ": configured, but not in effect on the switch"
@@ -132,16 +134,21 @@ func notInEffect(response *pb.ApplySwitchConfigResponse, entries []int, other er
 			} else if why := observedReason(r.GetNetwork().GetObservedJson()); why != "" {
 				message += ": " + why
 			}
+			names = append(names, r.GetSource())
 			problems = append(problems, message)
 		}
 	}
-	if len(problems) == 0 {
+	n := len(problems)
+	switch {
+	case n == 0:
 		return other
+	case n == 1:
+		return errors.New(problems[0])
+	case n > maxNotInEffect:
+		names = append(names[:maxNotInEffect], fmt.Sprintf("and %d more", n-maxNotInEffect))
+		problems = problems[:maxNotInEffect]
 	}
-	if more := len(problems) - maxNotInEffect; more > 0 {
-		problems = append(problems[:maxNotInEffect], fmt.Sprintf("and %d more", more))
-	}
-	return errors.New(strings.Join(problems, "; "))
+	return fmt.Errorf("%d entries (%s): %s", n, strings.Join(names, ", "), strings.Join(problems, "; "))
 }
 
 // observedReason returns the reason an EVPN observation gives.
