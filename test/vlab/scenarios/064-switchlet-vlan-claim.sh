@@ -37,9 +37,9 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 # shellcheck source=test/vlab/switchlet.sh
 source "${VLAB_DIR}/switchlet.sh"
 
-P="vlab-062"
-CLAIMED=762
-KEPT=763
+P="vlab-064"
+CLAIMED=764
+KEPT=765
 
 vlab::require go
 sl::require
