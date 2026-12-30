@@ -87,7 +87,7 @@ func (i *SwitchletInstall) Validate() error {
 	if !c.Allows(ceiling.Base) || !c.Allows(ceiling.Network) {
 		return fmt.Errorf("switchlet write ceiling %s must permit base and network: the switchlet applies SwitchConfig generations", c)
 	}
-	for _, g := range []ceiling.Group{ceiling.FRRMigration, ceiling.AuthoritativeVLANs, ceiling.Breakout, ceiling.Artifacts} {
+	for _, g := range []ceiling.Group{ceiling.FRRMigration, ceiling.AuthoritativeVLANs, ceiling.Artifacts} {
 		if c.Allows(g) {
 			return fmt.Errorf("switchlet write ceiling group %s has no use for a switchlet; remove it", g)
 		}

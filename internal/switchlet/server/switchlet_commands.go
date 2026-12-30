@@ -169,7 +169,10 @@ func (c *switchletCommander) Observe(ctx context.Context, e swtypes.SwitchConfig
 	}
 	request := &pb.NetworkRequest{Kind: e.Network.Kind, OwnerId: e.Network.OwnerID, SpecJson: e.Network.Spec}
 	read := c.server.GetNetworkResource
-	if swtypes.HostKind(e.Network.Kind) {
+	switch {
+	case e.Network.Kind == swtypes.KindBreakout:
+		read = c.server.breakoutResource
+	case swtypes.HostKind(e.Network.Kind):
 		// Management and System entries carry a host request.
 		read = func(ctx context.Context, r *pb.NetworkRequest) (*pb.NetworkResponse, error) {
 			return c.server.hostResource(ctx, r, "get")

@@ -80,6 +80,10 @@ func SchemaSupported(version int32) bool {
 // these tables are not sent, because delivered kinds own fields of them.
 var ownershipFieldShared = map[string]bool{kindVLAN: true, "ACL_TABLE": true}
 
+// breakoutsRefused is why a switchlet without Config.Breakouts applies nothing
+// of a generation with port breakouts.
+const breakoutsRefused = "spec.breakouts asks for port breakouts, and the switchlet's local write ceiling (--write-ceiling) does not have the group breakout; nothing of the generation was applied. The ceiling is set when the switch is installed (--switchlet-write-ceiling of the manager)"
+
 // ReferencedSecretKeys returns the keys of the switch's Secret that spec
 // refers to.
 func ReferencedSecretKeys(spec *api.SwitchConfigSpec) []string {
@@ -128,7 +132,7 @@ func (s *SecretValues) value(key api.SwitchSecretKey) (host.Credential, error) {
 // secrets holds the values of ReferencedSecretKeys; it may be nil when there
 // are none. The entries hold those values: never log or report them.
 //
-// The claims list every entry and, for each delivered kind the switchlet
+// The claims list every entry but breakouts and, for each delivered kind the switchlet
 // does not derive, the kind claim, so that a switchlet generation never
 // deletes configuration of a kind it cannot write.
 func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretValues) (*swtypes.SwitchConfigDelivery, error) {
@@ -145,6 +149,9 @@ func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretVa
 		return appendEntry(d, kind, target, OwnerID(kind, target), s)
 	}
 	// The order of the entries matters: an object follows those it refers to.
+	if err := addBreakouts(spec, add); err != nil {
+		return nil, err
+	}
 	if err := addHostAndPorts(sc, common, secrets, add); err != nil {
 		return nil, err
 	}
@@ -246,6 +253,28 @@ func appendEntry(d *swtypes.SwitchConfigDelivery, kind, target, owner string, sp
 	return nil
 }
 
+// addBreakouts adds the port breakouts of spec.
+func addBreakouts(spec *api.SwitchConfigSpec, add func(kind, target string, spec any) error) error {
+	for _, b := range spec.Breakouts {
+		r := swtypes.PortBreakoutRequest{Port: b.Port, Mode: b.Mode, ChildAdminState: nativeAdminState(b.ChildAdminState)}
+		if err := add(swtypes.KindBreakout, b.Port, r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// nativeAdminState returns "up" or "down", or "" for anything else.
+func nativeAdminState(s api.AdminState) string {
+	switch s {
+	case api.AdminStateUp:
+		return "up"
+	case api.AdminStateDown:
+		return "down"
+	}
+	return ""
+}
+
 // addHostAndPorts adds the System, Management and Port entries of sc.
 func addHostAndPorts(sc *api.SwitchConfig, common api.NetworkResourceSpec, secrets *SecretValues, add func(kind, target string, spec any) error) error {
 	hosts, err := hostRequests(sc, secrets)
@@ -293,14 +322,8 @@ func newPortRequest(common api.NetworkResourceSpec, p api.SwitchConfigPort) (*po
 	if p.AdminState == "" && p.Speed == nil && p.MTU == nil && p.FEC == "" {
 		return nil, nil
 	}
-	r := &portRequest{NetworkResourceSpec: common, NativeName: p.Name, Speed: p.Speed, MTU: p.MTU, FEC: p.FEC}
-	switch p.AdminState {
-	case "":
-	case api.AdminStateUp:
-		r.ManagedAdminState = "up"
-	case api.AdminStateDown:
-		r.ManagedAdminState = "down"
-	default:
+	r := &portRequest{NetworkResourceSpec: common, NativeName: p.Name, ManagedAdminState: nativeAdminState(p.AdminState), Speed: p.Speed, MTU: p.MTU, FEC: p.FEC}
+	if p.AdminState != "" && r.ManagedAdminState == "" {
 		return nil, fmt.Errorf("%s: adminState must be Up or Down", p.Name)
 	}
 	return r, nil
@@ -537,7 +560,6 @@ func unsupportedParts(spec *api.SwitchConfigSpec) []string {
 	}
 	// The compiler never sets the hostname: ZTP does.
 	check(spec.System != nil && spec.System.Hostname != "", "system.hostname")
-	check(len(spec.Breakouts) > 0, "breakouts")
 	parts = append(parts, evpnUnsupported(spec)...)
 	check(mlagModeUnknown(spec), "mlag.mode")
 	parts = append(parts, unsupportedACLTables(spec)...)
@@ -550,12 +572,16 @@ func unsupportedParts(spec *api.SwitchConfigSpec) []string {
 	return parts
 }
 
-// ownership builds the ownership section: a claim per entry, the kind claim
+// ownership builds the ownership section: a claim per entry but a breakout,
+// the kind claim
 // of every delivered kind the switchlet does not derive, and the observed
 // and shared keys of spec.ownership.
 func ownership(spec *api.SwitchConfigSpec, entries []swtypes.SwitchConfigEntry, confirmed int64) *swtypes.SwitchConfigOwnership {
 	claims := map[string]bool{}
 	for _, e := range entries {
+		if e.Network.Kind == swtypes.KindBreakout {
+			continue
+		}
 		claims[swtypes.ClaimID(e.Network.Kind, e.Network.OwnerID)] = true
 	}
 	for _, kind := range deliveredKinds() {

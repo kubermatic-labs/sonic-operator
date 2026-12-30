@@ -35,7 +35,9 @@ const (
 	// AuthoritativeVLANs covers authoritative VLAN reconciliation and release
 	// (--allow-authoritative-vlans).
 	AuthoritativeVLANs Group = "authoritative-vlans"
-	// Breakout covers port breakout (--allow-breakout).
+	// Breakout covers port breakouts in SwitchConfig generations. It requires
+	// Network. The deprecated --allow-breakout does not permit it, so only
+	// --write-ceiling can.
 	Breakout Group = "breakout"
 	// Host covers management and system configuration (--allow-host-config).
 	Host Group = "host"
@@ -53,8 +55,9 @@ const ObserveOnly = "observe-only"
 var All = []Group{Base, Network, TrafficPolicy, Redundancy, FRRMigration, AuthoritativeVLANs, Breakout, Host, Artifacts, Reboot}
 
 // requires lists the groups a group depends on: the old flags required
-// --allow-network-config for these.
-var requires = map[Group]Group{TrafficPolicy: Network, Redundancy: Network, FRRMigration: Network}
+// --allow-network-config for these, and a breakout is part of a SwitchConfig
+// generation.
+var requires = map[Group]Group{TrafficPolicy: Network, Redundancy: Network, FRRMigration: Network, Breakout: Network}
 
 // Ceiling is a set of permitted groups. The zero value is observe-only.
 type Ceiling struct {
@@ -99,7 +102,6 @@ func Parse(s string) (Ceiling, error) {
 type Legacy struct {
 	ReadOnly           bool
 	AuthoritativeVLANs bool
-	Breakout           bool
 	Network            bool
 	FRRMigration       bool
 	TrafficPolicy      bool
@@ -112,6 +114,7 @@ type Legacy struct {
 // what they permitted: nothing when read-only, otherwise the base writes
 // and each enabled group. As before, the traffic policy, redundancy and FRR
 // migration flags have no effect without the network flag.
+// --allow-breakout has none at all.
 func FromLegacy(l Legacy) Ceiling {
 	if l.ReadOnly {
 		return Ceiling{}
@@ -123,7 +126,6 @@ func FromLegacy(l Legacy) Ceiling {
 		}
 	}
 	set(AuthoritativeVLANs, l.AuthoritativeVLANs)
-	set(Breakout, l.Breakout)
 	set(Network, l.Network)
 	set(FRRMigration, l.Network && l.FRRMigration)
 	set(TrafficPolicy, l.Network && l.TrafficPolicy)
@@ -201,6 +203,8 @@ func NetworkKindGroup(kind string) Group {
 		return Base
 	case "FRRMigration":
 		return FRRMigration
+	case "Breakout":
+		return Breakout
 	case "MLAG", "VXLANTunnel", "VLANVNI", "EVPNPeer", "EVPN":
 		return Redundancy
 	case "BufferPool", "BufferProfile", "BufferPG", "BufferQueue", "ACLPolicy", "ACLBinding", "QoSMap", "Scheduler", "QoSBinding":

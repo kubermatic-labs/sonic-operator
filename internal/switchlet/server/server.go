@@ -29,7 +29,7 @@ var (
 	redisAddr               = flag.String("redis-addr", "127.0.0.1:6379", "The Redis address")
 	readOnly                = flag.Bool("read-only", true, "Deprecated: use --write-ceiling=observe-only. Serve only read RPCs and reject all writes, streaming and unknown RPCs. Set to false to enable the write features selected by the --allow-* flags")
 	allowAuthoritativeVLANs = flag.Bool("allow-authoritative-vlans", false, "Deprecated: use the write ceiling group authoritative-vlans. Allow authoritative VLAN reconciliation and ownership release when read-only is disabled")
-	allowBreakout           = flag.Bool("allow-breakout", false, "Deprecated: use the write ceiling group breakout. Allow port breakout reconciliation when read-only is disabled")
+	allowBreakout           = flag.Bool("allow-breakout", false, "Deprecated and without effect: use the write ceiling group breakout")
 	allowNetworkConfig      = flag.Bool("allow-network-config", false, "Deprecated: use the write ceiling group network. Allow network configuration when read-only is disabled")
 	allowFRRMigration       = flag.Bool("allow-frr-migration", false, "Deprecated: use the write ceiling group frr-migration. Allow FRR migration when network configuration is enabled and read-only is disabled")
 	allowTrafficPolicy      = flag.Bool("allow-traffic-policy", false, "Deprecated: use the write ceiling group traffic-policy. Allow ACL and QoS configuration when network configuration is enabled and read-only is disabled")
@@ -58,7 +58,7 @@ func resolveWriteCeiling(fs *flag.FlagSet) (ceiling.Ceiling, error) {
 		}
 	}
 	legacy := ceiling.Legacy{
-		ReadOnly: *readOnly, AuthoritativeVLANs: *allowAuthoritativeVLANs, Breakout: *allowBreakout, Network: *allowNetworkConfig,
+		ReadOnly: *readOnly, AuthoritativeVLANs: *allowAuthoritativeVLANs, Network: *allowNetworkConfig,
 		FRRMigration: *allowFRRMigration, TrafficPolicy: *allowTrafficPolicy, Redundancy: *allowRedundancy, Host: *allowHostConfig, Artifacts: *allowArtifacts,
 	}
 	c, warning, err := ceiling.Resolve(*writeCeiling, set["write-ceiling"], legacy, len(legacyNames) > 0)
@@ -117,6 +117,10 @@ func networkKindGate(kind string, c ceiling.Ceiling) error {
 		return callError(CodePermissionDenied, "FRR migration requires the frr-migration group in the local write ceiling (deprecated: --allow-frr-migration=true)")
 	}
 	switch kind {
+	case swtypes.KindBreakout:
+		if !c.Allows(ceiling.Breakout) {
+			return callError(CodePermissionDenied, fmt.Sprintf("port breakouts are outside the local write ceiling (%s): requires groups %s and %s", c, ceiling.Network, ceiling.Breakout))
+		}
 	case "MLAG", "VXLANTunnel", "VLANVNI", "EVPNPeer", "EVPN":
 		if !c.Allows(ceiling.Redundancy) {
 			return callError(CodePermissionDenied, "redundancy requires the redundancy group in the local write ceiling (deprecated: --allow-redundancy=true)")

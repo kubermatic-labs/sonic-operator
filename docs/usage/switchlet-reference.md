@@ -294,10 +294,11 @@ switch-local setting: the cluster cannot raise it.
 | `network` | Network kinds and SwitchConfig generations | `--allow-network-config` |
 | `traffic-policy` | ACL, QoS and buffer kinds; requires `network` | `--allow-traffic-policy` |
 | `redundancy` | MLAG and EVPN/VXLAN kinds; requires `network` | `--allow-redundancy` |
+| `breakout` | [Port breakouts](switchlet.md#port-breakouts); requires `network` | none |
 | `host` | Management and system configuration | `--allow-host-config` |
 | `reboot` | The `Reboot` command of a `SwitchCommand` ([Operator commands](switchcommand.md)). It is not a configuration write: a ceiling of only `reboot` stays observe-only for every table | none |
 
-The groups `frr-migration`, `authoritative-vlans`, `breakout` and `artifacts` of
+The groups `frr-migration`, `authoritative-vlans` and `artifacts` of
 earlier releases are still accepted and cover nothing. Take them
 out: some of them make the switchlet ask for their journal directory.
 

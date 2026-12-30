@@ -87,8 +87,10 @@ func TestAdmitSwitchConfigChecksEveryEntry(t *testing.T) {
 	}{
 		{"all groups", all, []string{"VRF", "ACLPolicy", "VLANVNI", "VLAN", "System"}, 0},
 		{"network only", "network", []string{"VRF", "BGPPeer"}, 0},
+		{"breakout", "base,network,breakout", []string{"VRF", "Breakout"}, 0},
+		{"breakout without its group", all, []string{"VRF", "Breakout"}, CodePermissionDenied},
 		{"observe-only", "observe-only", []string{"VRF"}, CodePermissionDenied},
-		{"without network", "base,breakout", []string{"VRF"}, CodePermissionDenied},
+		{"without network", "base,host", []string{"VRF"}, CodePermissionDenied},
 		{"ACL without traffic-policy", "network,redundancy", []string{"VRF", "ACLPolicy"}, CodePermissionDenied},
 		{"VNI without redundancy", "network,traffic-policy", []string{"VRF", "VLANVNI"}, CodePermissionDenied},
 		{"VLAN without base", "network", []string{"VRF", "VLAN"}, CodePermissionDenied},

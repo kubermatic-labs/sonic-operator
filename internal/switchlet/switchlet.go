@@ -166,6 +166,9 @@ type Config struct {
 	// VLANDeletion: the switchlet keeps the ownership record that deletionPolicy
 	// Delete of a VLAN needs.
 	VLANDeletion bool
+	// Breakouts: the local write ceiling permits port breakouts
+	// (spec.breakouts), and the switchlet reports the capability.
+	Breakouts bool
 	// MLAGChecker checks spec.mlag on the switch; nil reports every requested
 	// check as failed.
 	MLAGChecker MLAGChecker
@@ -594,6 +597,9 @@ type refusal struct {
 // derive returns the delivery of sc, or why the switchlet refuses it. An
 // error is no answer about sc: it is retried and not reported.
 func (s *Switchlet) derive(ctx context.Context, sc *api.SwitchConfig, secrets *SecretValues) (*swtypes.SwitchConfigDelivery, *refusal, error) {
+	if len(sc.Spec.Breakouts) > 0 && !s.cfg.Breakouts {
+		return nil, &refusal{reason: ReasonNotSupportedBySwitchlet, message: breakoutsRefused}, nil
+	}
 	d, err := Translate(sc, confirmedOwnership(sc), secrets)
 	if err != nil {
 		reason := ReasonInvalidSpec
@@ -727,6 +733,9 @@ func (s *Switchlet) base(st *api.SwitchConfigStatus) {
 			}
 		}
 		drv.Capabilities = append(drv.Capabilities, api.SwitchConfigCapabilityVLANOwnership)
+	}
+	if s.cfg.Breakouts {
+		drv.Capabilities = append(drv.Capabilities, api.SwitchConfigCapabilityBreakout)
 	}
 	if s.upgradesEnabled() {
 		drv.Capabilities = append(drv.Capabilities, api.SwitchConfigCapabilitySwitchletUpgrade)
