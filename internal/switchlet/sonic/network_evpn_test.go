@@ -306,7 +306,7 @@ func TestEVPNFRRIsolationAndVNIScope(t *testing.T) {
 		})
 	}
 	err := evpnFRRVNI([]byte(evpnTestFRR+strings.Replace(evpnTestVNI, "rd 65001:100", "rd 65001:200", 1)), "65001", s, true)
-	if err == nil || !strings.Contains(err.Error(), "FRR has [rd 65001:200, ") || !strings.Contains(err.Error(), "the configuration has [rd 65001:100, ") {
+	if err == nil || !strings.Contains(err.Error(), "FRR has [rd 65001:200, ") || !strings.Contains(err.Error(), "the configuration has [rd 65001:100, ") || !strings.Contains(err.Error(), "docs/usage/evpn-vxlan.md") {
 		t.Fatalf("the refusal does not name both sides: %v", err)
 	}
 	for _, tc := range []struct{ name, config string }{
