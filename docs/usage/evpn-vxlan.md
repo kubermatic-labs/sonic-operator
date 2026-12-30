@@ -140,7 +140,7 @@ The order on the switch:
 7. Set the EVPN peers to `Up` (enables the EVPN AF while the parent neighbor is still shut down).
 8. Set the parent `SwitchBGPPeer` resources to `Up`.
 
-Why initialization comes before the mappings: FRR 10.4.1 refuses per-VNI RD/RT commands until `advertise-all-vni` is enabled, and `frrcfgd` does not send them again. So create the `SwitchEVPN` with `adminState: Up` in the same generation as its first `SwitchVLANVNI`. If a mapping is on the switch before EVPN is `Up`, FRR has no RD and route targets for it, and a later generation that sets EVPN and its peers to `Up` is refused with `actual FRR VNI RD/RT differs`.
+Why initialization comes before the mappings: FRR 10.4.1 refuses per-VNI RD/RT commands until `advertise-all-vni` is enabled, and `frrcfgd` does not send them again. So create the `SwitchEVPN` with `adminState: Up` in the same generation as its first `SwitchVLANVNI`. A generation that has a mapping without EVPN `Up` is rolled back with `actual FRR VNI RD/RT differs`.
 
 Safeguards during this sequence:
 
@@ -194,6 +194,23 @@ Notes:
 - Existing extra RD/RT fields, conflicting global EVPN advertisement settings and conflicting AF settings are rejected, not replaced.
 - **Many mappings in one generation.** Inside a `SwitchConfig` transaction, each run of consecutive `SwitchVLANVNI` entries is checked and written together, after the VLANs and tunnel before it: one set of locks, one CONFIG_DB snapshot, one run of the shared checks (native consumers, underlay, one FRR read), one CONFIG_DB compare-and-swap, and one observation. Either all mappings of the run are written or none. The journal records of every mapping are stored before that write, so a rollback of the generation removes every mapping of the run, also when the write stopped part way.  One at a time, each mapping runs about 16 container commands, so 200 mappings took 29 s against a local Redis, even though commands cost nothing there. Together, 300 mappings run a fixed handful of commands (see `TestNetworkVLANVNIBatchBudget`).
 - Deleting a resource follows the existing orphan/manual-cleanup behavior: device configuration is left in place. Use `adminState: Down` to withdraw.
+
+### FRR lacks configuration that CONFIG_DB has
+
+`frrcfgd` keeps a cache of the rows it has seen and sends a row to FRR only when it differs from the cache. When the cache is wrong, FRR stays without the configuration, however often the generation is applied. The refusal is `native parent must be shutdown before policy staging` or `actual FRR VNI RD/RT differs`. There are two causes:
+
+- **An older switchlet rolled back a first BGP generation.** It removed the rows in an order in which `frrcfgd` ignores part of them. This switchlet removes them in the right order.
+- **The RD and route-target rows (`BGP_GLOBALS_EVPN_VNI`, `BGP_GLOBALS_EVPN_VNI_RT`) were in CONFIG_DB before the operator configured BGP.** Delete the rows of the VNI that the refusal names first, with `sonic-db-cli CONFIG_DB DEL 'KEY'`. The operator does not delete them, because it did not create them. A restart alone does not help.
+
+Then restart the BGP container on the switch and change the `SwitchConfig`, because a rolled-back generation is not attempted again:
+
+```sh
+sudo systemctl restart bgp
+```
+
+The restart ends every BGP session of the switch and withdraws the routes they brought until they are established again. On the virtual switch the daemons were back after 8 to 17 seconds.
+
+> **EVPN peers that an older switchlet configured do not survive a restart of the container or a reboot.** Their row `BGP_NEIGHBOR_AF|default|ADDRESS|l2vpn_evpn` has the field `send_community`. SONiC 202511 turns it into a line of the start-up configuration that FRR does not know in the EVPN address family. The EVPN route maps then end up on the IPv4 session, and FRR drops the routes of the underlay. This switchlet does not set the field, but keeps it in existing rows.
 
 ## Not supported
 
