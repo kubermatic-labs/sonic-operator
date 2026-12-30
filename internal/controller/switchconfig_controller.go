@@ -319,6 +319,7 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 
 	sources = append(sources, baseConfigurationSource(sw, current)...)
+	markPeerBFD(sources, current)
 
 	// Before anything can end this pass: the switchlet enforces the pause.
 	pause, err := r.carryPause(ctx, sw, current, exists)

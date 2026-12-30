@@ -209,6 +209,8 @@ func (p *switchletObjects) ready(s compileSource, o compileOutcome, applied *met
 	case o.Observed:
 		return metav1.Condition{Status: metav1.ConditionUnknown, Reason: objectReasonObserveNotReported,
 			Message: "The object is in managementPolicy Observe. On a switch delivered by its switchlet it is neither written nor observed: the switchlet leaves its configuration alone and does not report it"}
+	case o.Reason == compiledReasonBFDNotSupported:
+		return metav1.Condition{Status: metav1.ConditionFalse, Reason: o.Reason, Message: o.Message}
 	case applied == nil:
 		return metav1.Condition{Status: metav1.ConditionFalse, Reason: p.heldReason, Message: "The object as it is declared now is not delivered: " + p.heldMessage}
 	case applied.Status == metav1.ConditionFalse:

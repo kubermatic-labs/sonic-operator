@@ -32,6 +32,7 @@ const (
 const (
 	compiledReasonCompiled          = "Compiled"
 	compiledReasonObserved          = "Observed"
+	compiledReasonBFDNotSupported   = "BFDNotSupportedBySwitchlet"
 	compiledReasonInvalid           = "InvalidConfiguration"
 	compiledReasonConflict          = "ConflictingClaim"
 	compiledReasonDependencyMissing = "DependencyMissing"
@@ -77,6 +78,9 @@ type compileSource struct {
 	// Breakouts is set for the base configuration of a switch whose
 	// switchlet applies port breakouts (see baseConfigurationSource).
 	Breakouts bool
+	// NoPeerBFD is set on a SwitchBGPPeer with spec.bfd whose switchlet does
+	// not apply it (see markPeerBFD).
+	NoPeerBFD bool
 }
 
 // compileOutcome is the result for one source object.
@@ -291,6 +295,9 @@ func (c *compiler) compileOne(s compileSource) {
 		outcome, err = c.compileSystem(s.Obj.(*api.SwitchSystem))
 	default:
 		outcome, err = c.compileNetwork(s.Kind, s.Obj)
+		if err == nil && outcome.Compiled && !outcome.Observed {
+			outcome = c.withoutUnsupportedBFD(s, outcome)
+		}
 	}
 	if err != nil {
 		reason := compiledReasonInvalid
@@ -845,7 +852,7 @@ func (c *compiler) addNetwork(kind string, obj client.Object, spec any) error {
 		c.bgpPeers[string(s.VRF)+"|"+canonicalIP(string(s.Address))] = &api.SwitchConfigBGPPeer{
 			VRF: s.VRF, Address: s.Address, RemoteASN: s.RemoteASN, LocalAddress: s.LocalAddress,
 			AddressFamilies: sortedStrings(s.AddressFamilies), AdminState: s.AdminState, MaxPrefixes: ptrTo(s.MaxPrefixes),
-			ImportPrefixes: sortedStrings(s.ImportPrefixes),
+			ImportPrefixes: sortedStrings(s.ImportPrefixes), BFD: s.BFD,
 		}
 	case *api.SwitchVXLANTunnelSpec:
 		if c.vxlan != nil {

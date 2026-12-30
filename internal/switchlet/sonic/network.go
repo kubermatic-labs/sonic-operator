@@ -298,7 +298,7 @@ var networkKindFields = map[string]map[string]string{
 	"L3Interface":  {"INTERFACE": "NULL vrf_name", "PORTCHANNEL_INTERFACE": "NULL vrf_name", "VLAN_INTERFACE": "NULL vrf_name", "LOOPBACK_INTERFACE": "NULL vrf_name"},
 	"StaticRoute":  {"STATIC_ROUTE": "nexthop ifname distance advertise"},
 	"BGP":          {"DEVICE_METADATA": "bgp_asn type", "BGP_GLOBALS": "local_asn router_id default_ipv4_unicast default_shutdown", "BGP_GLOBALS_AF_NETWORK": "backdoor", "PREFIX_SET": "mode", "PREFIX": "action"},
-	"BGPPeer":      {"BGP_NEIGHBOR": "asn local_addr admin_status", "BGP_NEIGHBOR_AF": "admin_status max_prefix_limit max_prefix_warning_threshold prefix_list_out prefix_list_in send_default_route", "PREFIX_SET": "mode", "PREFIX": "action"},
+	"BGPPeer":      {"BGP_NEIGHBOR": "asn local_addr admin_status bfd", "BGP_NEIGHBOR_AF": "admin_status max_prefix_limit max_prefix_warning_threshold prefix_list_out prefix_list_in send_default_route", "PREFIX_SET": "mode", "PREFIX": "action"},
 	"DHCPRelay":    {"VLAN": "dhcp_servers@", "DHCP_RELAY": "dhcpv6_servers@", "DHCPV4_RELAY": "dhcpv4_servers@"},
 	"MLAG":         {"MCLAG_DOMAIN": "source_ip peer_ip peer_link keepalive_interval session_timeout", "MCLAG_INTERFACE": "if_type"},
 	"EVPN":         {"BGP_GLOBALS_AF": "advertise-all-vni advertise-svi-ip advertise-default-gw advertise-ipv4-unicast advertise-ipv6-unicast"},
@@ -626,6 +626,9 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 	if record != nil && (record.OwnerID != r.OwnerID || record.Kind != r.Kind) {
 		return nil, swerrors.NewErrorStatus(swerrors.ALREADY_EXISTS, "network identity owned by a different UID or kind; ownership cannot transfer")
 	}
+	if r, err = withRecordedBFD(r, record); err != nil {
+		return failure(err)
+	}
 	db, raw, err := m.vlanChangeSnapshot(ctx)
 	if err != nil {
 		return failure(err)
@@ -789,13 +792,14 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 				// restoration may overwrite fields.
 				previous, ours := owned[key][field]
 				peerAdmin := r.Kind == "BGPPeer" && strings.HasPrefix(key, "BGP_NEIGHBOR|") && field == "admin_status" && (value == "up" || value == "down")
+				peerBFD := bgpBFDChange(r.Kind, key, field, old, value)
 				bgpDefaultShutdown := bgpDefaultShutdownMigration(r.Kind, key, field, old, value)
 				evpnAdmin := r.Kind == "EVPNPeer" && strings.HasPrefix(key, "BGP_NEIGHBOR_AF|default|") && strings.HasSuffix(key, "|l2vpn_evpn") && field == "admin_status" && (old == "up" || old == "down") && (value == "up" || value == "down")
 				globalEVPNAdmin := r.Kind == "EVPN" && key == evpnGlobalKey && field == "advertise-all-vni" && (old == "true" || old == "false") && (value == "true" || value == "false")
 				relayServers := r.Kind == "DHCPRelay" && routingRelayMutableField(key, field)
 				// The managed admin state of a port is set, not adopted.
 				portAdmin := portAdminField(r.Kind, field) && (old == "up" || old == "down") && (value == "up" || value == "down")
-				if !portRepair && !portAdmin && !traditionalRepair && !(bufferRepair && ours && previous == value) && (!ours || previous != old || (!peerAdmin && !evpnAdmin && !globalEVPNAdmin && !relayServers && !bgpDefaultShutdown)) {
+				if !portRepair && !portAdmin && !traditionalRepair && !(bufferRepair && ours && previous == value) && (!ours || previous != old || (!peerAdmin && !peerBFD && !evpnAdmin && !globalEVPNAdmin && !relayServers && !bgpDefaultShutdown)) {
 					return fail(ConflictingFieldMessage + "; only qualified owned-field updates, recorded Port/Traditional BGP repairs or qualified buffer restoration are allowed")
 				}
 			}

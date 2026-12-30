@@ -39,11 +39,13 @@ const compiledReasonRolloutPending = "RolloutPending"
 // verified Subnet product (its owner reference, name and labels and the
 // Subnet's status, see verifySubnetMapping) and, for a verified one, its
 // labels. For the Switch itself it covers only the base configuration: its
-// FRR mode, and its port breakouts if the switchlet applies them. The compiler records it on the Switch with each result; the
-// staged rollout computes it from the same objects to tell a switch the
-// compiler has not reached yet from one without a change. Only spec changes
-// bump an object's generation, so the compiler's own status writes on the
-// sources do not change it.
+// FRR mode, and its port breakouts if the switchlet applies them. For a
+// SwitchBGPPeer with spec.bfd it covers whether the switchlet applies that.
+// The compiler records it on the Switch with each result; the staged rollout
+// computes it from the same objects to tell a switch the compiler has not
+// reached yet from one without a change. Only spec changes bump an object's
+// generation, so the compiler's own status writes on the sources do not
+// change it.
 func compileInputs(schemaVersion int32, sources []compileSource) string {
 	type input struct {
 		Kind, Name, UID string
@@ -52,6 +54,7 @@ func compileInputs(schemaVersion int32, sources []compileSource) string {
 		ManageAdmin     string            `json:",omitempty"`
 		Evidence        string            `json:",omitempty"`
 		SubnetProduct   bool              `json:",omitempty"`
+		NoPeerBFD       bool              `json:",omitempty"`
 		Labels          map[string]string `json:",omitempty"`
 	}
 	list := make([]input, 0, len(sources))
@@ -62,6 +65,7 @@ func compileInputs(schemaVersion int32, sources []compileSource) string {
 		in := input{
 			Kind: s.Kind, Name: s.Obj.GetName(), UID: string(s.Obj.GetUID()), Generation: s.Obj.GetGeneration(),
 			Deleting: !s.Obj.GetDeletionTimestamp().IsZero(), ManageAdmin: s.Obj.GetAnnotations()[interfaceManageAdminAnnotation],
+			NoPeerBFD: s.NoPeerBFD,
 		}
 		if s.SubnetProduct {
 			in.SubnetProduct, in.Labels = true, s.Obj.GetLabels()

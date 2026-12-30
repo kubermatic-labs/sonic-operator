@@ -41,6 +41,10 @@ type simulatedFRR struct {
 	// that a peer was seen shut down again with its policy still there.
 	ups     map[string]bool
 	stopped bool
+	// noBFDD tells that bfdd does not run, and bfd is what FRR prints for the
+	// BFD sessions, "" for none.
+	noBFDD bool
+	bfd    string
 	// onRead, if set, sees CONFIG_DB at every read.
 	onRead func(vlanChangeDB)
 }
@@ -96,7 +100,15 @@ func (f *simulatedFRR) context(ctx context.Context) context.Context {
 		f.commands++
 		switch args := strings.Join(cmd.Args[1:], " "); args {
 		case "exec bgp supervisorctl status":
-			return []byte("frrcfgd RUNNING\nbgpd RUNNING\nzebra RUNNING"), nil
+			if f.noBFDD {
+				return []byte("frrcfgd RUNNING\nbgpd RUNNING\nzebra RUNNING\nbfdd STOPPED"), nil
+			}
+			return []byte("frrcfgd RUNNING\nbgpd RUNNING\nzebra RUNNING\nbfdd RUNNING"), nil
+		case "exec bgp vtysh -c show bfd peers json":
+			if f.bfd == "" {
+				return []byte("[]"), nil
+			}
+			return []byte(f.bfd), nil
 		case "exec bgp vtysh -c show running-config":
 			return []byte(renderFRR(f.read())), nil
 		case "exec bgp vtysh -c show bgp vrf all summary json":
@@ -134,6 +146,9 @@ func renderFRR(db vlanChangeDB) string {
 			}
 			if db[key]["admin_status"] == "down" {
 				line(" neighbor %s shutdown", p[0])
+			}
+			if db[key]["bfd"] == "true" {
+				line(" neighbor %s bfd", p[0])
 			}
 		}
 	}

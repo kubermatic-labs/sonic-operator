@@ -991,6 +991,9 @@ func (i *importer) bgpPeers() {
 		row, keys := i.db[key], []string{key}
 		s := &api.SwitchBGPPeerSpec{NetworkResourceSpec: importCommon, VRF: api.NetworkVRFName(vrf), Address: api.NetworkIP(address), RemoteASN: importValue(importUint32(row["asn"])),
 			LocalAddress: api.NetworkIP(row["local_addr"]), AdminState: importAdminState(row["admin_status"])}
+		if on := row[bgpBFDField]; on == bgpBFDOn || on == bgpBFDOff {
+			s.BFD = &api.BGPPeerBFD{Enabled: on == bgpBFDOn}
+		}
 		err := importRequire(row, key, "asn", "admin_status")
 		for _, f := range []struct{ af, name string }{{"ipv4_unicast", "ipv4Unicast"}, {"ipv6_unicast", "ipv6Unicast"}} {
 			afKey := "BGP_NEIGHBOR_AF|" + name + "|" + f.af
