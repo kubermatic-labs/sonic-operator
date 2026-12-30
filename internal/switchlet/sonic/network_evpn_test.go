@@ -213,7 +213,7 @@ func TestEVPNNativeAndUnderlay(t *testing.T) {
 	if err := evpnNative(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := evpnUnderlay(ctx, evpnTestDB(), "192.0.2.1", ""); err != nil {
+	if err := evpnUnderlay(ctx, &qosFakeRead{}, evpnTestDB(), "192.0.2.1", ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, match, response string }{
@@ -230,7 +230,7 @@ func TestEVPNNativeAndUnderlay(t *testing.T) {
 			})
 			err := evpnNative(ctx)
 			if err == nil {
-				err = evpnUnderlay(ctx, evpnTestDB(), "192.0.2.1", "")
+				err = evpnUnderlay(ctx, &qosFakeRead{}, evpnTestDB(), "192.0.2.1", "")
 			}
 			if err == nil {
 				t.Fatal("unsafe native/underlay evidence accepted")
@@ -262,7 +262,7 @@ func TestEVPNNativeAndUnderlay(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := withKernel(evpnTestCommands(t, evpnTestFRR, nil), evpnTestKernel(t, tc.edit))
-			if err := evpnUnderlay(ctx, evpnTestDB(), "192.0.2.1", ""); err == nil {
+			if err := evpnUnderlay(ctx, &qosFakeRead{}, evpnTestDB(), "192.0.2.1", ""); err == nil {
 				t.Fatal("unsafe underlay evidence accepted")
 			}
 		})

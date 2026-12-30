@@ -94,7 +94,9 @@ func planNetworkVXLANTunnel(db vlanChangeDB, r *swtypes.NetworkRequest) (*networ
 		return nil, fmt.Errorf("disable global EVPN advertisement before tunnel changes")
 	}
 	p := &networkPlan{Identity: "VXLANTunnel|" + s.Name, Desired: desired}
-	p.Underlay = func(ctx context.Context) error { return evpnUnderlay(ctx, db, s.SourceAddress, "") }
+	p.Underlay = func(ctx context.Context, m *SonicBackend) error {
+		return evpnUnderlay(ctx, qosRedisRead{m}, db, s.SourceAddress, "")
+	}
 	p.Preflight = func(ctx context.Context, m *SonicBackend) error {
 		return evpnBootstrapPreflight(ctx, m, s.SourceAddress)
 	}
@@ -123,7 +125,9 @@ func planNetworkVLANVNI(db vlanChangeDB, r *swtypes.NetworkRequest) (*networkPla
 	}
 	s, source, desired := v.spec, v.source, v.desired
 	p := &networkPlan{Identity: v.identity, Desired: desired}
-	p.Underlay = func(ctx context.Context) error { return evpnUnderlay(ctx, db, source, "") }
+	p.Underlay = func(ctx context.Context, m *SonicBackend) error {
+		return evpnUnderlay(ctx, qosRedisRead{m}, db, source, "")
+	}
 	p.Preflight = func(ctx context.Context, m *SonicBackend) error {
 		if err := evpnInitializedMappingPreflight(ctx, m, r, s, desired); err != nil {
 			return err
@@ -350,7 +354,9 @@ func planNetworkEVPNPeer(db vlanChangeDB, r *swtypes.NetworkRequest) (*networkPl
 		return nil, err
 	}
 	p := &networkPlan{Identity: "EVPNPeer|default|" + s.Address, Desired: desired}
-	p.Underlay = func(ctx context.Context) error { return evpnUnderlay(ctx, db, s.LocalAddress, s.Address) }
+	p.Underlay = func(ctx context.Context, m *SonicBackend) error {
+		return evpnUnderlay(ctx, qosRedisRead{m}, db, s.LocalAddress, s.Address)
+	}
 	p.Preflight = func(ctx context.Context, m *SonicBackend) error {
 		if err := evpnNative(ctx); err != nil {
 			return err
@@ -358,7 +364,7 @@ func planNetworkEVPNPeer(db vlanChangeDB, r *swtypes.NetworkRequest) (*networkPl
 		if err := evpnOwnedPeer(m, db, key); err != nil {
 			return err
 		}
-		if err := evpnUnderlay(ctx, db, s.LocalAddress, s.Address); err != nil {
+		if err := evpnUnderlay(ctx, qosRedisRead{m}, db, s.LocalAddress, s.Address); err != nil {
 			return err
 		}
 		return evpnPeerFRR(ctx, db, s)

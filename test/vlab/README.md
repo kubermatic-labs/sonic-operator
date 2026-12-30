@@ -90,7 +90,7 @@ make vlab-down
 | `VLAB_MANAGER_ARGS` | `--observe-only=false --enable-switchconfig-compiler --switchconfig-staged-rollout` | Manager flags; those of enrollment and the provisioning server are added |
 | `VLAB_CONVERGE_TIMEOUT` | `600` | Seconds a scenario waits for a switch to converge |
 | `VLAB_SCENARIO_TIMEOUT` | `1800` | Seconds `run.sh` gives each scenario. A scenario that needs longer says so with a line `# vlab-scenario-timeout: SECONDS` (`090` asks for 3600, `096` and `099` for 2700). A scenario that times out gets `SIGTERM` and runs its cleanup, with its diagnostics, as for any other failure |
-| `VLAB_SCENARIO_KILL_AFTER` | `600` | Seconds a timed-out scenario has for its cleanup before `run.sh` kills it. A scenario whose cleanup needs longer says so with a line `# vlab-scenario-kill-after: SECONDS` (`042` asks for 1200, `090` for 900, `049` for 1800) |
+| `VLAB_SCENARIO_KILL_AFTER` | `600` | Seconds a timed-out scenario has for its cleanup before `run.sh` kills it. A scenario whose cleanup needs longer says so with a line `# vlab-scenario-kill-after: SECONDS` (`042` asks for 1200, `062` for 1200, `090` for 900, `049` for 1800) |
 | `VLAB_RUN_DEADLINE` | empty | Seconds since the epoch. `run.sh` starts a scenario only if its timeout and kill grace (and its report after a kill) fit before then; otherwise the scenario is not started and counts as failed. A timeout is never shortened. The workflow sets it to its `timeout-minutes` minus 15 minutes |
 | `VLAB_TXN_DIRS` | `/host/sonic-operator-transaction-journal` | Directories (separated by spaces) whose journal a scenario checks and locks on a switch before it saves the running configuration. Set it if the switchlets keep their transaction journal elsewhere |
 | `VLAB_TXN_SETTLE_WAIT` | `180` | Seconds such a save waits for a SwitchConfig transaction in flight to be confirmed or rolled back. If it stays in flight, nothing is saved and the scenario fails with the reason |
@@ -209,6 +209,7 @@ of a step:
 | `058-switchlet-vlan-ownership` | What the switchlet removes from VLANs, on the switchlet leaf from `050`, with two `SwitchVLAN`s in `reconcilePolicy: Owned` and `deletionPolicy: Delete`. The untagged VLAN of a port moves to the other VLAN by one change to both, without a rollback. A port channel that is a VLAN member is taken out of the VLAN and deleted, without `DeleteBlocked`. `status.vlans` lists the members of the applied generation, and a member added by hand stays. Deleting the `SwitchVLAN`s deletes both VLANs. The lab addresses of three ports without a link are removed for the scenario and restored; what cannot be cleaned up is a `LEFT ON` line in `switchlet-vlan-ownership-cleanup.log` and exit `78`. |
 | `059-switchlet-bgp-peer` | The FRR mode of the base configuration, and a BGP peer that is `Up` in the first generation, on the switchlet leaf from `050` and the first spine. The leaf loses the image's preset routing (a config reload) and stays in traditional FRR mode, and the spine gets an address on the shared link and the leaf as neighbor. A `SwitchL3Interface`, a `SwitchBGP` with a prefix and a `SwitchBGPPeer` with `adminState: Up` are compiled while the switchlet is stopped; then the leaf boots for the first time with `spec.baseConfiguration.frrMode: Unified`. Its generated ZTP script switches FRR to unified mode: both fields are in CONFIG_DB and `config_db.json`, and `frrcfgd` runs instead of `bgpcfgd`. The generation applies without a failed one, the peer is enabled in CONFIG_DB and `config_db.json` with its filter and prefix limit in FRR, and the session is established. EVPN peers are not covered. At the end, also on failure, the leaf's configuration from before the scenario is reloaded and it enrolls again; what cannot be cleaned up is a `LEFT ON` line in `switchlet-bgp-peer-cleanup.log` and exit `78`. |
 | `060-revocation` | Bumping `spec.provisioningGeneration` of the switchlet leaf cuts the old identity's access at once (403 for the switch's own SwitchConfig and Lease, no RBAC grant left). Watches it opened before on its SwitchConfig, Secret and SwitchCommand show the objects of the old generation being deleted and nothing of the next one, whose objects have another name. The switchlet logs the refused Lease renewal and the manager no longer reports `SwitchletConnected` True. A generation written after the revocation does not reach the switch, and the other switches still apply new generations. ZTP in the new window lets the running switchlet re-enroll as the next identity, which applies the generation it missed |
+| `062-switchlet-dhcp-relay` | A DHCP relay on a VLAN with the lab client, on the switchlet leaf from `050`. With the `dhcp_relay` feature disabled, as it is on SONiC-VS, a generation with a `SwitchDHCPRelay` is rolled back and nothing of its VLAN stays or is saved. With the feature enabled the relay is applied and saved, and `dhcrelay` in the `dhcp_relay` container serves the VLAN with exactly the configured server. The client's DHCPDISCOVER leaves the uplink as unicast to the server with the leaf's address in the VLAN as gateway; no DHCP server answers, so no lease is tested. A second IPv4 server and an IPv6 server are added by one generation. Deleting the `SwitchDHCPRelay` keeps the relay and reports `DeleteBlocked`. At the end, also on failure, the VLAN and the relay are removed by hand, the feature and the port's addresses are put back and the leaf enrolls again; what cannot be cleaned up is a `LEFT ON` line in `switchlet-dhcp-relay-cleanup.log` and exit `78`. |
 | `065-switchlet-api-outage` | While the switchlet leaf applies a generation with a VRF, an iptables rule on the leaf cuts it from kube-apiserver, so the generation cannot be confirmed. It is rolled back at the deadline and not saved; the switchlet logs the attempt as inconclusive and does not latch the generation. Once the rule is removed, the same generation is applied and saved without a change to the `SwitchConfig`. The switch removes the rule by itself after 5 minutes if the scenario is killed; a rule that stays is a `LEFT ON` line in `switchlet-api-outage-cleanup.log` and exit `78`. |
 | `066-switchlet-reboot` | The switchlet leaf reboots. First with a generation confirmed and saved: the running and the saved configuration are those from before, the switchlet connects with the identity it had, without enrolling again and without applying the generation again, and a following change is applied. Then it is reset without a shutdown (sysrq) between the verification and the confirmation of a generation with a VRF, with kube-apiserver unreachable from its next start on: the leaf runs the last confirmed configuration, `config_db.json` never got the VRF, the transaction is rolled back with the reboot as its reason, and the generation is not reported as applied. Once kube-apiserver is reachable, the same generation is applied and saved. The switch removes the route that cuts off kube-apiserver by itself after 15 minutes; what cannot be cleaned up is a `LEFT ON` line in `switchlet-reboot-cleanup.log` and exit `78`. |
 | `067-switchlet-snmp-secret` | A changed SNMP credential in a Secret, on the switchlet leaf from `050`. A `SwitchSystem` sets a community and an SNMPv3 user from a Secret. Then only the values in the Secret change: `spec.secretRevision` goes up by one in one new generation that changes nothing else, and it is applied and saved without a rollback. `snmpget` in the switch's `snmp` container gets an answer from snmpd with the new community and as the user with the new passphrases, and none with the old ones, which are also gone from CONFIG_DB, `snmpd.conf`, `snmp.yml` and `config_db.json`. No credential is in an object of the operator, the events or the logs of the switchlet, the rollback watchdog, the manager and the CSR approver. The switchlet runs with `host` in its write ceiling meanwhile. At the end, also on failure, the SNMP settings from before the scenario are put back; what cannot be cleaned up is a `LEFT ON` line in `switchlet-snmp-secret-cleanup.log` and exit `78`. |
@@ -268,3 +269,32 @@ A new scenario runs in the job its number falls into. Every scenario must also
 pass on a fresh lab, without the ones before it: `switchlet-2` starts with `058`
 and `upgrade` with `070`. A dispatch that names scenarios runs them in one
 `switchlet` job per release branch, with the defaults of `lib.sh`.
+
+### The SONiC image
+
+`.github/workflows/vlab-image.yml` builds the SONiC image of each release branch
+every night before the lab, and when `build_sonic_image.sh` changes on `main`, and
+pushes it to `ghcr.io/<owner>/sonic-vs-vlab`. The lab jobs copy it from there. The
+tag holds a hash of `build_sonic_image.sh`, so a pull request that changes the
+script builds its own image and tests it. A job that finds no image, or may not
+read it, warns and builds its own too, which takes about ten minutes longer.
+Images older than a week are deleted, except the current ones.
+
+The package is private: it contains SONiC, and nobody has decided to redistribute
+that. A workflow in a public repository creates a package as public, so
+`vlab-image.yml` pushes only to a package that exists and is private. An
+organization member creates it once, from the command line, where a new package is
+private:
+
+```sh
+gh auth refresh -h github.com -s write:packages
+gh auth token | docker login ghcr.io -u <user> --password-stdin
+printf 'FROM scratch\nWORKDIR /setup\n' | docker build --provenance=false -t ghcr.io/<owner>/sonic-vs-vlab:setup -
+docker push ghcr.io/<owner>/sonic-vs-vlab:setup
+docker logout ghcr.io
+```
+
+Then, in the package's settings, check that the visibility is *Private* and add
+this repository with the role *Admin* under *Manage Actions access* (the workflow
+also deletes old images), and start `vlab-image.yml` by hand. A public package
+cannot be made private again.
