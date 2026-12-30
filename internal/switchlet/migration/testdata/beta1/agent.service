@@ -1,0 +1,19 @@
+[Unit]
+Description=SONiC operator agent (switchlet)
+After=network.target database.service docker.service sonic-operator-host-recovery.timer
+RequiresMountsFor=/host
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+Environment=GOMEMLIMIT=384MiB
+MemoryHigh=512M
+MemoryMax=768M
+ExecStart=/usr/local/sbin/sonic-operator-agent --switchlet --switchlet-serial-number=SN-1 --switchlet-credentials-dir=/var/lib/sonic-operator/switchlet --write-ceiling=base,network --switchconfig-transactions --transaction-journal-dir=/host/sonic-operator-transaction-journal --network-journal-dir=/host/sonic-operator-network-journal --vlan-authority-journal-dir=/host/sonic-operator-vlan-journal --breakout-journal-dir=/host/sonic-operator-breakout-journal --host-journal-dir=/host/sonic-operator-host-journal --switchconfig-ownership-file=/host/sonic-operator-switchconfig-ownership/ownership.json --sonic-container-socket=/var/run/docker.sock --host-unit-dir=/var/lib/sonic-operator-host-units
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

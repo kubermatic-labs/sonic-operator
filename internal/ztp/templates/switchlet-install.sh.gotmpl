@@ -43,7 +43,8 @@ fi
 
 install -d -m 0700 "${so_state}" || so_fail "cannot create ${so_state}"
 exec 9>"${so_state}/.ztp-install.lock"
-flock -w 300 9 || so_fail "another run of this script is still installing the switchlet"
+flock -w 300 9 || so_fail "another run of this script is still installing the switchlet, or a migration from sonic-operator-agent is running"
+so_old_agent || exit 1
 rm -rf -- "${so_state}"/ztp-install.*
 so_tmp="$(mktemp -d "${so_state}/ztp-install.XXXXXX")" || so_fail "cannot create a directory in ${so_state}"
 {{ range .Files }}

@@ -345,6 +345,15 @@ func (g *hostGroup) Snapshot(ctx context.Context) ([]byte, error) {
 // they run, and saves the configuration when it does not. The network group,
 // which every plan lists first, has saved it already then.
 func (g *hostGroup) Persist(ctx context.Context) error {
+	if err := g.persistRows(ctx); err != nil || g.management {
+		return err
+	}
+	return g.e.withExclusiveRecord(ctx, g.n.transactionLocks, func(_ context.Context, r *record) error {
+		return g.n.settleSystemClaim(r.System)
+	})
+}
+
+func (g *hostGroup) persistRows(ctx context.Context) error {
 	return g.n.transactionLocks(ctx, func(locked context.Context) error {
 		held := func() (bool, error) {
 			db, err := g.n.Load(locked)
@@ -757,12 +766,20 @@ func (g *hostGroup) restartSNMP(ctx context.Context, snap *hostTxnSnapshot) erro
 // nothing: the engine journals, confirms, persists and, on rollback,
 // restores through the table groups. A setting that is already in place is
 // only claimed.
+//
+// Settings that the host record does not hold for q's owner yet are claimed
+// only if that changes and removes none of the switch's rows (ErrForeign). From
+// then on the owner replaces the whole set.
 func (e *Engine) EnsureWithin(ctx context.Context, q Request) (out Result, err error) {
 	if !txn.IsWithin(ctx) {
 		return out, ErrTransactionRequired
 	}
 	if ValidateRequest(q) != nil {
 		return out, ErrInvalid
+	}
+	n, ok := e.backend.(*Native)
+	if !ok {
+		return out, fmt.Errorf("%w: the host backend does not support transactions", ErrNative)
 	}
 	err = e.withExclusiveRecord(ctx, e.backend.Exclusive, func(locked context.Context, r *record) error {
 		c := r.System
@@ -775,6 +792,11 @@ func (e *Engine) EnsureWithin(ctx context.Context, q Request) (out Result, err e
 		if r.Pending != nil {
 			return fmt.Errorf("%w: a management change of the host write path is pending", ErrConflict)
 		}
+		unclaimed, er := n.unclaimedTables(c, q)
+		if er != nil {
+			return er
+		}
+		write := withFirstClaim(locked, unclaimed)
 		claimIt := func() error {
 			if q.Kind == "Management" {
 				r.Management = requestClaim(q)
@@ -782,6 +804,9 @@ func (e *Engine) EnsureWithin(ctx context.Context, q Request) (out Result, err e
 					r.RolledBack = nil
 				}
 			} else {
+				if err := n.recordSystemClaim(r.System, q); err != nil {
+					return err
+				}
 				r.System = requestClaim(q)
 			}
 			return e.save(r)
@@ -795,8 +820,8 @@ func (e *Engine) EnsureWithin(ctx context.Context, q Request) (out Result, err e
 			out.Owner, out.Recovery = q.Owner, "Idle"
 			return nil
 		}
-		if er = e.backend.Validate(locked, q); er != nil {
-			if errors.Is(er, ErrProgramsMissing) {
+		if er = e.backend.Validate(write, q); er != nil {
+			if errors.Is(er, ErrProgramsMissing) || errors.Is(er, ErrForeign) {
 				return er
 			}
 			return fmt.Errorf("%w: the switch refused the %s configuration (host profile, templates or current state)", ErrNative, strings.ToLower(q.Kind))
@@ -805,7 +830,10 @@ func (e *Engine) EnsureWithin(ctx context.Context, q Request) (out Result, err e
 			return er
 		}
 		if q.Kind == "System" {
-			if er = e.backend.ApplySystem(locked, q); er != nil {
+			if er = e.backend.ApplySystem(write, q); er != nil {
+				if errors.Is(er, ErrForeign) {
+					return er
+				}
 				if errors.Is(er, ErrStartLimit) {
 					return fmt.Errorf("applying the system configuration failed: %w", er)
 				}
@@ -816,7 +844,10 @@ func (e *Engine) EnsureWithin(ctx context.Context, q Request) (out Result, err e
 			if er != nil {
 				return fmt.Errorf("%w: the management interface could not be read", ErrNative)
 			}
-			if er = e.backend.ApplyManagement(locked, before, *q.Management); er != nil {
+			if er = e.backend.ApplyManagement(write, before, *q.Management); er != nil {
+				if errors.Is(er, ErrForeign) {
+					return er
+				}
 				return fmt.Errorf("%w: applying the management configuration failed", ErrNative)
 			}
 		}

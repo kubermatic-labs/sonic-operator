@@ -6,6 +6,10 @@
 #
 # On the switchlet leaf from 050 (enrolled first if it is not):
 #
+# 0. The switch has a community that nobody declared. The first claim of SNMP is
+#    refused with ForeignConflict, names the table but not the community, and
+#    changes nothing. The switch keeps the claim of an earlier run of this
+#    scenario; then there is no first claim, and this step is skipped. After the rows are removed by hand, it is applied (1).
 # 1. A SwitchSystem sets a read-only community and an SNMPv3 user (authPriv)
 #    from a Secret. The generation is applied and saved, and snmpd answers an
 #    SNMP GET with these credentials.
@@ -70,7 +74,8 @@ for _ in 1 2 3; do
   new+=("$(openssl rand -hex 12)")
 done
 # A Secret has them in base64.
-for v in "${old[@]}" "${new[@]}"; do
+foreign="$(openssl rand -hex 12)"
+for v in "${old[@]}" "${new[@]}" "${foreign}"; do
   patterns+=("${v}" "$(printf '%s' "${v}" | base64 -w 0)")
 done
 # has_credential: stdin has one of the credentials.
@@ -344,13 +349,67 @@ snmp_settings save || vlab::die "${SL_SW}: cannot keep the SNMP settings"
 snmp_saved=1
 failed_before="$(sc '{.status.failedGeneration}')"
 
+# 0. Settings that are not the operator's.
+# foreign_rows add|clear: adds the community on stdin, or removes every SNMP row.
+# It prints a digest of the SNMP rows afterwards.
+foreign_rows() {
+  local script
+  # shellcheck disable=SC2016 # expanded on the switch
+  script='
+import hashlib, json, subprocess, sys
+def run(*args):
+    return subprocess.run(args, stdout=subprocess.PIPE, check=True, text=True).stdout
+def rows():
+    db = json.loads(run("sonic-cfggen", "-d", "--print-data"))
+    return {t: db.get(t, {}) for t in ("SNMP", "SNMP_COMMUNITY", "SNMP_USER")}
+value = sys.stdin.read().strip()
+if sys.argv[1] == "add":
+    run("sonic-db-cli", "CONFIG_DB", "HSET", "SNMP_COMMUNITY|" + value, "TYPE", "RO")
+elif sys.argv[1] == "clear":
+    for table, old in rows().items():
+        for key in old:
+            run("sonic-db-cli", "CONFIG_DB", "DEL", table + "|" + key)
+print(hashlib.sha256(json.dumps(rows(), sort_keys=True).encode()).hexdigest())'
+  printf '%s\n' "${2:-}" | vlab::ssh "${SL_IP}" "sudo python3 -c $(printf '%q' "${script}") $1" | tr -d '\r'
+}
+apply_objects() {
+  {
+    secret_object "${old[@]}"
+    echo ---
+    system_object
+  } | kubectl apply -f - >/dev/null
+}
+refused() {
+  local g
+  g="$(sc '{.metadata.generation}')"
+  [[ -n "${g}" && "${g}" != "${gen}" && "$(sc '{.status.failedGeneration}')" == "${g}" ]]
+}
+claims="$(sl::args_value host-journal-dir "${args[@]}")/native-runtime/system.claims.json"
+claimed="$(vlab::ssh "${SL_IP}" "sudo grep -qs snmp '${claims}' && echo yes || echo no" | tr -d '\r')"
+if [[ "${claimed}" == yes ]]; then
+  vlab::log "0. ${SL_SW}: skipped, SNMP is claimed since an earlier run"
+else
+  rows="$(foreign_rows add "${foreign}")"
+  [[ -n "${rows}" ]] || vlab::die "${SL_SW}: cannot add a community"
+  gen="$(sl::sc_generation "${SL_SW}")"
+  apply_objects
+  vlab::wait_for 240 5 "0. ${SL_SW}: the first claim over a foreign community to be refused" refused ||
+    fail "the first claim over a foreign community was not refused"
+  message="$(sc '{.status.conditions[?(@.type=="Configured")].message}')"
+  [[ "${message}" == *ForeignConflict* && "${message}" == *SNMP_COMMUNITY* ]] || fail "the refusal does not name the conflict: $(redact <<<"${message}")"
+  has_credential <<<"${message}" && vlab::die "the refusal shows a credential"
+  [[ "$(foreign_rows show)" == "${rows}" ]] || fail "the refused claim changed the SNMP rows"
+  gen="$(sl::sc_generation "${SL_SW}")"
+  kubectl delete switchsystem "${P}" >/dev/null
+  sl::wait_applied "${SL_SW}" "${gen}" "0. ${SL_SW}: a generation without the refused object"
+  foreign_rows clear >/dev/null || fail "cannot remove the foreign SNMP rows"
+  vlab::log "0. ${SL_SW}: the first claim was refused and changed nothing"
+fi
+failed_before="$(sc '{.status.failedGeneration}')"
+
 # 1. The first credentials.
 gen="$(sl::sc_generation "${SL_SW}")"
-{
-  secret_object "${old[@]}"
-  echo ---
-  system_object
-} | kubectl apply -f - >/dev/null
+apply_objects
 sl::wait_applied "${SL_SW}" "${gen}" "1. ${SL_SW}: the SNMP credentials of Secret ${P}"
 check_applied "the first credentials"
 found="$(credentials_in "${old[@]}")"

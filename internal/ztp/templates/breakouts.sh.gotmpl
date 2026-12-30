@@ -13,8 +13,9 @@ SAVED = "/etc/sonic/config_db.json"
 # Then nothing is saved yet: the ports a reboot returns to are the defaults of
 # the SKU, and the whole running configuration is saved at the end.
 FIRST_BOOT = os.environ.get("SO_FIRST_BOOT") == "yes"
-# Exist once a switchlet has run.
-JOURNALS = ("/host/sonic-operator-transaction-journal/journal.json",)
+# Exist once a switchlet has run, the second also once an agent of
+# v0.2.0-beta.1 was migrated, which archives its journals.
+JOURNALS = ("/host/sonic-operator-transaction-journal/journal.json", "/host/sonic-operator-agent-migrated")
 SWITCHLET = "sonic-operator-switchlet.service"
 NETDEVS = "/sys/class/net/"
 WAIT = 90  # seconds, for orchagent
@@ -191,7 +192,7 @@ def check():
             ran.append(SWITCHLET + " runs")
         if ran:
             stop(parent + " is not in mode " + mode + ", and the switch has run its switchlet already (" + ran[0] +
-                 "); the base configuration is applied only at first boot. Reinstall SONiC through ONIE, or set the breakout in the Switch back to what the switch has")
+                 "); the base configuration is applied only at first boot. Reinstall SONiC through ONIE, or set the breakout in the Switch back to what the switch has. If it was just reinstalled, the installer kept /host: see 'Reinstall a switch' in docs/usage/provisioning.md")
         if have != mode and have != kept:
             stop(parent + " is in mode " + have + " in the running and in mode " + kept + " in the saved configuration; reboot the switch or save the running configuration first")
         if not FIRST_BOOT:
