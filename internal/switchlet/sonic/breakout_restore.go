@@ -124,14 +124,14 @@ func (g *breakoutGroup) checkNothingWritten(ctx context.Context, c *breakoutChan
 				missing = append(missing, "PORT|"+name)
 			}
 		}
-		missing = append(missing, changedKeys(nil, breakoutMissingDefaults(db, c.Defaults.Remove, c.Defaults.Lossless))...)
+		missing = append(missing, breakoutDefaultNames(breakoutMissingDefaults(db, c.Defaults.Remove, c.Defaults.Lossless))...)
 		if len(down) > 0 {
 			ports := strings.Join(down, ", ")
 			found, steps = append(found, ports+" was admin up before it and is not now"), append(steps, "Set admin_status of "+ports+" to up")
 		}
 		if len(missing) > 0 {
 			rows := strings.Join(missing, ", ")
-			found, steps = append(found, rows+" was there before it and is missing or incomplete now"), append(steps, "Put "+rows+" back as in /etc/sonic/config_db.json")
+			found, steps = append(found, rows+" was there before it and is missing now"), append(steps, "Put "+rows+" back as in /etc/sonic/config_db.json")
 		}
 		if lost && len(found) > 0 {
 			return fmt.Errorf("the rollback of the breakout of %s stopped: %s is lost, so it is not known what the breakout changed; %s; nothing was changed. %s; the rollback is retried", c.Request.Port, g.progress.path(), strings.Join(found, "; "), strings.Join(steps, ". "))
@@ -141,7 +141,7 @@ func (g *breakoutGroup) checkNothingWritten(ctx context.Context, c *breakoutChan
 		}
 		return nil
 	}
-	return fmt.Errorf("the rollback of the breakout of %s stopped: %s says nothing of a change, but %s has the mode %q and the ports in CONFIG_DB are [%s]; nothing was changed. Put the ports %s, their default rows (CABLE_LENGTH, PORT_QOS_MAP, QUEUE, PFC_WD and the BUFFER tables) and BREAKOUT_CFG back as they are in /etc/sonic/config_db.json; the rollback is retried", c.Request.Port, g.progress.path(), cfg, breakoutMode(db, &c.Platform), strings.Join(present, ", "), strings.Join(before, ", "))
+	return fmt.Errorf("the rollback of the breakout of %s stopped: %s says nothing of a change, but %s has the mode %q and the ports in CONFIG_DB are [%s]; nothing was changed. Put the ports %s, their default rows (their own fields of CABLE_LENGTH, and PORT_QOS_MAP, QUEUE, PFC_WD and the BUFFER tables) and BREAKOUT_CFG back as they are in /etc/sonic/config_db.json; the rollback is retried", c.Request.Port, g.progress.path(), cfg, breakoutMode(db, &c.Platform), strings.Join(present, ", "), strings.Join(before, ", "))
 }
 
 // breakoutRestore is one attempt of Restore.
