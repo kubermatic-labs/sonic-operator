@@ -386,6 +386,37 @@ func TestBreakoutBeforePortmgrdSubscribed(t *testing.T) {
 		r.orch.late = true
 		r.restored(t)
 	})
+	// The deletion is repeated only for a port that APPL_DB still has.
+	t.Run("only for ports that are left", func(t *testing.T) {
+		r := startBreakout(t, db, breakoutTestDB(), splitEthernet0())
+		config := r.orch.dbs["CONFIG_DB"]
+		r.orch.must(config.ConfigSet(t.Context(), "notify-keyspace-events", "KEA"))
+		events := config.PSubscribe(t.Context(), fmt.Sprintf("__keyspace@%d__:PORT|Ethernet*", config.Options().DB))
+		defer func() { _ = events.Close() }()
+		if _, err := events.Receive(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		r.orch.stopped = true
+		r.orch.must(config.Del(t.Context(), "PORT|Ethernet0"))
+		r.orch.must(r.orch.dbs["APPL_DB"].HSet(t.Context(), "PORT_TABLE:Ethernet1", "pre1", "0x2")) // xcvrd
+		if err := r.switchlet(t).m.remindBreakoutRemoval(t.Context(), []string{"Ethernet0", "Ethernet1", "Ethernet2"}); err != nil {
+			t.Fatal(err)
+		}
+		r.orch.must(config.HSet(t.Context(), "PORT|Ethernet99", "end", "1"))
+		deleted := map[string]int{}
+		for port := ""; port != "Ethernet99"; {
+			message, err := events.ReceiveMessage(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, port, _ = strings.Cut(message.Channel, "|"); message.Payload == "del" {
+				deleted[port]++
+			}
+		}
+		if deleted["Ethernet0"] != 2 || len(deleted) != 1 {
+			t.Fatalf("deletions by port: %v, want Ethernet0 twice and no other", deleted)
+		}
+	})
 	// A row that somebody added again is not deleted.
 	t.Run("port is back", func(t *testing.T) {
 		r := startBreakout(t, db, breakoutTestDB(), splitEthernet0())
