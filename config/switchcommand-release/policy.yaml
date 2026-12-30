@@ -39,5 +39,6 @@ spec:
       .namespace(object.metadata.namespace).name(object.metadata.name).check('create').allowed()
     messageExpression: >-
       'issuing a ReleaseClaims on SwitchCommand ' + object.metadata.namespace + '/' + object.metadata.name +
-      ' needs create on switchcommands/release (switchcommand-release-role)'
+      ' needs create on switchcommands/release. The ClusterRole switchcommand-release-role grants it; its name starts with' +
+      ' the namePrefix of the installation (sonic-operator-switchcommand-release-role with config/default)'
     reason: Forbidden

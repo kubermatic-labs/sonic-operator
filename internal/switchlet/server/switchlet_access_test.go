@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -191,6 +192,113 @@ func documentedRights(t *testing.T) map[string][]string {
 	return out
 }
 
+// installedCommandRoles returns the ClusterRoles for commands as the documented
+// installation, config/default, creates them. Envtest brings kubectl.
+func installedCommandRoles(t *testing.T) map[string]*rbacv1.ClusterRole {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), filepath.Join(envtestAssets(), "kubectl"), "kustomize", filepath.Join("..", "..", "..", "config", "default")).Output()
+	if err != nil {
+		t.Fatalf("kubectl kustomize config/default: %v", err)
+	}
+	roles := map[string]*rbacv1.ClusterRole{}
+	for _, part := range strings.Split(string(out), "\n---\n") {
+		role := &rbacv1.ClusterRole{}
+		if err := yaml.Unmarshal([]byte(part), &role.TypeMeta); err != nil {
+			t.Fatal(err)
+		}
+		if role.Kind != "ClusterRole" {
+			continue
+		}
+		if err := yaml.UnmarshalStrict([]byte(part), role); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(role.Name, "switchcommand-") {
+			roles[role.Name] = role
+		}
+	}
+	return roles
+}
+
+// The docs name the roles for commands as the documented installation creates
+// them, except where they speak of an earlier release. The admission policies
+// name them so too.
+func TestDocumentedRoleNames(t *testing.T) {
+	if envtestAssets() == "" {
+		t.Skip("envtest binaries not found; run make setup-envtest or make test")
+	}
+	roles := installedCommandRoles(t)
+	docs, _, ok := strings.Cut(commandDocs(t), "\n## Upgrading\n")
+	if !ok || len(roles) != 5 {
+		t.Fatalf("roles %v", slices.Collect(maps.Keys(roles)))
+	}
+	named := map[string]bool{}
+	for _, name := range regexp.MustCompile("[a-z-]*switchcommand-[a-z]+-role").FindAllString(docs, -1) {
+		named[name] = true
+		if roles[name] == nil {
+			t.Errorf("the docs name the role %s, which config/default does not create", name)
+		}
+	}
+	if len(named) != len(roles) {
+		t.Errorf("the docs name the roles %v", slices.Sorted(maps.Keys(named)))
+	}
+	for _, command := range []string{"reboot", "release", "claim"} {
+		policy, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "switchcommand-"+command, "policy.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := "sonic-operator-switchcommand-" + command + "-role"
+		if roles[name] == nil || !strings.Contains(string(policy), "("+name+" with config/default)") {
+			t.Errorf("the policy for %s does not name the role %s", command, name)
+		}
+	}
+}
+
+// The ClusterRoles in the docs grant what the table lists for the whole
+// cluster, and nothing else.
+func TestDocumentedClusterRolesMatchTheTable(t *testing.T) {
+	granted := func(marker string) []string {
+		t.Helper()
+		var out []string
+		for _, o := range documentedAccess(t, marker, "alice") {
+			role, ok := o.(*rbacv1.ClusterRole)
+			if !ok {
+				continue
+			}
+			for _, r := range role.Rules {
+				if !slices.Equal(r.APIGroups, []string{api.GroupVersion.Group}) || len(r.ResourceNames)+len(r.NonResourceURLs) > 0 {
+					t.Errorf("%s: unexpected rule %+v", marker, r)
+				}
+				for _, v := range r.Verbs {
+					for _, resource := range r.Resources {
+						out = append(out, v+" "+resource+"*")
+					}
+				}
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	base := granted("command-access")
+	want := map[string]map[string]bool{"command-access": {}, "claim-access": {}, "import-access": {}}
+	for command, rights := range documentedRights(t) {
+		marker := "command-access"
+		if command == "claim" || command == "import" {
+			marker = command + "-access"
+		}
+		for _, r := range rights {
+			// The other two come in addition to the access for commands.
+			if strings.HasSuffix(r, "*") && (marker == "command-access" || !slices.Contains(base, r)) {
+				want[marker][r] = true
+			}
+		}
+	}
+	for marker, rights := range want {
+		if got, listed := granted(marker), slices.Sorted(maps.Keys(rights)); !slices.Equal(got, listed) {
+			t.Errorf("%s grants\n%v, the table lists\n%v", marker, got, listed)
+		}
+	}
+}
+
 // Every command works with the access that docs/usage/switchcommand.md gives for
 // it, uses exactly the rights that its table lists, and is refused with a
 // RoleBinding of the shipped role alone: Switch is cluster-scoped.
@@ -212,15 +320,7 @@ func TestDocumentedCommandAccess(t *testing.T) {
 		}
 	}
 	create(port)
-	for _, file := range []string{"editor", "viewer", "release", "claim", "reboot"} {
-		data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "rbac", "switchcommand_"+file+"_role.yaml"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		role := &rbacv1.ClusterRole{}
-		if err := yaml.UnmarshalStrict(data, role); err != nil {
-			t.Fatal(err)
-		}
+	for _, role := range installedCommandRoles(t) {
 		create(role)
 	}
 	user := func(name string) *rightsRecorder {
@@ -367,7 +467,7 @@ func TestDocumentedCommandAccess(t *testing.T) {
 
 	// The viewer role instead of the editor role.
 	frank, access := user("frank"), documentedAccess(t, "command-access", "frank")
-	access[0].(*rbacv1.RoleBinding).RoleRef.Name = "switchcommand-viewer-role"
+	access[0].(*rbacv1.RoleBinding).RoleRef.Name = "sonic-operator-switchcommand-viewer-role"
 	create(access[0], access[2])
 	eventually(t, "frank's rights", func() bool {
 		return frank.List(ctx, &api.SwitchList{}) == nil && frank.List(ctx, &api.SwitchCommandList{}, client.InNamespace(switchletTestNamespace)) == nil
@@ -381,7 +481,7 @@ func TestDocumentedCommandAccess(t *testing.T) {
 	installRebootPolicy(t, e)
 	installCommandPolicy(t, e, "switchcommand-release")
 	installCommandPolicy(t, e, "switchcommand-claim")
-	for n, role := range map[int]string{7: "switchcommand-release-role", 8: "switchcommand-reboot-role", claim: "switchcommand-claim-role"} {
+	for n, role := range map[int]string{7: "sonic-operator-switchcommand-release-role", 8: "sonic-operator-switchcommand-reboot-role", claim: "sonic-operator-switchcommand-claim-role"} {
 		eventually(t, "the policy for "+role, func() bool {
 			err := run(carol, commands[n].args...)
 			return err != nil && strings.Contains(err.Error(), role)

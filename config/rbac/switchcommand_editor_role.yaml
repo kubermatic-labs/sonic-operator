@@ -9,6 +9,8 @@
 # Switch and SwitchVLAN are cluster-scoped: a RoleBinding does not grant reading
 # them, and every command needs the Switch. docs/usage/switchcommand.md, "Access
 # for each command", has the ClusterRoleBinding for that.
+# The names of the roles below get the namePrefix of the installation, which is
+# sonic-operator- with config/default.
 # Reboot additionally needs the write ceiling group
 # reboot on the switch itself. Every write is recorded in the API audit log
 # with the user who made it.

@@ -41,5 +41,6 @@ spec:
       .namespace(object.metadata.namespace).name(object.metadata.name).check('create').allowed()
     messageExpression: >-
       'issuing a Reboot on SwitchCommand ' + object.metadata.namespace + '/' + object.metadata.name +
-      ' needs create on switchcommands/reboot (switchcommand-reboot-role)'
+      ' needs create on switchcommands/reboot. The ClusterRole switchcommand-reboot-role grants it; its name starts with' +
+      ' the namePrefix of the installation (sonic-operator-switchcommand-reboot-role with config/default)'
     reason: Forbidden
