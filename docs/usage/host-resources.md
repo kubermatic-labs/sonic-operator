@@ -137,6 +137,8 @@ and it is not attempted again until an object changes.
   `Observe`, or it is left out because it is invalid, conflicts with another object or
   refers to a missing Secret (`Compiled` is `False`). To change an SNMP community, change
   the value in the Secret. Do not delete the Secret and create it again.
+- A Secret that exists but cannot be read is not a missing Secret. The settings are not
+  left out then, see [When a Secret cannot be read](#when-a-secret-cannot-be-read).
 - If the object is deleted and created again before the switch applies a generation
   without it, it keeps the claim and there is no first claim.
 - If the generation is rolled back, the claim is restored with it.
@@ -155,6 +157,30 @@ and it is not attempted again until an object changes.
 - A switch that was [migrated from the old agent](provisioning.md#upgrading-a-switch-with-the-old-agent)
   starts without claims, because the migration archives the host journal. Every setting is
   a first claim there.
+
+### When a Secret cannot be read
+
+The manager reads the Secrets that `spec.snmp` refers to. What happens if that fails
+depends on the error:
+
+| Error | What the manager does | `Compiled` |
+|---|---|---|
+| The Secret or the key does not exist, the value is empty, or the Secret is being deleted | Writes a generation without the whole `SwitchSystem`, NTP included. The switch gives up its claim, see above. | `False` with reason `SecretUnavailable` on the `SwitchSystem` |
+| Any other error: a timeout, a missing permission, an unavailable kube-apiserver | Writes nothing. The switch keeps its `SwitchConfig` and its claim. | `False` with reason `SecretReadFailed` on the `Switch` and on its objects |
+
+While the reason is `SecretReadFailed`, **no** change reaches the switch, network changes
+included. The manager retries with backoff, at least every 30 seconds, and the held changes
+are written with the first retry that can read the Secret. The message names the Secret and the cause,
+never its content:
+
+```sh
+kubectl get switch <switch> -o jsonpath='{.status.conditions[?(@.type=="Compiled")].message}'
+```
+
+If the cause is `Forbidden`, waiting does not help: allow the manager's service account the
+verb `get` on Secrets in the namespace that the message names. The manifests in `config/`
+grant it for the whole cluster. If you cannot, set the `SwitchSystem` to `Observe` or remove
+`spec.snmp`. Both end the claim of the SNMP settings, and `Observe` also that of NTP.
 
 ## Prerequisites
 

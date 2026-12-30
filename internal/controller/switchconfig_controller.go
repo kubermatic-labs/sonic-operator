@@ -26,6 +26,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	crcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
@@ -66,7 +67,7 @@ func resyncAfter(result compileResult) time.Duration {
 		return switchConfigSecretResync
 	}
 	for _, o := range result.Outcomes {
-		if o.Reason == compiledReasonSecretUnavailable {
+		if o.Reason == compiledReasonSecretUnavailable || o.Reason == compiledReasonSecretReadFailed {
 			return switchConfigSecretResync
 		}
 	}
@@ -318,6 +319,9 @@ func (r *SwitchConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		version = 1
 	}
 	result := compileSwitchConfig(version, sources, r.resolveSecret(ctx))
+	if why := unreadableSecret(result); why != "" {
+		return ctrl.Result{}, r.secretNotRead(ctx, sw, sources, result, current, exists, why)
+	}
 	secretRevision, err := r.secretRevisions(ctx, sw, current, result.Secret)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -445,6 +449,11 @@ func (r *SwitchConfigReconciler) reject(ctx context.Context, sw *api.Switch, sou
 		if outcome.Compiled {
 			reported = compileOutcome{Reason: reason, Message: message}
 		}
+		if outcome.Reason == compiledReasonSecretReadFailed {
+			// Held back like the others, not left out: the SwitchConfig
+			// the switch has may include it.
+			outcome.Compiled = true
+		}
 		errs = append(errs, r.setSourceConditions(ctx, sw, s, outcome, compiledCondition(reported), objects))
 	}
 	return ctrl.Result{RequeueAfter: resyncAfter(result)}, errors.Join(errs...)
@@ -522,6 +531,9 @@ func (r *SwitchConfigReconciler) resolveSecret(ctx context.Context) secretResolv
 		}
 		secret := &corev1.Secret{}
 		if err := r.reader().Get(ctx, client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}, secret); err != nil {
+			if !apierrors.IsNotFound(err) {
+				return nil, newSecretReadError(ref, err)
+			}
 			return nil, fmt.Errorf("secret reference could not be resolved")
 		}
 		value, ok := secret.Data[ref.Key]
@@ -798,6 +810,7 @@ func (r *SwitchConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		switchPredicate = predicate.Or(switchPredicate, predicate.LabelChangedPredicate{})
 	}
 	b := ctrl.NewControllerManagedBy(mgr).Named("switchconfig").
+		WithOptions(crcontroller.Options{RateLimiter: switchConfigRateLimiter()}).
 		For(&api.Switch{}, builder.WithPredicates(switchPredicate)).
 		Watches(&api.SwitchConfig{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
 			if obj.GetNamespace() != r.namespace() {
