@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"net"
 	"net/netip"
@@ -51,6 +52,9 @@ type networkPlan struct {
 	// (and underlayReason), so that the manager does not stage a write that
 	// the preflight would refuse while the underlay is down.
 	Underlay func(context.Context, *SonicBackend) error
+	// Cleanup, if set, removes the send_community that an older switchlet
+	// wrote to an EVPN peer. Desired is without it.
+	Cleanup *evpnCommunityCleanup
 }
 
 var _ swtypes.NetworkBackend = (*SonicBackend)(nil)
@@ -673,14 +677,18 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 		// Absence of pending work is a successful orphan/no-op, including no record.
 		return &swtypes.NetworkResult{Message: "no pending network operation; configuration orphaned unchanged"}, nil
 	}
-	p, err := planner(bufferPlanningDB(db, record), r)
+	var cleanup *evpnCommunityCleanup
+	if write {
+		cleanup = planEVPNCommunityCleanup(ctx, db, record)
+	}
+	p, err := planner(cleanup.without(bufferPlanningDB(db, record)), r)
 	// waits is set for an entry that can be planned only with the rows of
 	// entries that were not ready. It goes through the checks below, so that
 	// a failure of its own is reported, and ends before anything is written.
 	var waits error
 	if err != nil && write {
 		if after, missing := m.withNotReady(ctx, db, state); len(missing) > 0 {
-			if planned, e := planner(bufferPlanningDB(after, record), r); e == nil {
+			if planned, e := planner(cleanup.without(bufferPlanningDB(after, record)), r); e == nil {
 				p, waits, err = planned, dependsNotReady(missing, err), nil
 			}
 		}
@@ -694,12 +702,14 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 	if err := bufferAttachProof(p, record); err != nil {
 		return failure(err)
 	}
+	cleanup.attach(p, record, db)
 	if err := validateNetworkFields(r.Kind, p.Desired); err != nil {
 		return failure(err)
 	}
 	if !write {
 		return m.observeNetwork(ctx, db, p, record)
 	}
+	logUnrecordedEVPNCommunity(ctx, p, record)
 	if err := validateNetworkActivationPreflight(r.Kind, p); err != nil {
 		return failure(err)
 	}
@@ -731,7 +741,7 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 	if record != nil {
 		for key, fields := range record.Fields {
 			for field := range fields {
-				if _, ok := p.Desired[key][field]; !ok && !portAdminField(r.Kind, field) {
+				if _, ok := p.Desired[key][field]; !ok && !portAdminField(r.Kind, field) && !cleanup.drops(key, field) {
 					return fail("network field removal is outside additive scope; orphan/manual cleanup required")
 				}
 			}
@@ -760,6 +770,9 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 					delete(owned, key)
 				}
 			}
+		}
+		if cleanup != nil {
+			delete(owned[cleanup.Key], evpnCommunityField)
 		}
 	}
 	for key, fields := range p.Desired {
@@ -870,9 +883,9 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 		state.Records[p.Identity] = record
 	}
 	before := networkTarget(db, p.Desired)
-	post := maps.Clone(db)
+	post := maps.Clone(cleanup.without(db))
 	for key, fields := range p.Desired {
-		merged := maps.Clone(db[key])
+		merged := maps.Clone(post[key])
 		if merged == nil {
 			merged = map[string]string{}
 		}
@@ -908,7 +921,8 @@ func (m *SonicBackend) finishRecordedNetwork(ctx context.Context, j *vlanAuthori
 		planner = planNetworkResource
 	}
 	pending := r.Pending
-	original, e := planner(bufferPlanningDB(db, r), &pending.Request)
+	cleanup := planEVPNCommunityCleanup(ctx, db, r)
+	original, e := planner(cleanup.without(bufferPlanningDB(db, r)), &pending.Request)
 	if e != nil {
 		return fail(fmt.Errorf("pending request cannot be planned safely: %w", e))
 	}
@@ -918,6 +932,7 @@ func (m *SonicBackend) finishRecordedNetwork(ctx context.Context, j *vlanAuthori
 	if e = bufferAttachProof(original, r); e != nil {
 		return fail(e)
 	}
+	cleanup.attach(original, r, db)
 	if e = validateNetworkActivationPreflight(r.Kind, original); e != nil {
 		return fail(e)
 	}
@@ -957,7 +972,7 @@ const (
 // the switch. The result of the last complete one is returned instead, which
 // names what the switch was not ready for.
 func (m *SonicBackend) networkPreflight(ctx context.Context, p *networkPlan) error {
-	if p.Preflight == nil {
+	if p.Preflight == nil || p.Cleanup.only() {
 		return nil
 	}
 	var last error
@@ -1151,7 +1166,7 @@ func (m *SonicBackend) finishNetwork(ctx context.Context, j *vlanAuthorityJourna
 		if err := m.networkPreflight(ctx, plan); err != nil {
 			return fail("network preflight failed: " + err.Error())
 		}
-		from := p.Before
+		from := plan.Cleanup.before(p.Before)
 		if p.BufferReapply {
 			// Force an HSET notification for every qualified owned field. The
 			// full raw snapshot remains the CAS precondition; durable Before is
@@ -1175,6 +1190,9 @@ func (m *SonicBackend) finishNetwork(ctx context.Context, j *vlanAuthorityJourna
 				return fail("CAS rejected; pending cleanup durability uncertain; retry")
 			}
 			return fail("CONFIG_DB changed before network CAS; rejected intent cleared; retry")
+		}
+		if c := plan.Cleanup; c != nil && c.Remove {
+			log.Printf("%s: removed %s=%s of an older switchlet from %s; a rollback of this generation puts it back", plan.Identity, evpnCommunityField, evpnCommunityValue, c.Key)
 		}
 		if p.BufferReapply {
 			p.BufferReapply = false

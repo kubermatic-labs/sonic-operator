@@ -496,7 +496,7 @@ func evpnExactExisting(db, desired vlanChangeDB) error {
 	for key, want := range desired {
 		for field, value := range db[key] {
 			if want[field] != value {
-				return fmt.Errorf("conflicting or unsupported existing field on %s", key)
+				return fmt.Errorf("conflicting or unsupported existing field %s on %s", field, key)
 			}
 		}
 	}

@@ -32,7 +32,7 @@ func evpnParentActivation(ctx context.Context, m *SonicBackend, db vlanChangeDB,
 		return err
 	}
 	r := state.Records["EVPNPeer|default|"+peer]
-	if r == nil || r.Kind != "EVPNPeer" || r.OwnerID == "" || r.Pending != nil || !networkSubset(db, r.Fields) || r.Fields["BGP_NEIGHBOR_AF|default|"+peer+"|"+evpnAF]["admin_status"] != "up" {
+	if r == nil || r.Kind != "EVPNPeer" || r.OwnerID == "" || r.Pending != nil || !networkSubset(db, evpnRecordedFields(db, r)) || r.Fields["BGP_NEIGHBOR_AF|default|"+peer+"|"+evpnAF]["admin_status"] != "up" {
 		return fmt.Errorf("EVPN AF must have durable policy ownership")
 	}
 	if !policy.Transit {
@@ -113,7 +113,7 @@ func evpnOwnedPolicy(m *SonicBackend, db vlanChangeDB, peer string) error {
 		return err
 	}
 	r := state.Records["EVPNPeer|default|"+peer]
-	if r == nil || r.Kind != "EVPNPeer" || r.OwnerID == "" || r.Pending != nil || !networkSubset(db, r.Fields) {
+	if r == nil || r.Kind != "EVPNPeer" || r.OwnerID == "" || r.Pending != nil || !networkSubset(db, evpnRecordedFields(db, r)) {
 		return fmt.Errorf("EVPN policy requires completed durable peer ownership")
 	}
 	expected, err := evpnBuildPeerPolicy(r.OwnerID, peer, policy.Import, policy.Export)
@@ -129,7 +129,7 @@ func evpnOwnedPolicy(m *SonicBackend, db vlanChangeDB, peer string) error {
 		}
 	}
 	af := "BGP_NEIGHBOR_AF|default|" + peer + "|" + evpnAF
-	if !reflect.DeepEqual(r.Fields[af], db[af]) {
+	if !reflect.DeepEqual(evpnRecordedFields(db, r)[af], db[af]) {
 		return fmt.Errorf("EVPN attachment is not durably recorded")
 	}
 	return nil
