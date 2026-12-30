@@ -53,6 +53,7 @@ func TestBreakoutApplyStopsAtForeignRows(t *testing.T) {
 			{"PORT_QOS_MAP|Ethernet0", map[string]string{"tc_to_queue_map": "CUSTOM"}},
 			{"BUFFER_PG|Ethernet0|0", map[string]string{"profile": "custom"}},
 			{"BUFFER_PG|Ethernet0|6", map[string]string{"profile": "pg_lossless_100000_5m_profile"}},
+			{"BUFFER_PG|Ethernet0|3-4", map[string]string{"profile": "pg_lossless_100000_300m_profile"}},
 			{"PORT_QOS_MAP|Ethernet0", nil},
 			{"PORT|Ethernet0", map[string]string{"description": "changed"}},
 			{"PORT|Ethernet99", map[string]string{"lanes": "99", "description": "Ethernet0"}},
@@ -66,6 +67,7 @@ func TestBreakoutApplyStopsAtForeignRows(t *testing.T) {
 			{"VLAN_MEMBER|Vlan100|Ethernet1", map[string]string{"tagging_mode": "tagged"}},
 			{"PORT_QOS_MAP|Ethernet2", map[string]string{"tc_to_queue_map": "CUSTOM"}},
 			{"BUFFER_PG|Ethernet2|6", map[string]string{"profile": "pg_lossless_25000_5m_profile"}},
+			{"BUFFER_PG|Ethernet2|3-4", map[string]string{"profile": "pg_lossless_25000_300m_profile"}},
 			{"CABLE_LENGTH|AZURE", map[string]string{"Ethernet3": "40m"}},
 		}},
 	} {
@@ -538,4 +540,14 @@ func TestBreakoutRestoreWithLostProgressReportsPortsDown(t *testing.T) {
 		}
 		r.restored(t)
 	})
+}
+
+// buffermgrd learns the speed and the cable length of a new port one after the
+// other. For a moment its row has the speed the old port of that name had. The
+// rollback does not take that for a foreign row.
+func TestBreakoutRestoreAcceptsProfileOfTheOldSpeed(t *testing.T) {
+	r := startBreakout(t, newVLANRedis(t), breakoutTestDB(), splitEthernet0())
+	r.apply(t, len(r.steps))
+	r.set(t, "BUFFER_PG|Ethernet0|3-4", "profile", "pg_lossless_100000_5m_profile")
+	r.restored(t)
 }

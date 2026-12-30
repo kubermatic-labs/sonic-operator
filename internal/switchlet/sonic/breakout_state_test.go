@@ -49,7 +49,7 @@ func breakoutTestDB() vlanChangeDB {
 	for i, name := range []string{"Ethernet0", "Ethernet4", "Ethernet8", "Ethernet12"} {
 		l := 49 + 4*i
 		db["PORT|"+name] = map[string]string{"lanes": fmt.Sprintf("%d,%d,%d,%d", l, l+1, l+2, l+3), "speed": "100000", "alias": fmt.Sprint("etp", i+1), "index": fmt.Sprint(i + 1), "subport": "0", "admin_status": "up", "mtu": "9100"}
-		db["PORT_QOS_MAP|"+name] = map[string]string{"tc_to_queue_map": "AZURE"}
+		db["PORT_QOS_MAP|"+name] = map[string]string{"tc_to_queue_map": "AZURE", "pfc_enable": "3,4"}
 		db["BUFFER_PG|"+name+"|3-4"] = map[string]string{"profile": "pg_lossless_100000_5m_profile"}
 		db["CABLE_LENGTH|AZURE"][name] = "5m"
 	}
@@ -138,7 +138,7 @@ func TestPlanPortBreakoutSplit(t *testing.T) {
 	if want := (vlanChangeDB{"BREAKOUT_CFG|Ethernet0": db["BREAKOUT_CFG|Ethernet0"], "PORT|Ethernet0": db["PORT|Ethernet0"]}); !reflect.DeepEqual(got.Before, want) {
 		t.Errorf("before: %v", got.Before)
 	}
-	if want := (vlanChangeDB{"PORT_QOS_MAP|Ethernet0": {"tc_to_queue_map": "AZURE"}, "BUFFER_PG|Ethernet0|3-4": {"profile": "pg_lossless_100000_5m_profile"}, "CABLE_LENGTH|AZURE": {"Ethernet0": "5m"}}); !reflect.DeepEqual(got.Defaults.Remove, want) {
+	if want := (vlanChangeDB{"PORT_QOS_MAP|Ethernet0": {"tc_to_queue_map": "AZURE", "pfc_enable": "3,4"}, "BUFFER_PG|Ethernet0|3-4": {"profile": "pg_lossless_100000_5m_profile"}, "CABLE_LENGTH|AZURE": {"Ethernet0": "5m"}}); !reflect.DeepEqual(got.Defaults.Remove, want) {
 		t.Errorf("defaults to remove: %v", got.Defaults.Remove)
 	}
 	// buffermgrd writes the lossless priority group for the new speed.
@@ -163,7 +163,7 @@ func splitDB() vlanChangeDB {
 		db["PORT|"+name] = maps.Clone(fields)
 		db["PORT|"+name]["admin_status"] = "down"
 		db["PORT|"+name]["mtu"] = "9100"
-		db["PORT_QOS_MAP|"+name] = map[string]string{"tc_to_queue_map": "AZURE"}
+		db["PORT_QOS_MAP|"+name] = map[string]string{"tc_to_queue_map": "AZURE", "pfc_enable": "3,4"}
 		db["BUFFER_PG|"+name+"|3-4"] = map[string]string{"profile": "pg_lossless_25000_5m_profile"}
 		db["CABLE_LENGTH|AZURE"][name] = "5m"
 	}
@@ -342,8 +342,8 @@ func TestPlanPortBreakoutDifferentMTUs(t *testing.T) {
 	}
 }
 
-// Only a BUFFER_PG row of one of its groups whose only field is a lossless
-// profile is buffermgrd's.
+// Only a BUFFER_PG row of one of its keys whose only field is a profile it
+// writes there is buffermgrd's.
 func TestBreakoutLosslessRowIsNarrow(t *testing.T) {
 	for _, tc := range []struct {
 		key    string
@@ -351,7 +351,8 @@ func TestBreakoutLosslessRowIsNarrow(t *testing.T) {
 		want   bool
 	}{
 		{"BUFFER_PG|Ethernet0|3-4", map[string]string{"profile": "pg_lossless_25000_5m_profile"}, true},
-		{"BUFFER_PG|Ethernet0|3-4", map[string]string{"profile": "[BUFFER_PROFILE|pg_lossless_25000_5m_profile]"}, true},
+		{"BUFFER_PG|Ethernet0|3-4", map[string]string{"profile": "pg_lossless_25000_300m_profile"}, false},
+		{"BUFFER_PG|Ethernet4|3-4", map[string]string{"profile": "pg_lossless_25000_5m_profile"}, false},
 		{"BUFFER_PG|Ethernet0|3-4", map[string]string{"profile": "pg_lossless_25000_5m_profile", "xoff": "1"}, false},
 		{"BUFFER_PG|Ethernet0|3-4", map[string]string{"profile": "ingress_lossy_profile"}, false},
 		{"BUFFER_PG|Ethernet0|3-4", map[string]string{"other": "pg_lossless_25000_5m_profile"}, false},
@@ -360,7 +361,7 @@ func TestBreakoutLosslessRowIsNarrow(t *testing.T) {
 		{"BUFFER_PG|Ethernet0|3", map[string]string{"profile": "pg_lossless_25000_5m_profile"}, false},
 		{"BUFFER_PG|Ethernet0", map[string]string{"profile": "pg_lossless_25000_5m_profile"}, false},
 	} {
-		if got := (breakoutLosslessGroups{"0-1", "3-4"}).row(tc.key, tc.fields); got != tc.want {
+		if got := (breakoutLosslessRows{"BUFFER_PG|Ethernet0|3-4": {"pg_lossless_100000_5m_profile", "pg_lossless_25000_5m_profile"}}).row(tc.key, tc.fields); got != tc.want {
 			t.Errorf("%s %v: %v, want %v", tc.key, tc.fields, got, tc.want)
 		}
 	}
@@ -514,7 +515,7 @@ func TestBreakoutSavedDiffersLossless(t *testing.T) {
 	saved, running := breakoutTestDB(), breakoutTestDB()
 	delete(saved, "BUFFER_PG|Ethernet0|3-4")
 	running["BUFFER_PG|Ethernet0|6"] = map[string]string{"profile": "pg_lossless_100000_5m_profile"}
-	got := breakoutSavedDiffers(running, saved, breakoutTestPlatform(), breakoutLosslessGroups{"3-4"})
+	got := breakoutSavedDiffers(running, saved, breakoutTestPlatform())
 	if want := []string{"BUFFER_PG|Ethernet0|6"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v, want %v", got, want)
 	}

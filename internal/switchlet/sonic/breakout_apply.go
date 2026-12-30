@@ -427,7 +427,7 @@ func (m *SonicBackend) breakoutPoll(ctx context.Context, limit time.Duration, do
 }
 
 // breakoutWithoutLossless returns the default rows without buffermgrd's.
-func breakoutWithoutLossless(defaults vlanChangeDB, lossless breakoutLosslessGroups) vlanChangeDB {
+func breakoutWithoutLossless(defaults vlanChangeDB, lossless breakoutLosslessRows) vlanChangeDB {
 	out := maps.Clone(defaults)
 	maps.DeleteFunc(out, lossless.row)
 	return out
@@ -435,7 +435,7 @@ func breakoutWithoutLossless(defaults vlanChangeDB, lossless breakoutLosslessGro
 
 // breakoutMissingDefaults returns the rows of want (of a CABLE_LENGTH row the
 // fields) that db does not have. buffermgrd's rows do not count.
-func breakoutMissingDefaults(db, want vlanChangeDB, lossless breakoutLosslessGroups) vlanChangeDB {
+func breakoutMissingDefaults(db, want vlanChangeDB, lossless breakoutLosslessRows) vlanChangeDB {
 	missing := vlanChangeDB{}
 	for key, fields := range breakoutWithoutLossless(want, lossless) {
 		if !breakoutCableRow(key) {
@@ -460,7 +460,7 @@ func breakoutMissingDefaults(db, want vlanChangeDB, lossless breakoutLosslessGro
 // breakoutPresentDefaults lists the rows of want (of a CABLE_LENGTH row the
 // fields) that db holds with other content. Rows buffermgrd writes itself do
 // not count.
-func breakoutPresentDefaults(db, want vlanChangeDB, lossless breakoutLosslessGroups) []string {
+func breakoutPresentDefaults(db, want vlanChangeDB, lossless breakoutLosslessRows) []string {
 	var out []string
 	for _, key := range slices.Sorted(maps.Keys(want)) {
 		if breakoutCableRow(key) {
@@ -482,7 +482,7 @@ func breakoutPresentDefaults(db, want vlanChangeDB, lossless breakoutLosslessGro
 // breakoutDefaultScope) into the ones that go with the ports, which are the
 // rows the breakout created, unchanged, and buffermgrd's, and the others,
 // which somebody else wrote.
-func breakoutOwnDefaults(scope vlanChangeDB, ports []string, created vlanChangeDB, lossless breakoutLosslessGroups) (own vlanChangeDB, foreign []string) {
+func breakoutOwnDefaults(scope vlanChangeDB, ports []string, created vlanChangeDB, lossless breakoutLosslessRows) (own vlanChangeDB, foreign []string) {
 	own = vlanChangeDB{}
 	for _, key := range slices.Sorted(maps.Keys(scope)) {
 		fields := scope[key]

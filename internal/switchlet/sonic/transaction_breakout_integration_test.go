@@ -551,8 +551,9 @@ func TestBreakoutRestoreStopsAtForeignRows(t *testing.T) {
 		{key: "BUFFER_PG|Ethernet1|0", field: "profile", value: "custom"},
 		{key: "BUFFER_PG|Ethernet0|3-4", field: "profile", value: "custom"},
 		{key: "BUFFER_PG|Ethernet1|6", field: "profile", value: "pg_lossless_25000_5m_profile"},
-		{key: "PORT_QOS_MAP|Ethernet1", field: "pfc_enable", value: "3,4", undo: func(ctx context.Context) error {
-			return db.HDel(ctx, "PORT_QOS_MAP|Ethernet1", "pfc_enable").Err()
+		{key: "BUFFER_PG|Ethernet1|3-4", field: "profile", value: "pg_lossless_25000_300m_profile"},
+		{key: "PORT_QOS_MAP|Ethernet1", field: "pfc_enable", value: "3", undo: func(ctx context.Context) error {
+			return db.HSet(ctx, "PORT_QOS_MAP|Ethernet1", "pfc_enable", "3,4").Err()
 		}},
 		{key: "PORT|Ethernet1", field: "description", value: "server 7", undo: func(ctx context.Context) error {
 			return db.HDel(ctx, "PORT|Ethernet1", "description").Err()
