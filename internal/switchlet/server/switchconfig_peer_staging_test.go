@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -19,9 +20,9 @@ type peerBackend struct {
 	*txBackend
 	state *swtypes.BGPState
 	log   []string
-	// notInEffect is the kind that never takes effect, and failWrite the
-	// write that fails.
-	notInEffect, failWrite string
+	// notInEffect is the kind that never takes effect, unreadable the kind
+	// whose runtime cannot be observed, and failWrite the write that fails.
+	notInEffect, unreadable, failWrite string
 }
 
 func (b *peerBackend) BGPState(context.Context) (*swtypes.BGPState, error) { return b.state, nil }
@@ -41,6 +42,10 @@ func (b *peerBackend) GetNetworkResource(ctx context.Context, r *swtypes.Network
 	out, st := b.txBackend.GetNetworkResource(ctx, r)
 	if r.Kind == b.notInEffect {
 		out.RuntimeVerified, out.Observed = false, json.RawMessage(`{"reason":"no hardware map"}`)
+	}
+	if r.Kind == b.unreadable {
+		out.RuntimeVerified = false
+		return out, swerrors.NewErrorStatus(swerrors.SERVER_ERROR, "runtime observation failed: test")
 	}
 	return out, st
 }
@@ -139,6 +144,30 @@ func TestSwitchletEnablesNoPeerAfterFailure(t *testing.T) {
 				t.Fatalf("not rolled back: %v, saved %v", b.applied, b.saved)
 			}
 		})
+	}
+}
+
+// The refusal names every entry that is not in effect, not only the first.
+func TestSwitchletNamesAllEntriesNotInEffect(t *testing.T) {
+	s, b, request := peerServer(t, emptyBGPState())
+	b.unreadable, b.notInEffect = "BGPPeer", "EVPN"
+	out := applyLocal(t, s, request)
+	want := "2 entries (BGPPeer/x, EVPN/x): BGPPeer/x: runtime observation failed: test; EVPN/x: configured, but not in effect on the switch: no hardware map"
+	if out.GetStatus().GetCode() != swerrors.ROLLED_BACK || !strings.Contains(out.GetStatus().GetMessage(), want) {
+		t.Fatalf("%v", out.GetStatus())
+	}
+
+	response := &pb.ApplySwitchConfigResponse{}
+	var entries []int
+	for i := range maxNotInEffect + 2 {
+		response.Results = append(response.Results, &pb.SwitchConfigEntryResult{Source: fmt.Sprintf("VLANVNI/%d", i), Status: &pb.Status{Code: 1, Message: strings.Repeat("m", 500)}})
+		entries = append(entries, i)
+	}
+	err := requireInEffect(response, entries)
+	// The status of the SwitchConfig keeps the first 2048 characters.
+	want = "12 entries (VLANVNI/0, VLANVNI/1, VLANVNI/2, VLANVNI/3, VLANVNI/4, VLANVNI/5, VLANVNI/6, VLANVNI/7, VLANVNI/8, VLANVNI/9, and 2 more): VLANVNI/0: mmm"
+	if err == nil || !strings.HasPrefix(err.Error(), want) || strings.Count(err.Error(), ": mmm") != maxNotInEffect {
+		t.Fatalf("%v", err)
 	}
 }
 
