@@ -16,15 +16,19 @@ type SwitchArtifactStatusApplyConfiguration struct {
 	// manager let go: its checks passed. The switch installs no other
 	// generation. Written by the manager only.
 	ReleasedGeneration *int64 `json:"releasedGeneration,omitempty"`
-	// Switchlet is what the switch reports about a switchlet release. It is
-	// the only status field a switch may write.
-	Switchlet             *ArtifactSwitchletStatusApplyConfiguration `json:"switchlet,omitempty"`
-	RecoveryReason        *string                                    `json:"recoveryReason,omitempty"`
-	ObservedGeneration    *int64                                     `json:"observedGeneration,omitempty"`
-	ConfigurationVerified *bool                                      `json:"configurationVerified,omitempty"`
-	RuntimeVerified       *bool                                      `json:"runtimeVerified,omitempty"`
-	PersistenceVerified   *bool                                      `json:"persistenceVerified,omitempty"`
-	RecoveryPhase         *string                                    `json:"recoveryPhase,omitempty"`
+	// Switchlet is what the switch reports about a switchlet release. A switch
+	// may write this field and watchdog, and no other. While the watchdog of the
+	// same generation is replaced, the phase is Preparing.
+	Switchlet *ArtifactSwitchletStatusApplyConfiguration `json:"switchlet,omitempty"`
+	// Watchdog is what the switch reports about a release of the rollback
+	// watchdog.
+	Watchdog              *ArtifactWatchdogStatusApplyConfiguration `json:"watchdog,omitempty"`
+	RecoveryReason        *string                                   `json:"recoveryReason,omitempty"`
+	ObservedGeneration    *int64                                    `json:"observedGeneration,omitempty"`
+	ConfigurationVerified *bool                                     `json:"configurationVerified,omitempty"`
+	RuntimeVerified       *bool                                     `json:"runtimeVerified,omitempty"`
+	PersistenceVerified   *bool                                     `json:"persistenceVerified,omitempty"`
+	RecoveryPhase         *string                                   `json:"recoveryPhase,omitempty"`
 	// Identity is the SHA256 of the declared switchlet.
 	Identity *string `json:"identity,omitempty"`
 	// ConfirmedGeneration is the generation whose declaration the switch last
@@ -55,6 +59,14 @@ func (b *SwitchArtifactStatusApplyConfiguration) WithReleasedGeneration(value in
 // If called multiple times, the Switchlet field is set to the value of the last call.
 func (b *SwitchArtifactStatusApplyConfiguration) WithSwitchlet(value *ArtifactSwitchletStatusApplyConfiguration) *SwitchArtifactStatusApplyConfiguration {
 	b.Switchlet = value
+	return b
+}
+
+// WithWatchdog sets the Watchdog field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Watchdog field is set to the value of the last call.
+func (b *SwitchArtifactStatusApplyConfiguration) WithWatchdog(value *ArtifactWatchdogStatusApplyConfiguration) *SwitchArtifactStatusApplyConfiguration {
+	b.Watchdog = value
 	return b
 }
 

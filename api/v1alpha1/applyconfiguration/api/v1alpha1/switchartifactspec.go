@@ -11,7 +11,13 @@ type SwitchArtifactSpecApplyConfiguration struct {
 	// Switchlet declares the switchlet release of the switch. The switch
 	// reads this object itself, so it must be named after the switch and live
 	// in the sonic-switches namespace.
-	Switchlet        *ArtifactSwitchletReleaseApplyConfiguration `json:"switchlet,omitempty"`
+	Switchlet *ArtifactSwitchletReleaseApplyConfiguration `json:"switchlet,omitempty"`
+	// Watchdog declares the release of the rollback watchdog, the program that
+	// rolls a SwitchConfig back when the switchlet cannot. The switch replaces it
+	// before the switchlet, and leaves the switchlet alone if that fails. Without
+	// this field the installed watchdog stays. The manager must run with
+	// --allow-watchdog-upgrades.
+	Watchdog         *ArtifactSwitchletReleaseApplyConfiguration `json:"watchdog,omitempty"`
 	SwitchName       *string                                     `json:"switchName,omitempty"`
 	ManagementPolicy *string                                     `json:"managementPolicy,omitempty"`
 }
@@ -27,6 +33,14 @@ func SwitchArtifactSpec() *SwitchArtifactSpecApplyConfiguration {
 // If called multiple times, the Switchlet field is set to the value of the last call.
 func (b *SwitchArtifactSpecApplyConfiguration) WithSwitchlet(value *ArtifactSwitchletReleaseApplyConfiguration) *SwitchArtifactSpecApplyConfiguration {
 	b.Switchlet = value
+	return b
+}
+
+// WithWatchdog sets the Watchdog field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Watchdog field is set to the value of the last call.
+func (b *SwitchArtifactSpecApplyConfiguration) WithWatchdog(value *ArtifactSwitchletReleaseApplyConfiguration) *SwitchArtifactSpecApplyConfiguration {
+	b.Watchdog = value
 	return b
 }
 

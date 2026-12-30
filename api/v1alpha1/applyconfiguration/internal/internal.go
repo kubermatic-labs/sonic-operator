@@ -93,6 +93,30 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: sha256
       type:
         scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactWatchdogStatus
+  map:
+    fields:
+    - name: final
+      type:
+        scalar: boolean
+    - name: generation
+      type:
+        scalar: numeric
+    - name: installedSHA256
+      type:
+        scalar: string
+    - name: message
+      type:
+        scalar: string
+    - name: phase
+      type:
+        scalar: string
+    - name: reason
+      type:
+        scalar: string
+    - name: sha256
+      type:
+        scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
   scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.External
@@ -916,6 +940,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: switchlet
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactSwitchletRelease
+    - name: watchdog
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactSwitchletRelease
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchArtifactStatus
   map:
     fields:
@@ -960,6 +987,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: switchlet
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactSwitchletStatus
+    - name: watchdog
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactWatchdogStatus
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchArtifactTemplateSpec
   map:
     fields:
@@ -968,6 +998,9 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: string
       default: Observe
     - name: switchlet
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactSwitchletRelease
+    - name: watchdog
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.ArtifactSwitchletRelease
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchBGP

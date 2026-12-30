@@ -12,6 +12,13 @@ type SwitchArtifactSpec struct {
 	// in the sonic-switches namespace.
 	// +required
 	Switchlet *ArtifactSwitchletRelease `json:"switchlet"`
+	// Watchdog declares the release of the rollback watchdog, the program that
+	// rolls a SwitchConfig back when the switchlet cannot. The switch replaces it
+	// before the switchlet, and leaves the switchlet alone if that fails. Without
+	// this field the installed watchdog stays. The manager must run with
+	// --allow-watchdog-upgrades.
+	// +optional
+	Watchdog *ArtifactSwitchletRelease `json:"watchdog,omitempty"`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="switchName is immutable"
 	SwitchName string `json:"switchName"`
@@ -20,7 +27,8 @@ type SwitchArtifactSpec struct {
 	ManagementPolicy string `json:"managementPolicy,omitempty"`
 }
 
-// ArtifactSwitchletRelease names one switchlet binary.
+// ArtifactSwitchletRelease names the binary of the switchlet or of the rollback
+// watchdog.
 type ArtifactSwitchletRelease struct {
 	// URL is where the switch downloads the binary (http or https). Every
 	// reader of this object sees it: it must not hold a user name or a
@@ -81,6 +89,36 @@ type ArtifactSwitchletStatus struct {
 	RunningSHA256 string `json:"runningSHA256,omitempty"`
 }
 
+// ArtifactWatchdogStatus is the switch's report about a release of the rollback
+// watchdog.
+type ArtifactWatchdogStatus struct {
+	// Generation of the SwitchArtifact this report is about.
+	Generation int64 `json:"generation"`
+	// SHA256 of the declared binary.
+	// +kubebuilder:validation:MaxLength=64
+	SHA256 string `json:"sha256"`
+	// Phase is Preparing or a phase of the switch's supervisor: Staged,
+	// Rehearsing, Rehearsed, Installing, Proving, Confirmed, RollingBack,
+	// RolledBack or Conflict.
+	// +kubebuilder:validation:MaxLength=64
+	Phase string `json:"phase"`
+	// Reason is why the release is not installed, for example DownloadFailed,
+	// RehearsalFailed or ProofFailed.
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	Reason string `json:"reason,omitempty"`
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	Message string `json:"message,omitempty"`
+	// Final says that the switch does nothing more for this generation.
+	// +optional
+	Final bool `json:"final,omitempty"`
+	// InstalledSHA256 is the installed watchdog.
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	InstalledSHA256 string `json:"installedSHA256,omitempty"`
+}
+
 // Settled reports that nothing of the reported generation is in flight on
 // the switch. A settled report that is not Final may be tried again.
 func (s *ArtifactSwitchletStatus) Settled() bool {
@@ -100,16 +138,21 @@ type SwitchArtifactStatus struct {
 	// generation. Written by the manager only.
 	// +optional
 	ReleasedGeneration int64 `json:"releasedGeneration,omitempty"`
-	// Switchlet is what the switch reports about a switchlet release. It is
-	// the only status field a switch may write.
+	// Switchlet is what the switch reports about a switchlet release. A switch
+	// may write this field and watchdog, and no other. While the watchdog of the
+	// same generation is replaced, the phase is Preparing.
 	// +optional
-	Switchlet             *ArtifactSwitchletStatus `json:"switchlet,omitempty"`
-	RecoveryReason        string                   `json:"recoveryReason,omitempty"`
-	ObservedGeneration    int64                    `json:"observedGeneration,omitempty"`
-	ConfigurationVerified bool                     `json:"configurationVerified,omitempty"`
-	RuntimeVerified       bool                     `json:"runtimeVerified,omitempty"`
-	PersistenceVerified   bool                     `json:"persistenceVerified,omitempty"`
-	RecoveryPhase         string                   `json:"recoveryPhase,omitempty"`
+	Switchlet *ArtifactSwitchletStatus `json:"switchlet,omitempty"`
+	// Watchdog is what the switch reports about a release of the rollback
+	// watchdog.
+	// +optional
+	Watchdog              *ArtifactWatchdogStatus `json:"watchdog,omitempty"`
+	RecoveryReason        string                  `json:"recoveryReason,omitempty"`
+	ObservedGeneration    int64                   `json:"observedGeneration,omitempty"`
+	ConfigurationVerified bool                    `json:"configurationVerified,omitempty"`
+	RuntimeVerified       bool                    `json:"runtimeVerified,omitempty"`
+	PersistenceVerified   bool                    `json:"persistenceVerified,omitempty"`
+	RecoveryPhase         string                  `json:"recoveryPhase,omitempty"`
 	// Identity is the SHA256 of the declared switchlet.
 	Identity string `json:"identity,omitempty"`
 	// ConfirmedGeneration is the generation whose declaration the switch last

@@ -353,6 +353,11 @@ var _ = Describe("Switch identity admission policies", Ordered, func() {
 		a.Status.Switchlet = &api.ArtifactSwitchletStatus{Generation: 1, SHA256: strings.Repeat("b", 64), Phase: "Preparing"}
 		Expect(clientA.Status().Patch(ctx, a, client.MergeFrom(base))).To(Succeed())
 		Expect(read().Status.Switchlet).NotTo(BeNil())
+		a = read()
+		base = a.DeepCopy()
+		a.Status.Watchdog = &api.ArtifactWatchdogStatus{Generation: 1, SHA256: strings.Repeat("d", 64), Phase: "Proving"}
+		Expect(clientA.Status().Patch(ctx, a, client.MergeFrom(base))).To(Succeed())
+		Expect(read().Status.Watchdog).NotTo(BeNil())
 
 		refused := refusedBy("sonic-operator-switch-artifact")
 		for name, change := range map[string]func(*api.SwitchArtifactStatus){
@@ -385,10 +390,13 @@ var _ = Describe("Switch identity admission policies", Ordered, func() {
 	It("accepts only complete switchlet releases", func() {
 		sha := strings.Repeat("b", 64)
 		for name, mutate := range map[string]func(*api.SwitchArtifact){
-			"other name":       func(a *api.SwitchArtifact) { a.Name = "other" },
-			"no release":       func(a *api.SwitchArtifact) { a.Spec.Switchlet = nil; a.Spec.ManagementPolicy = "Observe" },
-			"user in the URL":  func(a *api.SwitchArtifact) { a.Spec.Switchlet.URL = "https://user:pw@releases.example/s" },
-			"other scheme":     func(a *api.SwitchArtifact) { a.Spec.Switchlet.URL = "file:///etc/passwd" },
+			"other name":      func(a *api.SwitchArtifact) { a.Name = "other" },
+			"no release":      func(a *api.SwitchArtifact) { a.Spec.Switchlet = nil; a.Spec.ManagementPolicy = "Observe" },
+			"user in the URL": func(a *api.SwitchArtifact) { a.Spec.Switchlet.URL = "https://user:pw@releases.example/s" },
+			"other scheme":    func(a *api.SwitchArtifact) { a.Spec.Switchlet.URL = "file:///etc/passwd" },
+			"watchdog without digest": func(a *api.SwitchArtifact) {
+				a.Spec.Watchdog = &api.ArtifactSwitchletRelease{URL: "https://releases.example/w"}
+			},
 			"malformed digest": func(a *api.SwitchArtifact) { a.Spec.Switchlet.SHA256 = "sha256:" + sha },
 		} {
 			a := &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: "schema"},

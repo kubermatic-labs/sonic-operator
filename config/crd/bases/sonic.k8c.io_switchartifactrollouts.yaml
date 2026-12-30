@@ -329,6 +329,30 @@ spec:
                     - sha256
                     - url
                     type: object
+                  watchdog:
+                    description: |-
+                      Watchdog declares a release of the rollback watchdog. Each switch replaces
+                      it before its switchlet. The manager must run with
+                      --allow-watchdog-upgrades.
+                    properties:
+                      sha256:
+                        description: |-
+                          SHA256 of the binary. The switch checks it before the binary is
+                          staged and again before it is installed.
+                        pattern: ^[a-f0-9]{64}$
+                        type: string
+                      url:
+                        description: |-
+                          URL is where the switch downloads the binary (http or https). Every
+                          reader of this object sees it: it must not hold a user name or a
+                          password.
+                        maxLength: 2048
+                        pattern: ^https?://[^/?#@\s]+(/[^\s]*)?$
+                        type: string
+                    required:
+                    - sha256
+                    - url
+                    type: object
                 required:
                 - switchlet
                 type: object

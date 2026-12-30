@@ -1150,6 +1150,9 @@ Enrollment flags:
 - `--allow-switchlet-upgrades`: release the switchlet versions that
   `SwitchArtifact` objects declare. Off by default. See [Switchlet
   upgrade](../site-artifacts.md#switchlet-upgrade).
+- `--allow-watchdog-upgrades`: also release `SwitchArtifact` objects that declare
+  a version of the rollback watchdog (`spec.watchdog`). Off by default. Needs
+  `--allow-switchlet-upgrades`.
 - `--enable-csr-approver`: run the process as the CSR approver and nothing
   else; see below. It is a separate Deployment (`config/switch-access`), not
   a flag of the manager that runs enrollment.

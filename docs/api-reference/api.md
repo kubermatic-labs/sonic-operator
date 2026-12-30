@@ -129,7 +129,8 @@ _Appears in:_
 
 
 
-ArtifactSwitchletRelease names one switchlet binary.
+ArtifactSwitchletRelease names the binary of the switchlet or of the rollback
+watchdog.
 
 
 
@@ -164,6 +165,29 @@ _Appears in:_
 | `attempt` _integer_ | Attempt counts the installations of this generation. |  |  |
 | `final` _boolean_ | Final says that the switch does nothing more for this generation. |  |  |
 | `runningSHA256` _string_ | RunningSHA256 is the binary the reporting switchlet runs. |  | MaxLength: 64 <br /> |
+
+
+#### ArtifactWatchdogStatus
+
+
+
+ArtifactWatchdogStatus is the switch's report about a release of the rollback
+watchdog.
+
+
+
+_Appears in:_
+- [SwitchArtifactStatus](#switchartifactstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `generation` _integer_ | Generation of the SwitchArtifact this report is about. |  |  |
+| `sha256` _string_ | SHA256 of the declared binary. |  | MaxLength: 64 <br /> |
+| `phase` _string_ | Phase is Preparing or a phase of the switch's supervisor: Staged,<br />Rehearsing, Rehearsed, Installing, Proving, Confirmed, RollingBack,<br />RolledBack or Conflict. |  | MaxLength: 64 <br /> |
+| `reason` _string_ | Reason is why the release is not installed, for example DownloadFailed,<br />RehearsalFailed or ProofFailed. |  | MaxLength: 64 <br /> |
+| `message` _string_ |  |  | MaxLength: 1024 <br /> |
+| `final` _boolean_ | Final says that the switch does nothing more for this generation. |  |  |
+| `installedSHA256` _string_ | InstalledSHA256 is the installed watchdog. |  | MaxLength: 64 <br /> |
 
 
 #### BaseBreakout
@@ -1640,6 +1664,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `switchlet` _[ArtifactSwitchletRelease](#artifactswitchletrelease)_ | Switchlet declares the switchlet release of the switch. The switch<br />reads this object itself, so it must be named after the switch and live<br />in the sonic-switches namespace. |  |  |
+| `watchdog` _[ArtifactSwitchletRelease](#artifactswitchletrelease)_ | Watchdog declares the release of the rollback watchdog, the program that<br />rolls a SwitchConfig back when the switchlet cannot. The switch replaces it<br />before the switchlet, and leaves the switchlet alone if that fails. Without<br />this field the installed watchdog stays. The manager must run with<br />--allow-watchdog-upgrades. |  |  |
 | `switchName` _string_ |  |  | MinLength: 1 <br /> |
 | `managementPolicy` _string_ |  | Observe | Enum: [Observe Manage] <br /> |
 
@@ -1658,7 +1683,8 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `releasedGeneration` _integer_ | ReleasedGeneration is the generation of a switchlet release that the<br />manager let go: its checks passed. The switch installs no other<br />generation. Written by the manager only. |  |  |
-| `switchlet` _[ArtifactSwitchletStatus](#artifactswitchletstatus)_ | Switchlet is what the switch reports about a switchlet release. It is<br />the only status field a switch may write. |  |  |
+| `switchlet` _[ArtifactSwitchletStatus](#artifactswitchletstatus)_ | Switchlet is what the switch reports about a switchlet release. A switch<br />may write this field and watchdog, and no other. While the watchdog of the<br />same generation is replaced, the phase is Preparing. |  |  |
+| `watchdog` _[ArtifactWatchdogStatus](#artifactwatchdogstatus)_ | Watchdog is what the switch reports about a release of the rollback<br />watchdog. |  |  |
 | `recoveryReason` _string_ |  |  |  |
 | `observedGeneration` _integer_ |  |  |  |
 | `configurationVerified` _boolean_ |  |  |  |
@@ -1687,6 +1713,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `switchlet` _[ArtifactSwitchletRelease](#artifactswitchletrelease)_ | Switchlet declares a switchlet release. The rollout must then live in<br />the sonic-switches namespace; it names each SwitchArtifact after its<br />switch. |  |  |
+| `watchdog` _[ArtifactSwitchletRelease](#artifactswitchletrelease)_ | Watchdog declares a release of the rollback watchdog. Each switch replaces<br />it before its switchlet. The manager must run with<br />--allow-watchdog-upgrades. |  |  |
 | `managementPolicy` _string_ |  | Observe | Enum: [Observe Manage] <br /> |
 
 

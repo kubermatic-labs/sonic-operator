@@ -25,6 +25,8 @@ type ArtifactReconciler struct {
 	ObserveOnly bool
 	// AllowSwitchletUpgrades releases SwitchArtifacts.
 	AllowSwitchletUpgrades bool
+	// AllowWatchdogUpgrades releases those that declare a watchdog, too.
+	AllowWatchdogUpgrades bool
 	// MaxConcurrentReconciles bounds parallel SwitchArtifacts.
 	// controller-runtime never reconciles the same object concurrently.
 	MaxConcurrentReconciles int
