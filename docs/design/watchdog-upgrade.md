@@ -247,7 +247,8 @@ installs its own watchdog with it: a confirmed one may be older than that
 switchlet, and unable to restore one of its table groups. The digest still counts
 as known content, so the script may replace the file. The script waits for an
 upgrade in flight, except for one that belongs to another image: it stops and
-names that image.
+names that image, or goes on if nothing was installed there, because the
+supervisor that it installs ends such an upgrade.
 
 ## Not part of this
 

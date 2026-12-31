@@ -562,8 +562,8 @@ When the script runs again:
   if the journal of these upgrades
   (`/host/sonic-operator-artifacts/watchdog/journal.json`) cannot be read; then
   reinstall SONiC through ONIE.
-- It stops at once if an upgrade of the watchdog began in another SONiC image and
-  did not end (`an upgrade of the rollback watchdog that began in another SONiC
+- It stops at once if an upgrade of the watchdog began in another SONiC image, may
+  have installed something there, and did not end (`an upgrade of the rollback watchdog that began in another SONiC
   image (...) did not end`). `/host` with the state of the upgrade is common to all
   images, but only that image can end it. Boot it, wait until the supervisor has
   ended the upgrade, boot the new image again, and run the script:
@@ -576,9 +576,11 @@ When the script runs again:
   sudo grep -o '"released":true' /host/sonic-operator-artifacts/watchdog/journal.json
   ```
 
-  Until then the switch applies no configuration in the new image either, if the
-  new watchdog was installed already. If the image is gone, reinstall SONiC through
-  ONIE.
+  Until then the switch applies no configuration in the new image either. If the
+  image is gone, reinstall SONiC through ONIE. An upgrade that installed nothing yet
+  does not stop the script: the supervisor that it installs ends that upgrade. A
+  script without a supervisor (`--supervisor-artifact-url` not set) stops in that
+  case too.
 - It stops if the kept switchlet runs with another write ceiling than
   `--switchlet-write-ceiling`. The ceiling of such a switch changes only with a
   reinstallation of SONiC.
