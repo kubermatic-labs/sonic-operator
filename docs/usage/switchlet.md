@@ -837,8 +837,9 @@ generation that still runs out of time is rolled back.
 
 **Not removed.** An EVPN advertisement, an EVPN peer or a relay that a later
 generation no longer lists stays on the switch. Set peers
-to `Down` before you remove them. Mappings added to an advertisement that is
-already applied are refused by the switchlet and the generation is rolled back.
+to `Down` before you remove them. Mappings added to or removed from an
+advertisement that is already applied are refused by the switchlet and the
+generation is rolled back, also while the peers are `Down`.
 
 #### Records that no switchlet wrote
 

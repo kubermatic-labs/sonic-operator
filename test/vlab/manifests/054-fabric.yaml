@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+# SPDX-License-Identifier: Apache-2.0
+
+# What a platform team writes once per switch for the scenario
+# 054-two-tenant-intent: the underlay, the tunnel and the EVPN session. It names
+# no tenant, VLAN or VNI: the mapping selector takes every Subnet of the
+# switch. The scenario and intent_vlab_test.go replace ${...}.
+apiVersion: sonic.k8c.io/v1alpha1
+kind: SwitchL3Interface
+metadata:
+  name: vlab-054-${SWITCH}-link
+  labels: {vlab.sonic.k8c.io/scenario: vlab-054}
+spec:
+  switchRef: {name: "${SWITCH}"}
+  managementPolicy: Manage
+  name: ${PORT}
+  addresses: ["${LINK}/30"]
+---
+apiVersion: sonic.k8c.io/v1alpha1
+kind: SwitchL3Interface
+metadata:
+  name: vlab-054-${SWITCH}-vtep
+  labels: {vlab.sonic.k8c.io/scenario: vlab-054}
+spec:
+  switchRef: {name: "${SWITCH}"}
+  managementPolicy: Manage
+  name: Loopback56
+  addresses: ["${VTEP}/32"]
+---
+apiVersion: sonic.k8c.io/v1alpha1
+kind: SwitchBGP
+metadata:
+  name: vlab-054-${SWITCH}
+  labels: {vlab.sonic.k8c.io/scenario: vlab-054}
+spec:
+  switchRef: {name: "${SWITCH}"}
+  managementPolicy: Manage
+  localASN: ${ASN}
+  routerID: ${VTEP}
+  prefixes: ["${VTEP}/32"]
+---
+apiVersion: sonic.k8c.io/v1alpha1
+kind: SwitchVXLANTunnel
+metadata:
+  name: vlab-054-${SWITCH}
+  labels: {vlab.sonic.k8c.io/scenario: vlab-054}
+spec:
+  switchRef: {name: "${SWITCH}"}
+  managementPolicy: Manage
+  name: vtep56
+  sourceAddress: ${VTEP}
+  evpnNVO: nvo56
+---
+apiVersion: sonic.k8c.io/v1alpha1
+kind: SwitchEVPN
+metadata:
+  name: vlab-054-${SWITCH}
+  labels: {vlab.sonic.k8c.io/scenario: vlab-054}
+spec:
+  switchRef: {name: "${SWITCH}"}
+  managementPolicy: Manage
+  tunnel: vtep56
+  adminState: Up
+  mappingSelector:
+    matchLabels: {sonic.k8c.io/intent: Subnet}
+---
+apiVersion: sonic.k8c.io/v1alpha1
+kind: SwitchBGPPeer
+metadata:
+  name: vlab-054-${SWITCH}
+  labels: {vlab.sonic.k8c.io/scenario: vlab-054}
+spec:
+  switchRef: {name: "${SWITCH}"}
+  managementPolicy: Manage
+  address: ${PEER_LINK}
+  remoteASN: ${PEER_ASN}
+  localAddress: ${LINK}
+  addressFamilies: ["ipv4Unicast"]
+  importPrefixes: ["${PEER_VTEP}/32"]
+  adminState: Up
+---
+apiVersion: sonic.k8c.io/v1alpha1
+kind: SwitchEVPNPeer
+metadata:
+  name: vlab-054-${SWITCH}
+  labels: {vlab.sonic.k8c.io/scenario: vlab-054}
+spec:
+  switchRef: {name: "${SWITCH}"}
+  managementPolicy: Manage
+  role: Leaf
+  address: ${PEER_LINK}
+  remoteASN: ${PEER_ASN}
+  localAddress: ${LINK}
+  adminState: Up
+  mappingSelector:
+    matchLabels: {sonic.k8c.io/intent: Subnet}
