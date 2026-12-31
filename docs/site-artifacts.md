@@ -226,13 +226,13 @@ installed units are not the ones its supervisor knows.
 | `Confirmed` | none or `AlreadyInstalled` | The declared version is installed |
 | `RollingBack` | the reason below | The previous version is being restored |
 | `RollingBack` | `PreviousDamaged` | It cannot be restored, because its saved copy is damaged. The switch applies no configuration any more. Reinstall SONiC through ONIE |
-| `RolledBack` | `NotStarted` | A transaction did not end in time, the installed watchdog did not work, for example because Redis was down, or the switch rebooted before the installation. Tried again |
+| `RolledBack` | `NotStarted` | A transaction did not end in time, the installed watchdog did not work, for example because Redis was down, or the switch rebooted, perhaps into another SONiC image, before the installation. Tried again |
 | `RolledBack` | `RehearsalFailed`, `RehearsalInterrupted` | The new version was never installed |
 | `RolledBack` | `ProofFailed`, `ProofTimeout`, `ProofInterrupted` | The previous version was restored |
 | `RolledBack` | `RestoredUnproven` | The previous version was restored but does not work either. The switch applies no configuration until it does. See `journalctl -u sonic-operator-host-recovery.service` |
 | `Conflict` | `SourceConflict` | Somebody else changed the installed file. Nothing was installed |
 | `Withdrawn` | | The release was withdrawn before the watchdog was requested |
-| any | `OtherImage` | The upgrade began in another SONiC image; see below |
+| any | `OtherImage` | The upgrade began in another SONiC image, and may have installed something there; see below |
 
 **A failed version is not tried again.** Except for `NotStarted`, `final` is then
 `true`; declare another generation. `installedSHA256` is the watchdog that is
@@ -246,9 +246,17 @@ two apart safely. Look at the log, and declare another generation.
 
 **Another SONiC image.** `/host` with the state of an upgrade is common to the SONiC
 images of a switch, but the installed watchdog is not. If the switch boots another
-image before an upgrade has ended, for example after a power loss, that image
-changes nothing, and applies no configuration if the new version may be installed
-in the first image. The message names the image to boot (`sudo sonic-installer
+image before an upgrade has ended, for example after a power loss, it depends on the
+phase:
+
+- Before `Installing` nothing was installed. The upgrade ends with `NotStarted`,
+  and the same release is tried again in the image that runs now. The switchlet
+  still waits for it.
+- From `Installing` on the new version may be installed in the first image. The
+  running one changes nothing and applies no configuration until the first image has
+  ended the upgrade; the reason is `OtherImage`.
+
+In the second case the message names the image to boot (`sudo sonic-installer
 set-default <image>`, then `sudo reboot`). The upgrade ends there, and you can go back.
 If that image is gone, reinstall SONiC through ONIE. A confirmed version is installed
 in the image that confirmed it only; the other one has the watchdog of its ZTP run.

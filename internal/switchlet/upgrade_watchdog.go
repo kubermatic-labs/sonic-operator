@@ -28,7 +28,8 @@ const (
 	// UpgradeReasonAlreadyInstalled: the declared watchdog was there.
 	UpgradeReasonAlreadyInstalled = "AlreadyInstalled"
 	// WatchdogOtherImage is the supervisor's: the upgrade began in another SONiC
-	// image, and only that one can end it. The detail names it.
+	// image, may have installed something there, and only that one can end it. The
+	// detail names it.
 	WatchdogOtherImage = "OtherImage"
 )
 
@@ -72,7 +73,7 @@ func (s *Switchlet) syncWatchdogState(ctx context.Context) (*WatchdogState, erro
 
 func watchdogMessage(wd *WatchdogState) string {
 	if wd.Reason == WatchdogOtherImage {
-		return truncate("the switch runs another SONiC image than the one in which this upgrade began. Nothing is installed here, and no configuration is applied if the new watchdog was installed there already ("+wd.Detail+")", 1024)
+		return truncate("the switch runs another SONiC image than the one in which this upgrade began, and the new watchdog may be installed there. Nothing is installed here, and no configuration is applied until the upgrade has ended ("+wd.Detail+")", 1024)
 	}
 	message := ""
 	switch wd.Phase {
