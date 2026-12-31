@@ -919,10 +919,12 @@ issue a request, create a `SwitchCommand` or touch another switch's.
      kubectl -n sonic-switches get rolebindings -o wide | grep -w alice
      ```
 
-     Leave a RoleBinding whose role exists, whatever the name of the binding. Only if it
-     names a ClusterRole that `kubectl get clusterroles` does not show, such as
+     This step and the next are only about a RoleBinding to the editor or viewer role. For
+     the reboot, release and claim roles, see the next entry of this list. Leave a
+     RoleBinding to the editor or viewer role if that role exists, whatever the name of the
+     binding. Only if it names a ClusterRole that `kubectl get clusterroles` does not show,
      `switchcommand-editor-role` or `switchcommand-viewer-role` from the docs of
-     `v0.2.0-beta.3`, delete the RoleBinding by its name. It granted nothing:
+     `v0.2.0-beta.3`, delete that RoleBinding by its name. It granted nothing:
 
      ```sh
      kubectl -n sonic-switches delete rolebinding alice-switchcommand-editor
@@ -935,10 +937,11 @@ issue a request, create a `SwitchCommand` or touch another switch's.
        [Access for each command](#access-for-each-command). If the user claims VLANs or
        imports, also the one of [Access for claims](#access-for-claims) or of
        [Access for imports](#access-for-imports).
-     - **Do not apply the RoleBinding if you left one in step 2.** As printed it lets the
-       user run commands, `Reboot` included, next to a RoleBinding that only allows
-       viewing. Only if you deleted one in step 2, create it again, with the editor role or
-       the viewer role, as it was meant.
+     - **Do not apply the RoleBinding if you left a RoleBinding to the editor or viewer
+       role in step 2.** As printed it lets the user run commands, `Reboot` included, next
+       to a RoleBinding that only allows viewing. Only if you deleted a RoleBinding to the
+       editor or viewer role in step 2, create it again with the same one of the two roles:
+       the viewer role for a user who had `switchcommand-viewer-role`.
   4. Check that the ClusterRoleBindings name the roles of step 1, and that the
      RoleBindings give the user the editor or the viewer role as intended:
 
