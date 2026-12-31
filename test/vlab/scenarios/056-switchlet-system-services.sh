@@ -122,6 +122,8 @@ YAML
 # settings prints the three settings as "db=SYSLOG,DNS,ZONE running=... saved=...",
 # with several servers separated by +. For a rsyslogd that runs an older
 # configuration it adds "stale".
+# Etc/UTC is printed as UTC: they are the same zone, the image starts with the
+# first, and hostcfgd sets the second for the row the image starts with.
 settings() {
   vlab::ssh "${SL_IP}" "sudo python3 -" <<'PY' | tr -d '\r'
 import json, os, re, subprocess, time
@@ -131,6 +133,7 @@ def show(name, syslog, dns, zone): return "%s=%s,%s,%s" % (name, "+".join(sorted
 conf = open("/etc/rsyslog.conf").read()
 resolv = [l.split()[1] for l in open("/etc/resolv.conf") if l.startswith("nameserver ")]
 zone = os.path.normpath(os.path.join("/etc", os.readlink("/etc/localtime"))).split("/zoneinfo/")[-1] if os.path.islink("/etc/localtime") else "UTC"
+zone = "UTC" if zone == "Etc/UTC" else zone
 saved = json.load(open("/etc/sonic/config_db.json"))
 print(show("db", rows("SYSLOG_SERVER"), rows("DNS_NAMESERVER"), run("sonic-db-cli", "CONFIG_DB", "HGET", "DEVICE_METADATA|localhost", "timezone")),
       show("running", re.findall(r'^action\(type="omfwd" Target="([^"]+)"', conf, re.M), resolv, zone),
