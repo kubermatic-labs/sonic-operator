@@ -17,6 +17,10 @@ import (
 // refused; nothing was changed.
 var ErrReleaseRefused = errors.New("release refused")
 
+// ErrReleaseUncertain marks a release whose write failed although the records
+// may have been, or were, dropped.
+var ErrReleaseUncertain = errors.New("the network journal was not written cleanly")
+
 // NetworkKindDeleted reports whether the switch deletes the owned
 // configuration of kind when a generation drops its claim.
 func NetworkKindDeleted(kind string) bool { return NetworkDeleteRank(kind) < len(networkDeleteOrder) }
@@ -59,6 +63,11 @@ func claimKeys(state *networkJournalState) map[string][]string {
 // It refuses (ErrReleaseRefused) while another operation is unfinished, and
 // when a record that stays needs one that would go: the write paths of ACL
 // bindings and EVPN look up the records of the objects they build on.
+//
+// The journal is replaced by one rename. An error after it
+// (ErrReleaseUncertain) means that the claims are released, or may be; after any
+// other error nothing was released. A repeated release settles it: taking the
+// journal's lock syncs the directory before anything is read.
 func (m *SonicBackend) ReleaseNetworkClaims(ctx context.Context, claims []string) (map[string][]string, error) {
 	g := &networkGroup{m: m}
 	journal, unlock, err := g.lock(ctx)
@@ -102,11 +111,26 @@ func (m *SonicBackend) ReleaseNetworkClaims(ctx context.Context, claims []string
 				ErrReleaseRefused, swtypes.ClaimID(state.Records[identity].Kind, state.Records[identity].OwnerID), by)
 		}
 	}
-	state.Records = kept
-	if err := storeNetworkJournal(journal, state); err != nil {
-		return nil, fmt.Errorf("network journal update: %w", err)
+	next := *state
+	next.Records = kept
+	if err := storeNetworkJournal(journal, &next); err != nil {
+		return nil, releaseStoreError(journal, state, &next, err)
 	}
 	return released, nil
+}
+
+// releaseStoreError says what the journal holds after storing next over before
+// failed with err.
+func releaseStoreError(journal *vlanAuthorityJournal, before, next *networkJournalState, err error) error {
+	const repeat = "Check the switch's storage and issue the release again: repeating it is safe. If the switch then says that it does not hold a claim, that claim is released"
+	replaced, readErr := networkJournalReplaced(journal, before, next)
+	switch {
+	case readErr != nil:
+		return fmt.Errorf("%w: writing it failed (%w) and it cannot be read back (%w), so the claims may be released already. CONFIG_DB was not changed. %s", ErrReleaseUncertain, err, readErr, repeat)
+	case !replaced:
+		return fmt.Errorf("network journal update: %w", err)
+	}
+	return fmt.Errorf("%w: the claims are released, so the operator no longer changes or deletes their configuration, but the journal could not be synced to disk (%w), so a power loss may undo that. CONFIG_DB was not changed, and the SwitchConfig may go on naming the claims for now. %s", ErrReleaseUncertain, err, repeat)
 }
 
 // recordNeededBy returns the claim of a record in kept whose write path
