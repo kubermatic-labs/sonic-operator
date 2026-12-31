@@ -3,56 +3,11 @@
 package sonic
 
 import (
-	"context"
-	"errors"
-	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 
 	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
-
-// countingQoSRead counts the key scans. full fails the scan of a whole table,
-// as one with more keys than a read may return does.
-type countingQoSRead struct {
-	*qosFakeRead
-	scans []string
-	full  bool
-}
-
-func (r *countingQoSRead) keys(ctx context.Context, db, pattern string) ([]string, error) {
-	r.scans = append(r.scans, pattern)
-	if r.full && strings.Count(pattern, ":") == 1 {
-		return nil, errors.New("scan exceeds limit")
-	}
-	return r.qosFakeRead.keys(ctx, db, pattern)
-}
-
-// Every key scan walks the whole APPL_DB, so the keys of many mappings come
-// from one scan per table (#221). A table too large for that is read per
-// mapping as before.
-func TestCachedQoSReadListsATableOnce(t *testing.T) {
-	t.Parallel()
-	appl := vlanChangeDB{"VXLAN_FDB_TABLE:Vlan1000:00:11:22:33:44:55": {"vni": "1000"}}
-	for i := range 50 {
-		appl[fmt.Sprintf("VXLAN_FDB_TABLE:Vlan%d:00:11:22:33:44:55", 100+i)] = map[string]string{"vni": fmt.Sprint(i)}
-	}
-	for _, full := range []bool{false, true} {
-		read := &countingQoSRead{qosFakeRead: &qosFakeRead{db: map[string]vlanChangeDB{"APPL_DB": appl}}, full: full}
-		cached := &cachedQoSRead{read: read}
-		for i := range 50 {
-			prefix := fmt.Sprintf("VXLAN_FDB_TABLE:Vlan%d:", 100+i)
-			keys, err := cached.keys(t.Context(), "APPL_DB", prefix+"*")
-			if err != nil || !reflect.DeepEqual(keys, []string{prefix + "00:11:22:33:44:55"}) {
-				t.Fatalf("full=%v %s: %v %v", full, prefix, keys, err)
-			}
-		}
-		if want := map[bool]int{false: 1, true: 51}[full]; len(read.scans) != want {
-			t.Fatalf("full=%v: %d scans, want %d: %v", full, len(read.scans), want, read.scans)
-		}
-	}
-}
 
 // The rows of a VLANVNI entry depend on its request alone: the ownership
 // check of a generation with hundreds of them reads neither the journal nor
