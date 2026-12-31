@@ -795,9 +795,11 @@ peers to `Up` again. This applies to:
   peer;
 - a change to `bgp`, such as `prefixes`, while a peer of the instance is
   enabled;
-- a first `SwitchEVPN` in state `Up`, or a new L2VNI once EVPN is advertised,
-  while any BGP peer is enabled. A new L2VNI must also be one of the mappings
-  that the advertisement was applied with.
+- a first `SwitchEVPN` in state `Up` while any BGP peer is enabled;
+- another set of L2VNIs once EVPN is advertised, while any BGP or EVPN peer is
+  enabled. Here the generation that changes the L2VNIs may also be the one that
+  sets the peers to `Down`: the switchlet shuts them down first and waits for
+  FRR. All peers of the switch must be `Down` in it.
 
 The SwitchConfig does not carry everything the device objects hold. The
 switchlet recovers it, or refuses the generation with reason `InvalidSpec` and
@@ -837,9 +839,18 @@ generation that still runs out of time is rolled back.
 
 **Not removed.** An EVPN advertisement, an EVPN peer or a relay that a later
 generation no longer lists stays on the switch. Set peers
-to `Down` before you remove them. Mappings added to or removed from an
-advertisement that is already applied are refused by the switchlet and the
-generation is rolled back, also while the peers are `Down`.
+to `Down` before you remove them.
+
+**Changed L2VNIs.** L2VNIs are added to and removed from an applied
+advertisement while every peer is `Down`. Only rows that the switchlet wrote are
+removed. An L2VNI on the switch that the operator did not create, or one that
+was there before the operator managed it and would have to go, refuses the
+change; the message names the row. To change the VNI, RD or route targets of a
+VLAN, remove its L2VNI in one generation and add the new one in the next. The
+last L2VNI goes only with `evpnAdminState: Down`.
+
+A switchlet from before this change reads the journal as before. It refuses
+again to change the set that was applied last.
 
 #### Records that no switchlet wrote
 

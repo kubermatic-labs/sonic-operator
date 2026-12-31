@@ -131,13 +131,9 @@ func TestEVPNInitializationRejectsNativeActiveNeighbors(t *testing.T) {
 	}
 }
 
-// An EVPN advertisement follows the L2VNIs of the switch: a Subnet that is
-// added or deleted changes its mappings. Today the switchlet keeps the first
-// set forever, even while every peer is Down, so the generation with the
-// other set is refused and rolled back. Remove the skip with the fix, and then
-// also change step 6 of the lab scenario 054.
+// An EVPN advertisement follows the L2VNIs of the switch while every peer is
+// Down: a Subnet that is added or deleted changes its mappings.
 func TestEVPNGlobalMappingsFollowTheL2VNIs(t *testing.T) {
-	t.Skip("known bug (issue 61): the switchlet refuses every change of an applied EVPN mapping set")
 	both := evpnInitializationRequest(t)
 	var spec evpnGlobalSpec
 	if err := json.Unmarshal(both.Spec, &spec); err != nil {

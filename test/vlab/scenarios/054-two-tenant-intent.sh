@@ -23,12 +23,11 @@
 #    tenant sees them, on neither switch.
 # 5. Tenant b is deleted: its ports leave its VLAN on both switches, its frames
 #    reach nothing any more, and tenant a still works in both directions.
-# 6. KNOWN BUG, asserted as it is today: the L2VNI of tenant b does not leave the
-#    switches. A switchlet refuses every change of the mappings of an applied
-#    EVPN advertisement, so the generation without it is rolled back, and with
-#    it every later change of the switch waits. Tenant a still works after the
-#    rollback. Once TestEVPNGlobalMappingsFollowTheL2VNIs passes, this step has to
-#    become: the generation is applied, and no row of the VNI is left.
+# 6. The L2VNI of tenant b goes. While the peers are Up, the generation without
+#    it is refused, names the peers and changes nothing, and tenant a still works.
+#    Once the peers are set Down, it is applied, and no row of the VNI is left,
+#    neither running nor saved nor in FRR. The peers are set Up again, and tenant
+#    a works in both directions.
 #
 # On a SONiC release whose EVPN consumers the switchlet does not know (every one
 # but 202511), step 3 is instead: the generation is refused, no VXLAN row is left,
@@ -484,17 +483,16 @@ for s in "${SWITCHES[@]}"; do
   vlab::log "5. ${s}: ${TENANT_PORT[${s} ${B}]} left the VLAN of ${B}, running and saved"
 done
 
-# 6. The known bug: the generation without tenant b's L2VNI is refused.
+# 6. The L2VNI of tenant b goes: refused while the peers are Up.
 # shellcheck disable=SC2329 # called by vlab::wait_for
 b_refused() { has_tenants "$1" "${A}" && refused "$1"; }
 for s in "${SWITCHES[@]}"; do
   vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 5 "${s}: the refusal of the generation without ${B}" b_refused "${s}" ||
-    fail "${s}: the generation without ${B} is not refused (applied generation $(sc "${s}" '{.status.appliedGeneration}') of $(sc "${s}" '{.metadata.generation}')). If it was applied, the known bug is fixed: change step 6 to check that nothing of VNI ${VNI[${B}]} is left"
-  [[ "$(configured "${s}")" == *"EVPN"* ]] || fail "${s}: refused for another reason than the EVPN mappings: $(configured "${s}")"
-  # Nothing of the refused generation stays, neither running nor saved.
+    fail "${s}: the generation without ${B} is not refused while the peers are Up (applied generation $(sc "${s}" '{.status.appliedGeneration}') of $(sc "${s}" '{.metadata.generation}'))"
+  [[ "$(configured "${s}")" == *"BGP_NEIGHBOR|default|${LINK[${PEER[${s}]}]}"* ]] || fail "${s}: the refusal does not name the peer: $(configured "${s}")"
   [[ "$(cdb "${s}" "KEYS 'VXLAN_TUNNEL_MAP|*'" | sed 's/^VXLAN_TUNNEL_MAP|//' | sort)" == "${both_mappings}" && "$(mappings "${s}")" == "${both_mappings}" ]] ||
-    fail "${s}: the refused generation was not rolled back completely: $(cdb "${s}" "KEYS 'VXLAN_TUNNEL_MAP|*'" | paste -sd' ')"
-  vlab::log "6. ${s}: KNOWN BUG: VNI ${VNI[${B}]} stays, without ports: $(configured "${s}")"
+    fail "${s}: the refused generation changed the mappings: $(cdb "${s}" "KEYS 'VXLAN_TUNNEL_MAP|*'" | paste -sd' ')"
+  vlab::log "6. ${s}: refused while the peers are Up: $(configured "${s}")"
 done
 for s in "${SWITCHES[@]}"; do
   probe "${s}" "${B}"
@@ -505,4 +503,38 @@ done
 overlay_up 5 "${A}"
 forwards 5 "${A}"
 
-vlab::log "PASS: two tenants from intent objects alone on ${LEAF} and ${SPINE}: each forwards between the switches and only in its own VNI; a deleted tenant loses its ports and its traffic and leaves the other one working. Known bug: its empty VNI stays on the switches"
+# 6. Applied with the peers Down, in one generation.
+peers_admin() { # Up|Down
+  local s k
+  for s in "${SWITCHES[@]}"; do
+    for k in switchevpnpeer switchbgppeer; do
+      kubectl patch "${k}" "${P}-${s}" --type=merge -p "{\"spec\":{\"adminState\":\"$1\"}}" >/dev/null
+    done
+  done
+}
+# shellcheck disable=SC2329 # called by vlab::wait_for
+only_a() { # SWITCH Up|Down: the newest generation has only tenant a and these peers, and is applied
+  kubectl get switchconfig -n "${SL_NAMESPACE}" "$(vlab::object_name "$1")" -o json 2>/dev/null | jq -e --arg state "$2" --argjson vlan "${VLAN[${A}]}" '
+    .status.appliedGeneration == .metadata.generation and [.spec.vlans[]? | select(.l2vni) | .id] == [$vlan] and
+    [.spec.bgpPeers[]?.adminState] == [$state] and [.spec.evpnPeers[]?.adminState] == [$state]' >/dev/null
+}
+a_mapping="${TUNNEL}|map_${VNI[${A}]}_Vlan${VLAN[${A}]}"
+peers_admin Down
+for s in "${SWITCHES[@]}"; do
+  vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 5 "${s}: the generation without ${B}" only_a "${s}" Down ||
+    fail "${s}: the generation without the L2VNI of ${B} is not applied with the peers Down: $(configured "${s}")"
+  [[ "$(cdb "${s}" "KEYS 'VXLAN_TUNNEL_MAP|*'")" == "VXLAN_TUNNEL_MAP|${a_mapping}" && "$(mappings "${s}")" == "${a_mapping}" ]] ||
+    fail "${s}: other mappings than that of ${A}: running $(cdb "${s}" "KEYS 'VXLAN_TUNNEL_MAP|*'" | paste -sd' '), saved $(mappings "${s}" | paste -sd' ')"
+  [[ -z "$(cdb "${s}" "KEYS 'BGP_GLOBALS_EVPN_VNI|*|${VNI[${B}]}'")$(cdb "${s}" "KEYS 'BGP_GLOBALS_EVPN_VNI_RT|*|${VNI[${B}]}|*'")" ]] || fail "${s}: BGP rows of VNI ${VNI[${B}]} are left"
+  frr="$(vtysh_on "${s}" "show running-config")" && [[ "${frr}" == *"advertise-all-vni"* ]] || fail "${s}: cannot read FRR's configuration"
+  if grep -qE "^ *vni ${VNI[${B}]}\$" <<<"${frr}"; then fail "${s}: FRR still has VNI ${VNI[${B}]}"; fi
+  vlab::log "6. ${s}: VNI ${VNI[${B}]} is gone, running and saved"
+done
+peers_admin Up
+for s in "${SWITCHES[@]}"; do
+  vlab::wait_for "${VLAB_CONVERGE_TIMEOUT}" 5 "${s}: the peers Up" only_a "${s}" Up || fail "${s}: the generation with the peers Up is not applied: $(configured "${s}")"
+done
+overlay_up 6 "${A}"
+forwards 6 "${A}"
+
+vlab::log "PASS: two tenants from intent objects alone on ${LEAF} and ${SPINE}: each forwards between the switches and only in its own VNI; a deleted tenant loses its ports and its traffic, its VNI goes while the peers are Down, and the other one works"
