@@ -33,8 +33,14 @@
 # but 202511), step 3 is instead: the generation is refused, no VXLAN row is left,
 # the Subnets report Applied=False, and the scenario ends.
 #
+# The tenants' ports are the last two of each switch. The lab connects nothing to
+# them and gives the VM no network card for them, so SONiC reports them as down.
+# The kernel's devices of these ports have a carrier all the same, and the bridge
+# forwards on them. That is checked before anything is changed.
+#
 # What it does not show: the client container sends nothing here, the frames are
-# made on the switches (frames.py). The lab has one leaf in CI, so the second
+# made on the switches (frames.py), and a frame "leaves" a port when the bridge
+# hands it to the port's device. The lab has one leaf in CI, so the second
 # VTEP is the spine. Routing, a gateway and hardware forwarding are not tested.
 #
 # At the end, also on failure, the objects are deleted, the config_db.json from
@@ -114,7 +120,7 @@ dump() {
       vlab::log "${s}: ${c}"
       vtysh_on "${s}" "${c}" >&2 || true
     done
-    on "${s}" "ip route; ip -br link; ip -d link show type vxlan; sudo bridge vlan; sudo bridge fdb | grep -E '${TUNNEL}|02:56:'" >&2 || true
+    on "${s}" "ip route; ip -br link; ip -d link show type vxlan; sudo bridge link; sudo bridge vlan; sudo bridge fdb | grep -E '${TUNNEL}|02:56:'" >&2 || true
   done
 }
 fail() {
@@ -186,6 +192,18 @@ delete_objects() {
 }
 daemon_runs() { grep -qE "^$2 +RUNNING" <<<"$(on "$1" "docker exec bgp supervisorctl status" 2>/dev/null)"; } # SWITCH DAEMON
 port_up() { [[ "$(on "$1" "sonic-db-cli APPL_DB HGET 'PORT_TABLE:$2' oper_status")" == up ]]; }              # SWITCH PORT
+# tenant_ports_usable SWITCH: the kernel forwards on the tenants' ports, and
+# frames.py can use them. SONiC's oper_status says down (see the header).
+tenant_ports_usable() {
+  vlab::ssh "${IP[$1]}" "sudo timeout 60 python3 - check ${TENANT_PORT[$1 ${A}]} ${TENANT_PORT[$1 ${B}]}" <"${VLAB_DIR}/frames.py"
+}
+# port_users SWITCH PORT: what already has PORT as a member or, in the cluster,
+# as a routed port. The lab's addresses on it are taken away in step 1.
+port_users() {
+  cdb "$1" "KEYS '*_MEMBER|*|$2'"
+  kubectl get switchvlan,switchportchannel,switchl3interface -o json | jq -r --arg s "$1" --arg p "$2" '
+    .items[] | select(.spec.switchRef.name == $s and ([.spec | .. | strings] | index($p))) | "\(.kind)/\(.metadata.name)"'
+}
 # shellcheck disable=SC2329 # called by vlab::wait_for
 settled() { # SWITCH: the newest generation is applied and has no overlay
   local g
@@ -228,18 +246,22 @@ trap cleanup EXIT
 objects_gone || vlab::die "objects of ${P} exist before the scenario"
 for s in "${SWITCHES[@]}"; do
   sl::use "${s}"
-  # The last two ports that are up have no lab link; the first three may have.
+  # The link between the switches is on the first port. The last two ports have no
+  # lab link in either topology, as in 058.
   mapfile -t ports < <(cdb "${s}" "KEYS 'PORT|Ethernet*'" | sed 's/^PORT|//' | sort -V)
   PORT["${s}"]="${ports[0]:-}"
   [[ -n "${PORT[${s}]}" ]] || vlab::die "${s}: no front-panel port"
-  free=()
-  for p in $(printf '%s\n' "${ports[@]:3}" | sort -rV); do
-    ((${#free[@]} < 2)) || break
-    if port_up "${s}" "${p}"; then free+=("${p}"); fi
+  port_up "${s}" "${PORT[${s}]}" || vlab::die "${s}: ${PORT[${s}]}, the link between the switches, is not up"
+  # The first three may have a lab link.
+  ((${#ports[@]} >= 5)) || vlab::die "${s}: fewer than two front-panel ports without a lab link"
+  TENANT_PORT["${s} ${A}"]="${ports[-2]}"
+  TENANT_PORT["${s} ${B}"]="${ports[-1]}"
+  for p in "${ports[@]: -2}"; do
+    users="$(port_users "${s}" "${p}")" || vlab::die "${s}: cannot tell what uses ${p}"
+    [[ -z "${users}" ]] || vlab::die "${s}: ${p} is in use before the scenario: $(paste -sd' ' <<<"${users}")"
   done
-  ((${#free[@]} == 2)) || vlab::die "${s}: fewer than two free front-panel ports are up"
-  TENANT_PORT["${s} ${A}"]="${free[1]}"
-  TENANT_PORT["${s} ${B}"]="${free[0]}"
+  tenant_ports_usable "${s}" || vlab::die "${s}: test frames cannot use ${ports[-2]} and ${ports[-1]}"
+  vlab::log "${s}: ${ports[-2]} and ${ports[-1]} are free and usable in the kernel, SONiC says $(on "${s}" "sonic-db-cli APPL_DB HGET 'PORT_TABLE:${ports[-1]}' oper_status")"
   [[ "$(on "${s}" "sudo test -e ${BACKUP} && echo yes || echo no")" == no ]] ||
     vlab::die "${s}: ${BACKUP} is left from an earlier run that could not restore the switch; restore it first"
   [[ -z "$(sc "${s}" '{.spec.bgp[*].localASN}{.spec.vxlan.tunnelName}')" ]] || vlab::die "${s}: its SwitchConfig has BGP or VXLAN before the scenario"
@@ -260,9 +282,8 @@ for s in "${SWITCHES[@]}"; do
   vlab::wait_for 300 10 "frrcfgd on ${s}" daemon_runs "${s}" frrcfgd || vlab::die "${s}: bgp does not run frrcfgd in unified mode"
 done
 for s in "${SWITCHES[@]}"; do
-  for p in "${PORT[${s}]}" "${TENANT_PORT[${s} ${A}]}" "${TENANT_PORT[${s} ${B}]}"; do
-    vlab::wait_for 180 5 "${s}: ${p} up" port_up "${s}" "${p}" || vlab::die "${s}: ${p} is not up after the reload"
-  done
+  vlab::wait_for 180 5 "${s}: ${PORT[${s}]} up" port_up "${s}" "${PORT[${s}]}" || vlab::die "${s}: ${PORT[${s}]} is not up after the reload"
+  vlab::wait_for 180 5 "${s}: the tenants' ports up in the kernel" tenant_ports_usable "${s}" || vlab::die "${s}: the tenants' ports are not usable after the reload"
   # The tenants' ports are routed ports in the lab, which cannot be VLAN members.
   # The configuration that is put back at the end has their addresses again.
   for p in "${TENANT_PORT[${s} ${A}]}" "${TENANT_PORT[${s} ${B}]}"; do
