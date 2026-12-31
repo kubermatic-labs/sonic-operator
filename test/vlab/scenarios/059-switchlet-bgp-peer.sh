@@ -30,8 +30,8 @@
 #    none): BFD comes up and the BGP session is never lost. The leaf refuses to
 #    turn it off while BFD is up, and the session stays.
 # 5. The spine drops all packets of the session while the link stays up. The
-#    leaf's session ends because of BFD, long before the hold time, and comes
-#    back with the packets.
+#    leaf's session ends because of BFD within 10 s, measured on the switches,
+#    where the hold time is 180 s, and comes back with the packets.
 # 6. BFD is turned off as documented: the peer Down, BFD off, the peer Up. Then
 #    the spine turns it off too, which the new session survives.
 #
@@ -91,6 +91,10 @@ dump() {
   vtysh_on "${SL_IP}" "show running-config" >&2 || true
   vtysh_on "${SL_IP}" "show bgp summary" >&2 || true
   vtysh_on "${SPINE_IP}" "show bgp summary" >&2 || true
+  # Why and how long ago the session was reset, and since when BFD is up or
+  # down, on both ends.
+  vtysh_on "${SL_IP}" "show bgp neighbors ${SPINE_ADDR}" "show bfd peers" >&2 || true
+  vtysh_on "${SPINE_IP}" "show bgp neighbors ${LEAF_ADDR}" "show bfd peers" >&2 || true
 }
 fail() {
   dump
@@ -118,13 +122,14 @@ remove_base() { # the lab's switches have no base configuration
 port_up() { [[ "$(vlab::ssh "${SL_IP}" "sonic-db-cli APPL_DB HGET 'PORT_TABLE:${port}' oper_status" </dev/null | tr -d '\r')" == up ]]; }
 
 # rule on|off|gone: the spine drops the packets of the session in both
-# directions, no longer does, or has no such rule.
+# directions, no longer does, or has no such rule. "on" sets both rules at
+# once and prints the spine's uptime in seconds before and after that.
 rule() {
   local cmd
   case "$1" in
-  on) cmd="iptables -I INPUT -s ${LEAF_ADDR} -j DROP && iptables -I OUTPUT -d ${LEAF_ADDR} -j DROP" ;;
-  off) cmd="while iptables -D INPUT -s ${LEAF_ADDR} -j DROP 2>/dev/null; do :; done; while iptables -D OUTPUT -d ${LEAF_ADDR} -j DROP 2>/dev/null; do :; done" ;;
-  gone) cmd="rules=\$(iptables -S) && ! grep -qF -- '${LEAF_ADDR}/32 -j DROP' <<<\"\${rules}\"" ;;
+  on) cmd="read -r before _ </proc/uptime; printf '%s\n' '*filter' '-I INPUT -s ${LEAF_ADDR} -j DROP' '-I OUTPUT -d ${LEAF_ADDR} -j DROP' COMMIT | iptables-restore -w 10 --noflush && read -r after _ </proc/uptime && echo \"\${before%.*} \${after%.*}\"" ;;
+  off) cmd="while iptables -w 10 -D INPUT -s ${LEAF_ADDR} -j DROP 2>/dev/null; do :; done; while iptables -w 10 -D OUTPUT -d ${LEAF_ADDR} -j DROP 2>/dev/null; do :; done" ;;
+  gone) cmd="rules=\$(iptables -w 10 -S) && ! grep -qF -- '${LEAF_ADDR}/32 -j DROP' <<<\"\${rules}\"" ;;
   esac
   vlab::ssh "${SPINE_IP}" "sudo bash -c $(printf '%q' "${cmd}")" </dev/null
 }
@@ -379,16 +384,43 @@ vlab::log "4. ${SL_SW}: turning BFD off while it is up is refused, the session w
 hold="$(neighbor '.bgpTimerHoldTimeMsecs / 1000 | floor')"
 [[ "${hold}" =~ ^[1-9][0-9]*$ ]] || fail "${SL_SW}: the hold time cannot be read: '${hold}'"
 ended() { local s; s="$(neighbor .bgpState)"; [[ -n "${s}" && "${s}" != null && "${s}" != Established ]]; }
+# bfd_reset: BFD on the leaf ended the last session. FRR 10.7 says so. FRR
+# 10.4 only says that it sent a notification, which it also does when the hold
+# timer expires (0400), and has the cause in the code: 060A is Cease/BFD Down.
+bfd_reset() {
+  [[ "$(neighbor '"\(.lastResetDueTo)/\(.lastErrorCodeSubcode)"')" =~ ^(BFD\ down\ initiated/.*|BGP\ Notification\ send/060A)$ ]]
+}
+# took prints at most how many seconds after the cut the session ended. Both
+# are ages on the switch where it happened, so the time that the scenario's own
+# commands take does not count. The spine's age is read last: a slow read can
+# only make the result larger, and the smallest of five counts.
+took() {
+  local reset now best=""
+  for _ in 1 2 3 4 5; do
+    reset="$(neighbor '.lastResetTimerMsecs / 1000 | floor')"
+    now="$(vlab::ssh "${SPINE_IP}" "cut -d. -f1 /proc/uptime" </dev/null | tr -d '\r')"
+    [[ "${reset}" =~ ^[0-9]+$ && "${now}" =~ ^[0-9]+$ ]] || continue
+    [[ -n "${best}" ]] && ((now - cut_at - reset >= best)) || best=$((now - cut_at - reset))
+  done
+  echo "${best}"
+}
+same_session "the wait for the cut"
 spine_blocked=yes
 started=${SECONDS}
-rule on || fail "${SPINE}: cannot drop the packets of ${LEAF_ADDR}"
+cut="$(rule on | tr -d '\r')" || fail "${SPINE}: cannot drop the packets of ${LEAF_ADDR}"
+[[ "${cut}" =~ ^([0-9]+)\ ([0-9]+)$ ]] || fail "${SPINE}: no time of the cut: '${cut}'"
+cut_at="${BASH_REMATCH[2]}"
+vlab::log "5. ${SPINE}: drops the packets of ${LEAF_ADDR}; the command took $((SECONDS - started)) s, $((BASH_REMATCH[2] - BASH_REMATCH[1])) s of it for the rules"
 vlab::wait_for "$((hold + 30))" 1 "the session to end" ended || fail "${SL_SW}: the session does not end"
-elapsed=$((SECONDS - started))
-reason="$(neighbor .lastResetDueTo)"
+elapsed="$(took)"
+reason="$(neighbor '"\(.lastResetDueTo), \(.lastNotificationReason // "no notification")"')"
 port_up || fail "${SL_SW}: ${port} went down; the scenario proves nothing about BFD"
-[[ "${reason}" == *BFD* ]] || fail "${SL_SW}: the session ended after ${elapsed} s because of '${reason}', not of BFD"
-((elapsed * 2 < hold)) || fail "${SL_SW}: the session ended after ${elapsed} s, the hold time is ${hold} s"
-vlab::log "5. ${SL_SW}: the session ended within ${elapsed} s (${reason}), ${port} is up and the hold time is ${hold} s"
+[[ -n "${elapsed}" ]] || fail "${SL_SW}: the time of the reset cannot be read"
+bfd_reset || fail "${SL_SW}: the session ended ${elapsed} s after the cut because of '${reason}', not of BFD"
+# BFD needs about 1 s; both ages are whole seconds.
+((elapsed >= -2 && elapsed <= 10)) || fail "${SL_SW}: the session ended ${elapsed} s after the cut, not within 10 s"
+((hold >= 30)) || fail "${SL_SW}: the hold time is ${hold} s, too short to tell it from BFD"
+vlab::log "5. ${SL_SW}: the session ended at most ${elapsed} s after the cut (${reason}), ${port} is up and the hold time is ${hold} s"
 rule off
 rule gone || fail "${SPINE}: the packet filter is still there"
 spine_blocked=""
@@ -406,4 +438,4 @@ spine_bfd "no "
 sleep 10
 same_session "BFD off on the spine"
 
-vlab::log "PASS: ${SL_SW}: its ZTP script set FRR mode Unified; the first generation of its switchlet created the BGP peer ${SPINE_ADDR} with its policy and enabled it, and the session to ${SPINE} is established. BFD was turned on without losing it, and ended it within ${elapsed} s when no packet passed"
+vlab::log "PASS: ${SL_SW}: its ZTP script set FRR mode Unified; the first generation of its switchlet created the BGP peer ${SPINE_ADDR} with its policy and enabled it, and the session to ${SPINE} is established. BFD was turned on without losing it, and ended it at most ${elapsed} s after packets stopped passing"
