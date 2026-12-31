@@ -19,6 +19,7 @@ The ordinary BGP and relay backend never restarts SONiC, replaces `frr.conf`, ch
 | Explicit prefixes | `BGP_GLOBALS_AF_NETWORK|<vrf>|ipv4_unicast\|ipv6_unicast|<prefix>`, `backdoor=false`. Canonical networks only, no redistribution. An empty list originates nothing. FRR only originates a network if a matching route exists. |
 | Export filters | `PREFIX_SET.mode=IPv4\|IPv6` and `PREFIX.action=permit\|deny`. Exact permits for the requested prefixes, followed by deny-all at sequence 4294967295. Names are `SONIC_OPERATOR_<VRF hash>_<AF>`. |
 | Peers | `BGP_NEIGHBOR|<vrf>|<IP>`: `asn`, optional `local_addr`, `admin_status`. IPv4 or IPv6 transport. Default admin state is Down. |
+| Peer BFD | `BGP_NEIGHBOR|<vrf>|<IP>`: `bfd=true\|false`, only if the peer has `bfd`. On or off, with the default timers (300 ms, 3 packets). With `bfd=true` also `keepalive` and `holdtime`, if the peer has neither. See [BFD](#bfd). |
 | Peer password | Not supported: SONiC does not pass it on to FRR. See [BGP passwords](switchlet.md#bgp-passwords). |
 | Peer address families | `BGP_NEIGHBOR_AF|<vrf>|<IP>|ipv4_unicast\|ipv6_unicast`: `admin_status=up`, `prefix_list_out`, `send_default_route=false`. One or both unicast AFs, independent of the transport family. |
 | Prefix limit | Per-AF `max_prefix_limit`, default 1000 and nonzero, with `max_prefix_warning_threshold=100`. An existing warning-only or automatic-restart policy is rejected. |
@@ -45,7 +46,7 @@ Rules for policy changes:
 - Global BGP policy changes require all CONFIG_DB peers to be Down, no dynamic groups, **and** all runtime neighbors in the target instance to be shut down in FRR. Runtime-only neighbors count too.
 - Peer policy writes also check actual FRR shutdown.
 - You cannot shut down an Up peer and edit its policy in the same request.
-- A change to the policy of a peer that is already enabled is refused: set it to `Down` in a generation of its own first.
+- A change to the policy of a peer that is already enabled is refused: set it to `Down` in a generation of its own first. The only exception is [`bfd`](#bfd).
 
 ```yaml
 # SwitchBGP spec (switchRef and managementPolicy omitted)
@@ -65,6 +66,72 @@ addressFamilies: [ipv4Unicast, ipv6Unicast]
 adminState: Down
 maxPrefixes: 1000
 ```
+
+## BFD
+
+BFD notices within about a second that the path to a neighbor is broken,
+also if the link stays up. Without it, the BGP session ends only when the hold
+time is over.
+
+```yaml
+# SwitchBGPPeer spec
+bfd:
+  enabled: true
+```
+
+| `bfd` | Effect |
+| --- | --- |
+| `enabled: true` | FRR runs BFD for the peer. |
+| `enabled: false` | BFD is off. |
+| left out | BFD that somebody else configured on the switch stays. BFD that this object turned on is turned off. |
+
+The BFD timers are the defaults of FRR and cannot be set. BFD for static routes is not supported.
+
+BFD needs unified FRR mode, as every `SwitchBGPPeer` does, and a running `bfdd` in the `bgp` container, which SONiC 202511 and 202611 start in that mode. The switchlet refuses to turn BFD on without it.
+
+**Upgrade the switchlet first.** An older one does not report the capability `bgp-peer-bfd` in `SwitchConfig.status.driver.capabilities`. The operator then leaves `bfd` out of the `SwitchConfig`. The peer itself stays, and its `SwitchBGPPeer` reports `Ready=False` with reason `BFDNotSupportedBySwitchlet`. Do not downgrade the switchlet once it applied `bfd`: the older version does not know the field in its network journal, refuses the journal and applies no network configuration. Removing `bfd` first does not help, because the record keeps the field until the peer is deleted.
+
+### The hold time of the peer
+
+The FRR of SONiC 202511 (10.4.1) ends the BGP session only 30 s after BFD failed, unless the peer has a hold time of its own. The default hold time does not count. With BFD on, the switchlet therefore also writes `keepalive` and `holdtime` to `BGP_NEIGHBOR|<vrf>|<IP>`: those of the BGP instance (`BGP_GLOBALS|<vrf>`), or 60 and 180, the defaults. These are the timers the peer uses anyway, so the running session is neither reset nor changed. If FRR uses others, the switchlet refuses and names them.
+
+- The peer keeps these timers while BFD is on, also if those of the BGP instance change later.
+- The switchlet removes them when BFD is turned off.
+- Timers that somebody else set on the peer are never changed or removed. With a hold time of 3 or more, BFD works with them.
+- BFD is refused, and nothing is written, if somebody else set the hold time of the peer or of the BGP instance to 0, or set only one of the peer's two fields: FRR would act on BFD 30 s late. Set both fields on the switch, with a hold time of at least 3, or remove both.
+- If somebody changed the timers that the switchlet wrote, it refuses further changes to the peer until both are set back or removed.
+
+The neighbor needs the same on its side. If it runs FRR 10.4 and is not managed by this operator, set its timers yourself, for example `neighbor <IP> timers 60 180`. Otherwise it keeps the routes for 30 s after BFD failed.
+
+### Turning BFD on
+
+This works on a running session, and the session stays up:
+
+1. Turn it on on one side. BFD waits for the neighbor and does not touch the BGP session.
+2. Turn it on on the other side. BFD comes up. From now on the BGP session ends when BFD fails.
+
+`bfd` must be the only change to an enabled peer in its generation. If the new generation cannot be confirmed and is rolled back after BFD came up, the neighbor ends the BGP session once, for the reason below. It then comes back without BFD.
+
+### Turning BFD off
+
+::: warning
+While BFD is up, FRR cannot turn it off without ending the BGP session: it reports BFD as down to the neighbor, and the neighbor resets the session. This holds for the FRR of SONiC 202511 (10.4.1) and 202611 (10.7.1).
+:::
+
+The switchlet therefore refuses `enabled: false`, and leaving `bfd` out, for an enabled peer whose BFD session is not down. The generation is rolled back and the session stays. Plan a short interruption:
+
+1. Set the peer to `adminState: Down` and wait until the generation is applied.
+2. Set `bfd.enabled: false` and wait again.
+3. Set the peer to `adminState: Up`.
+4. Turn BFD off on the other side. That needs no interruption any more.
+
+If BFD is down on an enabled peer, for example because the neighbor never had it, `enabled: false` is applied to the running session.
+
+### Seeing the state
+
+`RuntimeVerified` covers that FRR has BFD configured and `bfdd` runs, not that the BFD session is up: that needs the neighbor too. `kubectl sonic diff` shows the session as `bfdState` in the observed peer. The status of the `SwitchBGPPeer` does not have it, as it does not have the state of the BGP session. On the switch, use `docker exec bgp vtysh -c "show bfd peers"`.
+
+BFD on SONiC runs in software in the `bgp` container. How much CPU time many sessions take on a slow switch is not measured.
 
 ### Validation rules
 
@@ -150,6 +217,7 @@ All read-only commands are fixed. No request field is passed into argv, and no s
 docker exec bgp supervisorctl status
 docker exec bgp vtysh -c "show running-config"
 docker exec bgp vtysh -c "show bgp vrf all summary json"
+docker exec bgp vtysh -c "show bfd peers json"
 docker exec dhcp_relay ps -eo args=
 docker inspect --format <fixed identity JSON template> dhcp_relay
 docker exec dhcp_relay cat /etc/supervisor/conf.d/docker-dhcp-relay.supervisord.conf

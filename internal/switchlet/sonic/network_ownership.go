@@ -113,6 +113,9 @@ func (m *SonicBackend) NetworkPlannedKeys(ctx context.Context, r *swtypes.Networ
 	if r.Kind == networkKindVLAN {
 		return networkVLANPlannedKeys(state, r)
 	}
+	if r, err = withRecordedBFD(r, state.Records[identity]); err != nil {
+		return nil, err
+	}
 	db, _, err := m.vlanChangeSnapshot(ctx)
 	if err != nil {
 		return nil, err
