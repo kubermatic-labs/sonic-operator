@@ -30,7 +30,9 @@ type servicesSwitch struct {
 	// leases are the servers from DHCP, in effect without static ones.
 	leases, search []string
 	nameservers    []string
-	zone           string
+	// head are the servers in resolv.conf.d/head, which are always used.
+	head []string
+	zone string
 	// hostcfgd is whether it reacts; broken units do nothing when restarted.
 	hostcfgd bool
 	broken   []string
@@ -84,6 +86,7 @@ func (s *servicesSwitch) renderDNS() {
 	if s.nameservers = slices.Sorted(maps.Keys(s.db[dnsTable])); len(s.nameservers) == 0 {
 		s.nameservers = append([]string{}, s.leases...)
 	}
+	s.nameservers = append(append([]string{}, s.head...), s.nameservers...)
 }
 
 func (s *servicesSwitch) render() { s.renderSyslog(); s.renderDNS() }
@@ -352,7 +355,7 @@ func TestServicesFirstClaimRefusesForeignSettings(t *testing.T) {
 		},
 		"a DNS server set by hand": {
 			change: func(s *servicesSwitch) { s.nameservers = []string{"192.0.2.97"} },
-			want:   force, names: []string{"/etc/resolv.conf 192.0.2.97"},
+			want:   force, names: []string{"/etc/resolv.conf 192.0.2.97", "/etc/resolvconf/resolv.conf.d", "systemctl restart resolv-config"},
 		},
 		"another time zone":         {db: Database{metadataTable: {"localhost": {"timezone": "Asia/Tokyo"}}}, want: zone, names: []string{"DEVICE_METADATA|localhost (timezone)"}},
 		"another running time zone": {change: func(s *servicesSwitch) { s.zone = "Asia/Tokyo" }, want: zone, names: []string{"the running time zone Asia/Tokyo"}},
@@ -376,6 +379,35 @@ func TestServicesFirstClaimRefusesForeignSettings(t *testing.T) {
 				t.Error("the refused claim changed the switch")
 			}
 		})
+	}
+}
+
+// A server in resolvconf's head file stays in use next to the static ones. It
+// is refused, can be declared, and has to be removed from the file before it
+// can be replaced: the message says so in either case.
+func TestServicesDNSServerInResolvconfHead(t *testing.T) {
+	s := newServicesSwitch(t, nil)
+	s.head, s.leases = []string{"192.0.2.8"}, []string{"198.51.100.53"}
+	s.render()
+	before := s.running(t)
+	request := func(revision, server string) Request {
+		q := servicesRequest(System{DNS: &DNS{Servers: []string{server}, ReplaceDHCP: true}})
+		q.Revision = revision
+		return q
+	}
+	if _, err := s.ensure(t, request("1", "192.0.2.53")); !errors.Is(err, ErrForeign) || !strings.Contains(err.Error(), "192.0.2.8") || strings.Contains(err.Error(), "198.51.100.53") || s.running(t) != before {
+		t.Fatalf("not refused: %v", err)
+	}
+	if out, err := s.ensure(t, request("2", "192.0.2.8")); err != nil || !out.RuntimeVerified {
+		t.Fatalf("declaring it: %+v %v", out, err)
+	}
+	if _, err := s.ensure(t, request("3", "192.0.2.53")); !errors.Is(err, ErrServices) || !strings.Contains(err.Error(), "/etc/resolvconf/resolv.conf.d") {
+		t.Fatalf("replacing it while the file has it: %v", err)
+	}
+	s.head = nil
+	s.render()
+	if out, err := s.ensure(t, request("4", "192.0.2.53")); err != nil || !out.RuntimeVerified || !slices.Equal(s.nameservers, []string{"192.0.2.53"}) {
+		t.Fatalf("after its removal: %+v %v %v", out, err, s.nameservers)
 	}
 }
 

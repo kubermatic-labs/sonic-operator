@@ -443,6 +443,17 @@ func (n *Native) admitServices(ctx context.Context, s System, db Database) error
 	return refuseRunning(s, db, state, tables)
 }
 
+// resolvconfHint says where a server in /etc/resolv.conf that is neither in
+// CONFIG_DB nor from DHCP comes from. SONiC's resolv-config lets resolvconf
+// generate the file. resolvconf copies the files head and tail of
+// resolv.conf.d into it and reads the nameservers of base and of every
+// interface file, also with static servers; resolv-config only moves those of
+// dhclient away.
+const resolvconfHint = ". /etc/resolv.conf is generated: " +
+	"`grep -rE 'nameserver|search|domain' /etc/resolvconf/resolv.conf.d /run/resolvconf/interface` on the switch shows the file that has the DNS setting. " +
+	"Remove it there and run `systemctl restart resolv-config`; if no file has it, the restart alone removes it. " +
+	"While a file has the server, the switch uses it in addition to the declared ones, so declaring it is not enough to change it later"
+
 // refuseRunning returns an ErrForeign when the first claim of a setting would
 // replace what the switch runs and CONFIG_DB does not say: servers from DHCP,
 // or set by hand in the daemon's file.
@@ -466,11 +477,15 @@ func refuseRunning(s System, db Database, state servicesState, unclaimed []strin
 			rendered = ". `systemctl restart rsyslog-config` on the switch makes /etc/rsyslog.conf follow CONFIG_DB again"
 		}
 	}
-	dhcp := 0
+	dhcp, generated := 0, ""
 	if s.DNS != nil && slices.Contains(unclaimed, dnsTable) {
+		before := len(found)
 		kept := func(v string) bool { return db[dnsTable][v] != nil || slices.Contains(s.DNS.Servers, v) }
 		missing("the DNS server in /etc/resolv.conf", state.Nameservers, func(v string) bool { return kept(v) || slices.Contains(state.DHCP, v) })
 		missing("the search domain in /etc/resolv.conf", state.Search, func(v string) bool { return slices.Contains(state.DHCPSearch, v) })
+		if len(found) > before {
+			generated = resolvconfHint
+		}
 		if !s.DNS.ReplaceDHCP {
 			byHand := len(found)
 			missing("the DNS server from DHCP", state.DHCP, kept)
@@ -492,8 +507,8 @@ func refuseRunning(s System, db Database, state servicesState, unclaimed []strin
 	}
 	return fmt.Errorf("%w: the switch runs system settings that are not the operator's and that the object would replace; none of them was changed: %s. "+
 		"To take them over, declare them in the object and change them after that generation is applied. "+
-		"To give up a setting made by hand, remove it on the switch, then change the object so that there is a new generation%s%s",
-		ErrForeign, strings.Join(found, ", "), rendered, hint)
+		"To give up a setting made by hand, remove it on the switch, then change the object so that there is a new generation%s%s%s",
+		ErrForeign, strings.Join(found, ", "), rendered, generated, hint)
 }
 
 // renderedForwarder is what SONiC renders for v on a switch with db: a server
@@ -676,7 +691,7 @@ func (n *Native) nudgeServices(ctx context.Context, parts []string, zone string)
 
 var serviceChecks = map[string]string{
 	syslogPart:   "the syslog servers (check `systemctl status rsyslog-config rsyslog` and /etc/rsyslog.conf)",
-	dnsPart:      "the DNS servers (check `systemctl status resolv-config` and /etc/resolv.conf)",
+	dnsPart:      "the DNS servers (check `systemctl status resolv-config`, and /etc/resolv.conf for a server that comes from a file in /etc/resolvconf/resolv.conf.d)",
 	timeZonePart: "the time zone (check `timedatectl`)",
 }
 
