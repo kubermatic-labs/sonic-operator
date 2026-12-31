@@ -26,6 +26,7 @@ import (
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/ceiling"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/sonic"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
 	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
@@ -35,11 +36,15 @@ type claimBackend struct {
 	*vlanOwnerBackend
 	claims map[string]int
 	fail   error // after the claims are recorded
+	before error // before they are
 }
 
 func (b *claimBackend) ClaimNetworkVLANs(ctx context.Context, claims []sonic.NetworkVLANClaim) (map[uint32][]string, error) {
 	if err := b.guard(ctx); err != nil {
 		return nil, err
+	}
+	if b.before != nil {
+		return nil, b.before
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -142,6 +147,21 @@ func TestClaimVLANs(t *testing.T) {
 		if err != nil || len(got) != 1 || !slices.Equal(got[0].Keys, []string{"VLAN_MEMBER|Vlan10|Ethernet0", "VLAN|Vlan10"}) || len(got[0].Added) != added || got[0].Added == nil {
 			t.Fatalf("claim %d: %+v %v", i, got, err)
 		}
+	}
+	recorded := b.claims[owner]
+	b.before = context.DeadlineExceeded
+	if _, err := claim(2, owner, "Ethernet0"); !errors.Is(err, b.before) || !strings.Contains(err.Error(), "this command recorded nothing") || !strings.Contains(err.Error(), "repeating it is safe") || b.claims[owner] != recorded {
+		t.Fatalf("a claim that failed before its write: %v", err)
+	}
+	b.before = nil
+	// The deadline passes while the switch waits for the engine's lock.
+	late, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.transactions.WhileIdle(t.Context(), func(txn.Status) error {
+		_, err := a.ClaimVLANs(late, switchlet.VLANClaim{SwitchConfigUID: r1.GetSwitchConfigUid(), Generation: 2})
+		return err
+	}); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "this command recorded nothing") {
+		t.Fatalf("a claim that got no lock: %v", err)
 	}
 	b.fail = fmt.Errorf("%w: not synced", sonic.ErrClaimUncertain)
 	if _, err := claim(2, owner, "Ethernet0"); !errors.Is(err, switchcommand.ErrClaimUncertain) || errors.Is(err, switchcommand.ErrNotClaimable) || !strings.Contains(err.Error(), "not synced") {
