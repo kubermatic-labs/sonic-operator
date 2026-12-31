@@ -79,6 +79,10 @@ func adminPersistenceCondition(i *networkingv1alpha1.SwitchInterface) metav1.Con
 	if !i.Status.AdminStateManaged {
 		condition.Status, condition.Reason = metav1.ConditionFalse, "WritesDisabled"
 		condition.Message = "The admin state is only observed: the annotation " + interfaceManageAdminAnnotation + " is not true"
+		if portAdminRequested(i) {
+			condition.Message = "The admin state is only observed: managementPolicy is Observe, so the annotation " + interfaceManageAdminAnnotation +
+				" has no effect and the port keeps the admin state it has. For the operator to set spec.adminState, check its value and set managementPolicy to Manage; otherwise remove the annotation"
+		}
 		return condition
 	}
 	condition.Status, condition.Reason = metav1.ConditionUnknown, interfaceReasonAdminDelivered

@@ -536,7 +536,7 @@ as it is. Common reasons:
 
 | Listed | Why |
 | --- | --- |
-| `PORT` rows: `admin_status` | A `SwitchInterface` sets the admin state only with the annotation `sonic.k8c.io/manage-admin-state`, which acts even with `Observe`. |
+| `PORT` rows: `admin_status` | A `SwitchInterface` sets the admin state only with `managementPolicy: Manage` and the annotation `sonic.k8c.io/manage-admin-state: "true"`. See [Port admin state](/usage/network-resources#port-admin-state). |
 | BGP and its peers | The operator writes its own prefix lists (`SONIC_OPERATOR_*`) with every BGP instance and peer. BGP that was configured by hand does not have them, so adopting it would change it. The same is true of EVPN peers and their route maps, and of every BGP setting outside the unified FRR mode. |
 | A port channel | It has no `min_links` or `fast_rate`; the operator would add them. |
 | A static route | Its key has no VRF, or its `distance` is `0`, as `config route add` stores it. |
