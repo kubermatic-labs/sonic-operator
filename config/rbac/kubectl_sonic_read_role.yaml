@@ -6,7 +6,8 @@
 # Grants reading the Switches, which every command of kubectl sonic except
 # preflight does. It comes on top of switchcommand-editor-role or
 # switchcommand-viewer-role, which a RoleBinding grants only for the objects in
-# its namespace. It does not grant running commands or reading their results.
+# its namespace. It does not grant running commands or reading their results:
+# unlike switchcommand-viewer-role, it reads no SwitchCommand.
 #
 # Nothing in the installation binds it. Bind it with a ClusterRoleBinding,
 # because Switch is cluster-scoped.
@@ -17,7 +18,7 @@ metadata:
   labels:
     app.kubernetes.io/name: sonic-operator
     app.kubernetes.io/managed-by: kustomize
-  name: switchcommand-read-role
+  name: kubectl-sonic-read-role
 rules:
 - apiGroups:
   - sonic.k8c.io

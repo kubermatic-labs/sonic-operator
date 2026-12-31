@@ -4,7 +4,7 @@
 # It is provided to allow the cluster admin to help manage permissions for users.
 #
 # Grants listing the SwitchVLANs, which kubectl sonic claim names in its
-# request, on top of switchcommand-read-role and switchcommand-editor-role. It
+# request, on top of kubectl-sonic-read-role and switchcommand-editor-role. It
 # does not grant claiming: that is switchcommand-editor-role and, with the
 # admission policy of config/switchcommand-claim, switchcommand-claim-role.
 #
@@ -17,7 +17,7 @@ metadata:
   labels:
     app.kubernetes.io/name: sonic-operator
     app.kubernetes.io/managed-by: kustomize
-  name: switchcommand-claim-read-role
+  name: kubectl-sonic-claim-read-role
 rules:
 - apiGroups:
   - sonic.k8c.io

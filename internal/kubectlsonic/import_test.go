@@ -71,7 +71,7 @@ func TestImportReadRole(t *testing.T) {
 		want = append(want, resources[importAPIKind(kind)])
 	}
 	slices.Sort(want)
-	data, err := os.ReadFile(filepath.Join(config, "rbac", "switchcommand_import_read_role.yaml"))
+	data, err := os.ReadFile(filepath.Join(config, "rbac", "kubectl_sonic_import_read_role.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

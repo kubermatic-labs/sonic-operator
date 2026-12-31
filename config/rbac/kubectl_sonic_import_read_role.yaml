@@ -4,9 +4,13 @@
 # It is provided to allow the cluster admin to help manage permissions for users.
 #
 # Grants listing every kind that kubectl sonic import prints, which it needs to
-# know which objects exist, on top of switchcommand-read-role and
+# know which objects exist, on top of kubectl-sonic-read-role and
 # switchcommand-editor-role. It does not grant creating any of them. A test
 # compares the kinds with those that the import lists.
+#
+# The kinds hold no secret values, but they show most of the network's
+# configuration, of every switch: management addresses, SNMP user names, the
+# names of Secrets, ACLs, BGP peers.
 #
 # Nothing in the installation binds it. Bind it with a ClusterRoleBinding,
 # because the kinds are cluster-scoped.
@@ -17,7 +21,7 @@ metadata:
   labels:
     app.kubernetes.io/name: sonic-operator
     app.kubernetes.io/managed-by: kustomize
-  name: switchcommand-import-read-role
+  name: kubectl-sonic-import-read-role
 rules:
 - apiGroups:
   - sonic.k8c.io

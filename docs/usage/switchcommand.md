@@ -701,13 +701,17 @@ to operators who may do that:
 
 Three more roles only read, and complete these two:
 
-- `config/rbac/switchcommand_read_role.yaml` (`sonic-operator-switchcommand-read-role`):
+- `config/rbac/kubectl_sonic_read_role.yaml` (`sonic-operator-kubectl-sonic-read-role`):
   `get` and `list` on `switches`, for every command.
-- `config/rbac/switchcommand_claim_read_role.yaml`
-  (`sonic-operator-switchcommand-claim-read-role`): `list` on `switchvlans`, for `claim`.
-- `config/rbac/switchcommand_import_read_role.yaml`
-  (`sonic-operator-switchcommand-import-read-role`): `list` on every kind that `import`
+- `config/rbac/kubectl_sonic_claim_read_role.yaml`
+  (`sonic-operator-kubectl-sonic-claim-read-role`): `list` on `switchvlans`, for `claim`.
+- `config/rbac/kubectl_sonic_import_read_role.yaml`
+  (`sonic-operator-kubectl-sonic-import-read-role`): `list` on every kind that `import`
   prints.
+
+`sonic-operator-kubectl-sonic-read-role` is not a smaller viewer role: it reads the
+`Switch` objects, and no `SwitchCommand` or `SwitchConfig`. A user who may only use
+`status` and `result` needs both.
 
 The installation binds none of these roles: they give nobody a right until you bind
 them.
@@ -715,8 +719,8 @@ them.
 The names here are those of the documented installation: `config/default`, and the
 install profile that includes it, put the `namePrefix` `sonic-operator-` before the names in
 `config/rbac`. If your kustomization has another prefix, use that one. Check with
-`kubectl get clusterroles | grep switchcommand`: kube-apiserver also accepts a binding
-to a role that does not exist, and it grants nothing.
+`kubectl get clusterroles | grep -E 'switchcommand|kubectl-sonic'`: kube-apiserver also
+accepts a binding to a role that does not exist, and it grants nothing.
 
 Bind the editor or the viewer role with a RoleBinding in `sonic-switches`. That is not
 enough on its own: `Switch` is cluster-scoped, and every command except `preflight`
@@ -754,7 +758,33 @@ A RoleBinding does not grant reading cluster-scoped objects such as `Switch` and
 - `preflight` reads other objects of the cluster; see
   [Cluster requirements](provisioning.md#cluster-requirements).
 
-This gives `alice` every command except `claim` and `import`:
+Every user needs this ClusterRoleBinding, also one who may only use `status` and
+`result`. It lets nobody run a command:
+
+<!-- read-access -->
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: alice-sonic-read
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: alice
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: sonic-operator-kubectl-sonic-read-role
+```
+
+> **Warning:** The next YAML names the editor role, which lets the user run commands,
+> `Reboot` included (see
+> [Separate reboots, releases and claims](#separate-reboots-releases-and-claims)). For
+> a user who may only use `status` and `result`, write `viewer` instead of `editor` in
+> both names.
+
+Together with the ClusterRoleBinding, this RoleBinding gives `alice` every command
+except `claim` and `import`:
 
 <!-- command-access -->
 ```yaml
@@ -771,22 +801,7 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: sonic-operator-switchcommand-editor-role
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: alice-switchcommand-read
-subjects:
-- apiGroup: rbac.authorization.k8s.io
-  kind: User
-  name: alice
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: sonic-operator-switchcommand-read-role
 ```
-
-For `status` and `result` only, name `sonic-operator-switchcommand-viewer-role` in the RoleBinding.
 
 Do not bind `sonic-operator-switchcommand-editor-role` itself with a ClusterRoleBinding only to
 grant the reads: that grants commands in every namespace.
@@ -801,7 +816,7 @@ grant the reads: that grants commands in every namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: alice-switchcommand-claim-read
+  name: alice-sonic-claim-read
 subjects:
 - apiGroup: rbac.authorization.k8s.io
   kind: User
@@ -809,10 +824,19 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: sonic-operator-switchcommand-claim-read-role
+  name: sonic-operator-kubectl-sonic-claim-read-role
 ```
 
+If the policy `config/switchcommand-claim` is installed, the user also needs
+`sonic-operator-switchcommand-claim-role`, bound with a RoleBinding in
+`sonic-switches`; see
+[Separate reboots, releases and claims](#separate-reboots-releases-and-claims).
+
 ### Access for imports
+
+> **Note:** This role shows most of the network's configuration, for every switch:
+> management addresses, SNMP user names, the names of Secrets, ACLs, BGP peers and more.
+> It shows no secret values: those are only in the Secrets, which it cannot read.
 
 `import` also lists every kind it prints, to know which objects exist. Apply this
 in addition to the YAML in [Access for each command](#access-for-each-command):
@@ -822,7 +846,7 @@ in addition to the YAML in [Access for each command](#access-for-each-command):
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: alice-switchcommand-import-read
+  name: alice-sonic-import-read
 subjects:
 - apiGroup: rbac.authorization.k8s.io
   kind: User
@@ -830,7 +854,7 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: sonic-operator-switchcommand-import-read-role
+  name: sonic-operator-kubectl-sonic-import-read-role
 ```
 
 ### Separate reboots, releases and claims
@@ -885,27 +909,42 @@ issue a request, create a `SwitchCommand` or touch another switch's.
      that does not exist grants nothing:
 
      ```sh
-     kubectl get clusterroles | grep 'switchcommand-.*read-role'
+     kubectl get clusterroles | grep 'kubectl-sonic-.*read-role'
      ```
 
-  2. Only if the RoleBinding names a role that `kubectl get clusterroles` does not show,
-     such as `switchcommand-editor-role` from the docs of `v0.2.0-beta.3`, delete it. It
-     granted nothing:
+  2. Look at the RoleBindings of the user. For a user who gets access through a group,
+     look for the group here and in step 4:
+
+     ```sh
+     kubectl -n sonic-switches get rolebindings -o wide | grep -w alice
+     ```
+
+     Leave a RoleBinding whose role exists, whatever the name of the binding. Only if it
+     names a ClusterRole that `kubectl get clusterroles` does not show, such as
+     `switchcommand-editor-role` or `switchcommand-viewer-role` from the docs of
+     `v0.2.0-beta.3`, delete the RoleBinding by its name. It granted nothing:
 
      ```sh
      kubectl -n sonic-switches delete rolebinding alice-switchcommand-editor
      ```
 
-  3. Apply the YAML of [Access for each command](#access-for-each-command) and, if the
-     user claims VLANs or imports, of [Access for claims](#access-for-claims) and
-     [Access for imports](#access-for-imports). As printed it is for the prefix
-     `sonic-operator-`; for another one, see the note on the name prefix under
-     [Who may run commands](#who-may-run-commands). It also lets the user run commands:
-     for a user who may not, name the viewer role in the RoleBinding.
-  4. Check that the new bindings name the roles of step 1:
+  3. Apply the new bindings. As printed they are for the prefix `sonic-operator-`; for
+     another one, see the note on the name prefix under
+     [Who may run commands](#who-may-run-commands).
+     - For every user, only the **ClusterRoleBinding** of
+       [Access for each command](#access-for-each-command). If the user claims VLANs or
+       imports, also the one of [Access for claims](#access-for-claims) or of
+       [Access for imports](#access-for-imports).
+     - **Do not apply the RoleBinding if you left one in step 2.** As printed it lets the
+       user run commands, `Reboot` included, next to a RoleBinding that only allows
+       viewing. Only if you deleted one in step 2, create it again, with the editor role or
+       the viewer role, as it was meant.
+  4. Check that the ClusterRoleBindings name the roles of step 1, and that the
+     RoleBindings give the user the editor or the viewer role as intended:
 
      ```sh
-     kubectl get clusterrolebindings -o wide | grep alice-switchcommand-
+     kubectl -n sonic-switches get rolebindings -o wide | grep -w alice
+     kubectl get clusterrolebindings -o wide | grep -w alice
      ```
 
   5. Only then delete the old bindings:
@@ -914,10 +953,12 @@ issue a request, create a `SwitchCommand` or touch another switch's.
      kubectl delete clusterrolebinding --ignore-not-found alice-kubectl-sonic-read alice-kubectl-sonic-claim-read alice-kubectl-sonic-import-read
      ```
 
-  6. When this shows no binding of any user any more:
+  6. The old roles are `kubectl-sonic-read`, `kubectl-sonic-claim-read` and
+     `kubectl-sonic-import-read`; the names of the shipped ones end in `-role`. When this
+     shows no binding of any user any more:
 
      ```sh
-     kubectl get rolebindings,clusterrolebindings -A -o wide | grep ClusterRole/kubectl-sonic-
+     kubectl get rolebindings,clusterrolebindings -A -o wide | grep -E 'ClusterRole/kubectl-sonic-(claim-|import-)?read( |$)'
      ```
 
      delete the old roles:
