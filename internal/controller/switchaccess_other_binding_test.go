@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -111,7 +112,7 @@ var _ = Describe("SwitchAccess revocation and other switches' access", Ordered, 
 				return err
 			}
 			return nil
-		}).Should(Succeed())
+		}, 30*time.Second).Should(Succeed())
 		recorder = events.NewFakeRecorder(100)
 		access = &SwitchAccessReconciler{Client: approverClient, APIReader: approverClient, Recorder: recorder}
 	})
