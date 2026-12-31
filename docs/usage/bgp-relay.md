@@ -19,7 +19,7 @@ The ordinary BGP and relay backend never restarts SONiC, replaces `frr.conf`, ch
 | Explicit prefixes | `BGP_GLOBALS_AF_NETWORK|<vrf>|ipv4_unicast\|ipv6_unicast|<prefix>`, `backdoor=false`. Canonical networks only, no redistribution. An empty list originates nothing. FRR only originates a network if a matching route exists. |
 | Export filters | `PREFIX_SET.mode=IPv4\|IPv6` and `PREFIX.action=permit\|deny`. Exact permits for the requested prefixes, followed by deny-all at sequence 4294967295. Names are `SONIC_OPERATOR_<VRF hash>_<AF>`. |
 | Peers | `BGP_NEIGHBOR|<vrf>|<IP>`: `asn`, optional `local_addr`, `admin_status`. IPv4 or IPv6 transport. Default admin state is Down. |
-| Peer BFD | `BGP_NEIGHBOR|<vrf>|<IP>`: `bfd=true\|false`, only if the peer has `bfd`. On or off, with the default timers (300 ms, 3 packets). See [BFD](#bfd). |
+| Peer BFD | `BGP_NEIGHBOR|<vrf>|<IP>`: `bfd=true\|false`, only if the peer has `bfd`. On or off, with the default timers (300 ms, 3 packets). With `bfd=true` also `keepalive` and `holdtime`, if the peer has neither. See [BFD](#bfd). |
 | Peer password | Not supported: SONiC does not pass it on to FRR. See [BGP passwords](switchlet.md#bgp-passwords). |
 | Peer address families | `BGP_NEIGHBOR_AF|<vrf>|<IP>|ipv4_unicast\|ipv6_unicast`: `admin_status=up`, `prefix_list_out`, `send_default_route=false`. One or both unicast AFs, independent of the transport family. |
 | Prefix limit | Per-AF `max_prefix_limit`, default 1000 and nonzero, with `max_prefix_warning_threshold=100`. An existing warning-only or automatic-restart policy is rejected. |
@@ -85,11 +85,23 @@ bfd:
 | `enabled: false` | BFD is off. |
 | left out | BFD that somebody else configured on the switch stays. BFD that this object turned on is turned off. |
 
-The timers are the defaults of FRR and cannot be set. BFD for static routes is not supported.
+The BFD timers are the defaults of FRR and cannot be set. BFD for static routes is not supported.
 
 BFD needs unified FRR mode, as every `SwitchBGPPeer` does, and a running `bfdd` in the `bgp` container, which SONiC 202511 and 202611 start in that mode. The switchlet refuses to turn BFD on without it.
 
 **Upgrade the switchlet first.** An older one does not report the capability `bgp-peer-bfd` in `SwitchConfig.status.driver.capabilities`. The operator then leaves `bfd` out of the `SwitchConfig`. The peer itself stays, and its `SwitchBGPPeer` reports `Ready=False` with reason `BFDNotSupportedBySwitchlet`. Do not downgrade the switchlet once it applied `bfd`: the older version does not know the field in its network journal, refuses the journal and applies no network configuration. Removing `bfd` first does not help, because the record keeps the field until the peer is deleted.
+
+### The hold time of the peer
+
+The FRR of SONiC 202511 (10.4.1) ends the BGP session only 30 s after BFD failed, unless the peer has a hold time of its own. The default hold time does not count. With BFD on, the switchlet therefore also writes `keepalive` and `holdtime` to `BGP_NEIGHBOR|<vrf>|<IP>`: those of the BGP instance (`BGP_GLOBALS|<vrf>`), or 60 and 180, the defaults. These are the timers the peer uses anyway, so the running session is neither reset nor changed. If FRR uses others, the switchlet refuses and names them.
+
+- The peer keeps these timers while BFD is on, also if those of the BGP instance change later.
+- The switchlet removes them when BFD is turned off.
+- Timers that somebody else set on the peer are never changed or removed. With a hold time of 3 or more, BFD works with them.
+- BFD is refused, and nothing is written, if somebody else set the hold time of the peer or of the BGP instance to 0, or set only one of the peer's two fields: FRR would act on BFD 30 s late. Set both fields on the switch, with a hold time of at least 3, or remove both.
+- If somebody changed the timers that the switchlet wrote, it refuses further changes to the peer until both are set back or removed.
+
+The neighbor needs the same on its side. If it runs FRR 10.4 and is not managed by this operator, set its timers yourself, for example `neighbor <IP> timers 60 180`. Otherwise it keeps the routes for 30 s after BFD failed.
 
 ### Turning BFD on
 

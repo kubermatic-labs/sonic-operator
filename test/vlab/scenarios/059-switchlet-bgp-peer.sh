@@ -27,8 +27,9 @@
 #
 # 4. BFD (spec.bfd) on the running session. The leaf turns it on first, then
 #    the spine (in vtysh, with a bfdd that the scenario starts if there is
-#    none): BFD comes up and the BGP session is never lost. The leaf refuses to
-#    turn it off while BFD is up, and the session stays.
+#    none): BFD comes up and the BGP session is never lost. The leaf's peer
+#    gets a hold time of its own, without which FRR 10.4 acts on BFD 30 s late.
+#    The leaf refuses to turn BFD off while it is up, and the session stays.
 # 5. The spine drops all packets of the session while the link stays up. The
 #    leaf's session ends because of BFD within 10 s, measured on the switches,
 #    where the hold time is 180 s, and comes back with the packets.
@@ -63,7 +64,7 @@ source "${VLAB_DIR}/switchlet.sh"
 P="vlab-059"
 BACKUP="/root/vlab-059-config_db.json"
 SAVED="/etc/sonic/config_db.json"
-# The configuration the leaf has in 4. while it has no config_db.json.
+# The configuration the leaf has in 7. while it has no config_db.json.
 KEPT="/root/vlab-059-first-boot.json"
 LEAF_ADDR="192.0.2.1"
 SPINE_ADDR="192.0.2.2"
@@ -363,6 +364,9 @@ running="$(session)"
 apply_peer '{"bfd": {"enabled": true}}' "BFD on, the spine without it"
 [[ "$(cdb "HGET 'BGP_NEIGHBOR|default|${SPINE_ADDR}' bfd")" == true ]] || fail "${SL_SW}: BFD is not in CONFIG_DB"
 grep -qE "^ +neighbor ${SPINE_ADDR} bfd" <<<"$(vtysh_on "${SL_IP}" "show running-config")" || fail "${SL_SW}: BFD is not in FRR"
+# FRR 10.4 ends the session 30 s after BFD, unless the peer has a hold time of
+# its own. It prints the line also for the default timers.
+grep -qE "^ +neighbor ${SPINE_ADDR} timers 60 180" <<<"$(vtysh_on "${SL_IP}" "show running-config")" || fail "${SL_SW}: the peer has no hold time of its own in FRR"
 sleep 10
 ! bfd_is up || fail "${SL_SW}: BFD is up although the spine does not run it"
 same_session "BFD on on one side"
@@ -445,6 +449,7 @@ apply_peer '{"bfd": {"enabled": false}}' "BFD off"
 apply_peer '{"adminState": "Up"}' "the peer Up"
 vlab::wait_for 300 5 "${SL_SW}: the session without BFD" established || fail "${SL_SW}: the session does not come back without BFD"
 ! grep -qE "^ +neighbor ${SPINE_ADDR} bfd" <<<"$(vtysh_on "${SL_IP}" "show running-config")" || fail "${SL_SW}: BFD is still in FRR"
+! grep -qE "^ +neighbor ${SPINE_ADDR} timers" <<<"$(vtysh_on "${SL_IP}" "show running-config")" || fail "${SL_SW}: the hold time written for BFD is still in FRR"
 running="$(session)"
 spine_bfd "no "
 sleep 10

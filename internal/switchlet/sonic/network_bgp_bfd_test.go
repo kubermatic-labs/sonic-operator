@@ -209,3 +209,40 @@ func TestWithRecordedBFD(t *testing.T) {
 		})
 	}
 }
+
+// The timers written for a peer must be those that FRR uses for it already.
+func TestBFDTimersPreflight(t *testing.T) {
+	t.Parallel()
+	const peer = " neighbor 192.0.2.2 remote-as 65001\n"
+	for name, tc := range map[string]struct {
+		config, vrf, write, refused string
+	}{
+		"defaults":                  {config: "frr defaults traditional\nrouter bgp 65000\n" + peer, write: "60 180"},
+		"instance":                  {config: "frr defaults traditional\nrouter bgp 65000\n timers bgp 3 9\n" + peer, write: "3 9"},
+		"instance keepalive capped": {config: "frr defaults traditional\nrouter bgp 65000\n timers bgp 60 30\n", write: "10 30"},
+		"set in FRR only":           {config: "frr defaults traditional\nrouter bgp 65000\n timers bgp 3 9\n" + peer, write: "60 180", refused: "in FRR are 3 9"},
+		"no hold time in FRR":       {config: "frr defaults traditional\nrouter bgp 65000\n timers bgp 0 0\n", write: "60 180", refused: "in FRR are 0 0"},
+		"other profile":             {config: "frr defaults datacenter\nrouter bgp 65000\n" + peer, write: "60 180", refused: "are unknown"},
+		"other profile, set":        {config: "frr defaults datacenter\nrouter bgp 65000\n timers bgp 60 180\n", write: "60 180"},
+		"another VRF":               {config: "frr defaults traditional\nrouter bgp 65000\n timers bgp 3 9\n!\nrouter bgp 65000 vrf VrfA\n" + peer, vrf: "VrfA", write: "60 180"},
+		"unreadable":                {refused: "no FRR"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := func(context.Context, routingReadCommand) ([]byte, error) {
+				if tc.config == "" {
+					return nil, errors.New("no FRR")
+				}
+				return []byte(tc.config), nil
+			}
+			vrf := tc.vrf
+			if vrf == "" {
+				vrf = "default"
+			}
+			keepalive, holdtime, _ := strings.Cut(tc.write, " ")
+			err := bfdTimersPreflight(t.Context(), run, vrf, "192.0.2.2", map[string]string{"keepalive": keepalive, "holdtime": holdtime})
+			if (err == nil) != (tc.refused == "") || err != nil && !strings.Contains(err.Error(), tc.refused) {
+				t.Fatalf("got %v, want %q", err, tc.refused)
+			}
+		})
+	}
+}

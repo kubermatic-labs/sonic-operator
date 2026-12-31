@@ -52,9 +52,9 @@ type networkPlan struct {
 	// (and underlayReason), so that the manager does not stage a write that
 	// the preflight would refuse while the underlay is down.
 	Underlay func(context.Context, *SonicBackend) error
-	// Cleanup, if set, removes the send_community that an older switchlet
-	// wrote to an EVPN peer. Desired is without it.
-	Cleanup *evpnCommunityCleanup
+	// Cleanup, if set, removes fields that a switchlet wrote and the object no
+	// longer needs. Desired is without them.
+	Cleanup *networkCleanup
 }
 
 var _ swtypes.NetworkBackend = (*SonicBackend)(nil)
@@ -298,7 +298,7 @@ var networkKindFields = map[string]map[string]string{
 	"L3Interface":  {"INTERFACE": "NULL vrf_name", "PORTCHANNEL_INTERFACE": "NULL vrf_name", "VLAN_INTERFACE": "NULL vrf_name", "LOOPBACK_INTERFACE": "NULL vrf_name"},
 	"StaticRoute":  {"STATIC_ROUTE": "nexthop ifname distance advertise"},
 	"BGP":          {"DEVICE_METADATA": "bgp_asn type", "BGP_GLOBALS": "local_asn router_id default_ipv4_unicast default_shutdown", "BGP_GLOBALS_AF_NETWORK": "backdoor", "PREFIX_SET": "mode", "PREFIX": "action"},
-	"BGPPeer":      {"BGP_NEIGHBOR": "asn local_addr admin_status bfd", "BGP_NEIGHBOR_AF": "admin_status max_prefix_limit max_prefix_warning_threshold prefix_list_out prefix_list_in send_default_route", "PREFIX_SET": "mode", "PREFIX": "action"},
+	"BGPPeer":      {"BGP_NEIGHBOR": "asn local_addr admin_status bfd keepalive holdtime", "BGP_NEIGHBOR_AF": "admin_status max_prefix_limit max_prefix_warning_threshold prefix_list_out prefix_list_in send_default_route", "PREFIX_SET": "mode", "PREFIX": "action"},
 	"DHCPRelay":    {"VLAN": "dhcp_servers@", "DHCP_RELAY": "dhcpv6_servers@", "DHCPV4_RELAY": "dhcpv4_servers@"},
 	"MLAG":         {"MCLAG_DOMAIN": "source_ip peer_ip peer_link keepalive_interval session_timeout", "MCLAG_INTERFACE": "if_type"},
 	"EVPN":         {"BGP_GLOBALS_AF": "advertise-all-vni advertise-svi-ip advertise-default-gw advertise-ipv4-unicast advertise-ipv6-unicast"},
@@ -685,7 +685,7 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 			return nil, swerrors.NewErrorStatus(swerrors.ALREADY_EXISTS, err.Error())
 		}
 	}
-	var cleanup *evpnCommunityCleanup
+	var cleanup *networkCleanup
 	if write {
 		cleanup = planEVPNCommunityCleanup(ctx, db, record)
 	}
@@ -709,6 +709,14 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 	}
 	if err := bufferAttachProof(p, record); err != nil {
 		return failure(err)
+	}
+	if err := attachBFDTimers(p, db, record); err != nil {
+		return nil, swerrors.NewErrorStatus(swerrors.BAD_REQUEST, err.Error())
+	}
+	if write && cleanup == nil {
+		if cleanup, err = planBFDTimersCleanup(p, db, record); err != nil {
+			return nil, swerrors.NewErrorStatus(swerrors.BAD_REQUEST, err.Error())
+		}
 	}
 	cleanup.attach(p, record, db)
 	if replace {
@@ -783,7 +791,9 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 			}
 		}
 		if cleanup != nil {
-			delete(owned[cleanup.Key], evpnCommunityField)
+			for field := range cleanup.Fields {
+				delete(owned[cleanup.Key], field)
+			}
 		}
 	}
 	for key, fields := range p.Desired {
@@ -939,6 +949,14 @@ func (m *SonicBackend) finishRecordedNetwork(ctx context.Context, j *vlanAuthori
 	original, e := planner(cleanup.without(bufferPlanningDB(db, r)), &pending.Request)
 	if e != nil {
 		return fail(fmt.Errorf("pending request cannot be planned safely: %w", e))
+	}
+	if original != nil && cleanup == nil {
+		if e = attachBFDTimers(original, db, r); e != nil {
+			return fail(e)
+		}
+		if cleanup, e = planBFDTimersCleanup(original, db, r); e != nil {
+			return fail(e)
+		}
 	}
 	if original == nil || original.Identity != identity || !reflect.DeepEqual(original.Desired, pending.After) {
 		return fail(fmt.Errorf("pending planner output changed; manual inspection required"))
@@ -1206,7 +1224,7 @@ func (m *SonicBackend) finishNetwork(ctx context.Context, j *vlanAuthorityJourna
 			return fail("CONFIG_DB changed before network CAS; rejected intent cleared; retry")
 		}
 		if c := plan.Cleanup; c != nil && c.Remove {
-			log.Printf("%s: removed %s=%s of an older switchlet from %s; a rollback of this generation puts it back", plan.Identity, evpnCommunityField, evpnCommunityValue, c.Key)
+			log.Printf("%s: removed %s of a switchlet from %s; a rollback of this generation puts it back", plan.Identity, c.text(), c.Key)
 		}
 		if p.BufferReapply {
 			p.BufferReapply = false

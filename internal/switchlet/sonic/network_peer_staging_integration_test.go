@@ -137,7 +137,10 @@ func renderFRR(db vlanChangeDB) string {
 	}
 	var out strings.Builder
 	line := func(format string, a ...any) { fmt.Fprintf(&out, format+"\n", a...) }
-	line("router bgp %s\n bgp router-id %s\n no bgp default ipv4-unicast", global["local_asn"], global["router_id"])
+	line("frr defaults traditional\nrouter bgp %s\n bgp router-id %s\n no bgp default ipv4-unicast", global["local_asn"], global["router_id"])
+	if k, h := global["keepalive"], global["holdtime"]; k != "" && h != "" && k+" "+h != "60 180" {
+		line(" timers bgp %s %s", k, h)
+	}
 	for _, key := range keys {
 		if p := parts(key, "BGP_NEIGHBOR|default|"); p != nil {
 			line(" neighbor %s remote-as %s", p[0], db[key]["asn"])
@@ -146,6 +149,10 @@ func renderFRR(db vlanChangeDB) string {
 			}
 			if db[key]["admin_status"] == "down" {
 				line(" neighbor %s shutdown", p[0])
+			}
+			// frrcfgd ignores one of the two without the other.
+			if k, h := db[key]["keepalive"], db[key]["holdtime"]; k != "" && h != "" {
+				line(" neighbor %s timers %s %s", p[0], k, h)
 			}
 			if db[key]["bfd"] == "true" {
 				line(" neighbor %s bfd", p[0])

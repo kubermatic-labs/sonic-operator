@@ -6,13 +6,19 @@ package sonic
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/redis/go-redis/v9"
+
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn/txntest"
 	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
@@ -79,6 +85,36 @@ func (f *bfdFixture) refused(state string, bfd *api.BGPPeerBFD, reason string) {
 	}
 	if !reflect.DeepEqual(before, f.k.config(f.t)) {
 		f.t.Fatal("a refused generation changed the switch")
+	}
+}
+
+// set sets fields of a row by hand, or removes those with the value "".
+func (f *bfdFixture) set(key string, fields map[string]string) {
+	f.t.Helper()
+	db := f.k.m.clientPool["CONFIG_DB"]
+	for field, value := range fields {
+		var err error
+		if value == "" {
+			err = db.HDel(f.t.Context(), key, field).Err()
+		} else {
+			err = db.HSet(f.t.Context(), key, field, value).Err()
+		}
+		if err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+// timers returns the peer's own keepalive and hold time in CONFIG_DB.
+func (f *bfdFixture) timers() string {
+	row := f.k.config(f.t)[bfdPeerKey]
+	return row["keepalive"] + "/" + row["holdtime"]
+}
+
+func (f *bfdFixture) hasTimers(want string) {
+	f.t.Helper()
+	if got := f.timers(); got != want {
+		f.t.Fatalf("the peer has the timers %s, not %s", got, want)
 	}
 }
 
@@ -166,5 +202,170 @@ func TestBGPPeerBFDForeign(t *testing.T) {
 	f.applied("Up", &api.BGPPeerBFD{Enabled: true})
 	if f.field() != "true" {
 		t.Fatalf("bfd %s", f.field())
+	}
+}
+
+// BFD needs a hold time of the peer itself, or FRR 10.4.1 acts on it 30 s late.
+// The switchlet writes the timers in effect together with BFD, keeps them
+// while BFD is on, and takes them away with it, without a shutdown.
+func TestBGPPeerBFDTimers(t *testing.T) {
+	for name, c := range map[string]struct {
+		global map[string]string
+		want   string
+	}{
+		"defaults":                 {nil, "60/180"},
+		"of the instance":          {map[string]string{"keepalive": "10", "holdtime": "30"}, "10/30"},
+		"one alone does not count": {map[string]string{"holdtime": "30"}, "60/180"},
+		"keepalive as FRR has it":  {map[string]string{"keepalive": "60", "holdtime": "30"}, "10/30"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newBFDFixture(t)
+			on := &api.BGPPeerBFD{Enabled: true}
+			f.set("BGP_GLOBALS|default", c.global)
+			before := f.k.config(t)
+			f.applied("Up", on)
+			f.hasTimers(c.want)
+			// They stay as written, also if the instance gets others.
+			f.set("BGP_GLOBALS|default", map[string]string{"keepalive": "7", "holdtime": "21"})
+			f.applied("Up", on)
+			f.hasTimers(c.want)
+			f.set("BGP_GLOBALS|default", map[string]string{"keepalive": c.global["keepalive"], "holdtime": c.global["holdtime"]})
+
+			f.applied("Up", nil)
+			f.hasTimers("/")
+			after := f.k.config(t)
+			delete(after[bfdPeerKey], "bfd")
+			if !reflect.DeepEqual(before, after) || f.frr.stopped {
+				t.Fatalf("shut down %v:\n%v\n%v", f.frr.stopped, before, after)
+			}
+			f.applied("Up", &api.BGPPeerBFD{})
+			f.applied("Up", on)
+			f.hasTimers(c.want)
+		})
+	}
+}
+
+// Timers that the operator did not write are never changed, neither with BFD
+// on nor off. If BFD cannot work with them, it is refused.
+func TestBGPPeerBFDForeignTimers(t *testing.T) {
+	f := newBFDFixture(t)
+	on := &api.BGPPeerBFD{Enabled: true}
+	timers := func(keepalive, holdtime string) {
+		f.set(bfdPeerKey, map[string]string{"keepalive": keepalive, "holdtime": holdtime})
+	}
+	timers("0", "0")
+	f.refused("Up", on, "hold time of at least 3")
+	timers("", "9")
+	f.refused("Up", on, "only one of keepalive and holdtime")
+	timers("3", "")
+	f.refused("Up", on, "only one of keepalive and holdtime")
+	timers("3", "9")
+	f.set("BGP_GLOBALS|default", map[string]string{"keepalive": "0", "holdtime": "0"})
+	f.refused("Up", on, "BGP_GLOBALS|default has holdtime")
+	f.set("BGP_GLOBALS|default", map[string]string{"keepalive": "", "holdtime": ""})
+
+	f.applied("Up", on)
+	f.hasTimers("3/9")
+	timers("4", "12") // still theirs
+	f.applied("Up", on)
+	f.hasTimers("4/12")
+	f.applied("Up", &api.BGPPeerBFD{})
+	f.hasTimers("4/12")
+}
+
+// Somebody changed the timers that the operator wrote: they are neither
+// overwritten nor removed. Removed ones are only forgotten.
+func TestBGPPeerBFDTimersChangedByHand(t *testing.T) {
+	f := newBFDFixture(t)
+	on := &api.BGPPeerBFD{Enabled: true}
+	f.applied("Up", on)
+	f.set(bfdPeerKey, map[string]string{"holdtime": "90"})
+	f.refused("Up", on, "")
+	f.refused("Up", nil, "somebody changed keepalive or holdtime")
+	f.set(bfdPeerKey, map[string]string{"keepalive": "", "holdtime": ""})
+	f.applied("Up", on)
+	f.hasTimers("60/180")
+	f.set(bfdPeerKey, map[string]string{"keepalive": "", "holdtime": ""})
+	f.applied("Up", nil)
+	f.set(bfdPeerKey, map[string]string{"keepalive": "3", "holdtime": "9"})
+	f.applied("Up", nil)
+	f.hasTimers("3/9")
+}
+
+// A generation that turned BFD off is rolled back to the timers it removed.
+func TestBGPPeerBFDOffRollsBack(t *testing.T) {
+	f := newBFDFixture(t)
+	f.applied("Up", &api.BGPPeerBFD{Enabled: true})
+	before, saves := f.k.config(t), *f.k.saves
+	r, _ := f.start("Up", nil)
+	if r.Outcome != txn.OutcomeAwaitingConfirmation {
+		t.Fatalf("%+v", r)
+	}
+	f.hasTimers("/")
+	f.k.clock.seconds += txn.DefaultDeadline.Seconds()
+	if done, err := f.k.engine.Expire(f.ctx); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	if after := f.k.config(t); !reflect.DeepEqual(before, after) || *f.k.saves != saves {
+		t.Fatalf("not rolled back, %d saves:\n%v\n%v", *f.k.saves-saves, before, after)
+	}
+	f.applied("Up", nil)
+	f.hasTimers("/")
+}
+
+// Turning BFD on and off passes the suite of the table groups: it is rolled
+// back after a crash or a failed operation at any point.
+func TestBGPPeerBFDSuite(t *testing.T) {
+	for name, bfd := range map[string]*api.BGPPeerBFD{"on": {Enabled: true}, "off": nil} {
+		t.Run(name, func(t *testing.T) {
+			f := newBFDFixture(t)
+			if bfd == nil {
+				f.applied("Up", &api.BGPPeerBFD{Enabled: true})
+			}
+			seed := f.k.config(t)
+			journal, err := os.ReadFile(filepath.Join(f.k.m.networkJournalDir, "network.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var peer *swtypes.NetworkRequest
+			for _, r := range f.entries("Up", bfd) {
+				if r.Kind == "BGPPeer" {
+					peer = r
+				}
+			}
+			db := newVLANRedis(t)
+			txntest.TestGroup(t, func(t *testing.T) *txntest.Switch {
+				b, sw := newSuiteSwitch(t, db, seed)
+				if err := os.WriteFile(filepath.Join(b.dir, "network.json"), journal, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				var m *SonicBackend
+				sw.Open = func(t *testing.T) txn.Group {
+					m = b.backend(t)
+					g, err := m.NetworkTransactionGroup()
+					if err != nil {
+						t.Fatal(err)
+					}
+					return g
+				}
+				sw.Steps = []func(context.Context) error{func(ctx context.Context) error {
+					frr := &simulatedFRR{t: t, m: &SonicBackend{clientPool: map[string]*redis.Client{"CONFIG_DB": db}}, ups: map[string]bool{}}
+					if _, st := m.EnsureNetworkResource(frr.context(ctx), peer); st != nil {
+						return errors.New(st.Message)
+					}
+					row, err := db.HGetAll(t.Context(), bfdPeerKey).Result()
+					if _, has := row["holdtime"]; has != (bfd != nil) || err != nil {
+						return fmt.Errorf("unexpected row: %v %w", row, err)
+					}
+					return nil
+				}}
+				sw.Foreign = func(t *testing.T) {
+					if err := db.HSet(t.Context(), bfdPeerKey, "weight", "7").Err(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return sw
+			})
+		})
 	}
 }
