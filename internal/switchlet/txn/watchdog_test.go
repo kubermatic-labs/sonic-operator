@@ -276,3 +276,43 @@ func TestArmRequiresTheEntryGroups(t *testing.T) {
 		t.Fatalf("armed for a group the watchdog does not restore: %v", err)
 	}
 }
+
+// WhileSettled leaves no gap: a transaction that is asked for while action runs
+// starts after it, and none that is in flight lets action run.
+func TestWhileSettledExcludesTransactions(t *testing.T) {
+	f := newFixture(t)
+	e := f.open(t, Options{ConfirmSettle: -1})
+	type result struct {
+		r   Report
+		err error
+	}
+	applied := make(chan result, 1)
+	if err := WhileSettled(t.Context(), f.dir, func() error {
+		go func() {
+			r, err := e.Apply(context.Background(), f.plan(1, "v1"), "c1")
+			applied <- result{r, err}
+		}()
+		// Long enough for the syncs of a transaction that is not held up.
+		for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if entry, err := InFlight(f.dir); err != nil || entry != nil {
+				t.Errorf("a transaction started during action: %+v %v", entry, err)
+				break
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-applied; got.err != nil || got.r.Outcome != OutcomeAwaitingConfirmation {
+		t.Fatalf("%+v", got)
+	}
+	if err := WhileSettled(t.Context(), f.dir, func() error { t.Error("action ran during a transaction"); return nil }); !errors.Is(err, ErrInFlight) {
+		t.Fatalf("%v", err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, journalFile), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WhileSettled(t.Context(), f.dir, func() error { t.Error("action ran with an unreadable journal"); return nil }); err == nil {
+		t.Fatal("no error")
+	}
+}
