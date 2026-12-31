@@ -335,6 +335,8 @@ that the switch has:
 
 - `SwitchSystem` with `spec.ntp`: all NTP servers.
 - `SwitchSystem` with `spec.snmp`: the SNMP community and all SNMPv3 users.
+- `SwitchSystem` with `spec.syslog` or `spec.dns`: all syslog servers, or all DNS
+  servers.
 - `SwitchManagement`: all addresses of `eth0`.
 
 An imported object has them, so the switch accepts it and changes nothing in

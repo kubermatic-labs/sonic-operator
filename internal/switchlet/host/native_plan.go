@@ -122,7 +122,7 @@ func systemDatabase(db Database, s System) (Database, error) {
 			out["SNMP_USER"][u.Name] = snmpUserRow(u)
 		}
 	}
-	return out, nil
+	return out, servicesDatabase(out, s)
 }
 
 // snmpUserRow uses the SONiC YANG vocabulary consumed by snmpd.conf.j2. Net-SNMP

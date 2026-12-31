@@ -71,7 +71,7 @@ Status fields:
 | Resource | Purpose | Documentation |
 | --- | --- | --- |
 | `SwitchVLAN` | Layer-2 VLAN and its members on one switch | [Layer-2 VLANs](/usage/vlans) |
-| `SwitchSystem` | Switch system settings | [Host resources](/usage/host-resources) |
+| `SwitchSystem` | NTP, SNMP, syslog, DNS and the time zone | [Host resources](/usage/host-resources) |
 | `SwitchManagement` | Management-plane settings | [Host resources](/usage/host-resources) |
 | `SwitchVRF` | VRF | [Network resources](/usage/network-resources) |
 | `SwitchPortChannel` | Port channel (LAG) | [Network resources](/usage/network-resources), [LAG and Layer 3](/usage/lag-l3-mappings) |

@@ -5,10 +5,11 @@ switch from Kubernetes:
 
 - `SwitchManagement` owns the eth0 management addresses and gateways and, when you
   specify it, a management-only MAC override.
-- `SwitchSystem` owns configured NTP inputs and the SNMP location, contact,
-  read-only community and read-only SNMPv3 user settings.
+- `SwitchSystem` owns configured NTP inputs, the SNMP location, contact,
+  read-only community and read-only SNMPv3 user settings, the remote syslog
+  servers, the DNS servers and the time zone.
 
-Use them when you want management networking, time and SNMP settings declared and
+Use them when you want management networking, time, SNMP, syslog and DNS settings declared and
 verified alongside the rest of your switch configuration.
 
 ## Overview
@@ -24,7 +25,7 @@ verified alongside the rest of your switch configuration.
 
 ## Taking over existing settings
 
-The first generation that sets NTP, SNMP or the management interface of a switch
+The first generation that sets NTP, SNMP, syslog, DNS, the time zone or the management interface of a switch
 may add settings, but it does not change or remove any that are there. Otherwise it
 is refused, nothing of these settings is written, and the generation is rolled back. The
 `Configured` condition of the `SwitchConfig` has reason `RolledBack` and a message with
@@ -40,11 +41,15 @@ SNMP_COMMUNITY (2 rows, names not shown; list them on the switch with ...)
 | --- | --- |
 | `SwitchSystem` with `spec.ntp` | `NTP_SERVER`, and the inputs of `NTP\|global` listed under [NTP](#ntp) |
 | `SwitchSystem` with `spec.snmp` | `SNMP\|LOCATION`, `SNMP_COMMUNITY`, `SNMP_USER`, and `SNMP\|CONTACT` if the object sets a contact |
+| `SwitchSystem` with `spec.syslog` | `SYSLOG_SERVER`, and the servers in the running `/etc/rsyslog.conf` |
+| `SwitchSystem` with `spec.dns` | `DNS_NAMESERVER`, and the servers and search domains in the running `/etc/resolv.conf`, also those from DHCP |
+| `SwitchSystem` with `spec.timeZone` | `timezone` of `DEVICE_METADATA\|localhost`, and the running time zone |
 | `SwitchManagement` | the `MGMT_INTERFACE` rows of `eth0`, with their gateways |
 
 SONiC's own defaults count as well, because the switch cannot tell them from a
 setting somebody chose. Many images start with the SNMP location `public` and the
-community `public`.
+community `public`. The one exception is the time zone `UTC`, which every image sets:
+the first claim may replace it.
 
 The names of SNMP communities and users are never shown. To list them on the switch:
 
@@ -69,11 +74,13 @@ There are two ways to go on:
   community. Do not do this with the management interface: take its addresses over and
   change them in the object. For fields that an object cannot declare, see [Settings of
   eth0 that an object cannot declare](#settings-of-eth0-that-an-object-cannot-declare).
+  Syslog and DNS servers can also be set outside CONFIG_DB: see [Syslog, DNS and time
+  zone](#syslog-dns-and-time-zone).
 
 After the first claim, the object owns the whole set: a change replaces it, and
 rows that somebody adds by hand are removed with the next change.
 
-- NTP and SNMP are claimed separately. If you add `spec.snmp` to a `SwitchSystem` that
+- Each part (NTP, SNMP, syslog, DNS, time zone) is claimed separately. If you add `spec.snmp` to a `SwitchSystem` that
   only had `spec.ntp`, that is a first claim of SNMP. So is adding it again after a
   generation without it.
 - The claim is kept in the switch's host journal. It ends with the first applied
@@ -200,9 +207,11 @@ default ceiling of a switch that ZTP installs, and `--switchconfig-transactions`
 You also need:
 
 - A qualified host profile installed on the switch (see
-  [Qualified native inputs](#qualified-native-inputs)).
+  [Qualified native inputs](#qualified-native-inputs)). A `SwitchSystem` with only
+  `syslog`, `dns` and `timeZone` does not need it.
 - The [rollback watchdog](switchlet-reference.md#independent-rollback-watchdog), built from the
-  same release: its heartbeat must cover the `management` and `system` table groups.
+  same release: its heartbeat must cover the `management` and `system` table groups,
+  and `system-services` for `syslog`, `dns` and `timeZone`.
   The ZTP installation installs both.
 
 ## Status
@@ -435,6 +444,102 @@ start has been used. To stay below the limit, make several SNMP changes in one s
 The NTP daemon (`chrony.service` or the NTPsec service) is restarted the same way. A
 start limit there is reported with the same message, but not checked in advance.
 
+## Syslog, DNS and time zone
+
+```yaml
+apiVersion: sonic.k8c.io/v1alpha1
+kind: SwitchSystem
+metadata:
+  name: leaf1
+spec:
+  switchRef:
+    name: leaf1
+  managementPolicy: Manage
+  syslog:
+    servers:
+      - address: 192.0.2.10
+      - address: 2001:db8::10
+        port: 1514
+        protocol: tcp      # udp or tcp
+        severity: warn     # and everything more severe
+  dns:
+    servers: ["192.0.2.53", "2001:db8::53"]
+    replaceDHCP: true      # see below
+  timeZone: Europe/Berlin
+```
+
+Each part is optional. A part that you leave out is not touched, and a part that you
+remove again stays on the switch as it is.
+
+SONiC's `hostcfgd` puts these settings into effect while the switch runs. The switchlet
+writes CONFIG_DB, waits for that, and restarts `rsyslog-config` or `resolv-config`, or
+sets the time zone itself, if it does not happen within about 20 seconds. A generation is
+confirmed only when the switch runs the declared settings.
+
+| Part | CONFIG_DB | What the switchlet verifies on the switch |
+| --- | --- | --- |
+| `syslog` | `SYSLOG_SERVER` | `/etc/rsyslog.conf` forwards to exactly these servers, and `rsyslogd` was started after the file was written. Whether a server receives the messages is not checked. |
+| `dns` | `DNS_NAMESERVER` | `/etc/resolv.conf` has exactly these servers. Whether they answer is not checked. |
+| `timeZone` | `timezone` of `DEVICE_METADATA\|localhost`; no other field of this row is written | `/etc/localtime` is the declared zone |
+
+- **Syslog servers** are IP addresses, because SONiC 202611 does not resolve names there. A
+  field that you do not set is not written; SONiC then uses port 514, UDP, and the
+  switch's global severity. An empty list declares that there are no servers. A server on
+  the switch with a source address, a VRF or a filter cannot be declared, and a first claim
+  is refused. Forwarding rules in `/etc/rsyslog.d` are neither read nor changed.
+- **Taking syslog servers over.** The first claim is refused unless every server in
+  `/etc/rsyslog.conf` and in `SYSLOG_SERVER` has the same address, port, protocol and
+  severity as a declared one. A server for which you declare no severity must run with the
+  switch's global severity (`SYSLOG_CONFIG|GLOBAL`, or every message if that is not set).
+  The message names the address, port, protocol and severity to declare. If somebody
+  edited `/etc/rsyslog.conf` so that it differs from CONFIG_DB, and you want to give that
+  up, run `sudo systemctl restart rsyslog-config` on the switch, then change the object.
+- **DNS servers** are one to three IP addresses. SONiC sorts them, so their order has no
+  meaning.
+- **DNS servers from DHCP.** With a static DNS server, SONiC no longer uses the servers and
+  search domains that `eth0` got from DHCP. The first claim is therefore refused while
+  the switch uses servers or search domains from DHCP that are not declared. Set
+  `dns.replaceDHCP: true` if the declared servers should take their place. Set it also if
+  a reinstalled switch starts with DHCP: it then gets its DNS servers back without a manual step.
+  `replaceDHCP` never replaces a server that somebody set by hand.
+- **DNS servers set by hand outside CONFIG_DB.** `/etc/resolv.conf` is generated by
+  `resolvconf`. It has the servers from `DNS_NAMESERVER` or DHCP and, in addition, those in
+  the files `head`, `base` and `tail` in `/etc/resolvconf/resolv.conf.d`. The first claim is
+  refused if one of these is not declared, because no CONFIG_DB row can take its place. To
+  give such a server up:
+
+  1. Find the file on the switch:
+
+     ```sh
+     grep -rE 'nameserver|search|domain' /etc/resolvconf/resolv.conf.d /run/resolvconf/interface
+     ```
+
+  2. Remove the line there, for example with `sudo vi /etc/resolvconf/resolv.conf.d/head`,
+     and run `sudo systemctl restart resolv-config`. If no file has the server, somebody
+     edited `/etc/resolv.conf` itself, and the restart alone removes it.
+  3. Change the object, so that there is a new generation. The switch does not attempt the
+     refused one again.
+
+  You can also declare the server and keep it. But while the file has it, the switch
+  uses it in addition to the declared ones: a generation that then drops it from the object is
+  rolled back, until you remove it from the file. The search domains in these files cannot
+  be declared.
+- **The time zone** must be one that `timedatectl list-timezones` lists on the switch.
+  Otherwise the generation is refused before anything is written. The same happens if
+  `/etc/localtime` is not a link to a time zone, because a rollback could not restore it.
+
+A rollback restores the rows, waits until the switch runs what it ran before, including the
+servers from DHCP, and sets the time zone back. If a service does not follow, the rollback
+stays incomplete and is repeated; the message names the setting and the manual step.
+
+These settings need a switchlet and a rollback watchdog of a release that knows them:
+
+- An older switchlet ignores them. The `SwitchSystem` then has `Applied` `False` with
+  reason `NotSupportedBySwitchlet`. NTP and SNMP of the same object are applied.
+- With an older watchdog, a generation that has them is refused with nothing written:
+  `the rollback watchdog cannot restore table group "system-services"; upgrade it`. See the
+  [known gaps](switchlet.md#known-gaps).
+
 ## How it is applied
 
 `SwitchManagement` and `SwitchSystem` in `Manage` policy are part of the switch's
@@ -458,7 +563,8 @@ directory private (0700).
   the rollback reason says `out of time` and names the deadline.
 - **Rollback.** An unconfirmed or failed generation restores the host tables the
   generation's host kinds write (`MGMT_INTERFACE` rows of eth0; `NTP`, `NTP_SERVER`,
-  `SNMP`, `SNMP_COMMUNITY`, `SNMP_USER`), the native files
+  `SNMP`, `SNMP_COMMUNITY`, `SNMP_USER`; `SYSLOG_SERVER`, `DNS_NAMESERVER` and the
+  time zone), the native files
   (`/etc/network/interfaces`, the boot MAC files, the NTP configuration and drop-in,
   `/etc/sonic/snmp.yml`) byte for byte, the management addresses, routes and MAC,
   restarts the NTP or SNMP daemon when it changed, and restores the object's claim

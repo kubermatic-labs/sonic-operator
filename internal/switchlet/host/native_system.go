@@ -29,6 +29,9 @@ func (n *Native) validateSystem(ctx context.Context, s System, p NativeProfile, 
 	if e = refuseForeign(ctx, "System", db, after); e != nil {
 		return nil, nil, e
 	}
+	if e = n.admitServices(ctx, s, db); e != nil {
+		return nil, nil, e
+	}
 	if s.NTP != nil {
 		if e = n.verifyConsumers(ctx, p, p.NTPBackend); e != nil {
 			return nil, nil, e
@@ -73,6 +76,15 @@ func systemTables(s System) []string {
 	if s.SNMP != nil {
 		t = append(t, "SNMP", "SNMP_COMMUNITY", "SNMP_USER")
 	}
+	if s.Syslog != nil {
+		t = append(t, syslogTable)
+	}
+	if s.DNS != nil {
+		t = append(t, dnsTable)
+	}
+	if s.TimeZone != "" {
+		t = append(t, metadataTable)
+	}
 	return t
 }
 
@@ -86,11 +98,13 @@ func (n *Native) observeSystem(ctx context.Context, q Request, db, saved Databas
 	}
 	out.ConfigurationVerified = scopedEqual(db, after, systemTables(s)...)
 	out.PersistenceVerified = scopedEqual(saved, after, systemTables(s)...)
+	if out.RuntimeVerified, e = n.servicesInEffect(ctx, s); e != nil || !needsProfile(s) {
+		return out, e
+	}
 	p, e := n.profile(ctx, "System")
 	if e != nil {
 		return out, e
 	}
-	out.RuntimeVerified = true
 	if s.NTP != nil {
 		profile, e := n.ntpProfile(p)
 		if e != nil {
@@ -218,9 +232,11 @@ func (n *Native) ApplySystem(ctx context.Context, q Request) error {
 		if e != nil {
 			return e
 		}
-		p, e := n.profile(ctx, "System")
-		if e != nil {
-			return e
+		var p NativeProfile
+		if needsProfile(s) {
+			if p, e = n.profile(ctx, "System"); e != nil {
+				return e
+			}
 		}
 		ntp, snmp, e := n.validateSystem(ctx, s, p, db)
 		if e != nil {
@@ -260,6 +276,9 @@ func (n *Native) ApplySystem(ctx context.Context, q Request) error {
 			if e = n.activateDaemon(ctx, q, p, "snmp", snmpService, snmp); e != nil {
 				return e
 			}
+		}
+		if e = n.activateServices(ctx, s); e != nil {
+			return e
 		}
 		if n.saveOutsideTransaction(ctx) != nil {
 			return ErrNative

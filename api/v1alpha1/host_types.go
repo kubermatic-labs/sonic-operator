@@ -136,13 +136,82 @@ type SystemSNMPUser struct {
 	PrivPasswordSecretRef *HostSecretKeyReference `json:"privPasswordSecretRef,omitempty"`
 }
 
-// +kubebuilder:validation:XValidation:rule="has(self.ntp) || has(self.snmp)",message="at least one system setting is required"
+// SwitchConfigCapabilitySystemServices in status.driver.capabilities says that
+// the switchlet applies syslog, dns and timeZone of spec.system. A switchlet
+// without it ignores them.
+const SwitchConfigCapabilitySystemServices = "system-services"
+
+// SystemSyslog owns the complete set of remote syslog servers.
+type SystemSyslog struct {
+	// Servers get the switch's messages. An empty list declares that there are
+	// none.
+	// +required
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=map
+	// +listMapKey=address
+	Servers []SystemSyslogServer `json:"servers"`
+}
+
+// SystemSyslogServer is a remote syslog server. A field that is not set is not
+// written to the switch, where SONiC's default applies.
+type SystemSyslogServer struct {
+	// Address is an IPv4 or IPv6 address in canonical form. SONiC does not
+	// resolve names here.
+	// +required
+	// +kubebuilder:validation:MinLength=2
+	// +kubebuilder:validation:MaxLength=45
+	Address string `json:"address"`
+	// Port is 514 in SONiC when it is not set.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	Port int32 `json:"port,omitempty"`
+	// Protocol is udp in SONiC when it is not set.
+	// +optional
+	// +kubebuilder:validation:Enum=udp;tcp
+	Protocol string `json:"protocol,omitempty"`
+	// Severity is the lowest severity that is sent. When it is not set, the
+	// switch's global severity applies, by default every message.
+	// +optional
+	// +kubebuilder:validation:Enum=debug;info;notice;warn;error;crit
+	Severity string `json:"severity,omitempty"`
+}
+
+// SystemDNS owns the complete set of DNS servers.
+type SystemDNS struct {
+	// Servers are one to three IPv4 or IPv6 addresses in canonical form. The
+	// order has no meaning: SONiC sorts them.
+	// +required
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=3
+	// +listType=set
+	Servers []string `json:"servers"`
+	// ReplaceDHCP lets Servers take the place of the DNS servers and search
+	// domains that the management interface got from DHCP. Without it the switch
+	// refuses to replace them when the operator takes the DNS settings over.
+	// +optional
+	ReplaceDHCP bool `json:"replaceDHCP,omitempty"`
+}
+
+// +kubebuilder:validation:XValidation:rule="has(self.ntp) || has(self.snmp) || has(self.syslog) || has(self.dns) || has(self.timeZone)",message="at least one system setting is required"
 type SwitchSystemSpec struct {
 	NetworkResourceSpec `json:",inline"`
 	// +optional
 	NTP *SystemNTP `json:"ntp,omitempty"`
 	// +optional
 	SNMP *SystemSNMP `json:"snmp,omitempty"`
+	// Syslog configures the remote syslog servers.
+	// +optional
+	Syslog *SystemSyslog `json:"syslog,omitempty"`
+	// DNS configures the DNS servers.
+	// +optional
+	DNS *SystemDNS `json:"dns,omitempty"`
+	// TimeZone is a name of the time zone database, such as Europe/Berlin.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9][A-Za-z0-9_+-]*){0,3}$`
+	TimeZone string `json:"timeZone,omitempty"`
 }
 type HostResourceStatus struct {
 	ObservedGeneration    int64 `json:"observedGeneration,omitempty"`

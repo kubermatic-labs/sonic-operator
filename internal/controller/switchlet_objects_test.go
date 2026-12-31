@@ -369,6 +369,13 @@ var _ = Describe("Objects of a switchlet switch", func() {
 		system := &api.SwitchSystem{ObjectMeta: metav1.ObjectMeta{Name: name + "-system"}, Spec: api.SwitchSystemSpec{
 			NetworkResourceSpec: api.NetworkResourceSpec{SwitchRef: api.NetworkSwitchReference{Name: name}, ManagementPolicy: api.NetworkManagementPolicyManage},
 			NTP:                 &api.SystemNTP{AdminState: "enabled", DHCP: "disabled", ServerRole: "disabled", Servers: []string{"192.0.2.123"}}}}
+		only := system.DeepCopy()
+		only.Name, only.Spec.NTP, only.Spec.TimeZone = name+"-only", nil, "Europe/Berlin"
+		Expect(k8sClient.Create(ctx, only.DeepCopy(), client.DryRunAll)).To(Succeed(), "a time zone alone is a system setting")
+		only.Spec.TimeZone = ""
+		Expect(k8sClient.Create(ctx, only.DeepCopy(), client.DryRunAll)).To(MatchError(ContainSubstring("at least one system setting is required")))
+		only.Spec.TimeZone = "../etc/passwd"
+		Expect(k8sClient.Create(ctx, only.DeepCopy(), client.DryRunAll)).To(MatchError(ContainSubstring("spec.timeZone")))
 		objects := []client.Object{vlan, port, system}
 		for _, obj := range objects {
 			Expect(k8sClient.Create(ctx, obj)).To(Succeed())

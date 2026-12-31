@@ -56,7 +56,7 @@ func TestWatchdogHasTheGroupsOfTheSwitchlet(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	want := []string{sonic.BreakoutTableGroup, host.ManagementTableGroup, sonic.NetworkTableGroup, host.SystemTableGroup}
+	want := []string{sonic.BreakoutTableGroup, host.ManagementTableGroup, sonic.NetworkTableGroup, host.SystemTableGroup, host.ServicesTableGroup}
 	if got := names(watchdog); !slices.Equal(got, want) {
 		t.Errorf("groups of the watchdog: %v, want %v", got, want)
 	}

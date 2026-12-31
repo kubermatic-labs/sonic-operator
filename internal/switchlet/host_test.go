@@ -262,3 +262,30 @@ func TestSyncChecksTheRoutingMode(t *testing.T) {
 		})
 	}
 }
+
+// The syslog servers, the DNS servers and the time zone reach the switch's
+// request, also without NTP and SNMP.
+func TestTranslateSystemServices(t *testing.T) {
+	sc := hostSwitchConfig()
+	sc.Spec.Management = nil
+	sc.Spec.System = &api.SwitchConfigSystem{
+		Syslog:   &api.SystemSyslog{Servers: []api.SystemSyslogServer{{Address: "192.0.2.10", Port: 1514, Protocol: "tcp", Severity: "warn"}}},
+		DNS:      &api.SystemDNS{Servers: []string{"192.0.2.53"}, ReplaceDHCP: true},
+		TimeZone: "Europe/Berlin",
+	}
+	d, err := Translate(sc, 0, nil)
+	if err != nil || len(d.Entries) != 1 {
+		t.Fatalf("%+v %v", d, err)
+	}
+	q, err := host.DecodeRequest(d.Entries[0].Network.Spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(q.System)
+	if want := `{"syslog":{"servers":[{"address":"192.0.2.10","port":1514,"protocol":"tcp","severity":"warn"}]},"dns":{"servers":["192.0.2.53"],"replaceDHCP":true},"timeZone":"Europe/Berlin"}`; string(got) != want {
+		t.Fatalf("%s", got)
+	}
+	if !slices.Contains(Driver.Capabilities, api.SwitchConfigCapabilitySystemServices) {
+		t.Fatal("the switchlet does not report the capability")
+	}
+}

@@ -309,12 +309,18 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.SwitchVXLANTunnelApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SwitchVXLANTunnelSpec"):
 		return &apiv1alpha1.SwitchVXLANTunnelSpecApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SystemDNS"):
+		return &apiv1alpha1.SystemDNSApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SystemNTP"):
 		return &apiv1alpha1.SystemNTPApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SystemSNMP"):
 		return &apiv1alpha1.SystemSNMPApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("SystemSNMPUser"):
 		return &apiv1alpha1.SystemSNMPUserApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SystemSyslog"):
+		return &apiv1alpha1.SystemSyslogApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SystemSyslogServer"):
+		return &apiv1alpha1.SystemSyslogServerApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("VPC"):
 		return &apiv1alpha1.VPCApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("VPCPeering"):

@@ -122,7 +122,7 @@ func (o *object) CallWithContext(_ context.Context, method string, _ dbus.Flags,
 		return &dbus.Call{Err: err}
 	}
 	if o.dest != "org.freedesktop.systemd1" {
-		return &dbus.Call{Err: fmt.Errorf("destination %s", o.dest)}
+		return otherService(o.dest, method)
 	}
 	switch short {
 	case "Subscribe", "Reload":
@@ -185,6 +185,14 @@ func (o *object) CallWithContext(_ context.Context, method string, _ dbus.Flags,
 		return &dbus.Call{Body: []any{v}}
 	}
 	return &dbus.Call{Err: fmt.Errorf("unexpected method %s", method)}
+}
+
+// otherService answers for the only other service: timedated.
+func otherService(dest, method string) *dbus.Call {
+	if dest == "org.freedesktop.timedate1" && method == dest+".SetTimezone" {
+		return &dbus.Call{}
+	}
+	return &dbus.Call{Err: fmt.Errorf("destination %s", dest)}
 }
 
 func (s *Systemd) hostPath(p string) string {
