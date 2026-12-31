@@ -55,11 +55,17 @@ func main() {
 	if native.BootID() == "" || native.Baseline() != nil {
 		log.Fatal("installed boot/image identity unavailable or changed")
 	}
-	if err := engine.RestoreBoot(); err != nil {
-		log.Printf("confirmed artifact boot restoration waits for cooperating recovery: %s", artifact.SafeReason(err))
-	}
-	if err := engine.Tick(time.Now()); err != nil {
-		log.Printf("artifact boot recovery requires attention: %s", artifact.SafeReason(err))
+	engine.Logf = log.Printf
+	watchdogLog := &busyLog{interval: time.Minute, now: time.Now}
+	// First: an upgrade of the watchdog that a power loss interrupted goes back,
+	// and holds the reservation that the steps of the switchlet need.
+	if !watchdogBusy(engine, watchdogLog) {
+		if err := engine.RestoreBoot(); err != nil {
+			log.Printf("confirmed artifact boot restoration waits for cooperating recovery: %s", artifact.SafeReason(err))
+		}
+		if err := engine.Tick(time.Now()); err != nil {
+			log.Printf("artifact boot recovery requires attention: %s", artifact.SafeReason(err))
+		}
 	}
 	socketDir := filepath.Dir(artifact.SocketPath)
 	if err := os.MkdirAll(socketDir, 0700); err != nil {
@@ -108,6 +114,9 @@ func main() {
 				log.Print("artifact image baseline changed; recovery blocked")
 				continue
 			}
+			if watchdogBusy(engine, watchdogLog) {
+				continue
+			}
 			if line := bootLog.observe(engine.RestoreBoot(), "artifact boot restoration pending", artifact.SafeReason); line != "" {
 				log.Print(line)
 			}
@@ -116,6 +125,17 @@ func main() {
 			}
 		}
 	}
+}
+
+// watchdogBusy makes one step of an upgrade of the rollback watchdog. While it
+// is true nothing may be done for the switchlet: the two are never replaced at
+// the same time.
+func watchdogBusy(engine *artifact.Engine, failures *busyLog) bool {
+	busy, err := engine.TickWatchdog(context.Background())
+	if line := failures.observe(err, "upgrade of the rollback watchdog pending", artifact.SafeReason); line != "" {
+		log.Print(line)
+	}
+	return busy
 }
 
 func notifyReady() error {

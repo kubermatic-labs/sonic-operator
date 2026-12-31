@@ -15,7 +15,10 @@ import (
 
 const MaxBundleBytes = 128 << 20
 
-var shaPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var (
+	shaPattern   = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	tokenPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
+)
 
 // UnitOptions are the options of the generated switchlet unit.
 type UnitOptions struct {
