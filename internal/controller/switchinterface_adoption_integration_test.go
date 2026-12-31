@@ -12,6 +12,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+
+	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
 
 // Exercise the shipped CRD, API status subresource and annotation-only updates:
@@ -35,6 +37,7 @@ func TestAdminAdoptionStatusAPIRoundTrip(t *testing.T) {
 	})
 	_, i, _, scheme := adoptionFixture(t)
 	i.Annotations = map[string]string{manageAdminAnnotation: "true", adminRequestAnnotation: "api-adoption-a"}
+	i.Spec.ManagementPolicy = api.NetworkManagementPolicyManage
 	c, err := client.New(cfg, client.Options{Scheme: scheme})
 	if err != nil {
 		t.Fatal(err)

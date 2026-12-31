@@ -108,8 +108,9 @@ func planNetworkEVPN(db vlanChangeDB, r *swtypes.NetworkRequest) (*networkPlan, 
 		if err := evpnOwnedMappings(m, current, s.Mappings); err != nil {
 			return err
 		}
+		read := &cachedQoSRead{read: qosRedisRead{m}, db: current}
 		for _, ref := range s.Mappings {
-			ok, err := evpnMapASIC(ctx, qosRedisRead{m}, ref.Tunnel, current["VXLAN_TUNNEL|"+ref.Tunnel]["src_ip"], ref.VLANID, ref.VNI)
+			ok, err := evpnMapASIC(ctx, read, ref.Tunnel, current["VXLAN_TUNNEL|"+ref.Tunnel]["src_ip"], ref.VLANID, ref.VNI)
 			if err != nil {
 				return err
 			}
@@ -153,12 +154,13 @@ func planNetworkEVPN(db vlanChangeDB, r *swtypes.NetworkRequest) (*networkPlan, 
 			return evpnObservation(false, "global EVPN advertisement not applied", nil, nil)
 		}
 		if s.AdminState == "Up" {
+			read := &cachedQoSRead{read: qosRedisRead{m}, db: db}
 			for _, ref := range s.Mappings {
 				spec := evpnMapSpec{Tunnel: ref.Tunnel, VLANID: ref.VLANID, VNI: ref.VNI, RouteDistinguisher: ref.RouteDistinguisher, ImportRouteTargets: ref.ImportRouteTargets, ExportRouteTargets: ref.ExportRouteTargets}
 				if err := evpnFRRVNI(raw, db["BGP_GLOBALS|default"]["local_asn"], spec, true); err != nil {
 					return evpnObservation(false, err.Error(), nil, nil)
 				}
-				ok, err := evpnMapASIC(ctx, qosRedisRead{m}, ref.Tunnel, db["VXLAN_TUNNEL|"+ref.Tunnel]["src_ip"], ref.VLANID, ref.VNI)
+				ok, err := evpnMapASIC(ctx, read, ref.Tunnel, db["VXLAN_TUNNEL|"+ref.Tunnel]["src_ip"], ref.VLANID, ref.VNI)
 				if err != nil || !ok {
 					return evpnObservation(false, "global EVPN mapping hardware not verified", nil, err)
 				}

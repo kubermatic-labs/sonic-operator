@@ -753,8 +753,8 @@ Then, for one switch after the other:
 
 3. **Set the objects of the switch to `managementPolicy: Observe`**, and note which
    ones had `Manage`. Do this only now: the old agent would have taken it as a
-   change. Remove the annotation `sonic.k8c.io/manage-admin-state` from its
-   `SwitchInterface` objects as well: it works with `Observe` too.
+   change. This also releases the [admin state](network-resources.md#port-admin-state)
+   of the ports, which stay up or down as they are.
 
    Look at `spec.baseConfiguration` too. If it was changed since the switch was
    installed, the switch does not have it: it is applied only at first boot. The
@@ -792,7 +792,9 @@ Then, for one switch after the other:
    `Ready`: one unused port, then all ports, VLANs, L3 interfaces, BGP, and system
    and management settings last. The switchlet adopts what is on the switch already.
    An object that contradicts it is refused with `ForeignConflict` and changes
-   nothing.
+   nothing. The admin state of a port is the exception: a `SwitchInterface` with the
+   annotation `sonic.k8c.io/manage-admin-state: "true"` sets `spec.adminState`, so
+   check that value first.
 
 8. **Reboot the switch** in a maintenance window, and check that it is connected and
    its objects are `Ready` again. Then remove the archive. It holds the private key
