@@ -34,3 +34,6 @@ resources:
 - switchcommand_reboot_role.yaml
 - switchcommand_release_role.yaml
 - switchcommand_claim_role.yaml
+- kubectl_sonic_read_role.yaml
+- kubectl_sonic_claim_read_role.yaml
+- kubectl_sonic_import_read_role.yaml

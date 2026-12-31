@@ -287,8 +287,8 @@ agree, wait for `Ready=True` and claim again.
   issues nothing for a switchlet that does not.
 
 Only VLANs can be claimed, not VLAN interfaces or static routes. See
-[Claiming adopted VLANs](switchcommand.md#claiming-adopted-vlans) for the command
-and who may run it.
+[Claiming adopted VLANs](switchcommand.md#claiming-adopted-vlans) for the command,
+and [Access for claims](switchcommand.md#access-for-claims) for who may run it.
 
 ### Downgrading the switchlet
 
