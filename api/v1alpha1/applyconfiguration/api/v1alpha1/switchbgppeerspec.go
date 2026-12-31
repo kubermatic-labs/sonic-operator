@@ -24,6 +24,13 @@ type SwitchBGPPeerSpecApplyConfiguration struct {
 	// accepted from the peer. FRR discards every eBGP route without an inbound
 	// policy, so an empty list accepts nothing. Removal is not supported.
 	ImportPrefixes []apiv1alpha1.NetworkPrefix `json:"importPrefixes,omitempty"`
+	// BFD turns Bidirectional Forwarding Detection on or off for this peer,
+	// with the default timers of SONiC. If it is omitted, BFD that somebody else
+	// configured for the peer stays as it is, and BFD that this field turned on is
+	// turned off. It can be turned on while the session runs; turning it off
+	// while the BFD session is up is refused, because the neighbor would end
+	// the BGP session.
+	BFD *BGPPeerBFDApplyConfiguration `json:"bfd,omitempty"`
 }
 
 // SwitchBGPPeerSpecApplyConfiguration constructs a declarative configuration of the SwitchBGPPeerSpec type for use with
@@ -113,5 +120,13 @@ func (b *SwitchBGPPeerSpecApplyConfiguration) WithImportPrefixes(values ...apiv1
 	for i := range values {
 		b.ImportPrefixes = append(b.ImportPrefixes, values[i])
 	}
+	return b
+}
+
+// WithBFD sets the BFD field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the BFD field is set to the value of the last call.
+func (b *SwitchBGPPeerSpecApplyConfiguration) WithBFD(value *BGPPeerBFDApplyConfiguration) *SwitchBGPPeerSpecApplyConfiguration {
+	b.BFD = value
 	return b
 }

@@ -117,6 +117,12 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: sha256
       type:
         scalar: string
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BGPPeerBFD
+  map:
+    fields:
+    - name: enabled
+      type:
+        scalar: boolean
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BufferName
   scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.External
@@ -1055,6 +1061,9 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
       default: Down
+    - name: bfd
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BGPPeerBFD
     - name: importPrefixes
       type:
         list:
@@ -1494,6 +1503,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: adminState
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.AdminState
+    - name: bfd
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.BGPPeerBFD
     - name: importPrefixes
       type:
         list:

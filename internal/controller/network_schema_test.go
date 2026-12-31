@@ -118,6 +118,19 @@ func TestNetworkSchema(t *testing.T) {
 					}
 				}
 			}
+			if resource.kind == "BGPPeer" {
+				bad := obj.DeepCopy()
+				_ = unstructured.SetNestedMap(bad.Object, map[string]any{}, "spec", "bfd")
+				if err := c.Update(t.Context(), bad); !apierrors.IsInvalid(err) {
+					t.Fatalf("bfd without enabled accepted: %v", err)
+				}
+				good := obj.DeepCopy()
+				_ = unstructured.SetNestedField(good.Object, false, "spec", "bfd", "enabled")
+				if err := c.Update(t.Context(), good); err != nil {
+					t.Fatalf("bfd refused: %v", err)
+				}
+				obj = good
+			}
 			if resource.kind == "PortChannel" {
 				bad := obj.DeepCopy()
 				_ = unstructured.SetNestedField(bad.Object, "passive", "spec", "lacpMode")
