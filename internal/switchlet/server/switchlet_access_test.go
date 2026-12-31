@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	"time"
 
 	rbacv1 "k8s.io/api/rbac/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -113,22 +116,29 @@ func commandDocs(t *testing.T) string {
 	return string(data)
 }
 
-// documentedAccess returns the objects of the YAML block that follows marker in
+// documentedYAML returns the YAML block that follows marker in
 // docs/usage/switchcommand.md, for user instead of alice.
-func documentedAccess(t *testing.T, marker, user string) []client.Object {
+func documentedYAML(t *testing.T, marker, user string) string {
 	t.Helper()
 	_, block, ok := strings.Cut(commandDocs(t), "<!-- "+marker+" -->\n```yaml\n")
 	block, _, end := strings.Cut(block, "```")
 	if !ok || !end {
 		t.Fatalf("the docs have no YAML block %s", marker)
 	}
+	return strings.ReplaceAll(block, "alice", user)
+}
+
+// documentedAccess returns the bindings of documentedYAML. The roles are the
+// shipped ones, so the docs hold none.
+func documentedAccess(t *testing.T, marker, user string) []client.Object {
+	t.Helper()
 	var out []client.Object
-	for _, part := range strings.Split(strings.ReplaceAll(block, "alice", user), "---\n") {
+	for _, part := range strings.Split(documentedYAML(t, marker, user), "---\n") {
 		var kind metav1.TypeMeta
 		if err := yaml.Unmarshal([]byte(part), &kind); err != nil {
 			t.Fatal(err)
 		}
-		o := map[string]client.Object{"RoleBinding": &rbacv1.RoleBinding{}, "ClusterRole": &rbacv1.ClusterRole{}, "ClusterRoleBinding": &rbacv1.ClusterRoleBinding{}}[kind.Kind]
+		o := map[string]client.Object{"RoleBinding": &rbacv1.RoleBinding{}, "ClusterRoleBinding": &rbacv1.ClusterRoleBinding{}}[kind.Kind]
 		if o == nil {
 			t.Fatalf("%s: unexpected kind %q", marker, kind.Kind)
 		}
@@ -140,21 +150,37 @@ func documentedAccess(t *testing.T, marker, user string) []client.Object {
 	return out
 }
 
+// crdPlurals returns the resource name of every kind.
+func crdPlurals(t *testing.T) map[string]string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("..", "..", "..", "config", "crd", "bases", "*.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		crd := &apiextensionsv1.CustomResourceDefinition{}
+		if err := yaml.Unmarshal(data, crd); err != nil {
+			t.Fatal(err)
+		}
+		out[crd.Spec.Names.Kind] = crd.Spec.Names.Plural
+	}
+	return out
+}
+
 // documentedRights returns the table of docs/usage/switchcommand.md: for each
 // command its rights as rightsRecorder writes them. A verb without a resource is
-// for every kind that an import lists.
+// for every kind that the docs say an import prints.
 func documentedRights(t *testing.T) map[string][]string {
 	t.Helper()
 	_, table, ok := strings.Cut(commandDocs(t), "<!-- command-rights -->\n")
 	table, _, end := strings.Cut(table, "\n\n")
 	if !ok || !end {
 		t.Fatal("the docs have no table of rights")
-	}
-	var imported []string
-	for _, o := range documentedAccess(t, "import-access", "alice") {
-		if role, ok := o.(*rbacv1.ClusterRole); ok {
-			imported = role.Rules[0].Resources
-		}
 	}
 	code := regexp.MustCompile("`([^`]*)`")
 	words := func(s string) []string {
@@ -163,6 +189,20 @@ func documentedRights(t *testing.T) map[string][]string {
 			out = append(out, m[1])
 		}
 		return out
+	}
+	_, kinds, ok := strings.Cut(commandDocs(t), " Kinds: ")
+	kinds, _, end = strings.Cut(kinds, "`. ")
+	if !ok || !end {
+		t.Fatal("the docs do not list the kinds of an import")
+	}
+	plurals := crdPlurals(t)
+	var imported []string
+	for _, kind := range words(kinds + "`") {
+		plural := plurals[kind]
+		if plural == "" {
+			t.Fatalf("the docs name the kind %s, which has no CRD", kind)
+		}
+		imported = append(imported, plural)
 	}
 	out := map[string][]string{}
 	for _, line := range strings.Split(table, "\n")[2:] {
@@ -192,31 +232,76 @@ func documentedRights(t *testing.T) map[string][]string {
 	return out
 }
 
-// installedCommandRoles returns the ClusterRoles for commands as the documented
-// installation, config/default, creates them. Envtest brings kubectl.
+// installation returns the ClusterRoles for commands and every binding as the
+// kustomization in config/dir creates them. Envtest brings kubectl.
+func installation(t *testing.T, dir string) (roles map[string]*rbacv1.ClusterRole, bindings map[string]rbacv1.RoleRef) {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), filepath.Join(envtestAssets(), "kubectl"), "kustomize", filepath.Join("..", "..", "..", "config", dir)).Output()
+	if err != nil {
+		t.Fatalf("kubectl kustomize config/%s: %v", dir, err)
+	}
+	roles, bindings = map[string]*rbacv1.ClusterRole{}, map[string]rbacv1.RoleRef{}
+	for _, part := range strings.Split(string(out), "\n---\n") {
+		var kind metav1.TypeMeta
+		if err := yaml.Unmarshal([]byte(part), &kind); err != nil {
+			t.Fatal(err)
+		}
+		switch kind.Kind {
+		case "ClusterRole":
+			role := &rbacv1.ClusterRole{}
+			if err := yaml.UnmarshalStrict([]byte(part), role); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(role.Name, "switchcommand-") {
+				roles[role.Name] = role
+			}
+		case "RoleBinding", "ClusterRoleBinding":
+			// Both have the same fields.
+			b := &rbacv1.RoleBinding{}
+			if err := yaml.UnmarshalStrict([]byte(part), b); err != nil {
+				t.Fatal(err)
+			}
+			bindings[kind.Kind+" "+b.Name] = b.RoleRef
+		}
+	}
+	return roles, bindings
+}
+
 func installedCommandRoles(t *testing.T) map[string]*rbacv1.ClusterRole {
 	t.Helper()
-	out, err := exec.CommandContext(t.Context(), filepath.Join(envtestAssets(), "kubectl"), "kustomize", filepath.Join("..", "..", "..", "config", "default")).Output()
-	if err != nil {
-		t.Fatalf("kubectl kustomize config/default: %v", err)
-	}
-	roles := map[string]*rbacv1.ClusterRole{}
-	for _, part := range strings.Split(string(out), "\n---\n") {
-		role := &rbacv1.ClusterRole{}
-		if err := yaml.Unmarshal([]byte(part), &role.TypeMeta); err != nil {
-			t.Fatal(err)
-		}
-		if role.Kind != "ClusterRole" {
-			continue
-		}
-		if err := yaml.UnmarshalStrict([]byte(part), role); err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(role.Name, "switchcommand-") {
-			roles[role.Name] = role
-		}
-	}
+	roles, _ := installation(t, "default")
 	return roles
+}
+
+// Every installation has all roles for commands and gives none of them to
+// anybody: not with a binding, and not through a built-in role, which takes in
+// the roles that carry its label.
+func TestInstallationBindsNoCommandRole(t *testing.T) {
+	if envtestAssets() == "" {
+		t.Skip("envtest binaries not found; run make setup-envtest or make test")
+	}
+	want := installedCommandRoles(t)
+	for _, dir := range []string{"default", filepath.Join("install", "switchlet")} {
+		roles, bindings := installation(t, dir)
+		if len(roles) != 8 || !maps.EqualFunc(roles, want, func(a, b *rbacv1.ClusterRole) bool { return reflect.DeepEqual(a, b) }) {
+			t.Errorf("%s has the roles %v", dir, slices.Sorted(maps.Keys(roles)))
+		}
+		if len(bindings) == 0 {
+			t.Errorf("%s: no binding found, not even the manager's", dir)
+		}
+		for name, ref := range bindings {
+			if strings.Contains(ref.Name, "switchcommand-") {
+				t.Errorf("%s: %s grants %s", dir, name, ref.Name)
+			}
+		}
+		for name, role := range roles {
+			for label := range role.Labels {
+				if strings.HasPrefix(label, "rbac.authorization.k8s.io/") {
+					t.Errorf("%s: %s has the label %s", dir, name, label)
+				}
+			}
+		}
+	}
 }
 
 // The docs name the roles for commands as the documented installation creates
@@ -227,12 +312,13 @@ func TestDocumentedRoleNames(t *testing.T) {
 		t.Skip("envtest binaries not found; run make setup-envtest or make test")
 	}
 	roles := installedCommandRoles(t)
-	docs, _, ok := strings.Cut(commandDocs(t), "\n## Upgrading\n")
-	if !ok || len(roles) != 5 {
+	docs, upgrading, ok := strings.Cut(commandDocs(t), "\n## Upgrading\n")
+	if !ok || len(roles) != 8 {
 		t.Fatalf("roles %v", slices.Collect(maps.Keys(roles)))
 	}
 	named := map[string]bool{}
-	for _, name := range regexp.MustCompile("[a-z-]*switchcommand-[a-z]+-role").FindAllString(docs, -1) {
+	for _, name := range append(regexp.MustCompile("[a-z-]*switchcommand-[a-z-]+-role").FindAllString(docs, -1),
+		regexp.MustCompile("sonic-operator-switchcommand-[a-z-]+-role").FindAllString(upgrading, -1)...) {
 		named[name] = true
 		if roles[name] == nil {
 			t.Errorf("the docs name the role %s, which config/default does not create", name)
@@ -253,20 +339,28 @@ func TestDocumentedRoleNames(t *testing.T) {
 	}
 }
 
-// The ClusterRoles in the docs grant what the table lists for the whole
-// cluster, and nothing else.
-func TestDocumentedClusterRolesMatchTheTable(t *testing.T) {
+// The shipped roles that the docs bind for reading grant what the table lists
+// for the whole cluster, and nothing else.
+func TestReadRolesMatchTheTable(t *testing.T) {
+	if envtestAssets() == "" {
+		t.Skip("envtest binaries not found; run make setup-envtest or make test")
+	}
+	roles := installedCommandRoles(t)
 	granted := func(marker string) []string {
 		t.Helper()
 		var out []string
 		for _, o := range documentedAccess(t, marker, "alice") {
-			role, ok := o.(*rbacv1.ClusterRole)
+			b, ok := o.(*rbacv1.ClusterRoleBinding)
 			if !ok {
 				continue
 			}
+			role := roles[b.RoleRef.Name]
+			if role == nil {
+				t.Fatalf("%s: config/default does not create %s", marker, b.RoleRef.Name)
+			}
 			for _, r := range role.Rules {
 				if !slices.Equal(r.APIGroups, []string{api.GroupVersion.Group}) || len(r.ResourceNames)+len(r.NonResourceURLs) > 0 {
-					t.Errorf("%s: unexpected rule %+v", marker, r)
+					t.Errorf("%s: unexpected rule %+v", role.Name, r)
 				}
 				for _, v := range r.Verbs {
 					for _, resource := range r.Resources {
@@ -294,7 +388,7 @@ func TestDocumentedClusterRolesMatchTheTable(t *testing.T) {
 	}
 	for marker, rights := range want {
 		if got, listed := granted(marker), slices.Sorted(maps.Keys(rights)); !slices.Equal(got, listed) {
-			t.Errorf("%s grants\n%v, the table lists\n%v", marker, got, listed)
+			t.Errorf("the role of %s grants\n%v, the table lists\n%v", marker, got, listed)
 		}
 	}
 }
@@ -439,11 +533,7 @@ func TestDocumentedCommandAccess(t *testing.T) {
 	// An import needs its own access and the one for commands, not the one for
 	// claims.
 	dave := user("dave")
-	create(documentedAccess(t, "command-access", "dave")[0], &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: "dave-kubectl-sonic-read"},
-		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "kubectl-sonic-read"},
-		Subjects:   []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "dave"}},
-	})
+	create(documentedAccess(t, "command-access", "dave")...)
 	create(documentedAccess(t, "import-access", "dave")...)
 	eventually(t, "listing SwitchVRFs", func() bool {
 		return dave.List(ctx, &api.SwitchVRFList{}) == nil && dave.List(ctx, &api.SwitchList{}) == nil
@@ -468,7 +558,7 @@ func TestDocumentedCommandAccess(t *testing.T) {
 	// The viewer role instead of the editor role.
 	frank, access := user("frank"), documentedAccess(t, "command-access", "frank")
 	access[0].(*rbacv1.RoleBinding).RoleRef.Name = "sonic-operator-switchcommand-viewer-role"
-	create(access[0], access[2])
+	create(access...)
 	eventually(t, "frank's rights", func() bool {
 		return frank.List(ctx, &api.SwitchList{}) == nil && frank.List(ctx, &api.SwitchCommandList{}, client.InNamespace(switchletTestNamespace)) == nil
 	})
@@ -496,5 +586,192 @@ func TestDocumentedCommandAccess(t *testing.T) {
 			return err == nil || !strings.Contains(err.Error(), role)
 		})
 		works(carol, n)
+	}
+}
+
+// The access that earlier docs had users create by hand, for alice. The first
+// is the YAML for claims of v0.2.0-beta.3.
+const (
+	exampleRoleBinding = `apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: alice-switchcommand-editor, namespace: sonic-switches}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: alice}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: switchcommand-editor-role}
+---
+`
+	exampleRole = `apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: NAME}
+rules: [RULES]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: alice-NAME}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: alice}, {apiGroup: rbac.authorization.k8s.io, kind: User, name: witness}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: NAME}
+---
+`
+)
+
+// The steps under "Upgrading" lead from the roles that earlier docs had users
+// create by hand to the shipped ones: every command block of the docs runs as
+// printed, access that worked keeps working after each step, and nothing of
+// the old roles is left.
+func TestUpgradeToShippedReadRoles(t *testing.T) {
+	e, _, _ := claimSwitch(t, "upgrade-leaf")
+	ctx, name := t.Context(), e.sw.Name
+	for _, role := range installedCommandRoles(t) {
+		if err := e.admin.Create(ctx, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := e.env.AddUser(envtest.User{Name: "root", Groups: []string{"system:masters"}}, e.restConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kubeconfig, err := root.KubeConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "kubeconfig")
+	if err := os.WriteFile(file, kubeconfig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assets, err := filepath.Abs(envtestAssets())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := func(script, stdin string) (string, error) {
+		cmd := exec.CommandContext(ctx, "sh", "-c", script)
+		cmd.Env = append(os.Environ(), "KUBECONFIG="+file, "PATH="+assets+string(os.PathListSeparator)+os.Getenv("PATH"))
+		cmd.Stdin = strings.NewReader(stdin)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	must := func(script, stdin string) string {
+		t.Helper()
+		out, err := shell(script, stdin)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", script, err, out)
+		}
+		return out
+	}
+	_, entry, ok := strings.Cut(commandDocs(t), "- **The roles for reading come with the installation.**")
+	entry, _, end := strings.Cut(entry, "\n- **")
+	var steps []string
+	for _, m := range regexp.MustCompile("(?s)```sh\n(.*?)```").FindAllStringSubmatch(entry, -1) {
+		steps = append(steps, strings.TrimSpace(m[1]))
+	}
+	if !ok || !end || len(steps) != 6 {
+		t.Fatalf("the docs have the steps %q", steps)
+	}
+	userOf := func(user string) client.Client {
+		t.Helper()
+		u, err := e.env.AddUser(envtest.User{Name: user}, e.restConfig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return recordRights(t, u, e.admin.Scheme())
+	}
+	example := func(name, rules string) string {
+		return strings.NewReplacer("NAME", name, "RULES", rules).Replace(exampleRole)
+	}
+	var imported []string
+	for _, r := range documentedRights(t)["import"] {
+		if resource, ok := strings.CutPrefix(r, "list "); ok {
+			imported = append(imported, strings.TrimSuffix(resource, "*"))
+		}
+	}
+	beta := exampleRoleBinding + example("kubectl-sonic-claim-read",
+		"{apiGroups: [sonic.k8c.io], resources: [switches], verbs: [get]}, {apiGroups: [sonic.k8c.io], resources: [switchvlans], verbs: [list]}")
+	corrected := strings.NewReplacer("name: switchcommand-editor-role", "name: sonic-operator-switchcommand-editor-role")
+	later := corrected.Replace(exampleRoleBinding) +
+		example("kubectl-sonic-read", "{apiGroups: [sonic.k8c.io], resources: [switches], verbs: [get, list]}") +
+		example("kubectl-sonic-claim-read", "{apiGroups: [sonic.k8c.io], resources: [switchvlans], verbs: [list]}") +
+		example("kubectl-sonic-import-read", "{apiGroups: [sonic.k8c.io], resources: ["+strings.Join(imported, ", ")+"], verbs: [list]}")
+
+	for _, tc := range []struct {
+		user, objects string
+		// worked says that the user had access, wrongRole that the RoleBinding
+		// names a role that does not exist.
+		worked, wrongRole, imports bool
+	}{
+		{user: "beta", objects: beta, wrongRole: true},
+		{user: "corrected", objects: corrected.Replace(beta), worked: true},
+		{user: "later", objects: later, worked: true, imports: true},
+	} {
+		t.Run(tc.user, func(t *testing.T) {
+			as := func(s string) string { return strings.ReplaceAll(s, "alice", tc.user) }
+			c, witness := userOf(tc.user), userOf("witness")
+			allowed := func() error {
+				argv := [][]string{{"show", name, "version"}, {"claim", name, "10", "--yes"}}
+				if tc.imports {
+					argv = append(argv, []string{"import", name})
+				}
+				for _, args := range argv {
+					var out bytes.Buffer
+					cmd := kubectlsonic.NewCommand(&kubectlsonic.Options{Client: c, Out: &out, PollInterval: 50 * time.Millisecond})
+					cmd.SetErr(&out)
+					cmd.SetArgs(args)
+					if err := cmd.ExecuteContext(ctx); err != nil {
+						return fmt.Errorf("%s: %w", args[0], err)
+					}
+				}
+				return nil
+			}
+			must("kubectl apply -f -", as(tc.objects))
+			eventually(t, "the old access", func() bool {
+				err := allowed()
+				if (err == nil) != tc.worked {
+					t.Logf("the old access: %v", err)
+				}
+				return witness.List(ctx, &api.SwitchVLANList{}) == nil && (err == nil) == tc.worked
+			})
+			still := func(step string) {
+				t.Helper()
+				if err := allowed(); tc.worked && err != nil {
+					t.Errorf("after the step %s: %v", step, err)
+				}
+			}
+
+			if out := must(as(steps[0]), ""); strings.Count(out, "-read-role") != 3 {
+				t.Errorf("the roles for reading: %s", out)
+			}
+			// The reason for the new names and for the second step.
+			renamed := strings.ReplaceAll(documentedYAML(t, "claim-access", tc.user), "name: "+tc.user+"-switchcommand-claim-read", "name: "+tc.user+"-kubectl-sonic-claim-read")
+			if out, err := shell("kubectl apply -f -", renamed); err == nil || !strings.Contains(out, "roleRef") {
+				t.Errorf("the role of a binding was changed: %v\n%s", err, out)
+			}
+			if tc.wrongRole {
+				if out, err := shell("kubectl apply -f -", documentedYAML(t, "command-access", tc.user)); err == nil || !strings.Contains(out, "roleRef") {
+					t.Errorf("the RoleBinding did not have to be deleted: %v\n%s", err, out)
+				}
+				must(as(steps[1]), "")
+			}
+			access := documentedYAML(t, "command-access", tc.user) + "---\n" + documentedYAML(t, "claim-access", tc.user)
+			if tc.imports {
+				access += "---\n" + documentedYAML(t, "import-access", tc.user)
+			}
+			must("kubectl apply -f -", access)
+			still("that applies the new access")
+			if out := must(as(steps[2]), ""); strings.Count(out, "ClusterRole/sonic-operator-switchcommand-") != strings.Count(access, "kind: ClusterRoleBinding") {
+				t.Errorf("the new bindings: %s", out)
+			}
+			must(as(steps[3]), "")
+			// The witness had only the old bindings, so they are out of effect.
+			eventually(t, "the end of the old access", func() bool {
+				return apierrors.IsForbidden(witness.List(ctx, &api.SwitchVLANList{}))
+			})
+			if err := allowed(); err != nil {
+				t.Errorf("with the shipped roles only: %v", err)
+			}
+			if out, err := shell(as(steps[4]), ""); err == nil || out != "" {
+				t.Errorf("bindings of the old roles: %v\n%s", err, out)
+			}
+			must(as(steps[5]), "")
+			if out := must("kubectl get clusterroles,clusterrolebindings -o name", ""); strings.Contains(out, "/kubectl-sonic-") || strings.Contains(out, "-kubectl-sonic-") {
+				t.Errorf("left over: %s", out)
+			}
+		})
 	}
 }
