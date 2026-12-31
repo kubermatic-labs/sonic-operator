@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
@@ -80,6 +81,78 @@ func TestReleaseNetworkClaimsRefusedDuringATransaction(t *testing.T) {
 	m.SetTransactionGuard(func(context.Context) error { return busy })
 	if _, err := m.ReleaseNetworkClaims(t.Context(), []string{"VRF/u1"}); !errors.Is(err, busy) {
 		t.Fatal(err)
+	}
+	if got := heldClaims(t, m); got != "VRF/u1" {
+		t.Fatalf("held %s", got)
+	}
+}
+
+// The journal is replaced by a rename, and the sync of its directory after it
+// can still fail. The release is in effect then, and its error says so. When
+// the journal cannot be read back either, the error says that nobody knows. A
+// repeated release syncs first, and reports no success before that.
+func TestReleaseWhoseSyncFailsSaysWhatItLeft(t *testing.T) {
+	for name, tt := range map[string]struct {
+		// after changes the journal file between the rename and the failure.
+		after func(file string) error
+		text  string
+		held  string
+	}{
+		"in place":   {func(string) error { return nil }, "the claims are released", "VRF/u2"},
+		"unreadable": {func(file string) error { return os.Chmod(file, 0o644) }, "may be released already", "VRF/u2"}, // refused as insecure
+		"gone":       {os.Remove, "may be released already", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := releaseSwitchlet(t, map[string]*networkRecord{
+				"VRF|Vrf-red":  releaseRecord("VRF", "u1", vlanChangeDB{"VRF|Vrf-red": {"NULL": "NULL"}}),
+				"VRF|Vrf-blue": releaseRecord("VRF", "u2", vlanChangeDB{"VRF|Vrf-blue": {"NULL": "NULL"}}),
+			})
+			file := filepath.Join(m.networkJournalDir, "network.json")
+			old, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.journalSync = func(*os.File) error {
+				if now, err := os.ReadFile(file); err != nil || string(now) == string(old) {
+					return err // the sync that comes with the lock
+				}
+				return errors.Join(syscall.EIO, tt.after(file))
+			}
+			// One of the claims has no record any more: that says nothing about
+			// the write.
+			claims := []string{"VRF/u1", "VRF/absent"}
+			if _, err = m.ReleaseNetworkClaims(t.Context(), claims); !errors.Is(err, syscall.EIO) || !strings.Contains(err.Error(), tt.text) || !strings.Contains(err.Error(), "repeating it is safe") {
+				t.Fatalf("got %v, want %q", err, tt.text)
+			}
+			m.journalSync = func(*os.File) error { return syscall.EIO }
+			if _, err := m.ReleaseNetworkClaims(t.Context(), claims); !errors.Is(err, syscall.EIO) {
+				t.Fatalf("a repeat without a sync: %v", err)
+			}
+			if err := os.Chmod(file, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+			synced := false
+			m.journalSync = func(d *os.File) error { synced = true; return d.Sync() }
+			if released, err := m.ReleaseNetworkClaims(t.Context(), claims); err != nil || len(released) != 0 || !synced {
+				t.Fatalf("the repeated release: %v %v, synced %v", released, err, synced)
+			}
+			if got := heldClaims(t, m); got != tt.held {
+				t.Fatalf("held %q", got)
+			}
+		})
+	}
+}
+
+// A write that fails before the rename releases nothing, and does not claim
+// anything else.
+func TestReleaseWhoseWriteFailsChangesNothing(t *testing.T) {
+	m := releaseSwitchlet(t, map[string]*networkRecord{"VRF|Vrf-red": releaseRecord("VRF", "u1", vlanChangeDB{"VRF|Vrf-red": {"NULL": "NULL"}})})
+	// A directory in the way of the temporary file fails the write.
+	if err := os.MkdirAll(filepath.Join(m.networkJournalDir, "network.json.tmp", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ReleaseNetworkClaims(t.Context(), []string{"VRF/u1"}); err == nil || errors.Is(err, ErrReleaseUncertain) || errors.Is(err, ErrReleaseRefused) {
+		t.Fatalf("a failed write: %v", err)
 	}
 	if got := heldClaims(t, m); got != "VRF/u1" {
 		t.Fatalf("held %s", got)

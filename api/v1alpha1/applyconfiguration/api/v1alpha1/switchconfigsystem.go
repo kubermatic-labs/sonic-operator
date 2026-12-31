@@ -19,6 +19,11 @@ type SwitchConfigSystemApplyConfiguration struct {
 	NTP *SystemNTPApplyConfiguration `json:"ntp,omitempty"`
 	// SNMP configures the read-only SNMP agent.
 	SNMP *SwitchConfigSNMPApplyConfiguration `json:"snmp,omitempty"`
+	// Syslog, DNS and TimeZone need a switchlet with the capability
+	// system-services.
+	Syslog   *SystemSyslogApplyConfiguration `json:"syslog,omitempty"`
+	DNS      *SystemDNSApplyConfiguration    `json:"dns,omitempty"`
+	TimeZone *string                         `json:"timeZone,omitempty"`
 }
 
 // SwitchConfigSystemApplyConfiguration constructs a declarative configuration of the SwitchConfigSystem type for use with
@@ -56,5 +61,29 @@ func (b *SwitchConfigSystemApplyConfiguration) WithNTP(value *SystemNTPApplyConf
 // If called multiple times, the SNMP field is set to the value of the last call.
 func (b *SwitchConfigSystemApplyConfiguration) WithSNMP(value *SwitchConfigSNMPApplyConfiguration) *SwitchConfigSystemApplyConfiguration {
 	b.SNMP = value
+	return b
+}
+
+// WithSyslog sets the Syslog field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Syslog field is set to the value of the last call.
+func (b *SwitchConfigSystemApplyConfiguration) WithSyslog(value *SystemSyslogApplyConfiguration) *SwitchConfigSystemApplyConfiguration {
+	b.Syslog = value
+	return b
+}
+
+// WithDNS sets the DNS field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the DNS field is set to the value of the last call.
+func (b *SwitchConfigSystemApplyConfiguration) WithDNS(value *SystemDNSApplyConfiguration) *SwitchConfigSystemApplyConfiguration {
+	b.DNS = value
+	return b
+}
+
+// WithTimeZone sets the TimeZone field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the TimeZone field is set to the value of the last call.
+func (b *SwitchConfigSystemApplyConfiguration) WithTimeZone(value string) *SwitchConfigSystemApplyConfiguration {
+	b.TimeZone = &value
 	return b
 }

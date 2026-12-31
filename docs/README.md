@@ -51,5 +51,6 @@ These documents record decisions. The pages above describe what the operator doe
 - [Target architecture](design/target-architecture-revised.md)
 - [Upgrading the rollback watchdog](design/watchdog-upgrade.md)
 - [API identities for containers on the switch](design/container-identities.md): a draft, not implemented.
+- [Driver interface of the transaction engine](design/driver-interface.md): a draft, not implemented.
 - [Operational L2 EVPN/VXLAN design](operational-l2-evpn-design.md)
 - [Spike: Kubernetes mechanics](design/spikes/k8s-mechanics.md)

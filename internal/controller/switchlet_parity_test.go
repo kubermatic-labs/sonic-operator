@@ -64,6 +64,58 @@ func TestSwitchletSendsTheRecordedHostRequests(t *testing.T) {
 	}
 }
 
+// With managementPolicy Observe, the manage-admin-state annotation has no
+// effect: the switchlet gets no request for the port and no claim of it, so it
+// releases a port it managed before. Its ownership path is tested in
+// TestReleasedPortKeepsItsAdminState of internal/switchlet/sonic (#341).
+func TestObserveReleasesTheAdminState(t *testing.T) {
+	mtu := ptrTo(uint32(9100))
+	for name, tc := range map[string]struct {
+		spec     api.SwitchInterfaceSpec
+		observed bool
+	}{
+		"admin state only":    {spec: api.SwitchInterfaceSpec{AdminState: api.AdminStateDown}},
+		"with an MTU":         {spec: api.SwitchInterfaceSpec{AdminState: api.AdminStateDown, MTU: mtu}, observed: true},
+		"without adminState":  {spec: api.SwitchInterfaceSpec{}},
+		"unknown, with a MTU": {spec: api.SwitchInterfaceSpec{AdminState: api.AdminStateUnknown, MTU: mtu}, observed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			port := &api.SwitchInterface{ObjectMeta: om("port"), Spec: tc.spec}
+			port.Annotations = map[string]string{interfaceManageAdminAnnotation: "true"}
+			port.Spec.SwitchRef, port.Spec.Handle, port.Spec.NativeName = &corev1.LocalObjectReference{Name: "leaf1"}, "eth0-0", "Ethernet0"
+			deliver := func(policy api.NetworkManagementPolicy) (compileResult, *swtypes.SwitchConfigDelivery) {
+				t.Helper()
+				port.Spec.ManagementPolicy = policy
+				f := &compileFixture{switchName: "leaf1"}
+				f.add("Port", port)
+				compiled := compileSwitchConfig(1, f.sources, fixtureResolver)
+				d, err := switchlet.Translate(&api.SwitchConfig{ObjectMeta: metav1.ObjectMeta{Name: "leaf1", UID: "sc", Generation: 1}, Spec: compiled.Spec}, 0, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return compiled, d
+			}
+			for _, policy := range []api.NetworkManagementPolicy{api.NetworkManagementPolicyObserve, ""} {
+				compiled, d := deliver(policy)
+				if len(compiled.Spec.Ports) != 0 || len(d.Entries) != 0 || len(d.Ownership.Claims) != 0 {
+					t.Fatalf("%q: ports %+v, %d entries, claims %v", policy, compiled.Spec.Ports, len(d.Entries), d.Ownership.Claims)
+				}
+				outcome, reported := compiled.Outcomes[sourceID("Port", "port")]
+				if reported != tc.observed || outcome.Observed != tc.observed {
+					t.Fatalf("%q: outcome %+v", policy, outcome)
+				}
+			}
+			if tc.spec.AdminState != api.AdminStateDown {
+				return
+			}
+			compiled, d := deliver(api.NetworkManagementPolicyManage)
+			if len(compiled.Spec.Ports) != 1 || compiled.Spec.Ports[0].AdminState != api.AdminStateDown || len(d.Entries) != 1 || len(d.Ownership.Claims) != 1 {
+				t.Fatalf("Manage: ports %+v, %d entries, claims %v", compiled.Spec.Ports, len(d.Entries), d.Ownership.Claims)
+			}
+		})
+	}
+}
+
 // hostParityFixture returns the ports, the system settings and the
 // management interface of a switch.
 func hostParityFixture() (*compileFixture, []parityObject) {
@@ -86,8 +138,8 @@ func hostParityFixture() (*compileFixture, []parityObject) {
 	port("all", true, api.SwitchInterfaceSpec{NativeName: "Ethernet0", ManagementPolicy: api.NetworkManagementPolicyManage, AdminState: api.AdminStateUp, Speed: ptrTo(uint32(100000)), MTU: ptrTo(uint32(9100)), FEC: "rs"})
 	// The admin state is in the spec but not managed.
 	port("fields", false, api.SwitchInterfaceSpec{NativeName: "Ethernet4", ManagementPolicy: api.NetworkManagementPolicyManage, AdminState: api.AdminStateDown, MTU: ptrTo(uint32(9100))})
-	// Only the admin state is managed; the MTU is observed.
-	port("admin", true, api.SwitchInterfaceSpec{NativeName: "Ethernet8", ManagementPolicy: api.NetworkManagementPolicyObserve, AdminState: api.AdminStateDown, MTU: ptrTo(uint32(9100))})
+	// Only the admin state is managed.
+	port("admin", true, api.SwitchInterfaceSpec{NativeName: "Ethernet8", ManagementPolicy: api.NetworkManagementPolicyManage, AdminState: api.AdminStateDown})
 	add(compileKindSystem, "system", &api.SwitchSystem{ObjectMeta: om("system"), Spec: api.SwitchSystemSpec{NetworkResourceSpec: manage,
 		NTP: &api.SystemNTP{AdminState: "enabled", DHCP: "disabled", ServerRole: "disabled", SourceInterface: "eth0", Servers: []string{"192.0.2.123", "192.0.2.124"}, MakeStep: &api.NTPMakeStep{ThresholdSeconds: 1, Limit: 3}},
 		SNMP: &api.SystemSNMP{Location: "rack 1", Contact: "noc", CommunitySecretRef: ptrTo(secretRef("community")), Users: []api.SystemSNMPUser{

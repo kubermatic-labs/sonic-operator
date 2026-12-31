@@ -95,7 +95,7 @@ func addVXLANTunnel(spec *api.SwitchConfigSpec, common api.NetworkResourceSpec, 
 // They follow the VLANs and the tunnel. EVPN comes before the L2VNIs: FRR
 // refuses the RD and route targets of a VNI until advertise-all-vni is on, and
 // SONiC's frrcfgd does not send them again. The EVPN entry names the L2VNIs, and
-// after it the switchlet accepts no others.
+// after it the switchlet accepts no others until a generation changes the set.
 func addOverlay(spec *api.SwitchConfigSpec, common api.NetworkResourceSpec, add addEntry) error {
 	mappings, err := evpnMappings(spec)
 	if err != nil {
@@ -175,8 +175,9 @@ func l2VNITarget(spec *api.SwitchConfigSpec, vlan uint32) string {
 // The SwitchConfig does not carry the name, UID and generation of the
 // SwitchVLANVNI an L2VNI was compiled from. The switchlet uses the UID to find
 // the mapping's record, so it is the owner of the VLANVNI entry. It also
-// keeps the snapshots of the EVPN entry and refuses any other later: the
-// name depends only on the VLAN, and the generation is constant.
+// keeps the snapshots of the EVPN entry and takes any difference for a change of
+// the set, which needs every peer down: the name depends only on the VLAN, and
+// the generation is constant.
 func evpnMappings(spec *api.SwitchConfigSpec) ([]evpnMapping, error) {
 	var out []evpnMapping
 	for _, v := range vlansByID(spec) {

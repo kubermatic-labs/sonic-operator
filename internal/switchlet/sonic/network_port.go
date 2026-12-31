@@ -21,8 +21,9 @@ type networkPortSpec struct {
 	AdminState string `json:"adminState,omitempty"`
 	// ManagedAdminState ("up" or "down") is the admin state to write. Only a
 	// manager that delivers the admin state through the SwitchConfig
-	// generation sends it, for a SwitchInterface with the manage-admin-state
-	// annotation; an older switchlet refuses the unknown field.
+	// generation sends it, for a SwitchInterface with managementPolicy Manage
+	// and the manage-admin-state annotation; an older switchlet refuses the
+	// unknown field.
 	ManagedAdminState string  `json:"managedAdminState,omitempty"`
 	Speed             *uint32 `json:"speed,omitempty"`
 	MTU               *uint32 `json:"mtu,omitempty"`

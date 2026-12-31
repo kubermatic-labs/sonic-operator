@@ -47,6 +47,9 @@ func TestHandlesOnlyTheReadAndSystemdForms(t *testing.T) {
 		{"python3", "-c", "print(1)"},
 		{"sonic-cfggen", "-d", "--print-data"},
 		{"docker", "inspect", "snmp"},
+		{"timedatectl"},
+		{"timedatectl", "set-timezone", "--help"},
+		{"timedatectl", "set-ntp", "true"},
 		{},
 	} {
 		if nativeprog.Handles(args) {
@@ -347,5 +350,20 @@ func TestPingLoopback(t *testing.T) {
 	start := time.Now()
 	if _, err := run(t, t.Context(), "ping", "-4", "-n", "-c", "1", "-W", "1", "-I", "lo", "192.0.2.77"); err == nil || time.Since(start) > 3*time.Second {
 		t.Fatalf("ping of an address that does not answer: %v after %v", err, time.Since(start))
+	}
+}
+
+func TestTimedatectlSetTimezone(t *testing.T) {
+	s := recoveryUnits()
+	ctx := nativeprog.WithEnv(t.Context(), s.Env(nativeprog.Env{}))
+	if out, err := run(t, ctx, "timedatectl", "set-timezone", "Europe/Berlin"); err != nil || out != "" {
+		t.Fatalf("%q %v", out, err)
+	}
+	if got := s.Recorded(); !slices.Equal(got, []string{"SetTimezone Europe/Berlin false"}) {
+		t.Fatalf("%q", got)
+	}
+	s.Fail = map[string]error{"SetTimezone": errors.New("Invalid or not installed time zone")}
+	if _, err := run(t, ctx, "timedatectl", "set-timezone", "Europe/Nowhere"); err == nil {
+		t.Fatal("a refused time zone is reported as set")
 	}
 }
