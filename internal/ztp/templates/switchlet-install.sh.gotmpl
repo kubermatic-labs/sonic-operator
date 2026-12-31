@@ -97,14 +97,23 @@ EOF
 # have a journal of their own: "none", "busy", "unreadable" or "kept SHA256".
 # /host is common to the SONiC images of a switch, the installed file is not:
 # "other NAME" is an upgrade that only the image NAME can end, and a version is
-# kept in the image that confirmed it.
+# kept in the image that confirmed it.{{ if .Supervisor }} If the phase excludes that anything was
+# installed there, this image's supervisor ends the upgrade, and it counts as ended.{{ end }}
 so_watchdog_state() {
   python3 - {{ shellQuote .WatchdogUpgradeJournal }} "${so_image}" <<'EOF' || echo unreadable
 import json, re, sys
 try:
     with open(sys.argv[1]) as f:
         j = json.load(f)
-    if j["phase"] and not j.get("released"):
+    if not j["phase"]:
+        raise ValueError
+    ended = j.get("released")
+{{- if .Supervisor }}
+    if not ended and re.fullmatch("[0-9a-f]{64}", j["image"]) and j["image"] != sys.argv[2]:
+        ended = j["phase"] in ("Staged", "Rehearsing", "Rehearsed", "Conflict") or (
+            j["phase"] == "RolledBack" and j.get("reason") in ("NotStarted", "RehearsalFailed", "RehearsalInterrupted"))
+{{- end }}
+    if not ended:
         if j["image"] == sys.argv[2]:
             print("busy")
         else:

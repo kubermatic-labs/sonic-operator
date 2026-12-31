@@ -169,5 +169,14 @@ func evpnPolicyExisting(db, desired vlanChangeDB, afKey string) error {
 		}
 		copy[afKey]["admin_status"] = desired[afKey]["admin_status"]
 	}
+	for key := range desired {
+		if strings.HasPrefix(key, evpnCommunityListRows) && db[key] != nil {
+			row, err := evpnPolicyMembers(db, desired, key, afKey)
+			if err != nil {
+				return err
+			}
+			copy[key] = row
+		}
+	}
 	return evpnExactExisting(copy, desired)
 }

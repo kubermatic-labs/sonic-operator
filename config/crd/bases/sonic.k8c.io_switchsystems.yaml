@@ -66,6 +66,28 @@ spec:
             type: object
           spec:
             properties:
+              dns:
+                description: DNS configures the DNS servers.
+                properties:
+                  replaceDHCP:
+                    description: |-
+                      ReplaceDHCP lets Servers take the place of the DNS servers and search
+                      domains that the management interface got from DHCP. Without it the switch
+                      refuses to replace them when the operator takes the DNS settings over.
+                    type: boolean
+                  servers:
+                    description: |-
+                      Servers are one to three IPv4 or IPv6 addresses in canonical form. The
+                      order has no meaning: SONiC sorts them.
+                    items:
+                      type: string
+                    maxItems: 3
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                required:
+                - servers
+                type: object
               managementPolicy:
                 default: Observe
                 description: NetworkManagementPolicy permits writes only within the
@@ -268,12 +290,74 @@ spec:
                 x-kubernetes-validations:
                 - message: switchRef is immutable
                   rule: self == oldSelf
+              syslog:
+                description: Syslog configures the remote syslog servers.
+                properties:
+                  servers:
+                    description: |-
+                      Servers get the switch's messages. An empty list declares that there are
+                      none.
+                    items:
+                      description: |-
+                        SystemSyslogServer is a remote syslog server. A field that is not set is not
+                        written to the switch, where SONiC's default applies.
+                      properties:
+                        address:
+                          description: |-
+                            Address is an IPv4 or IPv6 address in canonical form. SONiC does not
+                            resolve names here.
+                          maxLength: 45
+                          minLength: 2
+                          type: string
+                        port:
+                          description: Port is 514 in SONiC when it is not set.
+                          format: int32
+                          maximum: 65535
+                          minimum: 1
+                          type: integer
+                        protocol:
+                          description: Protocol is udp in SONiC when it is not set.
+                          enum:
+                          - udp
+                          - tcp
+                          type: string
+                        severity:
+                          description: |-
+                            Severity is the lowest severity that is sent. When it is not set, the
+                            switch's global severity applies, by default every message.
+                          enum:
+                          - debug
+                          - info
+                          - notice
+                          - warn
+                          - error
+                          - crit
+                          type: string
+                      required:
+                      - address
+                      type: object
+                    maxItems: 8
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - address
+                    x-kubernetes-list-type: map
+                required:
+                - servers
+                type: object
+              timeZone:
+                description: TimeZone is a name of the time zone database, such as
+                  Europe/Berlin.
+                maxLength: 64
+                minLength: 1
+                pattern: ^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9][A-Za-z0-9_+-]*){0,3}$
+                type: string
             required:
             - switchRef
             type: object
             x-kubernetes-validations:
             - message: at least one system setting is required
-              rule: has(self.ntp) || has(self.snmp)
+              rule: has(self.ntp) || has(self.snmp) || has(self.syslog) || has(self.dns)
+                || has(self.timeZone)
           status:
             properties:
               conditions:

@@ -527,7 +527,8 @@ engine. They need `host` in the write
 ceiling and `--host-journal-dir`. Each host kind has its own table group
 (`management`, `system`), listed after `network` in the plan, so its restore
 runs before the network group's, which decides whether the saved
-configuration has to be written again. The deadline of both groups is
+configuration has to be written again. A `SwitchSystem` with `syslog`, `dns` or
+`timeZone` also has the group `system-services`. The deadline of these groups is
 120 seconds and raises the generation's deadline; see
 [How it is applied](host-resources.md#how-it-is-applied).
 The watchdog must restore every group of the generation: the switchlet arms a
@@ -548,9 +549,9 @@ journal it cannot restore.
   not changed. An EVPN underlay that is down while the generation is applied is
   different: the message says `switch not ready` and names the link, and the
   generation is attempted up to 5 times.
-- **Port admin state** of a `SwitchInterface` with the annotation
-  `sonic.k8c.io/manage-admin-state: "true"` is part of its Port entry
+- **Port admin state** of a `SwitchInterface` with `managementPolicy: Manage` and the
+  annotation `sonic.k8c.io/manage-admin-state: "true"` is part of its Port entry
   (`managedAdminState`), so it is verified, rolled back and staged with the
   generation and saved only after confirmation. It is set, not adopted: any
-  value `up` or `down` may be replaced. Removing the annotation leaves the port
-  as it is.
+  value `up` or `down` may be replaced. Removing the annotation, or
+  going back to `Observe`, leaves the port as it is.

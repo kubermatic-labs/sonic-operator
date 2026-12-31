@@ -269,17 +269,47 @@ func storeNetworkJournal(j *vlanAuthorityJournal, state *networkJournalState) er
 	return writeNetworkJournal(j, state)
 }
 
-// writeNetworkJournal replaces the journal without the admission checks of
-// storeNetworkJournal.
-func writeNetworkJournal(j *vlanAuthorityJournal, state *networkJournalState) error {
+// networkJournalReplaced reports, after storing next over before failed, whether
+// next is in place: the sync after the rename may be all that failed. The caller
+// still holds the journal's lock, so what is read is what the failed store left.
+// An error means that nobody knows.
+func networkJournalReplaced(j *vlanAuthorityJournal, before, next *networkJournalState) (bool, error) {
+	now, err := loadNetworkJournal(j)
+	if err != nil {
+		return false, err
+	}
+	checksum, err := networkJournalChecksum(next)
+	switch {
+	case err != nil:
+		return false, err
+	case now.Checksum == checksum:
+		return true, nil
+	case now.Checksum == before.Checksum:
+		return false, nil
+	}
+	return false, errors.New("it holds neither the records from before nor the new ones")
+}
+
+func networkJournalChecksum(state *networkJournalState) (string, error) {
 	copy := *state
 	copy.Checksum = ""
 	data, err := json.Marshal(copy)
 	if err != nil {
+		return "", err
+	}
+	return vlanChangeHash(data), nil
+}
+
+// writeNetworkJournal replaces the journal without the admission checks of
+// storeNetworkJournal.
+func writeNetworkJournal(j *vlanAuthorityJournal, state *networkJournalState) error {
+	checksum, err := networkJournalChecksum(state)
+	if err != nil {
 		return err
 	}
-	copy.Checksum = vlanChangeHash(data)
-	data, err = json.Marshal(copy)
+	copy := *state
+	copy.Checksum = checksum
+	data, err := json.Marshal(copy)
 	if err != nil {
 		return err
 	}

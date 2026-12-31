@@ -212,7 +212,8 @@ by_hand config interface ip add "${LOOPBACK}" 2001:db8:63::1/128
 # "config route add" stores the distance 0, which the operator cannot express.
 cdb "HSET 'STATIC_ROUTE|default|${ROUTE}' nexthop 198.51.100.2 ifname '' distance 1" >/dev/null
 cdb "HSET 'NTP_SERVER|${NTP_SERVER}' NULL NULL" >/dev/null
-cdb "HSET 'SYSLOG_SERVER|${SYSLOG_SERVER}' severity info" >/dev/null
+# A SwitchSystem has no field for the VRF of a syslog server.
+cdb "HSET 'SYSLOG_SERVER|${SYSLOG_SERVER}' severity info vrf default" >/dev/null
 by_hand systemctl restart chrony.service
 vlab::sync_saved_config "${SL_IP}"
 sleep 10 # SONiC finishes what the tools started
@@ -251,7 +252,7 @@ count >"${work}/count-after"
 diff "${work}/count-before" "${work}/count-after" >&2 || vlab::die "the import changed objects of the cluster"
 check_running_config || vlab::die "${SL_SW}: the import changed the running configuration"
 vlab::check_saved_config "${SL_IP}" "${saved}" || vlab::die "${SL_SW}: the import changed the saved configuration"
-grep -F -A1 "SYSLOG_SERVER|${SYSLOG_SERVER}: severity" "${work}/import.err" | grep -qF "no kind for this table" ||
+grep -F -A1 "SYSLOG_SERVER|${SYSLOG_SERVER}: severity" "${work}/import.err" | grep -qF "no SwitchSystem (syslog)" ||
   vlab::die "the syslog server is not listed"
 ! grep -q "manage-admin-state\|managementPolicy: Manage" "${work}/import.yaml" || vlab::die "the output manages something"
 kubectl create --dry-run=client -o json -f "${work}/import.yaml" | jq -s . >"${work}/raw.json"

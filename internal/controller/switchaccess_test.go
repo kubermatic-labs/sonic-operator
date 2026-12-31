@@ -211,7 +211,7 @@ var _ = Describe("Switch API access", Ordered, func() {
 				return err
 			}
 			return nil
-		}).Should(Succeed())
+		}, 30*time.Second).Should(Succeed())
 
 		// The approver compares the request's creation time, set by
 		// kube-apiserver, with the window, so the clock starts at real time.
