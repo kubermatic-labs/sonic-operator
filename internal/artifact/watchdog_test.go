@@ -584,7 +584,7 @@ func TestWatchdogUpgradeInAnotherImage(t *testing.T) {
 			w.endsNotStarted(other, where)
 			continue
 		}
-		journal := w.stored("journal.json")
+		journal := w.storedJournal()
 		for range 3 {
 			w.timer()
 			busy, err := w.e.TickWatchdog(t.Context())
@@ -598,7 +598,7 @@ func TestWatchdogUpgradeInAnotherImage(t *testing.T) {
 		if err := w.e.watchdogBusy(); err == nil || !strings.Contains(err.Error(), "boot SONiC-OS-one") {
 			t.Fatalf("a switchlet may be staged: %v", err)
 		}
-		if !bytes.Equal(w.watchdog(), w.old) || !bytes.Equal(w.stored("journal.json"), journal) || w.idle() == reserved {
+		if !bytes.Equal(w.watchdog(), w.old) || !bytes.Equal(w.storedJournal(), journal) || w.idle() == reserved {
 			t.Fatalf("%s: the other image changed something", where)
 		}
 		if isNew && before.Phase != watchdogConfirmed && w.idle() {
@@ -634,9 +634,9 @@ func (w *watchdogSwitch) endsNotStarted(other *otherImage, where string) {
 		w.t.Fatalf("%s: a file of an image was changed", where)
 	}
 	// Ended means ended: no step begins it again.
-	journal := w.stored("journal.json")
+	journal := w.storedJournal()
 	for range 3 {
-		if busy, err := w.e.TickWatchdog(w.t.Context()); busy || err != nil || !bytes.Equal(w.stored("journal.json"), journal) {
+		if busy, err := w.e.TickWatchdog(w.t.Context()); busy || err != nil || !bytes.Equal(w.storedJournal(), journal) {
 			w.t.Fatalf("%s: goes on: %t %v", where, busy, err)
 		}
 	}
@@ -720,23 +720,23 @@ func TestWatchdogUpgradeStaysOpenInDoubt(t *testing.T) {
 			if err := w.e.saveWatchdog(j); err != nil {
 				t.Fatal(err)
 			}
-			journal := w.stored("journal.json")
+			journal := w.storedJournal()
 			for range 3 {
 				if busy, err := w.e.TickWatchdog(t.Context()); !busy || err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Fatalf("%t %v", busy, err)
 				}
 			}
-			if !bytes.Equal(w.stored("journal.json"), journal) {
+			if !bytes.Equal(w.storedJournal(), journal) {
 				t.Fatal("the journal was changed")
 			}
 		})
 	}
 }
 
-// stored is a file of the upgrade's directory on /host.
-func (w *watchdogSwitch) stored(name string) []byte {
+// storedJournal is the journal on /host, byte by byte.
+func (w *watchdogSwitch) storedJournal() []byte {
 	w.t.Helper()
-	data, err := os.ReadFile(filepath.Join(w.root, w.e.watchdogState(name)))
+	data, err := os.ReadFile(filepath.Join(w.root, w.e.watchdogState("journal.json")))
 	if err != nil {
 		w.t.Fatal(err)
 	}
