@@ -34,6 +34,7 @@
     "default|198.51.100.0": {
       "admin_status": "up",
       "asn": "65101",
+      "bfd": "true",
       "local_addr": "198.51.100.1"
     },
     "default|2001:db8:1::": {

@@ -45,6 +45,8 @@ type routingPeerSpec struct {
 	AdminState      string   `json:"adminState"`
 	MaxPrefixes     *uint32  `json:"maxPrefixes"`
 	ImportPrefixes  []string `json:"importPrefixes"`
+
+	BFD *routingPeerBFD `json:"bfd"`
 }
 
 type routingRelaySpec struct {
@@ -366,8 +368,11 @@ func planNetworkBGP(db vlanChangeDB, r *swtypes.NetworkRequest) (*networkPlan, e
 //nolint:gocyclo // Existing safety-check sequence; split only with dedicated tests.
 func planNetworkBGPPeer(db vlanChangeDB, r *swtypes.NetworkRequest) (*networkPlan, error) {
 	var s routingPeerSpec
-	if err := routingDecode(r, "BGPPeer", &s, "vrf address remoteASN localAddress addressFamilies adminState maxPrefixes importPrefixes"); err != nil {
+	if err := routingDecode(r, "BGPPeer", &s, "vrf address remoteASN localAddress addressFamilies adminState maxPrefixes importPrefixes bfd"); err != nil {
 		return nil, err
+	}
+	if s.BFD != nil && s.BFD.Enabled == nil {
+		return nil, fmt.Errorf("bfd.enabled is required")
 	}
 	importPrefixes, err := routingPrefixes(s.ImportPrefixes)
 	if err != nil {
@@ -517,6 +522,13 @@ func planNetworkBGPPeer(db vlanChangeDB, r *swtypes.NetworkRequest) (*networkPla
 	} else if db[key]["local_addr"] != "" {
 		return nil, fmt.Errorf("removal of localAddress is unsupported")
 	}
+	bfd := s.BFD.field()
+	if bfd != "" {
+		desired[key][bgpBFDField] = bfd
+	}
+	// On an enabled peer only BFD may change (see bfdPreflight).
+	enabled := s.AdminState == "Up" && db[key]["admin_status"] == "up"
+	liveBFD := enabled && bfd != "" && db[key][bgpBFDField] != bfd
 	for existingKey := range db {
 		if strings.HasPrefix(existingKey, "BGP_NEIGHBOR_AF|"+s.VRF+"|"+s.Address+"|") && !strings.HasSuffix(existingKey, "|ipv4_unicast") && !strings.HasSuffix(existingKey, "|ipv6_unicast") {
 			// The complete exact disabled EVPN contract was validated above.
@@ -570,7 +582,7 @@ func planNetworkBGPPeer(db vlanChangeDB, r *swtypes.NetworkRequest) (*networkPla
 		}
 		for k, fields := range desired {
 			for f, v := range fields {
-				if k == key && f == "admin_status" {
+				if k == key && (f == "admin_status" || (liveBFD && f == bgpBFDField)) {
 					continue
 				}
 				if db[k][f] != v {
@@ -582,7 +594,7 @@ func planNetworkBGPPeer(db vlanChangeDB, r *swtypes.NetworkRequest) (*networkPla
 	if len(db[key]) > 0 && db[key]["admin_status"] != "down" {
 		for k, fields := range desired {
 			for f, v := range fields {
-				if k == key && f == "admin_status" {
+				if k == key && (f == "admin_status" || (liveBFD && f == bgpBFDField)) {
 					continue
 				}
 				if db[k][f] != v {
@@ -600,6 +612,21 @@ func planNetworkBGPPeer(db vlanChangeDB, r *swtypes.NetworkRequest) (*networkPla
 		plan.Preflight = func(ctx context.Context, _ *SonicBackend) error {
 			return routingPeerPreflight(ctx, runRoutingRead, uint32(localASN), global["router_id"], prefixes, staged)
 		}
+	} else if liveBFD {
+		// Everything else is as desired already, and FRR must run it: BFD is
+		// added to a peer that is known, not to one that is still changing.
+		plan.Preflight = func(ctx context.Context, _ *SonicBackend) error {
+			before := s
+			before.BFD = nil
+			verified, _, err := observeRoutingBGP(ctx, runRoutingRead, s.VRF, uint32(localASN), global["router_id"], prefixes, &before)
+			if err != nil {
+				return err
+			}
+			if !verified {
+				return fmt.Errorf("BFD for %s cannot change yet: FRR does not run the configuration the peer has in CONFIG_DB", s.Address)
+			}
+			return nil
+		}
 	} else if !networkSubset(db, desired) {
 		policyChanged := false
 		for k, fields := range desired {
@@ -616,6 +643,14 @@ func planNetworkBGPPeer(db vlanChangeDB, r *swtypes.NetworkRequest) (*networkPla
 			plan.Preflight = func(ctx context.Context, _ *SonicBackend) error {
 				return routingShutdownPreflight(ctx, runRoutingRead, s.VRF, uint32(localASN), s.Address)
 			}
+		}
+	}
+	if before, current := plan.Preflight, db[key][bgpBFDField]; bfd != "" && current != bfd {
+		plan.Preflight = func(ctx context.Context, m *SonicBackend) error {
+			if err := bfdPreflight(ctx, runRoutingRead, s.VRF, s.Address, current, bfd, enabled); err != nil {
+				return err
+			}
+			return before(ctx, m)
 		}
 	}
 	guarded := evpnGuardUnicastPlan(plan, db)

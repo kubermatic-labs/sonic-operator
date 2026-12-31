@@ -216,6 +216,7 @@ read `Ready` and `observedGeneration` work.
 | `False` | `RolledBack` | The switch rolled the generation back. The switchlet's message names the entry that failed: the object of that entry says that it failed, the others name that object. If it names none (a deadline passed, for example), every object has the whole message. |
 | `False` | a reason of the SwitchConfig, such as `SecretMissing`, `InvalidSpec`, `NotSupportedBySwitchlet`, `ForeignJournalRecords` or `SwitchPaused` | The switchlet does not apply the generation. |
 | `False` | the reason of `Compiled`, such as `InvalidConfiguration`, `ConflictingClaim` or `NotRepresentable` | The object is not in the SwitchConfig. |
+| `False` | `BFDNotSupportedBySwitchlet` | Only for a `SwitchBGPPeer` with `bfd`. The peer is in the SwitchConfig without it, because the switchlet is too old. See [BFD](/usage/bgp-relay#bfd). |
 | `False` | `SwitchPaused`, `RolloutPending`, `SwitchConfigTooLarge`, `SecretReadFailed` and other reasons of a held SwitchConfig | The object as it is declared now is held back. Objects that the hold does not touch keep the status of the generation the switch has. |
 | `Unknown` | `ObserveNotReported` | The object has `managementPolicy: Observe`. The switchlet leaves its configuration alone and does not report it, so the object is neither written nor observed. This is not an error. |
 | `Unknown` | `SwitchletNotConnected` | The switchlet is not connected. The message has the last known state. |
@@ -791,7 +792,8 @@ if its policy changes. Then make the change; the same generation can set the
 peers to `Up` again. This applies to:
 
 - a change to the policy of an enabled peer (address families, prefixes,
-  limits, remote ASN, local address), or an EVPN peer added to an enabled BGP
+  limits, remote ASN, local address; for BFD see
+  [BFD](/usage/bgp-relay#bfd)), or an EVPN peer added to an enabled BGP
   peer;
 - a change to `bgp`, such as `prefixes`, while a peer of the instance is
   enabled;

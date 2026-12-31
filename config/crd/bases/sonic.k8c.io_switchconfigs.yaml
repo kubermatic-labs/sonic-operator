@@ -287,6 +287,17 @@ spec:
                       - Up
                       - Down
                       type: string
+                    bfd:
+                      description: |-
+                        BFD turns BFD for this neighbor on or off, with the default timers.
+                        Only for a switchlet that reports the capability bgp-peer-bfd.
+                      properties:
+                        enabled:
+                          description: Enabled turns BFD on or off.
+                          type: boolean
+                      required:
+                      - enabled
+                      type: object
                     importPrefixes:
                       description: ImportPrefixes is the inbound allowlist; empty
                         accepts nothing.

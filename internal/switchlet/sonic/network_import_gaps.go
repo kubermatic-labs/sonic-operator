@@ -138,6 +138,9 @@ func importDefaultReason(table, field string) string {
 	if table == "PORT" && field == portAdminStatus {
 		return importAdminField
 	}
+	if table == "BGP_NEIGHBOR" && (field == bgpKeepaliveField || field == bgpHoldtimeField) {
+		return importNoField // a switchlet writes them only for BFD
+	}
 	if table == "DEVICE_METADATA" {
 		return importNoTable // a SwitchBGP writes it only in a mode that no SwitchConfig carries
 	}

@@ -100,7 +100,7 @@ var Driver = api.SwitchConfigDriverStatus{
 	Name: "sonic-community",
 	// The sections of a SwitchConfig this switchlet applies, and
 	// commit-confirm of every generation, and that it enforces a pause.
-	Capabilities: []string{"bgp", "bgp-peer", "commit-confirm", "l3-interface", "management", api.SwitchConfigCapabilityMLAG, api.SwitchConfigCapabilityPause, "port", "port-channel", "static-route", "system", api.SwitchConfigCapabilitySystemServices, "vrf"},
+	Capabilities: []string{"bgp", "bgp-peer", api.SwitchConfigCapabilityBGPPeerBFD, "commit-confirm", "l3-interface", "management", api.SwitchConfigCapabilityMLAG, api.SwitchConfigCapabilityPause, "port", "port-channel", "static-route", "system", api.SwitchConfigCapabilitySystemServices, "vrf"},
 }
 
 // Config configures a switchlet.

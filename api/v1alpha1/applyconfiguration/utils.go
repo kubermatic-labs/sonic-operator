@@ -27,6 +27,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1alpha1.ArtifactSwitchletStatusApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("ArtifactWatchdogStatus"):
 		return &apiv1alpha1.ArtifactWatchdogStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("BGPPeerBFD"):
+		return &apiv1alpha1.BGPPeerBFDApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("External"):
 		return &apiv1alpha1.ExternalApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("ExternalPeer"):

@@ -190,6 +190,23 @@ _Appears in:_
 | `installedSHA256` _string_ | InstalledSHA256 is the installed watchdog. |  | MaxLength: 64 <br /> |
 
 
+#### BGPPeerBFD
+
+
+
+BGPPeerBFD configures BFD for a BGP peer.
+
+
+
+_Appears in:_
+- [SwitchBGPPeerSpec](#switchbgppeerspec)
+- [SwitchConfigBGPPeer](#switchconfigbgppeer)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `enabled` _boolean_ | Enabled turns BFD on or off. |  |  |
+
+
 #### BaseBreakout
 
 
@@ -1778,6 +1795,7 @@ _Appears in:_
 | `adminState` _[AdminState](#adminstate)_ |  | Down | Enum: [Up Down] <br /> |
 | `maxPrefixes` _integer_ |  | 1000 | Format: int64 <br />Maximum: 4.294967295e+09 <br />Minimum: 1 <br /> |
 | `importPrefixes` _[NetworkPrefix](#networkprefix) array_ | ImportPrefixes is the inbound allowlist: exactly these prefixes are<br />accepted from the peer. FRR discards every eBGP route without an inbound<br />policy, so an empty list accepts nothing. Removal is not supported. |  | MaxItems: 256 <br />MaxLength: 49 <br /> |
+| `bfd` _[BGPPeerBFD](#bgppeerbfd)_ | BFD turns Bidirectional Forwarding Detection on or off for this peer,<br />with the default timers of SONiC. If it is omitted, BFD that somebody else<br />configured for the peer stays as it is, and BFD that this field turned on is<br />turned off. It can be turned on while the session runs; turning it off<br />while the BFD session is up is refused, because the neighbor would end<br />the BGP session. |  |  |
 
 
 #### SwitchBGPSpec
@@ -2230,6 +2248,7 @@ _Appears in:_
 | `adminState` _[AdminState](#adminstate)_ |  |  | Enum: [Up Down] <br /> |
 | `maxPrefixes` _integer_ |  |  | Format: int64 <br />Maximum: 4.294967295e+09 <br />Minimum: 1 <br /> |
 | `importPrefixes` _[NetworkPrefix](#networkprefix) array_ | ImportPrefixes is the inbound allowlist; empty accepts nothing. |  | MaxItems: 256 <br />MaxLength: 49 <br /> |
+| `bfd` _[BGPPeerBFD](#bgppeerbfd)_ | BFD turns BFD for this neighbor on or off, with the default timers.<br />Only for a switchlet that reports the capability bgp-peer-bfd. |  |  |
 | `passwordSecretKey` _[SwitchSecretKey](#switchsecretkey)_ | PasswordSecretKey refers to the session password in the switch's Secret. |  | MaxLength: 253 <br />MinLength: 1 <br />Pattern: `^[-._a-zA-Z0-9]+$` <br /> |
 
 
