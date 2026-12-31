@@ -45,6 +45,21 @@ type SwitchBGPPeerSpec struct {
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=256
 	ImportPrefixes []NetworkPrefix `json:"importPrefixes,omitempty"`
+	// BFD turns Bidirectional Forwarding Detection on or off for this peer,
+	// with the default timers of SONiC. If it is omitted, BFD that somebody else
+	// configured for the peer stays as it is, and BFD that this field turned on is
+	// turned off. It can be turned on while the session runs; turning it off
+	// while the BFD session is up is refused, because the neighbor would end
+	// the BGP session.
+	// +optional
+	BFD *BGPPeerBFD `json:"bfd,omitempty"`
+}
+
+// BGPPeerBFD configures BFD for a BGP peer.
+type BGPPeerBFD struct {
+	// Enabled turns BFD on or off.
+	// +required
+	Enabled bool `json:"enabled"`
 }
 
 // +kubebuilder:object:root=true

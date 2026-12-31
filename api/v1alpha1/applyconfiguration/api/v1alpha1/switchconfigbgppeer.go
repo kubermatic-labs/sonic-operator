@@ -24,6 +24,9 @@ type SwitchConfigBGPPeerApplyConfiguration struct {
 	MaxPrefixes     *uint32                 `json:"maxPrefixes,omitempty"`
 	// ImportPrefixes is the inbound allowlist; empty accepts nothing.
 	ImportPrefixes []apiv1alpha1.NetworkPrefix `json:"importPrefixes,omitempty"`
+	// BFD turns BFD for this neighbor on or off, with the default timers.
+	// Only for a switchlet that reports the capability bgp-peer-bfd.
+	BFD *BGPPeerBFDApplyConfiguration `json:"bfd,omitempty"`
 	// PasswordSecretKey refers to the session password in the switch's Secret.
 	PasswordSecretKey *apiv1alpha1.SwitchSecretKey `json:"passwordSecretKey,omitempty"`
 }
@@ -99,6 +102,14 @@ func (b *SwitchConfigBGPPeerApplyConfiguration) WithImportPrefixes(values ...api
 	for i := range values {
 		b.ImportPrefixes = append(b.ImportPrefixes, values[i])
 	}
+	return b
+}
+
+// WithBFD sets the BFD field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the BFD field is set to the value of the last call.
+func (b *SwitchConfigBGPPeerApplyConfiguration) WithBFD(value *BGPPeerBFDApplyConfiguration) *SwitchConfigBGPPeerApplyConfiguration {
+	b.BFD = value
 	return b
 }
 

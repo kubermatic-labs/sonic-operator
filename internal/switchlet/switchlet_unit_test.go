@@ -508,7 +508,7 @@ func TestTranslate(t *testing.T) {
 		SchemaVersion: 1,
 		VRFs:          []api.SwitchConfigVRF{{Name: "Vrf-red"}},
 		StaticRoutes:  []api.SwitchConfigStaticRoute{{Prefix: "10.0.0.0/8", NextHops: []api.StaticRouteNextHop{{Address: "192.0.2.1"}}}},
-		BGPPeers:      []api.SwitchConfigBGPPeer{{Address: "2001:db8:0:0::1", RemoteASN: 65001, MaxPrefixes: &mp}},
+		BGPPeers:      []api.SwitchConfigBGPPeer{{Address: "2001:db8:0:0::1", RemoteASN: 65001, MaxPrefixes: &mp, BFD: &api.BGPPeerBFD{Enabled: true}}},
 	}}
 	d, err := Translate(sc, 0, nil)
 	if err != nil {
@@ -521,6 +521,10 @@ func TestTranslate(t *testing.T) {
 	_ = json.Unmarshal(d.Entries[1].Network.Spec, &route)
 	if route.VRF != "default" || route.NextHops[0].Distance != 1 || route.SwitchRef.Name != "leaf1" || d.Entries[1].Network.OwnerID != OwnerID("StaticRoute", "default/10.0.0.0/8") {
 		t.Fatalf("route: %+v %s", route, d.Entries[1].Network.OwnerID)
+	}
+	var peer api.SwitchBGPPeerSpec
+	if err := json.Unmarshal(d.Entries[2].Network.Spec, &peer); err != nil || peer.BFD == nil || !peer.BFD.Enabled {
+		t.Fatalf("BFD is not delivered: %s %v", d.Entries[2].Network.Spec, err)
 	}
 	if d.Entries[2].Network.OwnerID != OwnerID("BGPPeer", "default/2001:db8::1") {
 		t.Fatal("peer owner must use the canonical address")
