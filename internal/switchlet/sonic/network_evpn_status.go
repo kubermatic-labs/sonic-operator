@@ -51,17 +51,57 @@ func evpnPeerEstablished(ctx context.Context, s evpnPeerSpec) (bool, json.RawMes
 	}
 	evidence := map[string]any{"peer": s.Address, "established": ok}
 	if err == nil && ok {
-		routes, e := evpnRead(ctx, "exec", "bgp", "vtysh", "-c", "show bgp l2vpn evpn route json")
-		if e != nil {
-			return evpnObservation(false, "EVPN route observation failed", evidence, e)
+		received := evpnReceivedPrefixes(raw)
+		evidence["receivedEVPNPrefixes"] = received
+		two, three, e := evpnLocalRIB(ctx, received)
+		switch {
+		case ctx.Err() != nil:
+			return evpnObservation(false, "EVPN route observation failed", evidence, ctx.Err())
+		case e != nil:
+			evidence["localEVPNRIBUnavailable"] = e.Error()
+		default:
+			evidence["localEVPNRIBType2"], evidence["localEVPNRIBType3"] = two, three
 		}
-		two, three, e := evpnRouteCounts(routes)
-		if e != nil {
-			return evpnObservation(false, "EVPN route decoding failed", evidence, e)
-		}
-		evidence["localEVPNRIBType2"], evidence["localEVPNRIBType3"] = two, three
 	}
 	return evpnObservation(ok, "EVPN AF session observation", evidence, err)
+}
+
+// evpnMaxRIBDump is the number of received EVPN prefixes up to which the
+// observation of a peer reads the RIB. FRR prints about 1 KiB per route and
+// serves nothing else meanwhile, and a probe reads at most 4 MiB.
+const evpnMaxRIBDump = 2048
+
+// evpnLocalRIB counts the type 2 and type 3 routes in the local RIB. The
+// counts are diagnostic: how many routes the fabric has says nothing about
+// the peer's configuration or session, so the caller reports an error and
+// does not fail the peer for it.
+func evpnLocalRIB(ctx context.Context, received uint64) (int, int, error) {
+	if received > evpnMaxRIBDump {
+		return 0, 0, fmt.Errorf("not counted: the peers sent %d EVPN prefixes, more than the %d up to which the RIB is read", received, evpnMaxRIBDump)
+	}
+	raw, err := evpnRead(ctx, "exec", "bgp", "vtysh", "-c", "show bgp l2vpn evpn route json")
+	if err != nil {
+		return 0, 0, err
+	}
+	return evpnRouteCounts(raw)
+}
+
+// evpnReceivedPrefixes sums the prefixes received from every EVPN peer in
+// FRR's session summary.
+func evpnReceivedPrefixes(raw []byte) uint64 {
+	var summary struct {
+		Peers map[string]struct {
+			Received uint64 `json:"pfxRcd"`
+		} `json:"peers"`
+	}
+	if json.Unmarshal(raw, &summary) != nil {
+		return 0
+	}
+	var sum uint64
+	for _, p := range summary.Peers {
+		sum += p.Received
+	}
+	return sum
 }
 
 // FRR 10.4.1 route JSON groups prefixes by RD. Count prefixes, not paths;
