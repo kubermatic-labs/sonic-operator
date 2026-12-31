@@ -38,6 +38,18 @@ func (r *qosFakeRead) hash(_ context.Context, db, key string) (map[string]string
 	}
 	return maps.Clone(r.db[db][key]), nil
 }
+func (r *qosFakeRead) scan(ctx context.Context, db, pattern string, visit func(string) error) error {
+	keys, err := r.keys(ctx, db, pattern)
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if err := errors.Join(ctx.Err(), visit(key)); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
 func (r *qosFakeRead) keys(_ context.Context, db, pattern string) ([]string, error) {
 	if r.errDB == db {
 		return nil, errors.New("probe denied")

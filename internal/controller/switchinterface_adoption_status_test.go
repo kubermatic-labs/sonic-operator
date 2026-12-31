@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
@@ -24,7 +25,8 @@ func managedPort(request string) *api.SwitchInterface {
 	return &api.SwitchInterface{
 		ObjectMeta: metav1.ObjectMeta{Name: "leaf-eth0-0", UID: "port-uid", Generation: 7, Finalizers: []string{api.SwitchFinalizer},
 			Annotations: map[string]string{manageAdminAnnotation: "true", adminRequestAnnotation: request}},
-		Spec: api.SwitchInterfaceSpec{Handle: "eth0-0", NativeName: "Ethernet0", SwitchRef: &corev1.LocalObjectReference{Name: "leaf"}, AdminState: api.AdminStateDown},
+		Spec: api.SwitchInterfaceSpec{Handle: "eth0-0", NativeName: "Ethernet0", SwitchRef: &corev1.LocalObjectReference{Name: "leaf"}, AdminState: api.AdminStateDown,
+			ManagementPolicy: api.NetworkManagementPolicyManage},
 	}
 }
 
@@ -64,6 +66,46 @@ func TestAdminAdoptionAnnotationFreshness(t *testing.T) {
 	}
 	if i.Spec.AdminState != api.AdminStateDown {
 		t.Fatal("the reconciler changed the desired admin state")
+	}
+}
+
+// With managementPolicy Observe, which is also the default, the annotation has
+// no effect, and the status says so and what to do (#341).
+func TestObserveOverridesTheAdminAnnotation(t *testing.T) {
+	f := newFactsFixture(t, managedPort("a"))
+	f.connect()
+	for _, step := range []struct {
+		policy  api.NetworkManagementPolicy
+		managed bool
+	}{
+		{api.NetworkManagementPolicyManage, true},
+		{api.NetworkManagementPolicyObserve, false},
+		{"", false},
+		{api.NetworkManagementPolicyManage, true},
+	} {
+		i := &api.SwitchInterface{}
+		if err := f.c.Get(t.Context(), client.ObjectKey{Name: "leaf-eth0-0"}, i); err != nil {
+			t.Fatal(err)
+		}
+		i.Spec.ManagementPolicy = step.policy
+		if err := f.c.Update(t.Context(), i); err != nil {
+			t.Fatal(err)
+		}
+		i = f.reconcileInterface("leaf-eth0-0")
+		if i.Status.AdminStateManaged != step.managed {
+			t.Fatalf("%q: managed %v", step.policy, i.Status.AdminStateManaged)
+		}
+		if step.managed {
+			wantCondition(t, i.Status.Conditions, "AdminPersistenceReady", metav1.ConditionUnknown, interfaceReasonAdminDelivered)
+			continue
+		}
+		wantCondition(t, i.Status.Conditions, "AdminPersistenceReady", metav1.ConditionFalse, "WritesDisabled")
+		message := meta.FindStatusCondition(i.Status.Conditions, "AdminPersistenceReady").Message
+		for _, want := range []string{"managementPolicy is Observe", manageAdminAnnotation + " has no effect", "set managementPolicy to Manage", "remove the annotation"} {
+			if !strings.Contains(message, want) {
+				t.Errorf("%q: the message does not say %q: %s", step.policy, want, message)
+			}
+		}
 	}
 }
 

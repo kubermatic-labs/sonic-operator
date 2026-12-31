@@ -144,7 +144,7 @@ Why initialization comes before the mappings: FRR 10.4.1 refuses per-VNI RD/RT c
 
 Safeguards during this sequence:
 
-- After initialization, only the recorded mapping UIDs with the exact recorded VLAN/VNI/RT intent can be staged, and only while all neighbors are shut down. The declaration cannot be replaced implicitly.
+- After initialization, only the recorded mapping UIDs with the exact recorded VLAN/VNI/RT intent can be staged, and only while all neighbors are shut down. The set of mappings is replaced only while every BGP and EVPN peer is down in CONFIG_DB and in FRR, every L2VNI on the switch is recorded for the operator, and no mapping changes its owner (see [Changed L2VNIs](switchlet.md#vxlan-evpn-and-dhcp-relay)).
 - EVPN AF activation and parent BGP activation each independently recheck hardware maps, RD/RTs and peer filters.
 - Changing RDs/RTs, remapping an existing VLAN/VNI, or replacing policy is not an additive update. It requires the affected peers to be administratively down.
 - Native consumers (`vxlanmgrd`, `orchagent`, `frrcfgd`) apply CONFIG_DB changes asynchronously. A successful save does not prove they have been applied, which is why neighbors stay shut down until runtime is verified.
@@ -163,7 +163,9 @@ The switchlet checks the following while it applies a generation; it reports the
 Diagnostics:
 
 - Local Type-2/Type-3 RIB counts are diagnostic only. They do not prove that a peer originated or received routes. Zero routes is valid when no remote endpoint exists.
-- Mapping observation reports remote APPL_DB FDB and replication entries and, where available, exact FDB-to-VLAN/tunnel correlation.
+- Mapping observation reports the remote MAC addresses (`remoteFDB`) and remote VTEPs (`replication`) of the VLAN from APPL_DB and, where available, the exact FDB-to-VLAN/tunnel correlation. Each list holds at most 16 entries, the first in lexical order. `remoteFDBCount` and `replicationCount` count the rows of the VLAN, and `remoteFDBTruncated` and `replicationTruncated` are `true` when a list is not complete; its count can then be slightly too high if Redis resizes the table during the read. To see every entry, run `show vxlan remotemac all` or `show vxlan remotevni all` on the switch.
+- **The size of the fabric never fails a mapping.** Remote MAC addresses and VTEPs are diagnostic; whether a mapping is verified does not depend on them. When reading them takes longer than 3 s for all mappings together, the observation has `remoteStateUnavailable` instead of the lists. Tested against a local Redis with 64 L2VNIs, each with 512 remote VTEPs and 4000 remote MAC addresses (`TestEVPNObservationOfABusyFabric`), not on switch hardware; at that size the lists took 3 to 6 s to read on a busy machine, so expect `remoteStateUnavailable` there. Up to v0.2.0-beta.3, more than 256 of either in one VLAN failed the verification, and so rolled back every generation that has the mapping.
+- An established peer reports the EVPN prefixes received from all peers (`receivedEVPNPrefixes`) and the Type-2/Type-3 counts of the local RIB. Above 2048 received prefixes, or when the RIB cannot be read, `localEVPNRIBUnavailable` gives the reason instead of the counts, and the peer stays verified.
 - `forwardingTested` is always `false`. Only physical packet tests can demonstrate forwarding.
 
 ## Native SONiC 202511 mapping

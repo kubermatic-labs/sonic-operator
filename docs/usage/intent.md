@@ -96,7 +96,17 @@ Gateways need switchlet support for an SVI on an L2VNI VLAN (asymmetric or symme
 
 ## Adding a Subnet to a running fabric
 
-The switchlet applies a new or changed L2VNI mapping only while no BGP neighbor of the switch is up, once EVPN advertisement (`advertise-all-vni`) is enabled: otherwise it refuses the mapping (`shutdown neighbors before initialized mapping changes`). This holds for every `SwitchVLANVNI`, also for those a Subnet produces. On a leaf whose EVPN and BGP neighbors are up, a new Subnet's `SwitchVLANVNI` is therefore refused at apply time: the generation fails (with the transaction engine it is rolled back, and other changes to that leaf are held until the generation applies), the `SwitchVLANVNI` and its Subnet report `Applied=False` with the switchlet's message. To add a Subnet, the platform team has to take the leaf's BGP neighbors down for the change (`adminState: Down` on its `SwitchBGPPeer`s), one leaf at a time, and bring them up again. Adding mappings to a running leaf without that needs a switchlet change.
+A Subnet that is added to a leaf, or deleted, changes the L2VNI mappings of the leaf's EVPN advertisement (`SwitchEVPN`). The switchlet changes them only while **every BGP and EVPN peer of the leaf is down**. SONiC replaces the route target filters of a peer in several steps, so with a session up the routes of the other Subnets could be withdrawn meanwhile.
+
+One leaf at a time, so that the others keep forwarding:
+
+1. Set `adminState: Down` on all `SwitchEVPNPeer`s and `SwitchBGPPeer`s of the leaf. All traffic of the leaf that uses these sessions stops.
+2. Create or delete the Subnet, and wait until the leaf's `SwitchConfig` is applied.
+3. Set the peers to `Up` again.
+
+The order of the first two steps does not matter; the switchlet shuts the peers down first if one generation has both. If the peers are `Up` when the Subnet changes, the generation is refused before anything is written, and `Configured` names the peers that are up. Until they are set `Down`, all later changes of that leaf wait, also those of other tenants, and their objects report `Applied=False`. What was applied before keeps running. A deleted Subnet's ports leave its VLAN in a generation of their own, also while the peers are `Up`, so its traffic ends at once.
+
+The change is also refused, and nothing is touched, if the leaf has an L2VNI that the operator did not create. The message names the row in CONFIG_DB.
 
 ## The fabric underlay
 
@@ -268,6 +278,8 @@ spec:
 
 A second tenant is a second `VPC` with its own `Subnet`s; it gets its own VRF, VLANs, VNIs and route targets.
 
+The lab scenario `054-two-tenant-intent` builds two tenants this way on two SONiC-VS switches. Its manifests are in `test/vlab/manifests`: `054-fabric.yaml` for the platform's objects and `054-tenants.yaml` for the tenants.
+
 ## Scale
 
 **VLAN IDs are a cluster-wide resource.** A Subnet's VLAN ID is allocated once for the whole cluster and used on every switch of its VPC, and the allocator never hands out a VLAN ID that another Subnet records or a device resource outside the intent layer uses on any switch, also when the two would never share a switch. The number of Subnets in the cluster, across all VPCs, is therefore at most the size of `--intent-vlan-range`: 2000 with the default `1000-2999`, and never more than about 4093 (VLAN IDs 2-4094, minus the VLANs the platform uses itself), however many switches there are. Released `SwitchVLAN`s and placeholders hold their VLAN ID until they are cleaned up. A Subnet that finds no free VLAN ID reports `AllocationExhausted`.
@@ -278,7 +290,8 @@ The produced device resources' status-only updates that cannot change their inte
 
 - **No gateway (no IRB).** The switchlet refuses a VLAN interface on an L2VNI VLAN, so Subnets have no gateway (see [No gateway yet](#no-gateway-yet)). Once the switchlet supports it, schema version 1 still has no L3VNI, so only asymmetric IRB is possible: every Subnet of a VPC is configured on every switch of the VPC.
 - **No anycast gateway MAC.** Schema version 1 cannot set a shared gateway MAC (SAG); with gateways, hosts would see a different gateway MAC per leaf.
-- **New Subnets need the leaf's BGP neighbors down** while the mapping is applied (see [Adding a Subnet to a running fabric](#adding-a-subnet-to-a-running-fabric)).
+- **New and deleted Subnets need the peers of the leaf down** once it advertises EVPN (see [Adding a Subnet to a running fabric](#adding-a-subnet-to-a-running-fabric)).
 - **No route leaking.** `VPCPeering` is validated but produces nothing; an `External` serves exactly one VPC.
-- **A deleted Subnet removes nothing from the switch**: its VLANs are released with their members (see [Ports and attachments](#ports-and-attachments)). A removed attachment is removed when the switchlet reports `vlan-ownership`.
+- **A deleted Subnet leaves its VLAN on the switch**. On a leaf that advertises EVPN its L2VNI goes only while the peers are down (see [Adding a Subnet to a running fabric](#adding-a-subnet-to-a-running-fabric)). Its ports, like a removed attachment, leave the VLAN when the switchlet reports `vlan-ownership`; otherwise the VLAN is released with them (see [Ports and attachments](#ports-and-attachments)).
 - **At most 64 Subnets per leaf, less the platform's own mappings** (63 with one), from the limits of 64 route targets per EVPN peer and 64 L2VNIs per switch (see [The fabric underlay](#the-fabric-underlay)). Not measured on switch hardware.
+- **Remote VTEPs and MAC addresses are not limited.** A leaf may see 512 remote VTEPs and thousands of remote MAC addresses per VLAN; their number does not affect whether a generation is verified (see [Readiness](evpn-vxlan.md#readiness)). What the hardware can hold depends on the platform.

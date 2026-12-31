@@ -215,33 +215,43 @@ func validateRecoveryScope(scope RecoveryScope) error {
 	return nil
 }
 
-func ValidateSystem(s System) error {
-	if s.NTP == nil && s.SNMP == nil {
+func validateNTP(s NTP) error {
+	n := normalizedNTP(s)
+	for _, v := range []string{n.AdminState, n.DHCP, n.ServerRole} {
+		if v != "enabled" && v != "disabled" {
+			return ErrInvalid
+		}
+	}
+	if n.SourceInterface != "eth0" {
 		return ErrInvalid
 	}
+	if len(s.Servers) > 16 {
+		return ErrInvalid
+	}
+	if m := s.MakeStep; m != nil && (m.ThresholdSeconds < 1 || m.ThresholdSeconds > 86400 || m.Limit < 1 || m.Limit > 10) {
+		return ErrInvalid
+	}
+	seen := map[string]bool{}
+	for _, v := range s.Servers {
+		a, e := netip.ParseAddr(v)
+		if (e != nil && !serverName.MatchString(v)) || (e == nil && (!a.IsGlobalUnicast() || a.Is4In6())) || seen[v] {
+			return ErrInvalid
+		}
+		seen[v] = true
+	}
+	return nil
+}
+
+func ValidateSystem(s System) error {
+	if !needsProfile(s) && !hasServices(s) {
+		return ErrInvalid
+	}
+	if err := validateServices(s); err != nil {
+		return err
+	}
 	if s.NTP != nil {
-		n := normalizedNTP(*s.NTP)
-		for _, v := range []string{n.AdminState, n.DHCP, n.ServerRole} {
-			if v != "enabled" && v != "disabled" {
-				return ErrInvalid
-			}
-		}
-		if n.SourceInterface != "eth0" {
-			return ErrInvalid
-		}
-		if len(s.NTP.Servers) > 16 {
-			return ErrInvalid
-		}
-		if m := s.NTP.MakeStep; m != nil && (m.ThresholdSeconds < 1 || m.ThresholdSeconds > 86400 || m.Limit < 1 || m.Limit > 10) {
-			return ErrInvalid
-		}
-		seen := map[string]bool{}
-		for _, v := range s.NTP.Servers {
-			a, e := netip.ParseAddr(v)
-			if (e != nil && !serverName.MatchString(v)) || (e == nil && (!a.IsGlobalUnicast() || a.Is4In6())) || seen[v] {
-				return ErrInvalid
-			}
-			seen[v] = true
+		if err := validateNTP(*s.NTP); err != nil {
+			return err
 		}
 	}
 	if s.SNMP != nil {

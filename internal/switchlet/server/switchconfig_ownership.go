@@ -49,7 +49,10 @@ type ownershipRecord struct {
 const ownershipRecordVersion = 1
 
 // ownershipStore keeps the ownership record in one file.
-type ownershipStore struct{ path string }
+type ownershipStore struct {
+	path    string
+	syncDir func(*os.File) error // Optional directory fsync implementation.
+}
 
 func newOwnershipStore(path string) (*ownershipStore, error) {
 	if path == "" || !filepath.IsAbs(path) {
@@ -126,11 +129,19 @@ func (s *ownershipStore) save(r *ownershipRecord) error {
 	if err := os.Rename(tmp, s.path); err != nil {
 		return err
 	}
+	return s.sync()
+}
+
+// sync makes the last replacement of the record durable.
+func (s *ownershipStore) sync() error {
 	dir, err := os.Open(filepath.Dir(s.path))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = dir.Close() }()
+	if s.syncDir != nil {
+		return s.syncDir(dir)
+	}
 	return dir.Sync()
 }
 

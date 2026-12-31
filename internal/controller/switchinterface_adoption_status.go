@@ -30,9 +30,16 @@ func interfaceAdminDigest(i *api.SwitchInterface) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
+// portAdminRequested reports whether i has the annotation
+// sonic.k8c.io/manage-admin-state=true.
+func portAdminRequested(i *api.SwitchInterface) bool {
+	return i.Annotations[interfaceManageAdminAnnotation] == "true"
+}
+
 // portAdminManaged reports whether obj is a SwitchInterface whose admin state
-// the operator manages (annotation sonic.k8c.io/manage-admin-state=true).
+// the operator manages: it has the annotation and managementPolicy Manage.
+// With Observe, which is also the default, the annotation has no effect.
 func portAdminManaged(obj client.Object) bool {
-	_, ok := obj.(*api.SwitchInterface)
-	return ok && obj.GetAnnotations()[interfaceManageAdminAnnotation] == "true"
+	i, ok := obj.(*api.SwitchInterface)
+	return ok && portAdminRequested(i) && i.Spec.ManagementPolicy == api.NetworkManagementPolicyManage
 }

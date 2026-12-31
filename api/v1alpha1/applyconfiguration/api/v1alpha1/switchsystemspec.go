@@ -15,6 +15,12 @@ type SwitchSystemSpecApplyConfiguration struct {
 	NetworkResourceSpecApplyConfiguration `json:",inline"`
 	NTP                                   *SystemNTPApplyConfiguration  `json:"ntp,omitempty"`
 	SNMP                                  *SystemSNMPApplyConfiguration `json:"snmp,omitempty"`
+	// Syslog configures the remote syslog servers.
+	Syslog *SystemSyslogApplyConfiguration `json:"syslog,omitempty"`
+	// DNS configures the DNS servers.
+	DNS *SystemDNSApplyConfiguration `json:"dns,omitempty"`
+	// TimeZone is a name of the time zone database, such as Europe/Berlin.
+	TimeZone *string `json:"timeZone,omitempty"`
 }
 
 // SwitchSystemSpecApplyConfiguration constructs a declarative configuration of the SwitchSystemSpec type for use with
@@ -52,5 +58,29 @@ func (b *SwitchSystemSpecApplyConfiguration) WithNTP(value *SystemNTPApplyConfig
 // If called multiple times, the SNMP field is set to the value of the last call.
 func (b *SwitchSystemSpecApplyConfiguration) WithSNMP(value *SystemSNMPApplyConfiguration) *SwitchSystemSpecApplyConfiguration {
 	b.SNMP = value
+	return b
+}
+
+// WithSyslog sets the Syslog field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Syslog field is set to the value of the last call.
+func (b *SwitchSystemSpecApplyConfiguration) WithSyslog(value *SystemSyslogApplyConfiguration) *SwitchSystemSpecApplyConfiguration {
+	b.Syslog = value
+	return b
+}
+
+// WithDNS sets the DNS field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the DNS field is set to the value of the last call.
+func (b *SwitchSystemSpecApplyConfiguration) WithDNS(value *SystemDNSApplyConfiguration) *SwitchSystemSpecApplyConfiguration {
+	b.DNS = value
+	return b
+}
+
+// WithTimeZone sets the TimeZone field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the TimeZone field is set to the value of the last call.
+func (b *SwitchSystemSpecApplyConfiguration) WithTimeZone(value string) *SwitchSystemSpecApplyConfiguration {
+	b.TimeZone = &value
 	return b
 }
