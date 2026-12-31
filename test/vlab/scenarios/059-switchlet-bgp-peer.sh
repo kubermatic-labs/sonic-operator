@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Scenario: the FRR mode of the base configuration, set by the generated ZTP
-# script, and a BGP peer that is Up in the first generation of a switchlet.
+# script, a BGP peer that is Up in the first generation of a switchlet, and
+# BFD for that peer.
 #
 # On the switchlet leaf from 050 (enrolled first if it is not) and the first
 # spine, which share a link on their first front-panel port:
@@ -24,7 +25,17 @@
 #    peer is enabled in CONFIG_DB and config_db.json, FRR has its filter and
 #    its prefix limit, and the session to the spine is established.
 #
-# 4. The same leaf boots for the first time without a saved configuration. Its
+# 4. BFD (spec.bfd) on the running session. The leaf turns it on first, then
+#    the spine (in vtysh, with a bfdd that the scenario starts if there is
+#    none): BFD comes up and the BGP session is never lost. The leaf's peer
+#    gets a hold time of its own, without which FRR 10.4 acts on BFD 30 s late.
+#    The leaf refuses to turn BFD off while it is up, and the session stays.
+# 5. The spine drops all packets of the session while the link stays up. The
+#    leaf's session ends because of BFD within 10 s, measured on the switches,
+#    where the hold time is 180 s, and comes back with the packets.
+# 6. BFD is turned off as documented: the peer Down, BFD off, the peer Up. Then
+#    the spine turns it off too, which the new session survives.
+# 7. The same leaf boots for the first time without a saved configuration. Its
 #    installation is taken away, it goes back to traditional mode without
 #    routing, config_db.json is moved away, and CONFIG_DB gets the table and
 #    the device type of SONiC's ZTP, as emulated in 096. The ZTP script sets the
@@ -37,7 +48,7 @@
 # At the end, also on failure, the objects and the base configuration are
 # deleted, the leaf's config_db.json from before the scenario is reloaded and
 # the leaf enrolls once more, so 060 finds it as 050 left it. The spine's
-# neighbor and address are removed. What cannot be cleaned up is named in
+# neighbor, address, packet filter and bfdd are removed. What cannot be cleaned up is named in
 # LEFT ON lines of scenarios/switchlet-bgp-peer-cleanup.log in the
 # artifacts, and the scenario exits VLAB_UNCLEAN_CODE.
 # vlab-scenario-timeout: 2700
@@ -53,7 +64,7 @@ source "${VLAB_DIR}/switchlet.sh"
 P="vlab-059"
 BACKUP="/root/vlab-059-config_db.json"
 SAVED="/etc/sonic/config_db.json"
-# The configuration the leaf has in 4. while it has no config_db.json.
+# The configuration the leaf has in 7. while it has no config_db.json.
 KEPT="/root/vlab-059-first-boot.json"
 LEAF_ADDR="192.0.2.1"
 SPINE_ADDR="192.0.2.2"
@@ -91,6 +102,10 @@ dump() {
   vtysh_on "${SL_IP}" "show running-config" >&2 || true
   vtysh_on "${SL_IP}" "show bgp summary" >&2 || true
   vtysh_on "${SPINE_IP}" "show bgp summary" >&2 || true
+  # Why and how long ago the session was reset, and since when BFD is up or
+  # down, on both ends.
+  vtysh_on "${SL_IP}" "show bgp neighbors ${SPINE_ADDR}" "show bfd peers" >&2 || true
+  vtysh_on "${SPINE_IP}" "show bgp neighbors ${LEAF_ADDR}" "show bfd peers" >&2 || true
 }
 fail() {
   dump
@@ -117,6 +132,20 @@ remove_base() { # the lab's switches have no base configuration
 }
 port_up() { [[ "$(vlab::ssh "${SL_IP}" "sonic-db-cli APPL_DB HGET 'PORT_TABLE:${port}' oper_status" </dev/null | tr -d '\r')" == up ]]; }
 
+# rule on|off|gone: the spine drops the packets of the session in both
+# directions, no longer does, or has no such rule. "on" sets both rules at
+# once and prints the spine's uptime in seconds before and after that.
+rule() {
+  local cmd
+  case "$1" in
+  on) cmd="read -r before _ </proc/uptime; printf '%s\n' '*filter' '-I INPUT -s ${LEAF_ADDR} -j DROP' '-I OUTPUT -d ${LEAF_ADDR} -j DROP' COMMIT | iptables-restore -w 10 --noflush && read -r after _ </proc/uptime && echo \"\${before%.*} \${after%.*}\"" ;;
+  off) cmd="while iptables -w 10 -D INPUT -s ${LEAF_ADDR} -j DROP 2>/dev/null; do :; done; while iptables -w 10 -D OUTPUT -d ${LEAF_ADDR} -j DROP 2>/dev/null; do :; done" ;;
+  gone) cmd="rules=\$(iptables -w 10 -S) && ! grep -qF -- '${LEAF_ADDR}/32 -j DROP' <<<\"\${rules}\"" ;;
+  esac
+  vlab::ssh "${SPINE_IP}" "sudo bash -c $(printf '%q' "${cmd}")" </dev/null
+}
+spine_bfdd_runs() { [[ "$(vlab::ssh "${SPINE_IP}" "docker exec bgp pgrep -x bfdd >/dev/null && echo yes || echo no" </dev/null | tr -d '\r')" == yes ]]; }
+
 REPORT="${VLAB_ARTIFACTS_DIR}/scenarios/switchlet-bgp-peer-cleanup.log"
 mkdir -p "${REPORT%/*}"
 rm -f "${REPORT}"
@@ -125,6 +154,8 @@ leaf_changed=""
 spine_addressed=""
 spine_neighbor=""
 spine_instance=""
+spine_blocked=""
+spine_bfdd=""
 unclean=""
 left() { # SWITCH MESSAGE
   unclean=yes
@@ -163,6 +194,10 @@ cleanup() {
       vlab::ssh "${SL_IP}" "sudo rm -f ${BACKUP} ${KEPT}" || left "${SL_SW}" "${BACKUP} or ${KEPT}. Manual step: remove them"
     fi
   fi
+  if [[ -n "${spine_blocked}" ]]; then
+    rule off
+    rule gone || left "${SPINE}" "iptables rules that drop the packets of ${LEAF_ADDR}. Manual step: on the switch, delete them from INPUT and OUTPUT with 'sudo iptables -D'"
+  fi
   if [[ -n "${spine_neighbor}" ]]; then
     if [[ -n "${spine_instance}" ]]; then
       vtysh_on "${SPINE_IP}" "configure terminal" "no router bgp ${spine_asn}" >&2
@@ -173,6 +208,12 @@ cleanup() {
     if [[ -z "${config}" ]] || grep -qF "neighbor ${LEAF_ADDR} " <<<"${config}"; then
       left "${SPINE}" "the BGP neighbor ${LEAF_ADDR}. Manual step: in vtysh, 'no neighbor ${LEAF_ADDR}' in 'router bgp ${spine_asn}'"
     fi
+  fi
+  if [[ -n "${spine_bfdd}" ]]; then
+    vlab::ssh "${SPINE_IP}" "docker exec bgp pkill -x bfdd" </dev/null
+    sleep 2
+    [[ "$(vlab::ssh "${SPINE_IP}" "docker exec bgp pgrep -x bfdd >/dev/null || echo gone" </dev/null | tr -d '\r')" == gone ]] ||
+      left "${SPINE}" "a bfdd in the bgp container. Manual step: docker exec bgp pkill -x bfdd"
   fi
   if [[ -n "${spine_addressed}" ]]; then
     sl::cdb "${SPINE_IP}" "DEL 'INTERFACE|${spine_port}|${SPINE_ADDR}/30'" >/dev/null
@@ -297,8 +338,125 @@ established() {
 }
 vlab::wait_for 180 5 "${SL_SW}: the session to ${SPINE_ADDR}" established || fail "${SL_SW}: the BGP session to ${SPINE} is not established"
 
-# 4. The same without a saved configuration.
-vlab::log "4. ${SL_SW}: back to traditional FRR mode without routing and without a switchlet"
+# 4. BFD on the running session.
+neighbor() { # JQ_FILTER: of the leaf's BGP neighbor
+  vtysh_on "${SL_IP}" "show bgp neighbors ${SPINE_ADDR} json" | jq -r --arg p "${SPINE_ADDR}" ".[\$p] | $1" 2>/dev/null
+}
+# session identifies the running session: another one has other counters.
+session() { neighbor '"\(.bgpState) \(.connectionsEstablished) \(.connectionsDropped)"'; }
+bfd_is() { [[ "$(vtysh_on "${SL_IP}" "show bfd peers json" | jq -r --arg p "${SPINE_ADDR}" '.[] | select(.peer == $p) | .status' 2>/dev/null)" == "$1" ]]; }
+same_session() { # WHAT
+  local now
+  now="$(session)"
+  [[ "${now}" == "${running}" ]] || fail "${SL_SW}: $1: the BGP session was lost: '${running}' before, '${now}' now"
+}
+patch_peer() { kubectl patch switchbgppeer "${P}" --type=merge -p "{\"spec\": $1}" >/dev/null; }
+apply_peer() { # SPEC WHAT
+  local g
+  g="$(sl::sc_generation "${SL_SW}")"
+  patch_peer "$1"
+  sl::wait_applied "${SL_SW}" "${g}" "${SL_SW}: $2"
+}
+spine_bfd() { vtysh_on "${SPINE_IP}" "configure terminal" "router bgp ${spine_asn}" "$1neighbor ${LEAF_ADDR} bfd" >&2; }
+
+running="$(session)"
+[[ "${running}" == "Established "* ]] || fail "${SL_SW}: the session cannot be read: '${running}'"
+apply_peer '{"bfd": {"enabled": true}}' "BFD on, the spine without it"
+[[ "$(cdb "HGET 'BGP_NEIGHBOR|default|${SPINE_ADDR}' bfd")" == true ]] || fail "${SL_SW}: BFD is not in CONFIG_DB"
+grep -qE "^ +neighbor ${SPINE_ADDR} bfd" <<<"$(vtysh_on "${SL_IP}" "show running-config")" || fail "${SL_SW}: BFD is not in FRR"
+# FRR 10.4 ends the session 30 s after BFD, unless the peer has a hold time of
+# its own. It prints the line also for the default timers.
+grep -qE "^ +neighbor ${SPINE_ADDR} timers 60 180" <<<"$(vtysh_on "${SL_IP}" "show running-config")" || fail "${SL_SW}: the peer has no hold time of its own in FRR"
+sleep 10
+! bfd_is up || fail "${SL_SW}: BFD is up although the spine does not run it"
+same_session "BFD on on one side"
+
+if ! spine_bfdd_runs; then
+  spine_bfdd=yes
+  vlab::ssh "${SPINE_IP}" "docker exec bgp /usr/lib/frr/bfdd -A 127.0.0.1 -d" </dev/null >&2
+  vlab::wait_for 30 2 "bfdd on ${SPINE}" spine_bfdd_runs || fail "${SPINE}: bfdd does not start"
+fi
+spine_bfd ""
+vlab::wait_for 60 2 "BFD between ${SL_SW} and ${SPINE}" bfd_is up || fail "${SL_SW}: BFD does not come up"
+sleep 10
+same_session "BFD on on both sides"
+vlab::log "4. ${SL_SW}: BFD is up, the BGP session was kept (${running})"
+
+generation="$(sl::sc_generation "${SL_SW}")"
+patch_peer '{"bfd": {"enabled": false}}'
+sl::wait_sc_generation_after "${SL_SW}" "${generation}" || fail "${SL_SW}: BFD off is not compiled"
+refused="$(sl::sc_generation "${SL_SW}")"
+is_refused() { [[ "$(sc '{.status.failedGeneration}')" == "${refused}" ]]; }
+vlab::wait_for 300 5 "generation ${refused} to be refused" is_refused || fail "${SL_SW}: BFD was turned off while it is up"
+message="$(sc '{.status.conditions[?(@.type=="Configured")].message}')"
+[[ "${message}" == *"BFD session is up"* ]] || fail "${SL_SW}: the refusal does not name the BFD session: ${message}"
+bfd_is up || fail "${SL_SW}: BFD is not up after the refusal"
+same_session "the refused change"
+apply_peer '{"bfd": {"enabled": true}}' "BFD on again after the refusal"
+same_session "the declared BFD put back"
+vlab::log "4. ${SL_SW}: turning BFD off while it is up is refused, the session was kept"
+
+# 5. The link stays up, but nothing passes.
+hold="$(neighbor '.bgpTimerHoldTimeMsecs / 1000 | floor')"
+[[ "${hold}" =~ ^[1-9][0-9]*$ ]] || fail "${SL_SW}: the hold time cannot be read: '${hold}'"
+ended() { local s; s="$(neighbor .bgpState)"; [[ -n "${s}" && "${s}" != null && "${s}" != Established ]]; }
+# bfd_reset: BFD on the leaf ended the last session. FRR 10.7 says so. FRR
+# 10.4 only says that it sent a notification, which it also does when the hold
+# timer expires (0400), and has the cause in the code: 060A is Cease/BFD Down.
+bfd_reset() {
+  [[ "$(neighbor '"\(.lastResetDueTo)/\(.lastErrorCodeSubcode)"')" =~ ^(BFD\ down\ initiated/.*|BGP\ Notification\ send/060A)$ ]]
+}
+# took prints at most how many seconds after the cut the session ended. Both
+# are ages on the switch where it happened, so the time that the scenario's own
+# commands take does not count. The spine's age is read last: a slow read can
+# only make the result larger, and the smallest of five counts.
+took() {
+  local reset now best=""
+  for _ in 1 2 3 4 5; do
+    reset="$(neighbor '.lastResetTimerMsecs / 1000 | floor')"
+    now="$(vlab::ssh "${SPINE_IP}" "cut -d. -f1 /proc/uptime" </dev/null | tr -d '\r')"
+    [[ "${reset}" =~ ^[0-9]+$ && "${now}" =~ ^[0-9]+$ ]] || continue
+    [[ -n "${best}" ]] && ((now - cut_at - reset >= best)) || best=$((now - cut_at - reset))
+  done
+  echo "${best}"
+}
+same_session "the wait for the cut"
+spine_blocked=yes
+started=${SECONDS}
+cut="$(rule on | tr -d '\r')" || fail "${SPINE}: cannot drop the packets of ${LEAF_ADDR}"
+[[ "${cut}" =~ ^([0-9]+)\ ([0-9]+)$ ]] || fail "${SPINE}: no time of the cut: '${cut}'"
+cut_at="${BASH_REMATCH[2]}"
+vlab::log "5. ${SPINE}: drops the packets of ${LEAF_ADDR}; the command took $((SECONDS - started)) s, $((BASH_REMATCH[2] - BASH_REMATCH[1])) s of it for the rules"
+vlab::wait_for "$((hold + 30))" 1 "the session to end" ended || fail "${SL_SW}: the session does not end"
+elapsed="$(took)"
+reason="$(neighbor '"\(.lastResetDueTo), \(.lastNotificationReason // "no notification")"')"
+port_up || fail "${SL_SW}: ${port} went down; the scenario proves nothing about BFD"
+[[ -n "${elapsed}" ]] || fail "${SL_SW}: the time of the reset cannot be read"
+bfd_reset || fail "${SL_SW}: the session ended ${elapsed} s after the cut because of '${reason}', not of BFD"
+# BFD needs about 1 s; both ages are whole seconds.
+((elapsed >= -2 && elapsed <= 10)) || fail "${SL_SW}: the session ended ${elapsed} s after the cut, not within 10 s"
+((hold >= 30)) || fail "${SL_SW}: the hold time is ${hold} s, too short to tell it from BFD"
+vlab::log "5. ${SL_SW}: the session ended at most ${elapsed} s after the cut (${reason}), ${port} is up and the hold time is ${hold} s"
+rule off
+rule gone || fail "${SPINE}: the packet filter is still there"
+spine_blocked=""
+vlab::wait_for 300 5 "${SL_SW}: the session to come back" established || fail "${SL_SW}: the session does not come back"
+vlab::wait_for 60 2 "BFD to come back" bfd_is up || fail "${SL_SW}: BFD does not come back"
+
+# 6. The documented way to turn it off.
+apply_peer '{"adminState": "Down"}' "the peer Down"
+apply_peer '{"bfd": {"enabled": false}}' "BFD off"
+apply_peer '{"adminState": "Up"}' "the peer Up"
+vlab::wait_for 300 5 "${SL_SW}: the session without BFD" established || fail "${SL_SW}: the session does not come back without BFD"
+! grep -qE "^ +neighbor ${SPINE_ADDR} bfd" <<<"$(vtysh_on "${SL_IP}" "show running-config")" || fail "${SL_SW}: BFD is still in FRR"
+! grep -qE "^ +neighbor ${SPINE_ADDR} timers" <<<"$(vtysh_on "${SL_IP}" "show running-config")" || fail "${SL_SW}: the hold time written for BFD is still in FRR"
+running="$(session)"
+spine_bfd "no "
+sleep 10
+same_session "BFD off on the spine"
+
+# 7. The same without a saved configuration.
+vlab::log "7. ${SL_SW}: back to traditional FRR mode without routing and without a switchlet"
 sl::uninstall || vlab::die "${SL_SW}: the switchlet was not removed"
 sl::reload_config bare "${KEPT}" || vlab::die "${SL_SW}: loading the configuration without routing failed"
 vlab::wait_for 300 10 "bgpcfgd on ${SL_SW}" daemon_runs bgpcfgd || vlab::die "${SL_SW}: bgp does not run bgpcfgd in traditional mode"
@@ -307,7 +465,7 @@ gen="$(sl::open_window)"
 vlab::ssh "${SL_IP}" "sudo mv ${SAVED} ${KEPT}"
 cdb "HSET 'DEVICE_METADATA|localhost' type not-provisioned" >/dev/null
 cdb "HSET 'ZTP|mode' profile active inband false out-of-band true ipv4 true ipv6 true" >/dev/null
-vlab::log "4. ${SL_SW}: first boot without ${SAVED}"
+vlab::log "7. ${SL_SW}: first boot without ${SAVED}"
 sl::run_ztp "${gen}" || fail "${SL_SW}: the first boot failed"
 mode="$(frr_mode)"
 [[ "${mode}" == "running true unified saved true unified " ]] || fail "${SL_SW}: the first boot did not set the FRR mode: ${mode}"
@@ -318,11 +476,11 @@ cdb "DEL 'ZTP|mode'" >/dev/null
 sl::wait_enrolled
 sl::wait_applied "${SL_SW}" "" "${SL_SW}: the first generation after a first boot without a saved configuration"
 vlab::wait_for 180 5 "${SL_SW}: the session to ${SPINE_ADDR}" established || fail "${SL_SW}: the BGP session to ${SPINE} is not established after the first boot"
-vlab::log "4. ${SL_SW}: loading its saved configuration, as a reboot does"
+vlab::log "7. ${SL_SW}: loading its saved configuration, as a reboot does"
 vlab::ssh "${SL_IP}" "sudo cp ${SAVED} ${KEPT}"
 sl::reload_config backup "${KEPT}" || vlab::die "${SL_SW}: loading the saved configuration failed"
 vlab::wait_for 300 10 "frrcfgd on ${SL_SW}" daemon_runs frrcfgd || fail "${SL_SW}: bgp does not run frrcfgd after the reload"
 mode="$(frr_mode)"
 [[ "${mode}" == "running true unified saved true unified " ]] || fail "${SL_SW}: the FRR mode did not survive the reload: ${mode}"
 
-vlab::log "PASS: ${SL_SW}: its ZTP script set FRR mode Unified, with and without a saved configuration; the first generation of its switchlet created the BGP peer ${SPINE_ADDR} with its policy and enabled it, and the session to ${SPINE} is established"
+vlab::log "PASS: ${SL_SW}: its ZTP script set FRR mode Unified, with and without a saved configuration; the first generation of its switchlet created the BGP peer ${SPINE_ADDR} with its policy and enabled it, and the session to ${SPINE} is established. BFD was turned on without losing it, and ended it at most ${elapsed} s after packets stopped passing"

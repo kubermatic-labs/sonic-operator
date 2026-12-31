@@ -213,7 +213,7 @@ func Translate(sc *api.SwitchConfig, confirmedOwnership int64, secrets *SecretVa
 			return nil, fmt.Errorf("BGP peer %q: invalid address", p.Address)
 		}
 		s := &api.SwitchBGPPeerSpec{NetworkResourceSpec: common, VRF: vrf, Address: p.Address, RemoteASN: p.RemoteASN, LocalAddress: p.LocalAddress,
-			AddressFamilies: append([]string(nil), p.AddressFamilies...), AdminState: p.AdminState, ImportPrefixes: append([]api.NetworkPrefix(nil), p.ImportPrefixes...)}
+			AddressFamilies: append([]string(nil), p.AddressFamilies...), AdminState: p.AdminState, ImportPrefixes: append([]api.NetworkPrefix(nil), p.ImportPrefixes...), BFD: p.BFD}
 		if p.MaxPrefixes != nil {
 			s.MaxPrefixes = *p.MaxPrefixes
 		}

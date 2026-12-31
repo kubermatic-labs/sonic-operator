@@ -7,6 +7,7 @@ import (
 	"log"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
@@ -21,13 +22,18 @@ const (
 	evpnCommunityValue = "extended"
 )
 
-// evpnCommunityCleanup takes that field out of an EVPN peer. It is the only
-// field a network entry gives up while its object stays.
-type evpnCommunityCleanup struct {
-	// Key is the peer's row in BGP_NEIGHBOR_AF.
-	Key string
-	// Remove: the field is in CONFIG_DB and is removed. Otherwise somebody
-	// deleted it already, and only the journal forgets it.
+var evpnCommunityFields = map[string]string{evpnCommunityField: evpnCommunityValue}
+
+// networkCleanup takes fields that a switchlet wrote out of a row while the
+// object of the entry stays: evpnCommunityField of an EVPN peer, and the BGP
+// timers of a peer whose BFD is turned off (planBFDTimersCleanup).
+type networkCleanup struct {
+	// Key is the row, and Fields are the fields with the values that the
+	// switchlet wrote.
+	Key    string
+	Fields map[string]string
+	// Remove: the fields are in CONFIG_DB and are removed. Otherwise somebody
+	// deleted them already, and only the journal forgets them.
 	Remove bool
 	// Only: the entry changes nothing else.
 	Only bool
@@ -48,7 +54,7 @@ type evpnCommunityCleanup struct {
 //
 // It starts only inside a transaction, which can roll it back. A pending write
 // is finished as it was planned.
-func planEVPNCommunityCleanup(ctx context.Context, db vlanChangeDB, record *networkRecord) *evpnCommunityCleanup {
+func planEVPNCommunityCleanup(ctx context.Context, db vlanChangeDB, record *networkRecord) *networkCleanup {
 	if record == nil || record.Kind != "EVPNPeer" {
 		return nil
 	}
@@ -65,7 +71,7 @@ func planEVPNCommunityCleanup(ctx context.Context, db vlanChangeDB, record *netw
 		}
 		value, exists := db[key][evpnCommunityField]
 		if !exists {
-			return &evpnCommunityCleanup{Key: key}
+			return &networkCleanup{Key: key, Fields: evpnCommunityFields}
 		}
 		if value != evpnCommunityValue || record.Owned[key][evpnCommunityField] != evpnCommunityValue {
 			return nil
@@ -75,7 +81,7 @@ func planEVPNCommunityCleanup(ctx context.Context, db vlanChangeDB, record *netw
 			log.Printf("%s keeps %s=%s of an older switchlet, because removing it would override the %s of %s in FRR; remove that one first if nothing needs it", key, evpnCommunityField, evpnCommunityValue, evpnCommunityField, ipv4)
 			return nil
 		}
-		return &evpnCommunityCleanup{Key: key, Remove: true}
+		return &networkCleanup{Key: key, Fields: evpnCommunityFields, Remove: true}
 	}
 	return nil
 }
@@ -99,29 +105,45 @@ func logUnrecordedEVPNCommunity(ctx context.Context, p *networkPlan, record *net
 	}
 }
 
+// text returns the fields as "field=value field=value".
+func (c *networkCleanup) text() string {
+	out := make([]string, 0, len(c.Fields))
+	for _, field := range slices.Sorted(maps.Keys(c.Fields)) {
+		out = append(out, field+"="+c.Fields[field])
+	}
+	return strings.Join(out, " ")
+}
+
 // drops reports whether the cleanup gives up this field.
-func (c *evpnCommunityCleanup) drops(key, field string) bool {
-	return c != nil && key == c.Key && field == evpnCommunityField
+func (c *networkCleanup) drops(key, field string) bool {
+	if c == nil || key != c.Key {
+		return false
+	}
+	_, ok := c.Fields[field]
+	return ok
 }
 
 // without returns db as it is after the cleanup. db is not changed. A value
 // that no switchlet wrote stays, so that the checks see it.
-func (c *evpnCommunityCleanup) without(db vlanChangeDB) vlanChangeDB {
-	if c == nil || db[c.Key][evpnCommunityField] != evpnCommunityValue {
+func (c *networkCleanup) without(db vlanChangeDB) vlanChangeDB {
+	if c == nil || db[c.Key] == nil {
 		return db
 	}
 	out := maps.Clone(db)
 	out[c.Key] = maps.Clone(db[c.Key])
-	delete(out[c.Key], evpnCommunityField)
+	maps.DeleteFunc(out[c.Key], func(field, value string) bool {
+		written, ok := c.Fields[field]
+		return ok && value == written
+	})
 	return out
 }
 
-// before returns the rows before a write with the field that it removes, for
-// the compare-and-swap. The pending journal record does not hold the field:
+// before returns the rows before a write with the fields that it removes, for
+// the compare-and-swap. The pending journal record does not hold the fields:
 // its owned fields already say that it goes, and the rollback watchdog of an
 // older release, which must be able to roll the generation back, refuses a
 // journal with a removal.
-func (c *evpnCommunityCleanup) before(rows vlanChangeDB) vlanChangeDB {
+func (c *networkCleanup) before(rows vlanChangeDB) vlanChangeDB {
 	if c == nil || !c.Remove {
 		return rows
 	}
@@ -130,14 +152,14 @@ func (c *evpnCommunityCleanup) before(rows vlanChangeDB) vlanChangeDB {
 	if row == nil {
 		row = map[string]string{}
 	}
-	row[evpnCommunityField] = evpnCommunityValue
+	maps.Copy(row, c.Fields)
 	out[c.Key] = row
 	return out
 }
 
 // attach binds the cleanup to the plan of its entry, made for db without the
 // field.
-func (c *evpnCommunityCleanup) attach(p *networkPlan, record *networkRecord, db vlanChangeDB) {
+func (c *networkCleanup) attach(p *networkPlan, record *networkRecord, db vlanChangeDB) {
 	if c == nil {
 		return
 	}
@@ -150,7 +172,7 @@ func (c *evpnCommunityCleanup) attach(p *networkPlan, record *networkRecord, db 
 // field depends on none of what a preflight checks, for example a link that is
 // up, and a failed check would roll back and latch a generation that is
 // otherwise fine.
-func (c *evpnCommunityCleanup) only() bool { return c != nil && c.Only }
+func (c *networkCleanup) only() bool { return c != nil && c.Only }
 
 // evpnRecordedFields returns the fields that the record of an EVPN peer holds,
 // without the field of an older switchlet if somebody deleted it from db. The
@@ -162,7 +184,7 @@ func evpnRecordedFields(db vlanChangeDB, r *networkRecord) vlanChangeDB {
 			continue
 		}
 		if _, exists := db[key][evpnCommunityField]; !exists {
-			return (&evpnCommunityCleanup{Key: key}).without(r.Fields)
+			return (&networkCleanup{Key: key, Fields: evpnCommunityFields}).without(r.Fields)
 		}
 	}
 	return r.Fields
