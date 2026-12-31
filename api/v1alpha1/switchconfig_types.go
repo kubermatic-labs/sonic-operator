@@ -547,6 +547,10 @@ type SwitchConfigBGP struct {
 	Prefixes []NetworkPrefix `json:"prefixes,omitempty"`
 }
 
+// SwitchConfigCapabilityBGPPeerBFD in status.driver.capabilities says that the
+// switchlet applies bgpPeers[].bfd. An older one ignores the field.
+const SwitchConfigCapabilityBGPPeerBFD = "bgp-peer-bfd"
+
 // SwitchConfigBGPPeer declares one BGP neighbor.
 // +kubebuilder:validation:XValidation:rule="!has(self.localAddress) || ip(self.localAddress).family() == ip(self.address).family()",message="localAddress must match the peer address family"
 type SwitchConfigBGPPeer struct {
@@ -580,6 +584,10 @@ type SwitchConfigBGPPeer struct {
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=256
 	ImportPrefixes []NetworkPrefix `json:"importPrefixes,omitempty"`
+	// BFD turns BFD for this neighbor on or off, with the default timers.
+	// Only for a switchlet that reports the capability bgp-peer-bfd.
+	// +optional
+	BFD *BGPPeerBFD `json:"bfd,omitempty"`
 	// PasswordSecretKey refers to the session password in the switch's Secret.
 	// +optional
 	PasswordSecretKey SwitchSecretKey `json:"passwordSecretKey,omitempty"`
