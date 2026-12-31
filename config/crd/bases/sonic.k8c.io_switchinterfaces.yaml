@@ -108,8 +108,9 @@ spec:
               managementPolicy:
                 default: Observe
                 description: |-
-                  ManagementPolicy controls only speed, MTU and FEC ownership. AdminState
-                  retains its separate opt-in management annotation.
+                  ManagementPolicy controls the ownership of speed, MTU, FEC and AdminState.
+                  With Observe, nothing of the port is written. With Manage, AdminState is
+                  written only if the annotation sonic.k8c.io/manage-admin-state is "true".
                 enum:
                 - Observe
                 - Manage
@@ -170,8 +171,9 @@ spec:
                 type: string
               adminStateManaged:
                 description: |-
-                  AdminStateManaged reports whether the explicit admin opt-in was set
-                  for this reconciliation. It does not prove success;
+                  AdminStateManaged reports whether the admin state was managed in this
+                  reconciliation: managementPolicy Manage and the annotation
+                  sonic.k8c.io/manage-admin-state: "true". It does not prove success;
                   require AdminPersistenceReady=True for the current request and generation.
                   False or absent means observed/read-only, not managed ownership.
                 type: boolean
