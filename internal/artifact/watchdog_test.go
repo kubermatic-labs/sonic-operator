@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -509,53 +510,86 @@ func TestWatchdogUpgradeSurvivesACrashAtEveryStep(t *testing.T) {
 	}
 }
 
-// A power loss at every file replacement, and then another SONiC image boots:
-// it changes neither its own watchdog nor the shared journal, keeps
-// transactions out while the first image has an unproven version, and says which
-// image to boot. That one ends the upgrade.
-func TestWatchdogUpgradeEndsInItsOwnImage(t *testing.T) {
+// runUntilCrash upgrades until the file replacement at, or its end.
+func (w *watchdogSwitch) runUntilCrash(at int, upgrade func()) (crashed bool) {
+	writes := 0
+	w.e.onWrite = func(string) {
+		if writes++; writes == at {
+			panic(crash{})
+		}
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(crash); !ok {
+				panic(r)
+			}
+			crashed = true
+		}
+	}()
+	upgrade()
+	w.e.onWrite = nil
+	return false
+}
+
+// files are the files of a SONiC image, without the shared /host.
+func (w *watchdogSwitch) files(root string) map[string]string {
+	w.t.Helper()
+	out := map[string]string{}
+	if err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			if p == filepath.Join(root, "host") {
+				return filepath.SkipDir
+			}
+			return err
+		}
+		data, err := os.ReadFile(p)
+		out[strings.TrimPrefix(p, root)] = Digest(data)
+		return err
+	}); err != nil {
+		w.t.Fatal(err)
+	}
+	return out
+}
+
+// A power loss at every file replacement, and then another SONiC image boots. If
+// the journal excludes that anything was installed, that image ends the upgrade
+// as NotStarted. Otherwise it changes neither its own watchdog nor the shared
+// journal, keeps transactions out while the first image has an unproven version,
+// and says which image to boot. That one ends the upgrade.
+func TestWatchdogUpgradeInAnotherImage(t *testing.T) {
 	reached := map[string]bool{}
 	for at := 1; at < 100; at++ {
 		w, other := newWatchdogSwitch(t), newOtherImage(t)
 		// Half of them go back in the first image.
 		w.failsPass = at%2 == 0
-		writes := 0
-		w.e.onWrite = func(string) {
-			if writes++; writes == at {
-				panic(crash{})
-			}
-		}
-		crashed := func() (crashed bool) {
-			defer func() {
-				if r := recover(); r != nil {
-					if _, ok := r.(crash); !ok {
-						panic(r)
-					}
-					crashed = true
-				}
-			}()
-			w.stageNew()
-			w.finish()
-			return false
-		}()
-		if !crashed {
+		if !w.runUntilCrash(at, func() { w.stageNew(); w.finish() }) {
 			break
 		}
 		before := w.state()
 		if before == nil || before.Released {
 			continue
 		}
-		reached[before.Phase] = true
-		unproven := bytes.Equal(w.watchdog(), w.new) && before.Phase != watchdogConfirmed
+		where := fmt.Sprintf("crash %d in %s", at, before.Phase)
+		isNew := bytes.Equal(w.watchdog(), w.new)
 		reserved := !w.idle()
+		reached[before.Phase] = true
+		reached["reserved, not recorded"] = reached["reserved, not recorded"] || before.Phase == watchdogRehearsed && reserved
+		reached["recorded, not replaced"] = reached["recorded, not replaced"] || before.Phase == watchdogInstalling && !isNew
 
 		w.bootImage(other)
+		if slices.Contains([]string{watchdogStaged, watchdogRehearsing, watchdogRehearsed}, before.Phase) {
+			if isNew {
+				t.Fatalf("%s: the new version is installed", where)
+			}
+			w.endsNotStarted(other, where)
+			continue
+		}
 		journal := w.stored("journal.json")
 		for range 3 {
 			w.timer()
 			busy, err := w.e.TickWatchdog(t.Context())
 			if !busy || err == nil || !strings.Contains(SafeReason(err), "boot SONiC-OS-one") {
-				t.Fatalf("crash %d in %s: %t %v", at, before.Phase, busy, err)
+				t.Fatalf("%s: %t %v", where, busy, err)
 			}
 		}
 		if err := w.e.StageWatchdog(t.Context(), w.declared()); err == nil || !strings.Contains(err.Error(), "boot SONiC-OS-one") {
@@ -565,21 +599,137 @@ func TestWatchdogUpgradeEndsInItsOwnImage(t *testing.T) {
 			t.Fatalf("a switchlet may be staged: %v", err)
 		}
 		if !bytes.Equal(w.watchdog(), w.old) || !bytes.Equal(w.stored("journal.json"), journal) || w.idle() == reserved {
-			t.Fatalf("crash %d in %s: the other image changed something", at, before.Phase)
+			t.Fatalf("%s: the other image changed something", where)
 		}
-		if unproven && w.idle() {
-			t.Fatalf("crash %d in %s: transactions may start", at, before.Phase)
+		if isNew && before.Phase != watchdogConfirmed && w.idle() {
+			t.Fatalf("%s: transactions may start", where)
 		}
 
 		w.bootImage(other)
 		if j := w.finish(); j.Phase == watchdogConfirmed && before.Phase != watchdogConfirmed {
-			t.Fatalf("crash %d in %s: %+v", at, before.Phase, j)
+			t.Fatalf("%s: %+v", where, j)
 		}
 	}
-	for _, phase := range []string{watchdogStaged, watchdogRehearsing, watchdogRehearsed, watchdogInstalling, watchdogProving, watchdogRollingBack, watchdogRolledBack, watchdogConfirmed} {
+	for _, phase := range []string{watchdogStaged, watchdogRehearsing, watchdogRehearsed, "reserved, not recorded", "recorded, not replaced", watchdogInstalling, watchdogProving, watchdogRollingBack, watchdogRolledBack, watchdogConfirmed} {
 		if !reached[phase] {
 			t.Errorf("no crash in %s", phase)
 		}
+	}
+}
+
+// endsNotStarted checks that the running image ends an upgrade of the image in
+// other without a file of either image, and that the same version is upgraded to
+// afterwards: in the running image, or once the first one is back.
+func (w *watchdogSwitch) endsNotStarted(other *otherImage, where string) {
+	w.t.Helper()
+	first, here := w.files(other.root), w.files(w.root)
+	if err := w.e.watchdogBusy(); err == nil {
+		w.t.Fatalf("%s: a switchlet may be staged before the end", where)
+	}
+	j := w.finish()
+	if j.Phase != watchdogRolledBack || j.Reason != WatchdogNotStarted || j.final() || !strings.Contains(j.Detail, "another SONiC image") {
+		w.t.Fatalf("%s: %+v", where, j)
+	}
+	if !maps.Equal(first, w.files(other.root)) || !maps.Equal(here, w.files(w.root)) {
+		w.t.Fatalf("%s: a file of an image was changed", where)
+	}
+	// Ended means ended: no step begins it again.
+	journal := w.stored("journal.json")
+	for range 3 {
+		if busy, err := w.e.TickWatchdog(w.t.Context()); busy || err != nil || !bytes.Equal(w.stored("journal.json"), journal) {
+			w.t.Fatalf("%s: goes on: %t %v", where, busy, err)
+		}
+	}
+	if w.failsPass {
+		w.bootImage(other)
+		if busy, err := w.e.TickWatchdog(w.t.Context()); busy || err != nil || !w.idle() || !bytes.Equal(w.watchdog(), w.old) {
+			w.t.Fatalf("%s: the first image is not free: %t %v", where, busy, err)
+		}
+	}
+	w.failsPass, w.rehearsed = false, false
+	w.timer()
+	w.stageNew()
+	if j := w.finish(); j.Phase != watchdogConfirmed || j.Image != w.e.Policy.ImageSHA256 {
+		w.t.Fatalf("%s: the same version again: %+v", where, j)
+	}
+}
+
+// A power loss while the other image ends the upgrade: whichever image boots
+// next completes the end.
+func TestWatchdogNotStartedSurvivesACrash(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		ended := false
+		for at := 1; !ended && at < 20; at++ {
+			w, other := newWatchdogSwitch(t), newOtherImage(t)
+			w.stageNew()
+			for w.state().Phase != watchdogRehearsed {
+				if err := w.step(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The power loss between the reservation and the record.
+			if err := w.e.reserveWatchdog(w.state(), "Active"); err != nil {
+				t.Fatal(err)
+			}
+			w.bootImage(other)
+			ended = !w.runUntilCrash(at, func() { w.finish() })
+			if back {
+				w.bootImage(other)
+			} else {
+				w.powerLoss()
+			}
+			// Not finish: the program of the rehearsal may stay in the first image.
+			for range 3 {
+				if _, err := w.e.TickWatchdog(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if j := w.state(); !j.Released || !w.idle() || j.Phase != watchdogRolledBack || j.Reason != WatchdogNotStarted || !bytes.Equal(w.watchdog(), w.old) {
+				t.Fatalf("back %t, crash %d: %+v", back, at, j)
+			}
+		}
+		if !ended {
+			t.Fatal("does not end")
+		}
+	}
+}
+
+// What is not certain is not ended by another image.
+func TestWatchdogUpgradeStaysOpenInDoubt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*watchdogSwitch, *watchdogJournal)
+		want   string
+	}{
+		"unknown phase":  {func(_ *watchdogSwitch, j *watchdogJournal) { j.Phase = "Other" }, "damaged"},
+		"unknown reason": {func(_ *watchdogSwitch, j *watchdogJournal) { j.Phase, j.Reason = watchdogRolledBack, "Other" }, "boot SONiC-OS-one"},
+		"proof failed": {func(_ *watchdogSwitch, j *watchdogJournal) {
+			j.Phase, j.Reason = watchdogRolledBack, WatchdogProofFailed
+		}, "boot SONiC-OS-one"},
+		"no policy":    {func(w *watchdogSwitch, _ *watchdogJournal) { w.e.Policy.ImageSHA256 = "" }, "boot SONiC-OS-one"},
+		"other policy": {func(w *watchdogSwitch, _ *watchdogJournal) { w.e.Policy.ImageSHA256 = strings.Repeat("a", 64) }, "boot SONiC-OS-one"},
+		"image not readable": {func(w *watchdogSwitch, _ *watchdogJournal) {
+			_ = os.Remove(filepath.Join(w.root, "etc/sonic/sonic_version.yml"))
+		}, "boot SONiC-OS-one"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, other := newWatchdogSwitch(t), newOtherImage(t)
+			w.stageNew()
+			w.bootImage(other)
+			j := w.state()
+			tc.change(w, j)
+			if err := w.e.saveWatchdog(j); err != nil {
+				t.Fatal(err)
+			}
+			journal := w.stored("journal.json")
+			for range 3 {
+				if busy, err := w.e.TickWatchdog(t.Context()); !busy || err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("%t %v", busy, err)
+				}
+			}
+			if !bytes.Equal(w.stored("journal.json"), journal) {
+				t.Fatal("the journal was changed")
+			}
+		})
 	}
 }
 
