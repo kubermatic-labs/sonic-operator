@@ -226,6 +226,17 @@ type SwitchConfigSystem struct {
 	// SNMP configures the read-only SNMP agent.
 	// +optional
 	SNMP *SwitchConfigSNMP `json:"snmp,omitempty"`
+
+	// Syslog, DNS and TimeZone need a switchlet with the capability
+	// system-services.
+	// +optional
+	Syslog *SystemSyslog `json:"syslog,omitempty"`
+	// +optional
+	DNS *SystemDNS `json:"dns,omitempty"`
+	// +optional
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9][A-Za-z0-9_+-]*){0,3}$`
+	TimeZone string `json:"timeZone,omitempty"`
 }
 
 // SwitchConfigSNMP configures the read-only SNMP agent. Secrets are referenced

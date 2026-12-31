@@ -2232,6 +2232,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSystem
   map:
     fields:
+    - name: dns
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemDNS
     - name: frrMode
       type:
         scalar: string
@@ -2244,6 +2247,12 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: snmp
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigSNMP
+    - name: syslog
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemSyslog
+    - name: timeZone
+      type:
+        scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchConfigVLAN
   map:
     fields:
@@ -2992,6 +3001,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchSystemSpec
   map:
     fields:
+    - name: dns
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemDNS
     - name: managementPolicy
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkManagementPolicy
@@ -3005,6 +3017,12 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: switchRef
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
+    - name: syslog
+      type:
+        namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemSyslog
+    - name: timeZone
+      type:
+        scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SwitchVLAN
   map:
     fields:
@@ -3227,6 +3245,18 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: switchRef
       type:
         namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.NetworkSwitchReference
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemDNS
+  map:
+    fields:
+    - name: replaceDHCP
+      type:
+        scalar: boolean
+    - name: servers
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemNTP
   map:
     fields:
@@ -3298,6 +3328,32 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: string
       default: authPriv
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemSyslog
+  map:
+    fields:
+    - name: servers
+      type:
+        list:
+          elementType:
+            namedType: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemSyslogServer
+          elementRelationship: associative
+          keys:
+          - address
+- name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.SystemSyslogServer
+  map:
+    fields:
+    - name: address
+      type:
+        scalar: string
+    - name: port
+      type:
+        scalar: numeric
+    - name: protocol
+      type:
+        scalar: string
+    - name: severity
+      type:
+        scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.TrafficPolicyName
   scalar: string
 - name: com.github.kubermatic-labs.sonic-operator.api.v1alpha1.VLANDeletionPolicy

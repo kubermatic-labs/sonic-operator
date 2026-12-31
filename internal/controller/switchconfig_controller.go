@@ -46,6 +46,8 @@ const (
 	appliedReasonPending     = "Pending"
 	appliedReasonRolledBack  = api.SwitchConfigReasonRolledBack
 	appliedReasonNotCompiled = "NotCompiled"
+	// appliedReasonNotSupported: the switchlet is too old for the object.
+	appliedReasonNotSupported = "NotSupportedBySwitchlet"
 
 	compiledReasonNamespaceMissing = "NamespaceMissing"
 	compiledReasonSecretConflict   = "SecretConflict"

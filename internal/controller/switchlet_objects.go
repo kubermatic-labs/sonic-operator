@@ -181,6 +181,12 @@ func (p *switchletObjects) applied(s compileSource, o compileOutcome) *metav1.Co
 		c.Status, c.Reason = metav1.ConditionUnknown, appliedReasonPending
 		c.Message = fmt.Sprintf("The switchlet does not apply the SwitchConfig generation that includes this object: %s: %s", p.refusal.Reason, p.refusal.Message)
 	}
+	if o, ok := s.Obj.(*api.SwitchSystem); ok && c.Status == metav1.ConditionTrue && hasSystemServices(&o.Spec) &&
+		!switchletCapable(p.config, api.SwitchConfigCapabilitySystemServices) {
+		// It ignores the fields, and reports the rest as applied.
+		c.Status, c.Reason = metav1.ConditionFalse, appliedReasonNotSupported
+		c.Message = "The switchlet of the switch does not know syslog, dns and timeZone, and ignores them. Upgrade it (docs/usage/switchlet.md); it applies them then"
+	}
 	c.Message = truncateMessage(c.Message)
 	return c
 }

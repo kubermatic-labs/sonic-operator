@@ -527,7 +527,8 @@ engine. They need `host` in the write
 ceiling and `--host-journal-dir`. Each host kind has its own table group
 (`management`, `system`), listed after `network` in the plan, so its restore
 runs before the network group's, which decides whether the saved
-configuration has to be written again. The deadline of both groups is
+configuration has to be written again. A `SwitchSystem` with `syslog`, `dns` or
+`timeZone` also has the group `system-services`. The deadline of these groups is
 120 seconds and raises the generation's deadline; see
 [How it is applied](host-resources.md#how-it-is-applied).
 The watchdog must restore every group of the generation: the switchlet arms a

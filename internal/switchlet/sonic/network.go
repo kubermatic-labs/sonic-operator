@@ -614,14 +614,14 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 			return waited(err)
 		}
 	}
-	if r.Kind == "EVPN" && record != nil && len(record.EVPNMappings) > 0 && operation != "recover" {
-		var spec evpnGlobalSpec
-		if err := mlagJSON(r.Spec, &spec, false); err != nil {
-			return failure(err)
-		}
-		if !reflect.DeepEqual(record.EVPNMappings, spec.Mappings) {
-			return failure(fmt.Errorf("global EVPN mapping declaration is durably bound; replacement requires explicit recovery"))
-		}
+	// replace: the EVPN entry declares other mappings than its record. Its
+	// fields may be the same, so this is a write of its own.
+	replace, evpn, err := evpnMappingsChange(record, r)
+	if err != nil {
+		return failure(err)
+	}
+	if replace && operation == "get" {
+		return failure(fmt.Errorf("the EVPN advertisement is applied with another set of L2VNI mappings"))
 	}
 	if record != nil && (record.OwnerID != r.OwnerID || record.Kind != r.Kind) {
 		return nil, swerrors.NewErrorStatus(swerrors.ALREADY_EXISTS, "network identity owned by a different UID or kind; ownership cannot transfer")
@@ -680,6 +680,11 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 		// Absence of pending work is a successful orphan/no-op, including no record.
 		return &swtypes.NetworkResult{Message: "no pending network operation; configuration orphaned unchanged"}, nil
 	}
+	if replace {
+		if err := evpnMappingsReplaceable(db, state, record.EVPNMappings, evpn.Mappings); err != nil {
+			return nil, swerrors.NewErrorStatus(swerrors.ALREADY_EXISTS, err.Error())
+		}
+	}
 	var cleanup *evpnCommunityCleanup
 	if write {
 		cleanup = planEVPNCommunityCleanup(ctx, db, record)
@@ -706,6 +711,9 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 		return failure(err)
 	}
 	cleanup.attach(p, record, db)
+	if replace {
+		evpnReplacePreflight(p)
+	}
 	if err := validateNetworkFields(r.Kind, p.Desired); err != nil {
 		return failure(err)
 	}
@@ -796,10 +804,12 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 				bgpDefaultShutdown := bgpDefaultShutdownMigration(r.Kind, key, field, old, value)
 				evpnAdmin := r.Kind == "EVPNPeer" && strings.HasPrefix(key, "BGP_NEIGHBOR_AF|default|") && strings.HasSuffix(key, "|l2vpn_evpn") && field == "admin_status" && (old == "up" || old == "down") && (value == "up" || value == "down")
 				globalEVPNAdmin := r.Kind == "EVPN" && key == evpnGlobalKey && field == "advertise-all-vni" && (old == "true" || old == "false") && (value == "true" || value == "false")
+				// Checked with the peer shut down (evpnPolicyMembers).
+				evpnMembers := r.Kind == "EVPNPeer" && strings.HasPrefix(key, evpnCommunityListRows) && field == evpnCommunityMembers
 				relayServers := r.Kind == "DHCPRelay" && routingRelayMutableField(key, field)
 				// The managed admin state of a port is set, not adopted.
 				portAdmin := portAdminField(r.Kind, field) && (old == "up" || old == "down") && (value == "up" || value == "down")
-				if !portRepair && !portAdmin && !traditionalRepair && !(bufferRepair && ours && previous == value) && (!ours || previous != old || (!peerAdmin && !peerBFD && !evpnAdmin && !globalEVPNAdmin && !relayServers && !bgpDefaultShutdown)) {
+				if !portRepair && !portAdmin && !traditionalRepair && !(bufferRepair && ours && previous == value) && (!ours || previous != old || (!peerAdmin && !peerBFD && !evpnAdmin && !evpnMembers && !globalEVPNAdmin && !relayServers && !bgpDefaultShutdown)) {
 					return fail(ConflictingFieldMessage + "; only qualified owned-field updates, recorded Port/Traditional BGP repairs or qualified buffer restoration are allowed")
 				}
 			}
@@ -818,7 +828,7 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 		verified, _, err := p.Runtime(ctx, m)
 		reapply = err != nil || !verified
 	}
-	if waits == nil && !reapply && record != nil && (!bufferProofKind(r.Kind, p.Desired) || record.BufferProof != nil) && reflect.DeepEqual(record.Fields, p.Desired) && networkSubset(db, p.Desired) && record.Fingerprint == vlanAuthorityHash(db) {
+	if waits == nil && !reapply && !replace && record != nil && (!bufferProofKind(r.Kind, p.Desired) || record.BufferProof != nil) && reflect.DeepEqual(record.Fields, p.Desired) && networkSubset(db, p.Desired) && record.Fingerprint == vlanAuthorityHash(db) {
 		if p.Persisted == nil {
 			return m.observeNetwork(written(ctx), db, p, record)
 		}
@@ -843,7 +853,7 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 	// A transaction sends a completed entry again only to save it: nothing is
 	// written for it, so there is nothing to check. A check that fails because
 	// a link or neighbor is down would roll back and latch the generation.
-	resave := txn.IsWithin(ctx) && record != nil && p.Activate == nil && p.BufferProof == nil && !reapply &&
+	resave := txn.IsWithin(ctx) && record != nil && p.Activate == nil && p.BufferProof == nil && !reapply && !replace &&
 		reflect.DeepEqual(record.Fields, p.Desired) && networkSubset(db, p.Desired)
 	// A kind whose checks need a SONiC container is refused before anything
 	// is written when container access is off: written without them it

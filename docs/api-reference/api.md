@@ -2899,6 +2899,9 @@ _Appears in:_
 | `frrMode` _string_ | FRRMode is the routing configuration framework: Unified (frrcfgd) or<br />Traditional (bgpcfgd). |  | Enum: [Unified Traditional] <br /> |
 | `ntp` _[SystemNTP](#systemntp)_ | NTP configures time synchronisation. |  |  |
 | `snmp` _[SwitchConfigSNMP](#switchconfigsnmp)_ | SNMP configures the read-only SNMP agent. |  |  |
+| `syslog` _[SystemSyslog](#systemsyslog)_ | Syslog, DNS and TimeZone need a switchlet with the capability<br />system-services. |  |  |
+| `dns` _[SystemDNS](#systemdns)_ |  |  |  |
+| `timeZone` _string_ |  |  | MaxLength: 64 <br />Pattern: `^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9][A-Za-z0-9_+-]*)\{0,3\}$` <br /> |
 
 
 #### SwitchConfigVLAN
@@ -3766,6 +3769,9 @@ _Appears in:_
 | `managementPolicy` _[NetworkManagementPolicy](#networkmanagementpolicy)_ |  | Observe | Enum: [Observe Manage] <br /> |
 | `ntp` _[SystemNTP](#systemntp)_ |  |  |  |
 | `snmp` _[SystemSNMP](#systemsnmp)_ |  |  |  |
+| `syslog` _[SystemSyslog](#systemsyslog)_ | Syslog configures the remote syslog servers. |  |  |
+| `dns` _[SystemDNS](#systemdns)_ | DNS configures the DNS servers. |  |  |
+| `timeZone` _string_ | TimeZone is a name of the time zone database, such as Europe/Berlin. |  | MaxLength: 64 <br />MinLength: 1 <br />Pattern: `^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9][A-Za-z0-9_+-]*)\{0,3\}$` <br /> |
 
 
 #### SwitchVLAN
@@ -4001,6 +4007,24 @@ _Appears in:_
 | `evpnNVO` _[RedundancyName](#redundancyname)_ |  |  | MaxLength: 32 <br />MinLength: 1 <br />Pattern: `^[A-Za-z][A-Za-z0-9_-]*$` <br /> |
 
 
+#### SystemDNS
+
+
+
+SystemDNS owns the complete set of DNS servers.
+
+
+
+_Appears in:_
+- [SwitchConfigSystem](#switchconfigsystem)
+- [SwitchSystemSpec](#switchsystemspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `servers` _string array_ | Servers are one to three IPv4 or IPv6 addresses in canonical form. The<br />order has no meaning: SONiC sorts them. |  | MaxItems: 3 <br />MinItems: 1 <br /> |
+| `replaceDHCP` _boolean_ | ReplaceDHCP lets Servers take the place of the DNS servers and search<br />domains that the management interface got from DHCP. Without it the switch<br />refuses to replace them when the operator takes the DNS settings over. |  |  |
+
+
 #### SystemNTP
 
 
@@ -4062,6 +4086,43 @@ _Appears in:_
 | `authPasswordSecretRef` _[HostSecretKeyReference](#hostsecretkeyreference)_ | AuthPasswordSecretRef supplies the authentication passphrase: 8 to 64<br />printable ASCII characters without whitespace, quotes, '\', '#', '@' or ':'. |  |  |
 | `privProtocol` _string_ | PrivProtocol defaults to AES (AES-128-CFB) for authPriv. |  | Enum: [AES] <br /> |
 | `privPasswordSecretRef` _[HostSecretKeyReference](#hostsecretkeyreference)_ | PrivPasswordSecretRef supplies the privacy passphrase for authPriv, with<br />the same character rules as the authentication passphrase. |  |  |
+
+
+#### SystemSyslog
+
+
+
+SystemSyslog owns the complete set of remote syslog servers.
+
+
+
+_Appears in:_
+- [SwitchConfigSystem](#switchconfigsystem)
+- [SwitchSystemSpec](#switchsystemspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `servers` _[SystemSyslogServer](#systemsyslogserver) array_ | Servers get the switch's messages. An empty list declares that there are<br />none. |  | MaxItems: 8 <br /> |
+
+
+#### SystemSyslogServer
+
+
+
+SystemSyslogServer is a remote syslog server. A field that is not set is not
+written to the switch, where SONiC's default applies.
+
+
+
+_Appears in:_
+- [SystemSyslog](#systemsyslog)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `address` _string_ | Address is an IPv4 or IPv6 address in canonical form. SONiC does not<br />resolve names here. |  | MaxLength: 45 <br />MinLength: 2 <br /> |
+| `port` _integer_ | Port is 514 in SONiC when it is not set. |  | Maximum: 65535 <br />Minimum: 1 <br /> |
+| `protocol` _string_ | Protocol is udp in SONiC when it is not set. |  | Enum: [udp tcp] <br /> |
+| `severity` _string_ | Severity is the lowest severity that is sent. When it is not set, the<br />switch's global severity applies, by default every message. |  | Enum: [debug info notice warn error crit] <br /> |
 
 
 #### TrafficPolicyName

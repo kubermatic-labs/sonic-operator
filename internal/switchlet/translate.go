@@ -356,8 +356,8 @@ func hostRequests(sc *api.SwitchConfig, secrets *SecretValues) ([]hostRequest, e
 	}
 	generation := strconv.FormatInt(sc.Generation, 10)
 	// frrMode alone writes nothing (see Switchlet.checkRoutingMode).
-	if s := sc.Spec.System; s != nil && (s.NTP != nil || s.SNMP != nil) {
-		q := host.Request{Kind: "System", Revision: generation, System: &host.System{}}
+	if s := sc.Spec.System; s != nil && (s.NTP != nil || s.SNMP != nil || s.Syslog != nil || s.DNS != nil || s.TimeZone != "") {
+		q := host.Request{Kind: "System", Revision: generation, System: host.SystemServices(s.Syslog, s.DNS, s.TimeZone)}
 		if n := s.NTP; n != nil {
 			q.System.NTP = &host.NTP{Servers: append([]string{}, n.Servers...), AdminState: n.AdminState, DHCP: n.DHCP, ServerRole: n.ServerRole, SourceInterface: n.SourceInterface}
 			if m := n.MakeStep; m != nil {

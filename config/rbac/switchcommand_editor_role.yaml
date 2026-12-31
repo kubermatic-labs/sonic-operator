@@ -6,6 +6,11 @@
 # operators who may do that, in the sonic-switches namespace (a RoleBinding)
 # or everywhere (a ClusterRoleBinding). It also reads what kubectl sonic
 # status and diff show, and the SwitchVLANs that kubectl sonic claim names.
+# Switch and SwitchVLAN are cluster-scoped: a RoleBinding does not grant reading
+# them, and every command needs the Switch. docs/usage/switchcommand.md, "Access
+# for each command", has the ClusterRoleBinding for that.
+# The names of the roles below get the namePrefix of the installation, which is
+# sonic-operator- with config/default.
 # Reboot additionally needs the write ceiling group
 # reboot on the switch itself. Every write is recorded in the API audit log
 # with the user who made it.

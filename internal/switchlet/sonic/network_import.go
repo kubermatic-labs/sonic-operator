@@ -537,7 +537,7 @@ func importStrings[T ~string](values []string) []T {
 	return out
 }
 
-// system imports NTP and SNMP. A SwitchSystem holds either or both, and they
+// system imports the settings of a SwitchSystem. It holds any of them, and they
 // share no row, so each is verified alone.
 func (i *importer) system() {
 	db := hostDatabase(i.db)
@@ -588,6 +588,7 @@ func (i *importer) system() {
 			}
 		}
 	}
+	i.systemServices(db, spec, rows)
 	if len(rows) == 0 {
 		return
 	}
@@ -601,6 +602,54 @@ func (i *importer) system() {
 			r.Key = "SNMP_COMMUNITY|" + importWithheld
 		case r.Key == "SNMP|CONTACT":
 			r.Fields = []string{importWithheld}
+		}
+	}
+}
+
+// systemServices imports the syslog servers, the DNS servers and the time zone.
+func (i *importer) systemServices(db host.Database, spec *api.SwitchSystemSpec, rows vlanChangeDB) {
+	take := func(table string) {
+		for row, fields := range db[table] {
+			for f := range fields {
+				importSet(rows, table+"|"+row, f, "")
+			}
+		}
+	}
+	if len(db["SYSLOG_SERVER"]) > 0 {
+		want, out := &host.Syslog{}, &api.SystemSyslog{}
+		for _, a := range slices.SortedFunc(maps.Keys(db["SYSLOG_SERVER"]), importCompare) {
+			row := db["SYSLOG_SERVER"][a]
+			port, _ := strconv.Atoi(row["port"])
+			want.Servers = append(want.Servers, host.SyslogServer{Address: a, Port: port, Protocol: row["protocol"], Severity: row["severity"]})
+			out.Servers = append(out.Servers, api.SystemSyslogServer{Address: a, Port: int32(port), Protocol: row["protocol"], Severity: row["severity"]})
+		}
+		if err := i.systemUnchanged(db, host.System{Syslog: want}); err != nil {
+			i.refuseHost("SwitchSystem (syslog)", err, "SYSLOG_SERVER|")
+		} else {
+			spec.Syslog = out
+			take("SYSLOG_SERVER")
+		}
+	}
+	if len(db["DNS_NAMESERVER"]) > 0 {
+		servers := slices.SortedFunc(maps.Keys(db["DNS_NAMESERVER"]), importCompare)
+		if err := i.systemUnchanged(db, host.System{DNS: &host.DNS{Servers: servers}}); err != nil {
+			i.refuseHost("SwitchSystem (dns)", err, "DNS_NAMESERVER|")
+		} else {
+			spec.DNS = &api.SystemDNS{Servers: servers}
+			take("DNS_NAMESERVER")
+		}
+	}
+	const metadata = "DEVICE_METADATA|localhost"
+	switch zone := db["DEVICE_METADATA"]["localhost"]["timezone"]; zone {
+	case "":
+	case "UTC":
+		importSet(i.why, metadata, "timezone", importImageZone)
+	default:
+		if err := i.systemUnchanged(db, host.System{TimeZone: zone}); err != nil {
+			importSet(i.why, metadata, "timezone", fmt.Sprintf("no SwitchSystem (timeZone): %v", err))
+		} else {
+			spec.TimeZone = zone
+			importSet(rows, metadata, "timezone", "")
 		}
 	}
 }

@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# This rule is not used by the project sonic-operator itself.
+# It is provided to allow the cluster admin to help manage permissions for users.
+#
+# Grants listing every kind that kubectl sonic import prints, which it needs to
+# know which objects exist, on top of kubectl-sonic-read-role and
+# switchcommand-editor-role. It does not grant creating any of them. A test
+# compares the kinds with those that the import lists.
+#
+# The kinds hold no secret values, but they show most of the network's
+# configuration, of every switch: management addresses, SNMP user names, the
+# names of Secrets, ACLs, BGP peers.
+#
+# Nothing in the installation binds it. Bind it with a ClusterRoleBinding,
+# because the kinds are cluster-scoped.
+# docs/usage/switchcommand.md, "Access for imports", has the binding.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: sonic-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: kubectl-sonic-import-read-role
+rules:
+- apiGroups:
+  - sonic.k8c.io
+  resources:
+  - switchaclbindings
+  - switchaclpolicies
+  - switchbgppeers
+  - switchbgps
+  - switchbufferpgs
+  - switchbufferpools
+  - switchbufferprofiles
+  - switchbufferqueues
+  - switchdhcprelays
+  - switchevpnpeers
+  - switchevpns
+  - switchinterfaces
+  - switchl3interfaces
+  - switchmanagements
+  - switchmlags
+  - switchportchannels
+  - switchqosbindings
+  - switchqosmaps
+  - switchschedulers
+  - switchstaticroutes
+  - switchsystems
+  - switchvlans
+  - switchvlanvnis
+  - switchvrfs
+  - switchvxlantunnels
+  verbs:
+  - list

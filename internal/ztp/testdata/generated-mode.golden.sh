@@ -103,12 +103,14 @@ so_old_agent || exit 1
 # starts over, now or at the next boot. A missing file on any other switch is a
 # loss this script does not cover up.
 so_first_boot=""
+# so_first_boot is set until the file is written, so it alone says whether the
+# first boot is incomplete: on a signal (a reboot, or ZTP is stopped) the exit
+# status here is that of the last command, which may be 0.
 so_exit() {
-  local status=$?
   if [ -n "${so_tmp:-}" ]; then
     rm -rf -- "${so_tmp}"
   fi
-  if [ "${status}" != 0 ] && [ -n "${so_first_boot}" ] && [ ! -e '/etc/sonic/config_db.json' ]; then
+  if [ -n "${so_first_boot}" ] && [ ! -e '/etc/sonic/config_db.json' ]; then
     rm -f -- '/etc/sonic/config_db.json.sonic-operator-first-boot'
     echo "sonic-operator: the first boot is not complete and no saved configuration was written. ZTP runs this script again, after a few minutes or at the next boot ('ztp status' says which); 'ztp run -y' starts it now" >&2
   fi

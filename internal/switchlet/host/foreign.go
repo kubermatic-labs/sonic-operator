@@ -64,6 +64,15 @@ func rowDeclarable(table, row string, fields map[string]string) bool {
 				return false
 			}
 		}
+	case syslogTable:
+		return syslogRowDeclarable(row, fields)
+	case dnsTable:
+		for f, v := range fields {
+			if f != "NULL" || v != "NULL" {
+				return false
+			}
+		}
+		return hostAddress(row)
 	case "SNMP_COMMUNITY":
 		return len(fields) == 1 && fields["TYPE"] == "RO"
 	case "SNMP_USER":
@@ -111,6 +120,9 @@ func foreignRows(db, after Database, tables []string) []string {
 		want, kept := after[table][row]
 		var fields []string
 		for _, f := range slices.Sorted(maps.Keys(db[table][row])) {
+			if table == metadataTable && defaultTimeZone(db[table][row][f]) {
+				continue // The image sets it, not somebody.
+			}
 			// NULL is the placeholder of a row without fields.
 			if v, ok := want[f]; f != "NULL" && (!ok || v != db[table][row][f]) {
 				fields = append(fields, f)
@@ -166,8 +178,8 @@ func shownRow(table, row string) string {
 	return table + "|" + row
 }
 
-// systemClaimsFile records, in the native runtime state, which parts (NTP,
-// SNMP) of the system settings the claims in host.json cover. It is not part
+// systemClaimsFile records, in the native runtime state, which parts
+// (ntpPart and the others) of the system settings the claims in host.json cover. It is not part
 // of host.json: a rollback watchdog or switchlet of an earlier release refuses
 // a host.json with a field it does not know.
 const systemClaimsFile = "system.claims.json"
@@ -176,6 +188,9 @@ const (
 	ntpPart  = "ntp"
 	snmpPart = "snmp"
 )
+
+// partTables are the tables of each part.
+var partTables = map[string][]string{ntpPart: ntpTables, snmpPart: snmpTables, syslogPart: {syslogTable}, dnsPart: {dnsTable}, timeZonePart: {metadataTable}}
 
 type systemClaims struct {
 	Claims []systemClaim `json:"claims"`
@@ -196,6 +211,15 @@ func systemParts(s System) []string {
 	}
 	if s.SNMP != nil {
 		out = append(out, snmpPart)
+	}
+	if s.Syslog != nil {
+		out = append(out, syslogPart)
+	}
+	if s.DNS != nil {
+		out = append(out, dnsPart)
+	}
+	if s.TimeZone != "" {
+		out = append(out, timeZonePart)
 	}
 	return out
 }
@@ -281,12 +305,8 @@ func (n *Native) unclaimedTables(c *claim, q Request) ([]string, error) {
 	}
 	var out []string
 	for _, part := range systemParts(*q.System) {
-		switch {
-		case slices.Contains(owned, part):
-		case part == ntpPart:
-			out = append(out, ntpTables...)
-		default:
-			out = append(out, snmpTables...)
+		if !slices.Contains(owned, part) {
+			out = append(out, partTables[part]...)
 		}
 	}
 	return out, nil
