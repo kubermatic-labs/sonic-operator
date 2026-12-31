@@ -24,7 +24,7 @@ script installed; the manager never connects to a switch.
 | `switchlet.sh` | Helpers of the scenarios that talk to the switchlet on a switch |
 | `collect.sh` | Collects logs and object state into `$VLAB_WORK_DIR/artifacts` |
 | `down.sh` | Stops the manager and tears the lab down with `destroy.sh` |
-| `frames.py` | Sends and counts test frames on a switch, for `054` |
+| `frames.py` | Sends and counts test frames on a switch, for `054`. It uses ports without a lab link: SONiC-VS reports them as down because the VM has no network card for them, but the kernel bridge forwards on them |
 | `manifests/` | Manifests of `054`, which a Go test compiles too |
 | `scenarios/NNN-name.sh` | One scenario per file, run in name order |
 
