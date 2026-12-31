@@ -19,6 +19,7 @@ The ordinary BGP and relay backend never restarts SONiC, replaces `frr.conf`, ch
 | Explicit prefixes | `BGP_GLOBALS_AF_NETWORK|<vrf>|ipv4_unicast\|ipv6_unicast|<prefix>`, `backdoor=false`. Canonical networks only, no redistribution. An empty list originates nothing. FRR only originates a network if a matching route exists. |
 | Export filters | `PREFIX_SET.mode=IPv4\|IPv6` and `PREFIX.action=permit\|deny`. Exact permits for the requested prefixes, followed by deny-all at sequence 4294967295. Names are `SONIC_OPERATOR_<VRF hash>_<AF>`. |
 | Peers | `BGP_NEIGHBOR|<vrf>|<IP>`: `asn`, optional `local_addr`, `admin_status`. IPv4 or IPv6 transport. Default admin state is Down. |
+| Peer password | Not supported: SONiC does not pass it on to FRR. See [BGP passwords](switchlet.md#bgp-passwords). |
 | Peer address families | `BGP_NEIGHBOR_AF|<vrf>|<IP>|ipv4_unicast\|ipv6_unicast`: `admin_status=up`, `prefix_list_out`, `send_default_route=false`. One or both unicast AFs, independent of the transport family. |
 | Prefix limit | Per-AF `max_prefix_limit`, default 1000 and nonzero, with `max_prefix_warning_threshold=100`. An existing warning-only or automatic-restart policy is rejected. |
 | Traditional BGP | Not supported. Traditional templates automatically originate loopback/VLAN networks and do not provide this maximum-prefix and export-policy contract. Install the switch with `frrMode: Unified` in its [base configuration](provisioning.md#base-configuration). |

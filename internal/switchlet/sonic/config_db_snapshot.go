@@ -108,7 +108,13 @@ func sortConfigDBDeltas(changes []configDBDelta, removal bool) {
 // names. A neighbor is set after its address families: FRR refuses those first,
 // and frrcfgd sends the unicast ones again with the neighbor. It does not do so
 // for EVPN, which the switchlet therefore only adds to an existing neighbor.
+//
+// An existing neighbor that is only enabled comes last: a rollback can put back
+// its filters and L2VNIs in the same change.
 func frrParentRank(d configDBDelta) int {
+	if strings.HasPrefix(d.Key, bgpNeighborTable) && len(d.Remove) == 0 && len(d.Set) == 1 && d.Set[bgpAdminStatus] == bgpAdminUp {
+		return 3
+	}
 	rank := 0
 	switch {
 	case strings.HasPrefix(d.Key, "BGP_GLOBALS|"):

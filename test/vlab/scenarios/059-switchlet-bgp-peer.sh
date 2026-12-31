@@ -24,6 +24,14 @@
 #    peer is enabled in CONFIG_DB and config_db.json, FRR has its filter and
 #    its prefix limit, and the session to the spine is established.
 #
+# 4. The same leaf boots for the first time without a saved configuration. Its
+#    installation is taken away, it goes back to traditional mode without
+#    routing, config_db.json is moved away, and CONFIG_DB gets the table and
+#    the device type of SONiC's ZTP, as emulated in 096. The ZTP script sets the
+#    mode, running, and writes it with the saved configuration. The same
+#    generation applies, and a reload of the saved configuration, which is
+#    what a reboot loads, keeps the mode.
+#
 # EVPN peers are in 061.
 #
 # At the end, also on failure, the objects and the base configuration are
@@ -32,6 +40,7 @@
 # neighbor and address are removed. What cannot be cleaned up is named in
 # LEFT ON lines of scenarios/switchlet-bgp-peer-cleanup.log in the
 # artifacts, and the scenario exits VLAB_UNCLEAN_CODE.
+# vlab-scenario-timeout: 2700
 # vlab-scenario-kill-after: 1800
 
 set -euo pipefail
@@ -43,6 +52,9 @@ source "${VLAB_DIR}/switchlet.sh"
 
 P="vlab-059"
 BACKUP="/root/vlab-059-config_db.json"
+SAVED="/etc/sonic/config_db.json"
+# The configuration the leaf has in 4. while it has no config_db.json.
+KEPT="/root/vlab-059-first-boot.json"
 LEAF_ADDR="192.0.2.1"
 SPINE_ADDR="192.0.2.2"
 LEAF_ASN=65059
@@ -138,6 +150,8 @@ cleanup() {
       left "${SL_SW}" "the objects ${P} in the cluster. Manual step: find out what holds their finalizers and delete switchbgppeer, switchbgp and switchl3interface ${P}"
     remove_base || left "${SL_SW}" "spec.baseConfiguration of its Switch object. Manual step: remove it"
     restore="Manual step: on the switch, stop ${SL_UNIT}, wait until its transaction journal has no \"entry\", copy ${BACKUP} to /etc/sonic/config_db.json, run 'sudo config reload -y' and remove ${BACKUP}; then enroll the leaf again with 050"
+    # A failure in 4. can leave the leaf without a saved configuration.
+    vlab::ssh "${SL_IP}" "sudo bash -c 'test -e ${SAVED} || test ! -e ${KEPT} || cp ${KEPT} ${SAVED}'"
     if ! reload_config backup; then
       left "${SL_SW}" "the configuration of the scenario (no preset routing, perhaps unified FRR mode). ${restore}"
     elif ! vlab::wait_for 300 10 "bgpcfgd on ${SL_SW}" daemon_runs bgpcfgd; then
@@ -146,7 +160,7 @@ cleanup() {
     elif ! (sl::first_boot) || ! vlab::wait_for 300 5 "${SL_SW}: the generation without the peer" settled; then
       left "${SL_SW}" "its configuration is back, but its switchlet does not deliver it. Manual step: read the switchlet's log, and enroll the leaf again with 050"
     else
-      vlab::ssh "${SL_IP}" "sudo rm -f ${BACKUP}" || left "${SL_SW}" "${BACKUP}. Manual step: remove it"
+      vlab::ssh "${SL_IP}" "sudo rm -f ${BACKUP} ${KEPT}" || left "${SL_SW}" "${BACKUP} or ${KEPT}. Manual step: remove them"
     fi
   fi
   if [[ -n "${spine_neighbor}" ]]; then
@@ -283,4 +297,32 @@ established() {
 }
 vlab::wait_for 180 5 "${SL_SW}: the session to ${SPINE_ADDR}" established || fail "${SL_SW}: the BGP session to ${SPINE} is not established"
 
-vlab::log "PASS: ${SL_SW}: its ZTP script set FRR mode Unified; the first generation of its switchlet created the BGP peer ${SPINE_ADDR} with its policy and enabled it, and the session to ${SPINE} is established"
+# 4. The same without a saved configuration.
+vlab::log "4. ${SL_SW}: back to traditional FRR mode without routing and without a switchlet"
+sl::uninstall || vlab::die "${SL_SW}: the switchlet was not removed"
+sl::reload_config bare "${KEPT}" || vlab::die "${SL_SW}: loading the configuration without routing failed"
+vlab::wait_for 300 10 "bgpcfgd on ${SL_SW}" daemon_runs bgpcfgd || vlab::die "${SL_SW}: bgp does not run bgpcfgd in traditional mode"
+vlab::wait_for 180 5 "${SL_SW}: ${port} up" port_up || vlab::die "${SL_SW}: ${port} is not up after the reload"
+gen="$(sl::open_window)"
+vlab::ssh "${SL_IP}" "sudo mv ${SAVED} ${KEPT}"
+cdb "HSET 'DEVICE_METADATA|localhost' type not-provisioned" >/dev/null
+cdb "HSET 'ZTP|mode' profile active inband false out-of-band true ipv4 true ipv6 true" >/dev/null
+vlab::log "4. ${SL_SW}: first boot without ${SAVED}"
+sl::run_ztp "${gen}" || fail "${SL_SW}: the first boot failed"
+mode="$(frr_mode)"
+[[ "${mode}" == "running true unified saved true unified " ]] || fail "${SL_SW}: the first boot did not set the FRR mode: ${mode}"
+daemon_runs frrcfgd || fail "${SL_SW}: bgp does not run frrcfgd after the first boot"
+! daemon_runs bgpcfgd || fail "${SL_SW}: bgp still runs bgpcfgd after the first boot"
+# The end of ZTP.
+cdb "DEL 'ZTP|mode'" >/dev/null
+sl::wait_enrolled
+sl::wait_applied "${SL_SW}" "" "${SL_SW}: the first generation after a first boot without a saved configuration"
+vlab::wait_for 180 5 "${SL_SW}: the session to ${SPINE_ADDR}" established || fail "${SL_SW}: the BGP session to ${SPINE} is not established after the first boot"
+vlab::log "4. ${SL_SW}: loading its saved configuration, as a reboot does"
+vlab::ssh "${SL_IP}" "sudo cp ${SAVED} ${KEPT}"
+sl::reload_config backup "${KEPT}" || vlab::die "${SL_SW}: loading the saved configuration failed"
+vlab::wait_for 300 10 "frrcfgd on ${SL_SW}" daemon_runs frrcfgd || fail "${SL_SW}: bgp does not run frrcfgd after the reload"
+mode="$(frr_mode)"
+[[ "${mode}" == "running true unified saved true unified " ]] || fail "${SL_SW}: the FRR mode did not survive the reload: ${mode}"
+
+vlab::log "PASS: ${SL_SW}: its ZTP script set FRR mode Unified, with and without a saved configuration; the first generation of its switchlet created the BGP peer ${SPINE_ADDR} with its policy and enabled it, and the session to ${SPINE} is established"

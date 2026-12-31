@@ -12,12 +12,12 @@ ROUTING = ("BGP", "BFD", "OSPF", "ISIS", "PIM", "IGMP", "MROUTE", "STATIC_ROUTE"
            "TUNNEL", "INTERFACE", "LOOPBACK_INTERFACE", "VLAN_INTERFACE", "PORTCHANNEL_INTERFACE", "VLAN_SUB_INTERFACE")
 # As for the breakouts: exist once a switchlet has run.
 JOURNALS = ("/host/sonic-operator-transaction-journal/journal.json", "/host/sonic-operator-agent-migrated")
-def refuse(message):
-    sys.exit("sonic-operator: spec.baseConfiguration.frrMode Unified: " + message + ". Nothing was changed; reinstall SONiC through ONIE, or remove frrMode from the Switch")
+def refuse(message, step="reinstall SONiC through ONIE"):
+    sys.exit("sonic-operator: spec.baseConfiguration.frrMode Unified: " + message + ". Nothing was changed; " + step + ", or remove frrMode from the Switch")
 def check(where, db):
     meta = (db.get("DEVICE_METADATA") or {}).get("localhost") or {}
     if all(meta.get(f) == v for f, v in TARGET.items()):
-        return
+        return True
     for journal in filter(os.path.lexists, JOURNALS):
         refuse("the switch is not in this mode, and its switchlet has run already (" + journal + " exists); the base configuration is applied only at first boot. If it was just reinstalled, the installer kept /host: see 'Reinstall a switch' in docs/usage/provisioning.md")
     for f, v in TARGET.items():
@@ -29,19 +29,38 @@ def check(where, db):
                    not (t == "BGP_DEVICE_GLOBAL" and rows == {"STATE": {"idf_isolation_state": "unisolated", "tsa_enabled": "false", "wcmp_enabled": "false"}}))
     if found:
         refuse("the " + where + " already holds routing configuration (" + ", ".join(found) + ")")
+    return False
+def check_golden():
+    # At every boot and config reload SONiC's db_migrator.py sets
+    # docker_routing_config_mode to the value in this file, or to none if its
+    # DEVICE_METADATA has no value. A file without DEVICE_METADATA is ignored.
+    path = "/etc/sonic/golden_config_db.json"
+    try:
+        with open(path) as f:
+            golden = json.load(f)
+        meta = golden.get("DEVICE_METADATA")
+        reset = meta is not None and meta["localhost"].get("docker_routing_config_mode") != TARGET["docker_routing_config_mode"]
+    except FileNotFoundError:
+        return
+    except Exception:
+        refuse(path + " cannot be read, and SONiC may take the mode from it at the next boot", "correct or remove the file")
+    if reset:
+        refuse(path + " has DEVICE_METADATA without docker_routing_config_mode unified, so SONiC would undo the mode at the next boot", "set the field there, or remove the file if it is not needed")
 try:
     live = json.loads(subprocess.check_output(["sonic-cfggen", "-d", "--print-data"], stderr=subprocess.DEVNULL))
     assert isinstance(live, dict)
 except Exception:
     refuse("cannot read the running configuration (sonic-cfggen -d --print-data)")
-check("running configuration", live)
+done = check("running configuration", live)
 try:
     with open("/etc/sonic/config_db.json") as f:
         saved = json.load(f)
 except (FileNotFoundError, ValueError):
     saved = None  # Refused by the save below, with its own message.
-if isinstance(saved, dict):
-    check("saved configuration", saved)
+# At the first boot nothing is saved yet: what the running one says is not done.
+done = isinstance(saved, dict) and check("saved configuration", saved) and done
+if not done:
+    check_golden()
 EOF
 then
   exit 1
@@ -70,9 +89,8 @@ elif ! so_frr_wait; then
   so_frr_restart=yes
 fi
 if [ -n "${so_frr_restart}" ]; then
-  systemctl restart bgp.service
-  if ! so_frr_wait; then
-    echo "sonic-operator: frrcfgd does not run in the bgp container after FRR mode Unified was set and bgp.service restarted; enrollment does not start; see docker logs bgp and run the script again" >&2
+  if ! systemctl restart bgp.service || ! so_frr_wait; then
+    echo "sonic-operator: frrcfgd does not run in the bgp container after FRR mode Unified was set and bgp.service restarted; enrollment does not start; see systemctl status bgp.service and docker logs bgp, and run the script again (systemd refuses a fourth start of bgp.service within 20 minutes; 'systemctl reset-failed bgp.service' allows it at once)" >&2
     exit 1
   fi
 fi

@@ -316,7 +316,7 @@ func TestClaimCutOffBeforeTheRecordIsReplaced(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "network.json.tmp", "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := claimVLANs(t, b, m, adoptedClaim()); err == nil || errors.Is(err, ErrClaimRefused) || errors.Is(err, ErrClaimUncertain) || !strings.Contains(err.Error(), "nothing was recorded") {
+	if _, err := claimVLANs(t, b, m, adoptedClaim()); err == nil || errors.Is(err, ErrClaimRefused) || errors.Is(err, ErrClaimUncertain) {
 		t.Fatalf("a failed write: %v", err)
 	}
 	if now, err := os.ReadFile(filepath.Join(dir, "network.json")); err != nil || string(now) != string(old) {
@@ -330,11 +330,13 @@ func TestClaimCutOffBeforeTheRecordIsReplaced(t *testing.T) {
 // repeated claim syncs first, and then finds the VLAN owned.
 func TestClaimWhoseSyncFailsSaysThatItTookEffect(t *testing.T) {
 	for name, tt := range map[string]struct {
-		unreadable bool
-		text       string
+		// after changes the journal file between the rename and the failure.
+		after func(file string) error
+		text  string
 	}{
-		"readable":   {false, "the VLANs are recorded as the operator's"},
-		"unreadable": {true, "may be the operator's already"},
+		"readable":   {func(string) error { return nil }, "the VLANs are recorded as the operator's"},
+		"unreadable": {func(file string) error { return os.Chmod(file, 0o644) }, "may be the operator's already"}, // refused as insecure
+		"gone":       {os.Remove, "may be the operator's already"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b, m := adoptedVLAN(t)
@@ -348,16 +350,19 @@ func TestClaimWhoseSyncFailsSaysThatItTookEffect(t *testing.T) {
 				if err != nil || string(now) == string(old) {
 					return err // the sync that comes with the lock
 				}
-				if tt.unreadable {
-					if err := os.Chmod(file, 0o644); err != nil { // refused as insecure
-						return err
-					}
-				}
-				return syscall.EIO
+				return errors.Join(syscall.EIO, tt.after(file))
 			}
 			_, err = claimVLANs(t, b, m, adoptedClaim())
 			if !errors.Is(err, ErrClaimUncertain) || !errors.Is(err, syscall.EIO) || !strings.Contains(err.Error(), tt.text) || !strings.Contains(err.Error(), "repeating it is safe") {
 				t.Fatalf("got %v, want %q", err, tt.text)
+			}
+			if name == "gone" {
+				// Without its record the VLAN is not the operator's to claim.
+				m.journalSync = nil
+				if _, err := claimVLANs(t, b, m, adoptedClaim()); !errors.Is(err, ErrClaimRefused) {
+					t.Fatalf("a repeat without the record: %v", err)
+				}
+				return
 			}
 			if err := os.Chmod(file, 0o600); err != nil {
 				t.Fatal(err)

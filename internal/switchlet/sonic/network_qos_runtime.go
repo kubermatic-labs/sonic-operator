@@ -17,6 +17,9 @@ import (
 type qosRead interface {
 	hash(context.Context, string, string) (map[string]string, error)
 	keys(context.Context, string, string) ([]string, error)
+	// scan passes every key that matches the pattern to visit, without
+	// keeping any, and stops at visit's first error. It can pass a key twice.
+	scan(ctx context.Context, db, pattern string, visit func(key string) error) error
 	configSnapshot(context.Context) (vlanChangeDB, error)
 }
 
@@ -44,19 +47,14 @@ func (r qosRedisRead) hash(ctx context.Context, db, key string) (map[string]stri
 }
 
 func (r qosRedisRead) keys(ctx context.Context, db, pattern string) ([]string, error) {
-	c, err := r.backend.Connect(db)
-	if err != nil {
-		return nil, err
-	}
 	seen := map[string]bool{}
-	iter := c.Scan(ctx, 0, pattern, 256).Iterator()
-	for iter.Next(ctx) {
-		seen[iter.Val()] = true
+	if err := r.scan(ctx, db, pattern, func(key string) error {
+		seen[key] = true
 		if len(seen) > 16384 {
-			return nil, fmt.Errorf("QoS evidence scan exceeds limit")
+			return fmt.Errorf("QoS evidence scan exceeds limit")
 		}
-	}
-	if err := iter.Err(); err != nil {
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	keys := make([]string, 0, len(seen))
@@ -65,6 +63,23 @@ func (r qosRedisRead) keys(ctx context.Context, db, pattern string) ([]string, e
 	}
 	sort.Strings(keys)
 	return keys, nil
+}
+
+func (r qosRedisRead) scan(ctx context.Context, db, pattern string, visit func(string) error) error {
+	c, err := r.backend.Connect(db)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	iter := c.Scan(ctx, 0, pattern, 256).Iterator()
+	for iter.Next(ctx) {
+		if err := errors.Join(ctx.Err(), visit(iter.Val())); err != nil {
+			return err
+		}
+	}
+	return iter.Err()
 }
 
 // Keep the interface private; production always uses the real Redis databases.

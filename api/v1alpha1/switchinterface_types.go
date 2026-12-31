@@ -34,8 +34,9 @@ type SwitchInterfaceSpec struct {
 	// +optional
 	AdminState AdminState `json:"adminState,omitempty"`
 
-	// ManagementPolicy controls only speed, MTU and FEC ownership. AdminState
-	// retains its separate opt-in management annotation.
+	// ManagementPolicy controls the ownership of speed, MTU, FEC and AdminState.
+	// With Observe, nothing of the port is written. With Manage, AdminState is
+	// written only if the annotation sonic.k8c.io/manage-admin-state is "true".
 	// +optional
 	// +kubebuilder:default=Observe
 	// +kubebuilder:validation:Enum=Observe;Manage
@@ -102,8 +103,9 @@ type SwitchInterfaceStatus struct {
 	// +optional
 	State SwitchInterfaceState `json:"state,omitempty"`
 
-	// AdminStateManaged reports whether the explicit admin opt-in was set
-	// for this reconciliation. It does not prove success;
+	// AdminStateManaged reports whether the admin state was managed in this
+	// reconciliation: managementPolicy Manage and the annotation
+	// sonic.k8c.io/manage-admin-state: "true". It does not prove success;
 	// require AdminPersistenceReady=True for the current request and generation.
 	// False or absent means observed/read-only, not managed ownership.
 	// +optional

@@ -68,3 +68,20 @@ func TestSortConfigDBDeltas(t *testing.T) {
 		t.Errorf("the instance is removed before %s", changes[2].Key)
 	}
 }
+
+// A rollback that enables a neighbor again puts back its filters and L2VNIs
+// first, also when it removes an L2VNI.
+func TestSortConfigDBDeltasEnablesNeighborLast(t *testing.T) {
+	enable := configDBDelta{Key: "BGP_NEIGHBOR|default|192.0.2.2", Set: map[string]string{"admin_status": "up"}}
+	changes := []configDBDelta{
+		enable,
+		{Key: "BGP_GLOBALS|VrfOld", Remove: []string{"local_asn"}},
+		{Key: "EXTENDED_COMMUNITY_SET|SOEV_x_O", Set: map[string]string{"community_member@": "route-target:65001:100"}},
+		{Key: "VXLAN_TUNNEL_MAP|vtep1|map_200_Vlan20", Remove: []string{"vlan", "vni"}},
+		{Key: "VXLAN_TUNNEL_MAP|vtep1|map_100_Vlan10", Set: map[string]string{"vlan": "Vlan10", "vni": "100"}},
+	}
+	sortConfigDBDeltas(changes, false)
+	if got := changes[len(changes)-1].Key; got != enable.Key {
+		t.Fatalf("%s comes last", got)
+	}
+}

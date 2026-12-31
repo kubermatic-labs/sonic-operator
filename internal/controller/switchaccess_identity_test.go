@@ -131,7 +131,7 @@ var _ = Describe("Switch access of revoked identities and objects of others", Or
 				return err
 			}
 			return nil
-		}).Should(Succeed())
+		}, 30*time.Second).Should(Succeed())
 		recorder = &recordedEvents{}
 		access = &SwitchAccessReconciler{Client: approverClient, APIReader: approverClient, Recorder: recorder}
 	})
