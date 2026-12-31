@@ -118,6 +118,10 @@ var ErrTransactionInFlight = errors.New("not while a SwitchConfig transaction ru
 // of what it holds or applies; nothing was changed.
 var ErrNotReleasable = errors.New("the claims cannot be released")
 
+// ErrReleaseUncertain marks a ReleaseClaims request that failed although the
+// claims were, or may have been, released.
+var ErrReleaseUncertain = errors.New("the release was not completed cleanly")
+
 // ErrNotClaimable marks a ClaimVLANs request the switch refused because of
 // what it holds or applies; nothing was changed.
 var ErrNotClaimable = errors.New("the VLANs cannot be claimed")

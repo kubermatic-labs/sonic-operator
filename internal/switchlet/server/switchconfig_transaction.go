@@ -156,6 +156,9 @@ func (s *proxyServer) switchConfigPlan(request *pb.ApplySwitchConfigRequest, dig
 			began := time.Now()
 			ctx, meter := txn.WithWaitMeter(ctx)
 			s.baselines.set(digest, s.observeBaseline(ctx, request))
+			if err := s.prepareEVPN(ctx, request); err != nil {
+				return err
+			}
 			if err := s.prepareVLANs(ctx, request, round); err != nil {
 				return err
 			}

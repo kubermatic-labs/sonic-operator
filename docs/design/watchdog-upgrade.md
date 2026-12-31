@@ -36,9 +36,11 @@ switchlet, with a journal of its own.
    upgrade is confirmed or rolled back there is nothing on the switch that the
    watchdog could have to roll back.
 4. **What is not certain is refused**, or goes back to the previous version.
-5. **An upgrade ends in the SONiC image it began in.** `/host`, with the journal
-   and the reservation, is common to the images of a switch. The installed files
-   are not. The journal names its image, and in any other one it is left alone.
+5. **An installed version is dealt with in its own SONiC image.** `/host`, with
+   the journal and the reservation, is common to the images of a switch. The
+   installed files are not. The journal names its image. Another image ends the
+   upgrade only if the journal excludes that anything was installed, and leaves
+   it alone otherwise.
 
 Rules 2 and 3 need one step that is atomic for both sides. The supervisor takes
 the lock of the transaction journal (`txn.WhileSettled`), checks that there is
@@ -160,22 +162,51 @@ After a power loss, or because somebody chose it, the switch may boot another
 image than the one of the upgrade. That image has a watchdog of its own, which
 its ZTP run installed, and which this upgrade never touched.
 
+`Installing` is saved and synced before the first write to the installed file, so
+the phase says whether that file can have changed:
+
 | Journal | Installed in the image of the upgrade | In the other image |
 | --- | --- | --- |
-| `Staged`, `Rehearsing`, `Rehearsed` | previous | Nothing is changed. Transactions may run, because nothing unproven is installed anywhere, unless the reservation was made already |
+| `Staged`, `Rehearsing`, `Rehearsed` | previous | The upgrade ends `RolledBack`, `NotStarted` |
+| `Conflict`, or `RolledBack` with `NotStarted`, `RehearsalFailed` or `RehearsalInterrupted`, not released | not changed by the upgrade | The end is completed; phase and reason stay |
 | `Installing`, `Proving`, `RollingBack` | previous or new | Nothing is changed. The reservation keeps transactions out |
-| `Confirmed`, `RolledBack`, `Conflict`, not released | the version that stays | Nothing is changed. The reservation, if still held, keeps transactions out |
+| `Confirmed`, or `RolledBack` with another reason, not released | the version that stays | Nothing is changed. The reservation, if still held, keeps transactions out |
 | released | the version that stays | The upgrade has ended; a new one may begin |
 
-In the first three rows the supervisor changes neither the watchdog of this
-image, nor the journal, nor the reservation, and starts no upgrade of either
-program. It does not restore a confirmed switchlet either. It logs, and
-answers every request with, the name of the image to boot. Once that one runs, the
-upgrade ends there as after any power loss, and the other image can be booted
-again.
+A crash between the reservation and the record `Installing` leaves `Rehearsed`:
+nothing was installed. A crash right after the record counts as installed,
+although the old file may still be there. So does a reason that the supervisor does
+not know. If it cannot confirm which image runs, from
+`/etc/sonic/sonic_version.yml` and its policy, it changes nothing. An unreadable
+journal stops it in every image.
 
-If the image of the upgrade is gone, nobody can end it, and SONiC has to be
-reinstalled through ONIE.
+**Nothing was installed.** The running image saves the end in the journal,
+releases the reservation, and deletes the copies and the scratch directory:
+
+| Leftover | Where | What happens to it |
+| --- | --- | --- |
+| Copies of both versions, scratch directory of the rehearsal | `/host/sonic-operator-artifacts/watchdog`, shared | Deleted |
+| Reservation, if made already | `/host/sonic-operator-artifacts/reservation.json`, shared | Released, under the same locks as always |
+| Program of the rehearsal, `/usr/local/sbin/.sonic-operator-host-recovery.rehearsal` | the image of the upgrade | Stays; the running image cannot reach it. No unit starts it, nothing checks for it, and the next upgrade in that image replaces and then deletes it |
+
+A crash in the middle is completed by whichever image boots next. The first image
+then finds an ended upgrade and its previous watchdog, and does nothing.
+
+The version did not fail, so the same generation may be requested again, and the
+switchlet does that. The new upgrade belongs to the image that runs then, and
+installs the version there. `NotStarted` is written once for an upgrade, when the
+image changed, so an image that keeps running does not go back and forth between
+the two. The switchlet of the generation still waits: only a confirmed watchdog lets
+it go on. If the first image boots again, the rules of this section apply to the
+new upgrade, now with the images the other way round.
+
+**Something may have been installed.** The supervisor changes neither the
+watchdog of this image, nor the journal, nor the reservation, and starts no
+upgrade of either program. It does not restore a confirmed switchlet either. It
+logs, and answers every request with, the name of the image to boot. Once that one
+runs, the upgrade ends there as after any power loss, and the other image can be
+booted again. If the image of the upgrade is gone, nobody can end it, and SONiC has
+to be reinstalled through ONIE.
 
 A confirmed version is recorded per image (`kept`). In another image it is
 neither installed nor known: a file with its digest there counts as changed by
@@ -203,7 +234,8 @@ installed yet, and with a new one otherwise.
   back. The upgrade ends with the reason `RestoredUnproven`. The switchlet
   applies nothing without a recent heartbeat, so this is safe, but somebody has
   to look at the watchdog's log.
-- The upgrade belongs to another SONiC image; see above.
+- The upgrade belongs to another SONiC image, and may have installed something
+  there; see above.
 - The journal cannot be read. The supervisor then starts no upgrade of either
   program.
 

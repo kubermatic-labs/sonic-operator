@@ -157,9 +157,8 @@ objects](switchlet.md#status-of-the-network-and-host-objects).
 ### Port speed, MTU and FEC
 
 `SwitchInterface.spec.managementPolicy` controls the optional `speed`, `mtu`
-and `fec` fields. It defaults to `Observe`. The annotation `sonic.k8c.io/manage-admin-state: "true"` makes the operator set
-`spec.adminState`, whatever the `managementPolicy`: also with `Observe`, and as soon
-as the switch is enrolled. Results are reported in
+and `fec` fields, and the [admin state](#port-admin-state). It defaults to
+`Observe`, which writes nothing to the port. Results are reported in
 `status.portConfiguration`, independent of inventory and carrier state.
 
 ```yaml
@@ -197,6 +196,52 @@ Verification:
   context recorded in the journal. These are unowned context, not writable
   fields. A save that keeps a different layout stays pending until the saved
   configuration matches the adopted live layout.
+
+### Port admin state
+
+The operator sets `spec.adminState` (`Up` or `Down`) on the port only if the
+`SwitchInterface` has both `managementPolicy: Manage` and the annotation
+`sonic.k8c.io/manage-admin-state: "true"`. Unlike speed, MTU and FEC, the admin state
+is set, not adopted: a wrong `Down` shuts the port down. Check `spec.adminState`
+before you set the second of the two.
+
+| `managementPolicy` | Annotation `"true"` | Admin state of the port |
+| --- | --- | --- |
+| `Manage` | yes | Set to `spec.adminState` |
+| `Manage` | no | Left as it is |
+| `Observe` (default) | yes or no | Left as it is |
+
+With `Observe`, the annotation has no effect. `status.adminStateManaged` is then not
+set, and the condition `AdminPersistenceReady` is `False` with reason `WritesDisabled`
+and says so.
+
+- **From `Manage` to `Observe`**, or when the annotation is removed: the operator
+  releases the admin state with the next `SwitchConfig` generation. The port keeps the
+  admin state it has at that moment. It is not set back to an earlier value.
+- **From `Observe` to `Manage`** with the annotation: the operator sets
+  `spec.adminState` again, also if somebody changed the port in the meantime.
+
+::: warning Changed behavior on upgrade
+Earlier versions set the admin state with the annotation alone, also with `Observe`.
+When you upgrade the manager, it releases the admin state of every `SwitchInterface`
+that has the annotation without `managementPolicy: Manage`. The ports stay up or down
+as they are, but later changes of `spec.adminState` have no effect. As with every
+generation, the switchlet saves the whole running configuration once it is confirmed,
+with what somebody changed on the switch and did not save. List these objects before
+the upgrade:
+
+```sh
+kubectl get switchinterfaces -o json | jq -r '.items[]
+  | select(.metadata.annotations["sonic.k8c.io/manage-admin-state"] == "true")
+  | select(.spec.managementPolicy != "Manage")
+  | "\(.metadata.name) \(.spec.nativeName) \(.spec.adminState)"'
+```
+
+To keep the admin state managed, set `managementPolicy: Manage`. This also adopts
+`speed`, `mtu` and `fec` if the object declares them: they must equal what the switch
+has, or the generation is rolled back. Remove the ones that the operator should not
+own. For the other objects, remove the annotation.
+:::
 
 ### Loopbacks
 
@@ -237,7 +282,7 @@ EVPN peer that is `Up` and lacks this field, for example with
 |---|---|
 | Typed network, VLAN and port fields | The network resources on this page and `SwitchInterface`. Omitted fields stay unowned. |
 | Management addresses, routes and explicit MAC | `SwitchManagement`. An omitted MAC is retained with `macOwned: false`; the observed MAC is reported separately. |
-| Supported NTP and SNMP fields | `SwitchSystem`. Credentials are not included in published artifacts. |
+| Supported NTP and SNMP fields, syslog servers, DNS servers and the time zone | `SwitchSystem`. Credentials are not included in published artifacts. |
 | `AUTO_TECHSUPPORT`, `BANNER_MESSAGE`, `CRM`, `FEATURE`, `FLEX_COUNTER_TABLE`, `KDUMP`, `LOGGER` | Not covered. Not owned and not verified against image defaults. |
 | Password hardening, `SYSLOG_CONFIG`, `SYSTEM_DEFAULTS`, `VERSIONS` | Not covered. Not owned and not verified against image defaults. |
 

@@ -94,9 +94,10 @@ Without it ZTP starts over. The script therefore writes the file as its last
 step, once the switchlet is installed and running and the containers were
 handled:
 
-- A run that fails before that leaves no file, stops the switchlet if it had
-  started it, and exits non-zero, so that ZTP tries again. The failures of
-  single containers that the script only logs do not count.
+- A run that fails or is stopped before that (by a reboot, or because the ZTP
+  service is stopped) leaves no file, stops the switchlet if it had started it,
+  and exits non-zero, so that ZTP tries again. The failures of single
+  containers that the script only logs do not count.
 - The file is the running configuration without the `ZTP` table, read before
   the switchlet starts. It is written under the save lock, and only if no file
   appeared in the meantime.
@@ -224,6 +225,20 @@ waits until `frrcfgd` runs. Without `frrMode` the mode is left as it is. A
 switch that is in this mode already is left alone, whatever else it is
 configured with.
 
+At the [first boot](#first-boot), without a `config_db.json`, the running
+configuration that ZTP made is checked, the mode is set in it, and the file
+written at the end holds the mode, so it survives a reboot. Until then nothing
+is saved: if the script stops or the switch reboots, the next run sets the mode
+again. An image without SONiC's ZTP writes a factory configuration to
+`config_db.json` when it boots, so there the script treats the switch as one
+that is configured.
+
+If `frrcfgd` does not run two minutes after the restart, the script stops and
+says so. Look at `systemctl status bgp.service` and `docker logs bgp`, and run
+the script again. At the first boot ZTP does that by itself. systemd refuses
+a fourth start of `bgp.service` within 20 minutes until you run
+`systemctl reset-failed bgp.service`.
+
 On a switch that runs BGP, the mode is also
 checked later: the switchlet applies no generation while the switch is in
 another mode (`RoutingModeMismatch`, see
@@ -239,6 +254,9 @@ and names what it found:
   `INTERFACE` or `LOOPBACK_INTERFACE` rows or a `bgp_asn`. Some factory
   configurations (for example SONiC's `t1` preset) contain such rows;
 - another value of one of the two fields;
+- an `/etc/sonic/golden_config_db.json` whose `DEVICE_METADATA` does not set
+  `docker_routing_config_mode` to `unified`. SONiC would set the field to the
+  value in that file at the next boot. Set it there, or remove the file;
 - a transaction journal, or `/host/sonic-operator-agent-migrated`: the switch has
   run its switchlet already.
 
@@ -779,8 +797,8 @@ Then, for one switch after the other:
 
 3. **Set the objects of the switch to `managementPolicy: Observe`**, and note which
    ones had `Manage`. Do this only now: the old agent would have taken it as a
-   change. Remove the annotation `sonic.k8c.io/manage-admin-state` from its
-   `SwitchInterface` objects as well: it works with `Observe` too.
+   change. This also releases the [admin state](network-resources.md#port-admin-state)
+   of the ports, which stay up or down as they are.
 
    Look at `spec.baseConfiguration` too. If it was changed since the switch was
    installed, the switch does not have it: it is applied only at first boot. The
@@ -818,7 +836,9 @@ Then, for one switch after the other:
    `Ready`: one unused port, then all ports, VLANs, L3 interfaces, BGP, and system
    and management settings last. The switchlet adopts what is on the switch already.
    An object that contradicts it is refused with `ForeignConflict` and changes
-   nothing.
+   nothing. The admin state of a port is the exception: a `SwitchInterface` with the
+   annotation `sonic.k8c.io/manage-admin-state: "true"` sets `spec.adminState`, so
+   check that value first.
 
 8. **Reboot the switch** in a maintenance window, and check that it is connected and
    its objects are `Ready` again. Then remove the archive. It holds the private key

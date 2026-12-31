@@ -20,7 +20,8 @@ const (
 	WatchdogUpgradeProtocol = "SONIC-WATCHDOG-UPGRADE-V1"
 
 	// WatchdogOtherImage is the reason of an upgrade that only another SONiC
-	// image can end; Detail names it. It is in no journal.
+	// image can end, because something may be installed there; Detail names it. It
+	// is in no journal.
 	WatchdogOtherImage = "OtherImage"
 
 	// WatchdogJournalFile is the journal of the upgrade. The ZTP script reads the

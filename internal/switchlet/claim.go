@@ -26,7 +26,7 @@ type VLANClaimer interface {
 	// applied one and CONFIG_DB has every VLAN with exactly its members
 	// (switchcommand.ErrNotClaimable). A VLAN that is owned already stays as
 	// it is. After switchcommand.ErrClaimUncertain the VLANs are, or may be,
-	// owned.
+	// owned; after any other error nothing was recorded, and the error says so.
 	ClaimVLANs(ctx context.Context, c VLANClaim) ([]ClaimedVLAN, error)
 }
 

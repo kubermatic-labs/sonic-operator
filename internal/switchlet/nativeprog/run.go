@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package nativeprog answers the read-only and systemd commands the switchlet
-// used to run as programs (systemctl, ip ... show, ping) without starting a
+// used to run as programs (systemctl, timedatectl, ip ... show, ping) without starting a
 // program. The switchlet image contains only the switchlet binaries, so they go to
 // systemd over the system D-Bus, to the kernel over netlink and to an ICMP
 // socket instead. Each answer has the bytes the program would print, so the
@@ -100,6 +100,8 @@ func parse(args []string) (runFunc, bool) {
 	switch args[0] {
 	case "systemctl", "/usr/bin/systemctl", "/bin/systemctl":
 		return parseSystemctl(args[1:])
+	case "timedatectl":
+		return parseTimedatectl(args[1:])
 	case "ip", "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip":
 		return parseIP(args[1:])
 	case "ping", "/usr/bin/ping", "/bin/ping":

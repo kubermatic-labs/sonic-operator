@@ -159,12 +159,13 @@ func evpnMappingActivationReady(ctx context.Context, m *SonicBackend, db vlanCha
 	if err := evpnOwnedMappings(m, db, refs); err != nil {
 		return err
 	}
+	read := &cachedQoSRead{read: qosRedisRead{m}, db: db}
 	for _, ref := range refs {
 		spec := evpnMapSpec{Tunnel: ref.Tunnel, VLANID: ref.VLANID, VNI: ref.VNI, RouteDistinguisher: ref.RouteDistinguisher, ImportRouteTargets: ref.ImportRouteTargets, ExportRouteTargets: ref.ExportRouteTargets}
 		if err := evpnFRRVNI(config, db["BGP_GLOBALS|default"]["local_asn"], spec, true); err != nil {
 			return err
 		}
-		ok, err := evpnMapASIC(ctx, qosRedisRead{m}, ref.Tunnel, db["VXLAN_TUNNEL|"+ref.Tunnel]["src_ip"], ref.VLANID, ref.VNI)
+		ok, err := evpnMapASIC(ctx, read, ref.Tunnel, db["VXLAN_TUNNEL|"+ref.Tunnel]["src_ip"], ref.VLANID, ref.VNI)
 		if err != nil {
 			return err
 		}

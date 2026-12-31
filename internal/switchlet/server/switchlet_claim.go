@@ -44,7 +44,9 @@ func (a *switchletApplier) ClaimVLANs(ctx context.Context, c switchlet.VLANClaim
 		return nil, fmt.Errorf("%w (%s): VLANs; nothing was recorded", switchcommand.ErrOutsideWriteCeiling, s.writes)
 	}
 	var out []switchlet.ClaimedVLAN
+	idle := false
 	err := s.transactions.WhileIdle(ctx, func(st txn.Status) error {
+		idle = true
 		record, err := s.ownership.load()
 		if err != nil || record == nil {
 			return fmt.Errorf("%w: the switch lost its record of owned configuration (OwnershipUnknown); confirm the claims of the applied generation first. Nothing was recorded", switchcommand.ErrNotClaimable)
@@ -72,7 +74,7 @@ func (a *switchletApplier) ClaimVLANs(ctx context.Context, c switchlet.VLANClaim
 			return fmt.Errorf("%w: %w", switchcommand.ErrClaimUncertain, err)
 		}
 		if err != nil {
-			return err
+			return notRecorded("the switch could not record the VLANs", err)
 		}
 		for _, v := range c.VLANs {
 			item := switchlet.ClaimedVLAN{VLANID: v.ID, Keys: []string{fmt.Sprintf("VLAN|Vlan%d", v.ID)}, Added: added[v.ID]}
@@ -90,8 +92,16 @@ func (a *switchletApplier) ClaimVLANs(ctx context.Context, c switchlet.VLANClaim
 	if errors.Is(err, txn.ErrPending) || errors.Is(err, txn.ErrNotRecovered) {
 		return nil, fmt.Errorf("%w: %w; nothing was recorded. Issue it again once the generation is confirmed or rolled back", switchcommand.ErrTransactionInFlight, err)
 	}
+	if err != nil && !idle {
+		return nil, notRecorded("the switch cannot tell whether a transaction runs", err)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// notRecorded is the error of a claim that failed before it changed anything.
+func notRecorded(what string, err error) error {
+	return fmt.Errorf("%s (%w), so this command recorded nothing. Fix the cause and issue the claim again: repeating it is safe", what, err)
 }

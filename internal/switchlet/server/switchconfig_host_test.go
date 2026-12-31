@@ -122,6 +122,8 @@ func TestHostNetworkResult(t *testing.T) {
 // A plan lists the network group first, and a host group only when the
 // generation carries its kind.
 func TestPlanGroups(t *testing.T) {
+	services := systemRequest()
+	services.System = &host.System{TimeZone: "Europe/Berlin"}
 	vrf := &pb.SwitchConfigEntry{Source: "VRF/a", Network: &pb.NetworkRequest{Kind: "VRF", OwnerId: "o"}}
 	for _, tt := range []struct {
 		entries []*pb.SwitchConfigEntry
@@ -130,6 +132,11 @@ func TestPlanGroups(t *testing.T) {
 		{[]*pb.SwitchConfigEntry{vrf}, []string{sonic.NetworkTableGroup}},
 		{[]*pb.SwitchConfigEntry{vrf, hostEntry(t, systemRequest())}, []string{sonic.NetworkTableGroup, host.SystemTableGroup}},
 		{[]*pb.SwitchConfigEntry{hostEntry(t, systemRequest()), hostEntry(t, managementRequest())}, []string{sonic.NetworkTableGroup, host.ManagementTableGroup, host.SystemTableGroup}},
+		// Only a generation with syslog, DNS or time zone settings has their
+		// group: a watchdog that does not know it still guards the others. It
+		// comes before the management group, so that a rollback restores the
+		// management addresses first.
+		{[]*pb.SwitchConfigEntry{hostEntry(t, services), hostEntry(t, managementRequest())}, []string{sonic.NetworkTableGroup, host.ServicesTableGroup, host.ManagementTableGroup, host.SystemTableGroup}},
 	} {
 		request := &pb.ApplySwitchConfigRequest{Entries: tt.entries}
 		if got := planGroups(request, nil); !slices.Equal(got, tt.want) {
@@ -145,7 +152,7 @@ func TestPlanGroups(t *testing.T) {
 // instead of journaling nothing.
 func TestLazyHostGroupWithoutEngine(t *testing.T) {
 	groups := hostTransactionGroups((&proxyServer{}).resolveHostEngine)
-	if len(groups) != 2 || groups[0].Name() != host.ManagementTableGroup || groups[0].Deadline() != host.ManagementDeadline || groups[1].Name() != host.SystemTableGroup || groups[1].Deadline() != host.SystemDeadline {
+	if len(groups) != 3 || groups[0].Name() != host.ManagementTableGroup || groups[0].Deadline() != host.ManagementDeadline || groups[1].Name() != host.SystemTableGroup || groups[1].Deadline() != host.SystemDeadline || groups[2].Name() != host.ServicesTableGroup || groups[2].Deadline() != host.SystemDeadline {
 		t.Fatal("unexpected host groups")
 	}
 	for _, g := range groups {
