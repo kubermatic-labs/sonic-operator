@@ -23,8 +23,9 @@ type SwitchInterfaceSpecApplyConfiguration struct {
 	SwitchRef *v1.LocalObjectReference `json:"switchRef,omitempty"`
 	// AdminState represents the desired administrative state of the interface.
 	AdminState *apiv1alpha1.AdminState `json:"adminState,omitempty"`
-	// ManagementPolicy controls only speed, MTU and FEC ownership. AdminState
-	// retains its separate opt-in management annotation.
+	// ManagementPolicy controls the ownership of speed, MTU, FEC and AdminState.
+	// With Observe, nothing of the port is written. With Manage, AdminState is
+	// written only if the annotation sonic.k8c.io/manage-admin-state is "true".
 	ManagementPolicy *apiv1alpha1.NetworkManagementPolicy `json:"managementPolicy,omitempty"`
 	// Speed is the existing configured port speed in Mbit/s. Omission is unowned.
 	// Adoption and repair are supported; changing an adopted value is not.

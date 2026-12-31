@@ -234,7 +234,9 @@ The other conditions and fields:
 - A `SwitchVLAN` lists in `status.members` the members that the switchlet read
   back for the applied generation, and has no `exists` when it reported none.
 - A `SwitchInterface` has these conditions in `status.portConfiguration`.
-  `AdminPersistenceReady` stays `False`.
+  `AdminPersistenceReady` is outside it and never `True`: it is `Unknown` while the
+  admin state is managed, and `False` with the reason in its message otherwise. See
+  [Port admin state](network-resources.md#port-admin-state).
 
 The FRR mode and port breakouts are set when the switch is installed, see
 [Base configuration](provisioning.md#base-configuration). The switchlet does not
@@ -527,7 +529,8 @@ A port with `adminState`, `speed`, `mtu` or `fec` becomes one request:
 - `speed`, `mtu` and `fec` are **adopted, not changed**. They must equal what
   the switch is configured with. Another value rolls the generation back.
 - `adminState` is **set** on the switch. A SwitchConfig holds it only for a
-  `SwitchInterface` with the annotation `sonic.k8c.io/manage-admin-state`.
+  `SwitchInterface` with `managementPolicy: Manage` and the annotation
+  `sonic.k8c.io/manage-admin-state: "true"`.
   Shutting down the port that carries the switch's path to kube-apiserver
   makes the generation unconfirmable, so it is rolled back.
 
@@ -536,7 +539,7 @@ generation no longer lists keeps its configuration; only the record goes.
 
 #### System and management
 
-`system.ntp` and `system.snmp` become one request, `management` another. The
+The settings of `system` (NTP, SNMP, syslog, DNS and the time zone) become one request, `management` another. The
 switchlet applies them as described in
 [How it is applied](/usage/host-resources#how-it-is-applied):
 a 120-second deadline for the generation, and a rollback of the tables, the
@@ -554,7 +557,7 @@ Also:
   passphrase changes under the same key, the switchlet applies it like any
   other change; see [Changed Secret values](#changed-secret-values).
 - **Settings that are not the operator's are not replaced.** The first generation
-  that sets NTP, SNMP or the management interface is rolled back with
+  that sets NTP, SNMP, syslog, DNS, the time zone or the management interface is rolled back with
   `ForeignConflict` if it would change or remove what is on the switch. See [Taking
   over existing settings](/usage/host-resources#taking-over-existing-settings).
 - **A deleted object leaves its settings and gives up the claim.** Once a generation
@@ -793,9 +796,11 @@ peers to `Up` again. This applies to:
   peer;
 - a change to `bgp`, such as `prefixes`, while a peer of the instance is
   enabled;
-- a first `SwitchEVPN` in state `Up`, or a new L2VNI once EVPN is advertised,
-  while any BGP peer is enabled. A new L2VNI must also be one of the mappings
-  that the advertisement was applied with.
+- a first `SwitchEVPN` in state `Up` while any BGP peer is enabled;
+- another set of L2VNIs once EVPN is advertised, while any BGP or EVPN peer is
+  enabled. Here the generation that changes the L2VNIs may also be the one that
+  sets the peers to `Down`: the switchlet shuts them down first and waits for
+  FRR. All peers of the switch must be `Down` in it.
 
 The SwitchConfig does not carry everything the device objects hold. The
 switchlet recovers it, or refuses the generation with reason `InvalidSpec` and
@@ -835,8 +840,18 @@ generation that still runs out of time is rolled back.
 
 **Not removed.** An EVPN advertisement, an EVPN peer or a relay that a later
 generation no longer lists stays on the switch. Set peers
-to `Down` before you remove them. Mappings added to an advertisement that is
-already applied are refused by the switchlet and the generation is rolled back.
+to `Down` before you remove them.
+
+**Changed L2VNIs.** L2VNIs are added to and removed from an applied
+advertisement while every peer is `Down`. Only rows that the switchlet wrote are
+removed. An L2VNI on the switch that the operator did not create, or one that
+was there before the operator managed it and would have to go, refuses the
+change; the message names the row. To change the VNI, RD or route targets of a
+VLAN, remove its L2VNI in one generation and add the new one in the next. The
+last L2VNI goes only with `evpnAdminState: Down`.
+
+A switchlet from before this change reads the journal as before. It refuses
+again to change the set that was applied last.
 
 #### Records that no switchlet wrote
 
@@ -892,8 +907,24 @@ that a changed value reaches the switch, the compiler counts the changes in
 
 `bgpPeers[].passwordSecretKey` is refused as `NotSupportedBySwitchlet`, and
 nothing of the generation is applied. The field is reserved: `SwitchBGPPeer`
-has no password field, so the compiler never sets it, and the switchlet's BGP backend cannot write a password. A password that is
-set on the switch by hand is not owned by the operator.
+has no password field, so the compiler never sets it, and the switchlet's BGP
+backend cannot write a password.
+
+The reason is SONiC. In 202511 and 202611, `frrcfgd` turns the field
+`auth_password` of `BGP_NEIGHBOR` into `neighbor <IP> password <value>
+encrypted`, and so does the template that configures FRR when the `bgp`
+container starts. FRR does not know `encrypted` and rejects the whole command
+([sonic-buildimage#19946](https://github.com/sonic-net/sonic-buildimage/issues/19946);
+the fix, [#20249](https://github.com/sonic-net/sonic-buildimage/pull/20249), is
+not merged). Do not set `auth_password` by hand either:
+
+- FRR runs the peer without a password. A neighbor that has one gets no
+  session; with a neighbor that has none, the session is up but not
+  authenticated.
+- `frrcfgd` writes the value in clear text to the syslog of the switch, which
+  may forward it to a remote server.
+
+A password that is set on the switch by hand is not owned by the operator.
 
 ### Lost ownership record
 

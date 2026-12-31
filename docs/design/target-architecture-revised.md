@@ -250,7 +250,7 @@ The target is one transaction engine in the switchlet, applied to every generati
 
 ## Driver layer and hardware capabilities
 
-The switchlet's transaction engine talks to the NOS only through a driver interface: `Snapshot`, `Diff`, `Apply`, `Verify`, `Persist`, `Restore`, `Observe`.
+The switchlet's transaction engine talks to the NOS only through a driver interface: `Snapshot`, `Diff`, `Apply`, `Verify`, `Persist`, `Restore`, `Observe`. The [driver interface proposal](driver-interface.md) describes how the missing methods join it.
 
 | Driver | Target | Mechanism |
 | --- | --- | --- |
@@ -401,7 +401,7 @@ As of `main` on December 28, 2026. Push delivery is removed: #316 removed it, #3
 | 1. `SwitchConfig` | API, compiler, `Compiled` and `Applied` conditions, generations in `kubectl get switches`. Its push delivery is removed | Nothing that is still needed |
 | 2. Transaction engine | Engine, watchdog, latch, write ceiling and ownership, for the network, management and system settings. The controller-side recovery is removed | Removing the agent's VLAN authority and breakout journals (#51); a rollback on hardware |
 | 3. Switchlet | Enrollment, approver, RBAC, flow schema, `SwitchCommand`, staged rollout, device facts, installation by the ZTP script, upgrade through `SwitchArtifact`. It applies every section of `SwitchConfig` except those in the next column | BGP passwords (#290), egress ACLs, breakouts on a running switch (#158). A lab or hardware run of ACLs, QoS, buffers, DHCP relay, VXLAN, EVPN and MLAG (#279). The rest of the hardware test (#273, #275). What is due before the first production switch, above |
-| 4. Driver interface | The engine itself imports no SONiC package | Full driver interface, `fake` driver, `SwitchProfile` |
+| 4. Driver interface | The engine imports only the standard library, and its tests run on an in-memory driver | `Diff`, `Apply`, `Verify` and `Observe` in the interface ([proposal](driver-interface.md)), `SwitchProfile` |
 | 5. Intent layer | `VPC`, `Subnet`, `External` compile to device objects | Subnet gateway, `VPCPeering` (validated only), a VLAB scenario |
 
 ## Decisions

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -98,6 +99,10 @@ func (a *switchletApplier) DroppedClaims(ctx context.Context, wanted []string) (
 // be written after it, the claim is still reported and the release can be
 // repeated, and a later generation that finds no journal record for it has
 // nothing to delete.
+//
+// Both files are replaced by a rename whose sync can fail, so an error can come
+// after the release took effect (switchcommand.ErrReleaseUncertain). Both are
+// synced before anything is checked: a repeated release reports what is durable.
 func (a *switchletApplier) ReleaseClaims(ctx context.Context, r switchlet.ClaimRelease) ([]switchlet.DroppedClaim, error) {
 	s := a.server
 	backend, ok := s.SwitchBackend.(networkReleaseBackend)
@@ -111,7 +116,9 @@ func (a *switchletApplier) ReleaseClaims(ctx context.Context, r switchlet.ClaimR
 		return nil, fmt.Errorf("%w: no claims", switchcommand.ErrNotReleasable)
 	}
 	var out []switchlet.DroppedClaim
+	idle := false
 	err := s.transactions.WhileIdle(ctx, func(st txn.Status) error {
+		idle = true
 		record, err := s.ownership.load()
 		if err != nil || record == nil {
 			return fmt.Errorf("%w: the switch lost its record of owned configuration (OwnershipUnknown); confirm the claims of the applied generation first. Nothing was released", switchcommand.ErrNotReleasable)
@@ -120,35 +127,33 @@ func (a *switchletApplier) ReleaseClaims(ctx context.Context, r switchlet.ClaimR
 			record.SwitchConfigUID != r.SwitchConfigUID || record.Generation != r.Generation {
 			return fmt.Errorf("%w: generation %d, the current one, is not the generation the switch applied and recorded last; nothing was released. Issue it again once that generation is applied", switchcommand.ErrNotReleasable, r.Generation)
 		}
+		// An earlier release may have replaced the files without syncing them.
+		if err := s.ownership.sync(); err != nil {
+			return notReleased("the switch cannot sync its ownership record to disk", err)
+		}
 		held, err := backend.NetworkClaimKeys(ctx)
 		if err != nil {
-			return err
+			return notReleased("the switch cannot read its network journal or sync it to disk", err)
 		}
-		for _, claim := range r.Claims {
-			kind, owner, _ := strings.Cut(claim, "/")
-			_, inJournal := held[claim]
-			switch {
-			case owner == "" || owner == "*" || !releasableKind(kind):
-				return fmt.Errorf("%w: %s is not a claim that can be released; nothing was released", switchcommand.ErrNotReleasable, claim)
-			case slices.Contains(r.Wanted, claim):
-				return fmt.Errorf("%w: generation %d still wants %s; nothing was released. Remove its object first", switchcommand.ErrNotReleasable, r.Generation, claim)
-			case !inJournal && !slices.Contains(record.Claims, claim):
-				return fmt.Errorf("%w: the switch does not hold %s; nothing was released. The SwitchConfig's Configured condition and kubectl sonic diff name the claims it holds", switchcommand.ErrNotReleasable, claim)
-			case !s.writes.AllowsNetworkKind(kind):
-				return fmt.Errorf("%w (%s): %s; nothing was released", switchcommand.ErrOutsideWriteCeiling, s.writes, claim)
-			}
+		if err := s.checkReleasable(r, record, held); err != nil {
+			return err
 		}
 		released, err := backend.ReleaseNetworkClaims(ctx, r.Claims)
 		if errors.Is(err, sonic.ErrReleaseRefused) {
 			return fmt.Errorf("%w: %w; nothing was released", switchcommand.ErrNotReleasable, err)
 		}
+		if errors.Is(err, sonic.ErrReleaseUncertain) {
+			return fmt.Errorf("%w: %w", switchcommand.ErrReleaseUncertain, err)
+		}
 		if err != nil {
-			return err
+			return notReleased("the switch could not drop its records", err)
 		}
 		next := *record
 		next.Claims = slices.DeleteFunc(slices.Clone(record.Claims), func(c string) bool { return slices.Contains(r.Claims, c) })
-		if err := s.ownership.save(&next); err != nil {
-			return fmt.Errorf("the network journal no longer holds the claims, but the ownership record was not saved: %w; CONFIG_DB was not changed. Issue the release again", err)
+		if len(next.Claims) < len(record.Claims) {
+			if err := s.ownership.save(&next); err != nil {
+				return ownershipSaveError(s.ownership, record, &next, err)
+			}
 		}
 		for _, claim := range r.Claims {
 			keys := released[claim]
@@ -162,8 +167,61 @@ func (a *switchletApplier) ReleaseClaims(ctx context.Context, r switchlet.ClaimR
 	if errors.Is(err, txn.ErrPending) || errors.Is(err, txn.ErrNotRecovered) {
 		return nil, fmt.Errorf("%w: %w; nothing was released. Issue it again once the generation is confirmed or rolled back", switchcommand.ErrTransactionInFlight, err)
 	}
+	if err != nil && !idle {
+		return nil, notReleased("the switch cannot tell whether a transaction runs", err)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// checkReleasable refuses r unless every claim is held, in the network journal
+// or in the ownership record, not wanted, and of a kind the switch may write.
+func (s *proxyServer) checkReleasable(r switchlet.ClaimRelease, record *ownershipRecord, held map[string][]string) error {
+	var absent []string
+	for _, claim := range r.Claims {
+		kind, owner, _ := strings.Cut(claim, "/")
+		_, inJournal := held[claim]
+		switch {
+		case owner == "" || owner == "*" || !releasableKind(kind):
+			return fmt.Errorf("%w: %s is not a claim that can be released; nothing was released", switchcommand.ErrNotReleasable, claim)
+		case slices.Contains(r.Wanted, claim):
+			return fmt.Errorf("%w: generation %d still wants %s; nothing was released. Remove its object first", switchcommand.ErrNotReleasable, r.Generation, claim)
+		case !inJournal && !slices.Contains(record.Claims, claim):
+			absent = append(absent, claim)
+		case !s.writes.AllowsNetworkKind(kind):
+			return fmt.Errorf("%w (%s): %s; nothing was released", switchcommand.ErrOutsideWriteCeiling, s.writes, claim)
+		}
+	}
+	if len(absent) > 0 {
+		others := ""
+		if len(absent) < len(r.Claims) {
+			others = " To release the other claims, issue the release for them alone."
+		}
+		return fmt.Errorf("%w: the switch does not hold %s: released already, or never held. This command released nothing.%s The SwitchConfig's Configured condition and kubectl sonic diff name the claims it holds", switchcommand.ErrNotReleasable, strings.Join(absent, ", "), others)
+	}
+	return nil
+}
+
+// notReleased is the error of a release that failed before it changed anything.
+func notReleased(what string, err error) error {
+	return fmt.Errorf("%s (%w), so this command released nothing. Fix the cause and issue the release again: repeating it is safe", what, err)
+}
+
+// ownershipSaveError says what a release left when the network journal no
+// longer has its claims and saving next over before failed with err.
+func ownershipSaveError(store *ownershipStore, before, next *ownershipRecord, err error) error {
+	const released = "the claims are released, so the operator no longer changes or deletes their configuration"
+	const repeat = "CONFIG_DB was not changed. Check the switch's storage and issue the release again: repeating it is safe"
+	now, readErr := store.load()
+	switch {
+	case readErr == nil && reflect.DeepEqual(now, next):
+		return fmt.Errorf("%w: %s, but the ownership record could not be synced to disk (%w), so after a power loss the SwitchConfig may name the claims again. %s. If the switch then says that it does not hold a claim, that claim is released", switchcommand.ErrReleaseUncertain, released, err, repeat)
+	case readErr == nil && reflect.DeepEqual(now, before):
+		return fmt.Errorf("%w: %s, but the ownership record still lists them, because writing it failed (%w), so the SwitchConfig goes on naming them. %s", switchcommand.ErrReleaseUncertain, released, err, repeat)
+	case readErr == nil:
+		readErr = errors.New("it is missing or holds something else")
+	}
+	return fmt.Errorf("%w: %s, but writing the ownership record failed (%w) and it cannot be read back (%w). %s. If the switch then reports OwnershipUnknown, confirm the claims of the applied generation first", switchcommand.ErrReleaseUncertain, released, err, readErr, repeat)
 }

@@ -32,8 +32,8 @@ import (
 //   - a version that failed is not tried again for the same generation;
 //   - the switchlet and the watchdog are never replaced at the same time;
 //   - /host is common to the SONiC images of a switch, the installed files are
-//     not. An upgrade belongs to the image it began in, and only that one ends
-//     it.
+//     not. An upgrade belongs to the image it began in. Another image ends it
+//     only if nothing was installed yet, and otherwise leaves it alone.
 //
 // Only the supervisor's loop changes files here (TickWatchdog). A request only
 // stages.
@@ -206,12 +206,34 @@ func (e *Engine) imageName() string {
 	return ""
 }
 
-// otherImage says what to do about an upgrade that did not end and belongs to
-// another SONiC image than the running one; nil if there is none. The installed
-// file, the unproven one perhaps, is in that image, so nothing may be changed
-// here: neither this image's watchdog nor the journal or the reservation.
+// nothingInstalled reports that the journal excludes that the upgrade ever
+// replaced the installed file. Installing is saved, and synced, before the first
+// write to it (installWatchdogLocked), so every phase before it says so. What the
+// journal does not say for certain counts as installed.
+// The ZTP script (so_watchdog_state) decides the same.
+func (j *watchdogJournal) nothingInstalled() bool {
+	switch j.Phase {
+	case watchdogStaged, watchdogRehearsing, watchdogRehearsed, watchdogConflict:
+		return true
+	case watchdogRolledBack:
+		return j.Reason == WatchdogNotStarted || j.Reason == WatchdogRehearsalFailed || j.Reason == WatchdogRehearsalInterrupted
+	}
+	return false
+}
+
+// imageKnown reports that the running SONiC image is the one of the policy.
+func (e *Engine) imageKnown() bool {
+	data, _, err := e.read("etc/sonic/sonic_version.yml")
+	return err == nil && shaPattern.MatchString(e.Policy.ImageSHA256) && Digest(data) == e.Policy.ImageSHA256
+}
+
+// otherImage says what to do about an upgrade that only another SONiC image than
+// the running one can end; nil if there is none. The installed file, the
+// unproven one perhaps, is in that image, so nothing may be changed here:
+// neither this image's watchdog nor the journal or the reservation. If nothing
+// was installed there is nothing to go back to, and this image can end it.
 func (e *Engine) otherImage(j *watchdogJournal) error {
-	if j == nil || j.Released || j.Image == e.Policy.ImageSHA256 {
+	if j == nil || j.Released || j.Image == e.Policy.ImageSHA256 || j.nothingInstalled() && e.imageKnown() {
 		return nil
 	}
 	name := j.ImageName
@@ -519,6 +541,12 @@ func (e *Engine) TickWatchdog(ctx context.Context) (busy bool, err error) {
 		return true, e.otherImage(j)
 	case j.settled():
 		return true, e.releaseWatchdog(ctx, j)
+	case j.Image != e.Policy.ImageSHA256:
+		// Nothing was installed (otherImage). Not a failure of the new version,
+		// which may be requested again, in this image too.
+		return true, e.lockedWatchdog(ctx, func() error {
+			return e.setWatchdog(j, watchdogRolledBack, WatchdogNotStarted, "the switch booted another SONiC image before the installation")
+		})
 	}
 	switch j.Phase {
 	case watchdogStaged, watchdogRehearsed:
@@ -796,7 +824,9 @@ func (e *Engine) rollBackWatchdog(ctx context.Context, j *watchdogJournal, reaso
 }
 
 // releaseWatchdog ends a settled upgrade: transactions may start again, and the
-// copies are deleted.
+// copies are deleted. The copies are on /host. The program of the rehearsal is in
+// the image of the upgrade; another image cannot reach it. No unit starts it, and
+// the next rehearsal there replaces it.
 func (e *Engine) releaseWatchdog(ctx context.Context, j *watchdogJournal) error {
 	r, err := artifactstate.Read(e.reservationDir())
 	if err != nil {
@@ -816,7 +846,11 @@ func (e *Engine) releaseWatchdog(ctx context.Context, j *watchdogJournal) error 
 		}
 	}
 	return e.lockedWatchdog(ctx, func() error {
-		for _, p := range []string{watchdogRehearsalPath, e.watchdogState("rehearsal"), e.watchdogState("new"), e.watchdogState("old")} {
+		leftovers := []string{e.watchdogState("rehearsal"), e.watchdogState("new"), e.watchdogState("old")}
+		if j.Image == e.Policy.ImageSHA256 {
+			leftovers = append(leftovers, watchdogRehearsalPath)
+		}
+		for _, p := range leftovers {
 			if err := e.root.RemoveAll(p); err != nil {
 				return err
 			}

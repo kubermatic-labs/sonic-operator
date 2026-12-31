@@ -308,8 +308,9 @@ type portRequest struct {
 	NativeName              string `json:"nativeName"`
 	// ManagedAdminState is "up" or "down", and set only when the generation
 	// manages the admin state. The compiler puts adminState into a
-	// SwitchConfig only for a SwitchInterface with the annotation
-	// sonic.k8c.io/manage-admin-state, so its presence is that decision.
+	// SwitchConfig only for a SwitchInterface with managementPolicy Manage and
+	// the annotation sonic.k8c.io/manage-admin-state, so its presence is that
+	// decision.
 	ManagedAdminState string  `json:"managedAdminState,omitempty"`
 	Speed             *uint32 `json:"speed,omitempty"`
 	MTU               *uint32 `json:"mtu,omitempty"`
@@ -355,8 +356,8 @@ func hostRequests(sc *api.SwitchConfig, secrets *SecretValues) ([]hostRequest, e
 	}
 	generation := strconv.FormatInt(sc.Generation, 10)
 	// frrMode alone writes nothing (see Switchlet.checkRoutingMode).
-	if s := sc.Spec.System; s != nil && (s.NTP != nil || s.SNMP != nil) {
-		q := host.Request{Kind: "System", Revision: generation, System: &host.System{}}
+	if s := sc.Spec.System; s != nil && (s.NTP != nil || s.SNMP != nil || s.Syslog != nil || s.DNS != nil || s.TimeZone != "") {
+		q := host.Request{Kind: "System", Revision: generation, System: host.SystemServices(s.Syslog, s.DNS, s.TimeZone)}
 		if n := s.NTP; n != nil {
 			q.System.NTP = &host.NTP{Servers: append([]string{}, n.Servers...), AdminState: n.AdminState, DHCP: n.DHCP, ServerRole: n.ServerRole, SourceInterface: n.SourceInterface}
 			if m := n.MakeStep; m != nil {

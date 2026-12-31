@@ -41,9 +41,10 @@ and the CSR approver's permissions must match the approver's image.
 **Whoever may create or change a `SwitchArtifact` in `sonic-switches`, or a
 `SwitchArtifactRollout` there, decides which program runs as root on the
 switches.** Only the SHA-256 digest is checked, and it comes from the same
-object. Bind the ClusterRole `switchartifact-editor-role`
-(`config/rbac/switchartifact_editor_role.yaml`) with a RoleBinding in
-`sonic-switches`, and only to those who release software for the fleet.
+object. Bind the ClusterRole `sonic-operator-switchartifact-editor-role`
+(`config/rbac/switchartifact_editor_role.yaml`; `sonic-operator-` is the
+`namePrefix` of `config/default`) with a RoleBinding in `sonic-switches`, and only to
+those who release software for the fleet.
 
 - A switch can only read the `SwitchArtifact` of its own name and report in
   `status.switchlet` and `status.watchdog`. It can neither declare nor change a release

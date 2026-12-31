@@ -72,6 +72,28 @@ type networkVLANVNIBackend interface {
 	NetworkVLANVNIs(ctx context.Context, requests []*swtypes.NetworkRequest, write bool) ([]*swtypes.NetworkResult, []*swtypes.Status)
 }
 
+// networkEVPNBackend shuts down the peers that a generation sets to Down
+// before its L2VNI mappings change, or refuses the change.
+type networkEVPNBackend interface {
+	PrepareEVPNMappings(ctx context.Context, requests []*swtypes.NetworkRequest) error
+}
+
+// prepareEVPN runs before the dropped claims are deleted, because the L2VNIs
+// among them must not go under a running session.
+func (s *proxyServer) prepareEVPN(ctx context.Context, request *pb.ApplySwitchConfigRequest) error {
+	backend, ok := s.SwitchBackend.(networkEVPNBackend)
+	if !ok {
+		return nil
+	}
+	var requests []*swtypes.NetworkRequest
+	for _, e := range request.GetEntries() {
+		if n := e.GetNetwork(); n != nil {
+			requests = append(requests, &swtypes.NetworkRequest{Kind: n.GetKind(), OwnerID: n.GetOwnerId(), Spec: n.GetSpecJson()})
+		}
+	}
+	return backend.PrepareEVPNMappings(ctx, requests)
+}
+
 // kindVLANVNI is the network kind of a VLAN-to-VNI mapping.
 const kindVLANVNI = "VLANVNI"
 

@@ -2907,6 +2907,9 @@ _Appears in:_
 | `frrMode` _string_ | FRRMode is the routing configuration framework: Unified (frrcfgd) or<br />Traditional (bgpcfgd). |  | Enum: [Unified Traditional] <br /> |
 | `ntp` _[SystemNTP](#systemntp)_ | NTP configures time synchronisation. |  |  |
 | `snmp` _[SwitchConfigSNMP](#switchconfigsnmp)_ | SNMP configures the read-only SNMP agent. |  |  |
+| `syslog` _[SystemSyslog](#systemsyslog)_ | Syslog, DNS and TimeZone need a switchlet with the capability<br />system-services. |  |  |
+| `dns` _[SystemDNS](#systemdns)_ |  |  |  |
+| `timeZone` _string_ |  |  | MaxLength: 64 <br />Pattern: `^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9][A-Za-z0-9_+-]*)\{0,3\}$` <br /> |
 
 
 #### SwitchConfigVLAN
@@ -3241,7 +3244,7 @@ _Appears in:_
 | `nativeName` _string_ | NativeName is the native name of the interface on the switch (e.g., "Ethernet0"). |  |  |
 | `switchRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#localobjectreference-v1-core)_ | SwitchRef is a reference to the Switch this interface is connected to. |  |  |
 | `adminState` _[AdminState](#adminstate)_ | AdminState represents the desired administrative state of the interface. |  |  |
-| `managementPolicy` _[NetworkManagementPolicy](#networkmanagementpolicy)_ | ManagementPolicy controls only speed, MTU and FEC ownership. AdminState<br />retains its separate opt-in management annotation. | Observe | Enum: [Observe Manage] <br /> |
+| `managementPolicy` _[NetworkManagementPolicy](#networkmanagementpolicy)_ | ManagementPolicy controls the ownership of speed, MTU, FEC and AdminState.<br />With Observe, nothing of the port is written. With Manage, AdminState is<br />written only if the annotation sonic.k8c.io/manage-admin-state is "true". | Observe | Enum: [Observe Manage] <br /> |
 | `speed` _integer_ | Speed is the existing configured port speed in Mbit/s. Omission is unowned.<br />Adoption and repair are supported; changing an adopted value is not. |  | Enum: [1000 10000 25000 100000] <br /> |
 | `mtu` _integer_ | MTU is the existing configured L3 MTU. Omission preserves native defaults. |  | Maximum: 9216 <br />Minimum: 1280 <br /> |
 | `fec` _string_ | FEC is an existing native FEC setting. Omission does not install a default. |  | Enum: [none rs fc] <br /> |
@@ -3283,7 +3286,7 @@ _Appears in:_
 | `adminState` _[AdminState](#adminstate)_ | AdminState represents the desired administrative state of the interface. |  |  |
 | `operationalState` _[OperationState](#operationstate)_ | OperationalState represents the actual operational state of the interface. |  |  |
 | `state` _[SwitchInterfaceState](#switchinterfacestate)_ | State represents the high-level state of the SwitchInterface. |  |  |
-| `adminStateManaged` _boolean_ | AdminStateManaged reports whether the explicit admin opt-in was set<br />for this reconciliation. It does not prove success;<br />require AdminPersistenceReady=True for the current request and generation.<br />False or absent means observed/read-only, not managed ownership. |  |  |
+| `adminStateManaged` _boolean_ | AdminStateManaged reports whether the admin state was managed in this<br />reconciliation: managementPolicy Manage and the annotation<br />sonic.k8c.io/manage-admin-state: "true". It does not prove success;<br />require AdminPersistenceReady=True for the current request and generation.<br />False or absent means observed/read-only, not managed ownership. |  |  |
 | `adminStateRequest` _string_ | AdminStateRequest is the observed admin-state-request annotation. Use a new<br />unique token for each annotation-only adoption and wait for this exact echo<br />together with AdminPersistenceReady=True. The echo alone is not success. |  |  |
 | `adminStateDigest` _string_ | AdminStateDigest is the SHA-256 fingerprint of the reconciled admin intent,<br />including CR UID, generation, target, desired state, request and write gates.<br />It is not a digest of the complete native configuration or forwarding state. |  |  |
 | `neighbor` _[Neighbor](#neighbor)_ | Neighbor is a reference to the connected neighbor device, if any. |  |  |
@@ -3774,6 +3777,9 @@ _Appears in:_
 | `managementPolicy` _[NetworkManagementPolicy](#networkmanagementpolicy)_ |  | Observe | Enum: [Observe Manage] <br /> |
 | `ntp` _[SystemNTP](#systemntp)_ |  |  |  |
 | `snmp` _[SystemSNMP](#systemsnmp)_ |  |  |  |
+| `syslog` _[SystemSyslog](#systemsyslog)_ | Syslog configures the remote syslog servers. |  |  |
+| `dns` _[SystemDNS](#systemdns)_ | DNS configures the DNS servers. |  |  |
+| `timeZone` _string_ | TimeZone is a name of the time zone database, such as Europe/Berlin. |  | MaxLength: 64 <br />MinLength: 1 <br />Pattern: `^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9][A-Za-z0-9_+-]*)\{0,3\}$` <br /> |
 
 
 #### SwitchVLAN
@@ -4009,6 +4015,24 @@ _Appears in:_
 | `evpnNVO` _[RedundancyName](#redundancyname)_ |  |  | MaxLength: 32 <br />MinLength: 1 <br />Pattern: `^[A-Za-z][A-Za-z0-9_-]*$` <br /> |
 
 
+#### SystemDNS
+
+
+
+SystemDNS owns the complete set of DNS servers.
+
+
+
+_Appears in:_
+- [SwitchConfigSystem](#switchconfigsystem)
+- [SwitchSystemSpec](#switchsystemspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `servers` _string array_ | Servers are one to three IPv4 or IPv6 addresses in canonical form. The<br />order has no meaning: SONiC sorts them. |  | MaxItems: 3 <br />MinItems: 1 <br /> |
+| `replaceDHCP` _boolean_ | ReplaceDHCP lets Servers take the place of the DNS servers and search<br />domains that the management interface got from DHCP. Without it the switch<br />refuses to replace them when the operator takes the DNS settings over. |  |  |
+
+
 #### SystemNTP
 
 
@@ -4070,6 +4094,43 @@ _Appears in:_
 | `authPasswordSecretRef` _[HostSecretKeyReference](#hostsecretkeyreference)_ | AuthPasswordSecretRef supplies the authentication passphrase: 8 to 64<br />printable ASCII characters without whitespace, quotes, '\', '#', '@' or ':'. |  |  |
 | `privProtocol` _string_ | PrivProtocol defaults to AES (AES-128-CFB) for authPriv. |  | Enum: [AES] <br /> |
 | `privPasswordSecretRef` _[HostSecretKeyReference](#hostsecretkeyreference)_ | PrivPasswordSecretRef supplies the privacy passphrase for authPriv, with<br />the same character rules as the authentication passphrase. |  |  |
+
+
+#### SystemSyslog
+
+
+
+SystemSyslog owns the complete set of remote syslog servers.
+
+
+
+_Appears in:_
+- [SwitchConfigSystem](#switchconfigsystem)
+- [SwitchSystemSpec](#switchsystemspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `servers` _[SystemSyslogServer](#systemsyslogserver) array_ | Servers get the switch's messages. An empty list declares that there are<br />none. |  | MaxItems: 8 <br /> |
+
+
+#### SystemSyslogServer
+
+
+
+SystemSyslogServer is a remote syslog server. A field that is not set is not
+written to the switch, where SONiC's default applies.
+
+
+
+_Appears in:_
+- [SystemSyslog](#systemsyslog)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `address` _string_ | Address is an IPv4 or IPv6 address in canonical form. SONiC does not<br />resolve names here. |  | MaxLength: 45 <br />MinLength: 2 <br /> |
+| `port` _integer_ | Port is 514 in SONiC when it is not set. |  | Maximum: 65535 <br />Minimum: 1 <br /> |
+| `protocol` _string_ | Protocol is udp in SONiC when it is not set. |  | Enum: [udp tcp] <br /> |
+| `severity` _string_ | Severity is the lowest severity that is sent. When it is not set, the<br />switch's global severity applies, by default every message. |  | Enum: [debug info notice warn error crit] <br /> |
 
 
 #### TrafficPolicyName

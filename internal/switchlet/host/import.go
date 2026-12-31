@@ -112,7 +112,7 @@ func unchanged(db, after Database, tables ...string) error {
 // refused host setting rolls back the whole generation. The error carries no
 // value.
 func (n *Native) Accepts(ctx context.Context, q Request) error {
-	if _, err := n.read(profileFile); errors.Is(err, os.ErrNotExist) {
+	if _, err := n.read(profileFile); errors.Is(err, os.ErrNotExist) && (q.System == nil || needsProfile(*q.System)) {
 		return fmt.Errorf("the switch would refuse it, because it has no host profile (%s)", profileFile)
 	}
 	need, snmp := n.neededPrograms(q.Kind, q.System)
@@ -122,7 +122,9 @@ func (n *Native) Accepts(ctx context.Context, q Request) error {
 		}
 		return errors.New("the switch would refuse it: the switchlet cannot check which programs the switch has")
 	}
-	if n.validateState(ctx, q) != nil {
+	if err := n.validateState(ctx, q); errors.Is(err, ErrServices) {
+		return fmt.Errorf("the switch would refuse it: %w", err)
+	} else if err != nil {
 		return fmt.Errorf("the switch would refuse it: its host profile (%s) does not cover these settings, or the image, the templates or the current state do not match it", profileFile)
 	}
 	return nil

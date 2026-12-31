@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# This rule is not used by the project sonic-operator itself.
+# It is provided to allow the cluster admin to help manage permissions for users.
+#
+# Grants reading the Switches, which every command of kubectl sonic except
+# preflight does. It comes on top of switchcommand-editor-role or
+# switchcommand-viewer-role, which a RoleBinding grants only for the objects in
+# its namespace. It does not grant running commands or reading their results:
+# unlike switchcommand-viewer-role, it reads no SwitchCommand.
+#
+# Nothing in the installation binds it. Bind it with a ClusterRoleBinding,
+# because Switch is cluster-scoped.
+# docs/usage/switchcommand.md, "Access for each command", has the bindings.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: sonic-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: kubectl-sonic-read-role
+rules:
+- apiGroups:
+  - sonic.k8c.io
+  resources:
+  - switches
+  verbs:
+  - get
+  - list

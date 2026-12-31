@@ -112,20 +112,24 @@ kubectl wait switch leaf-01 --for=condition=ProvisioningWindowOpen --timeout=2m
 ```
 
 If `SwitchInterface` objects for this switch exist already, for example from an
-earlier installation or from Git, look for the annotation
-`sonic.k8c.io/manage-admin-state: "true"` before you go on:
+earlier installation or from Git, look for those that manage the admin state of their
+port before you go on. They have `managementPolicy: Manage` and the annotation
+`sonic.k8c.io/manage-admin-state: "true"`:
 
 ```sh
 kubectl get switchinterfaces -o json | jq -r '.items[]
   | select(.spec.switchRef.name == "leaf-01")
+  | select(.spec.managementPolicy == "Manage")
   | select(.metadata.annotations["sonic.k8c.io/manage-admin-state"] == "true")
   | "\(.metadata.name) \(.spec.nativeName) \(.spec.adminState)"'
 ```
 
-`managementPolicy: Observe` does not cover it: with the annotation, the operator
-sets `spec.adminState` on the port as soon as the switch is enrolled. A wrong
-`Down` shuts the port down. Remove the annotation until you take over the port, or
-check that `adminState` is what the port has now.
+The operator sets `spec.adminState` on these ports as soon as the switch is enrolled.
+A wrong `Down` shuts the port down. Set the objects to `managementPolicy: Observe`
+until you take over the port, or check that `adminState` is what the port has now.
+With `Observe`, a `SwitchInterface` changes nothing, with or without the annotation. A
+manager from before this rule sets the admin state with `Observe` too; see [Port admin
+state](/usage/network-resources#port-admin-state).
 
 The `kubectl apply` above opens the [provisioning window](/usage/provisioning#enrollment), 30 minutes
 by default.
@@ -266,9 +270,12 @@ configures nothing. What is on the switch stays there.
   declare, the object is refused with `ForeignConflict` as well. See [Taking over
   existing settings](/usage/host-resources#taking-over-existing-settings).
 
-The admin state of a port is the exception to `managementPolicy`: it is set
-whenever the `SwitchInterface` has the annotation
-`sonic.k8c.io/manage-admin-state: "true"`, also with `Observe`.
+The admin state of a port is not adopted but set: a `SwitchInterface` with
+`managementPolicy: Manage` and the annotation
+`sonic.k8c.io/manage-admin-state: "true"` overwrites it with `spec.adminState`. Check
+that value before you set such an object to `Manage`. Without the annotation, the
+admin state stays as it is. See [Port admin
+state](/usage/network-resources#port-admin-state).
 
 `kubectl sonic import` writes the objects for you, and `kubectl sonic diff` compares
 the declared with the running configuration. Both need a switchlet with `--switchlet-commands`, which the script sets only if the manager runs
@@ -280,6 +287,9 @@ commands on one switch](/usage/switchcommand#turn-on-operator-commands-on-one-sw
 ```sh
 kubectl sonic import leaf-01 > leaf-01-config.yaml
 ```
+
+The command has to list every kind it prints; see [Access for
+imports](/usage/switchcommand#access-for-imports).
 
 1. Read what the command prints on the terminal. It lists the configuration that is
    in no object, by table, key and field. The operator leaves that as it is; if you
@@ -325,6 +335,8 @@ that the switch has:
 
 - `SwitchSystem` with `spec.ntp`: all NTP servers.
 - `SwitchSystem` with `spec.snmp`: the SNMP community and all SNMPv3 users.
+- `SwitchSystem` with `spec.syslog` or `spec.dns`: all syslog servers, or all DNS
+  servers.
 - `SwitchManagement`: all addresses of `eth0`.
 
 An imported object has them, so the switch accepts it and changes nothing in
