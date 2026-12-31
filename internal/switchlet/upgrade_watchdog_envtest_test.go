@@ -125,7 +125,8 @@ func TestFailedWatchdogEndsTheRelease(t *testing.T) {
 	stop := e.startUpgrades(f)
 	e.declareBoth(sha("b"), sha("d"))
 	e.waitWatchdog("staged", func(w *api.ArtifactWatchdogStatus) bool { return w.Phase == "Staged" })
-	// Not started is no failure: it is requested again.
+	// Not started, for example because another SONiC image runs now, is no failure:
+	// it is requested again, and the switchlet still waits.
 	f.set(func(f *fakeSupervisor) {
 		f.watchdog.Phase, f.watchdog.Reason, f.watchdog.Settled = "RolledBack", "NotStarted", true
 	})

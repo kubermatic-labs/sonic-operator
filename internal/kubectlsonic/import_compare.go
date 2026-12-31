@@ -47,6 +47,7 @@ var importNotOnSwitch = map[string][]string{
 	"VLAN":       {"reconcilePolicy", "deletionPolicy"},
 	"Management": {"rollbackSeconds"},
 	"MLAG":       {"peerSwitchRef"},
+	"System":     {"dns.replaceDHCP"},
 }
 
 // importDefaults are the defaults of the CRDs, as JSON by kind and path. A

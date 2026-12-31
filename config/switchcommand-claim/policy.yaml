@@ -39,5 +39,6 @@ spec:
       .namespace(object.metadata.namespace).name(object.metadata.name).check('create').allowed()
     messageExpression: >-
       'issuing a ClaimVLANs on SwitchCommand ' + object.metadata.namespace + '/' + object.metadata.name +
-      ' needs create on switchcommands/claim (switchcommand-claim-role)'
+      ' needs create on switchcommands/claim. The ClusterRole switchcommand-claim-role grants it; its name starts with' +
+      ' the namePrefix of the installation (sonic-operator-switchcommand-claim-role with config/default)'
     reason: Forbidden

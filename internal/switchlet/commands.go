@@ -486,11 +486,11 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 	switch {
 	case err == nil:
 		finish(&st, end, api.SwitchCommandSucceeded, api.SwitchCommandReasonCompleted, note, out)
-	case errors.Is(err, switchcommand.ErrClaimUncertain):
+	case errors.Is(err, switchcommand.ErrClaimUncertain), errors.Is(err, switchcommand.ErrReleaseUncertain):
 		// Also after a timeout: the message says what is owned now.
 		finish(&st, end, api.SwitchCommandFailed, api.SwitchCommandReasonCommandFailed, err.Error(), out)
 	case timedOut:
-		finish(&st, end, api.SwitchCommandFailed, api.SwitchCommandReasonTimeout, fmt.Sprintf("the command did not finish within %s", switchcommand.Timeout(req)), out)
+		finish(&st, end, api.SwitchCommandFailed, api.SwitchCommandReasonTimeout, timeoutMessage(def, req, err), out)
 	case errors.Is(err, switchcommand.ErrInvalid), errors.Is(err, switchcommand.ErrOutsideWriteCeiling), errors.Is(err, switchcommand.ErrNotSupported),
 		errors.Is(err, switchcommand.ErrTransactionInFlight), errors.Is(err, switchcommand.ErrNotReleasable), errors.Is(err, switchcommand.ErrNotClaimable):
 		finish(&st, end, api.SwitchCommandRefused, refusalReason(err), err.Error(), out)
@@ -499,6 +499,17 @@ func (s *Switchlet) SyncCommand(ctx context.Context) time.Duration {
 	}
 	s.cfg.Logf("SwitchCommand %s: %s %s", req.ID, st.Phase, st.Reason)
 	return s.finishCommand(ctx, cmd, st, true)
+}
+
+// timeoutMessage is the message for a command that failed with err after its
+// timeout. An error of a release or a claim says that nothing was released or
+// recorded (see ClaimReleaser and VLANClaimer); an uncertain one is not a timeout.
+func timeoutMessage(def switchcommand.Definition, req *api.SwitchCommandRequest, err error) string {
+	msg := fmt.Sprintf("the command did not finish within %s", switchcommand.Timeout(req))
+	if def.Claims || def.VLANs {
+		msg += ": " + err.Error()
+	}
+	return msg
 }
 
 // alreadyRecordedMessage says why a destructive request that was admitted

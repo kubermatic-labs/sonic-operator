@@ -5,6 +5,7 @@ package switchlet
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
+	"github.com/kubermatic-labs/sonic-operator/internal/switchcommand"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet/txn"
 )
 
@@ -21,6 +23,7 @@ type keepingReleaser struct {
 	dropped []DroppedClaim
 	err     error
 	wanted  []string
+	release func(context.Context) ([]DroppedClaim, error)
 }
 
 func (r *keepingReleaser) DroppedClaims(_ context.Context, wanted []string) ([]DroppedClaim, error) {
@@ -28,7 +31,10 @@ func (r *keepingReleaser) DroppedClaims(_ context.Context, wanted []string) ([]D
 	return r.dropped, r.err
 }
 
-func (r *keepingReleaser) ReleaseClaims(context.Context, ClaimRelease) ([]DroppedClaim, error) {
+func (r *keepingReleaser) ReleaseClaims(ctx context.Context, _ ClaimRelease) ([]DroppedClaim, error) {
+	if r.release != nil {
+		return r.release(ctx)
+	}
 	return nil, errors.New("not used")
 }
 
@@ -136,5 +142,49 @@ func TestReleaseClaimsRefusedDuringATransaction(t *testing.T) {
 		if st.Phase != api.SwitchCommandRefused || st.Reason != tc.reason || strings.Contains(st.Message, "reboot") {
 			t.Fatalf("%s: %+v", tc.id, st)
 		}
+	}
+}
+
+// What a failed write left is reported, also when the release took longer than
+// its timeout: the claims may be released, or certainly are not.
+func TestReleaseReportsItsOutcomeAfterATimeout(t *testing.T) {
+	e, _ := claimEnv(t)
+	for _, tt := range []struct {
+		id     string
+		err    error
+		reason string
+		again  int // reports of the SwitchConfig that the release asked for
+	}{
+		{"r1", fmt.Errorf("%w: released, not synced", switchcommand.ErrReleaseUncertain), api.SwitchCommandReasonCommandFailed, 1},
+		{"r2", errors.New("this command released nothing"), api.SwitchCommandReasonTimeout, 0},
+	} {
+		releaser := &keepingReleaser{release: func(ctx context.Context) ([]DroppedClaim, error) {
+			<-ctx.Done()
+			return nil, tt.err
+		}}
+		var s *Switchlet
+		st := e.runPrepared(getSwitchConfig(t, e.admin), func(c *Config) { c.Releaser = releaser }, func(sl *Switchlet) { s = sl },
+			api.SwitchCommandRequest{ID: tt.id, Command: api.SwitchCommandReleaseClaims, TimeoutSeconds: 1, Claims: []string{"BGP/x"}})
+		if st.Phase != api.SwitchCommandFailed || st.Reason != tt.reason || !strings.Contains(st.Message, tt.err.Error()) {
+			t.Errorf("%s: %+v", tt.id, st)
+		}
+		// Only the command loop runs here, so a request stays in the channel.
+		if got := len(s.wake); got != tt.again {
+			t.Errorf("%s: asked %d times for a new report of the SwitchConfig, want %d", tt.id, got, tt.again)
+		}
+	}
+}
+
+// A claim whose records an earlier release dropped is released without
+// CONFIG_DB keys, and the result says why.
+func TestReleaseNamesClaimsWithoutRecords(t *testing.T) {
+	e, _ := claimEnv(t)
+	releaser := &keepingReleaser{release: func(context.Context) ([]DroppedClaim, error) {
+		return []DroppedClaim{{Claim: "BGP/x", Keys: []string{}}, {Claim: "BGP/y", Keys: []string{"BGP_GLOBALS|default"}}}, nil
+	}}
+	st := e.runWith(getSwitchConfig(t, e.admin), func(c *Config) { c.Releaser = releaser },
+		api.SwitchCommandRequest{ID: "r1", Command: api.SwitchCommandReleaseClaims, Claims: []string{"BGP/x", "BGP/y"}})
+	if st.Phase != api.SwitchCommandSucceeded || !strings.Contains(st.Message, "released 2 claims") || !strings.Contains(st.Message, "no CONFIG_DB keys on record any more for BGP/x: an earlier release") {
+		t.Fatalf("%+v", st)
 	}
 }

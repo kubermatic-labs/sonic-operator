@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -42,6 +43,44 @@ func TestImportKinds(t *testing.T) {
 		if _, ok := importKinds[kind]; !ok {
 			t.Errorf("the plugin does not know %s", kind)
 		}
+	}
+}
+
+// The shipped role for an import grants listing every kind that the import
+// lists, and nothing else.
+func TestImportReadRole(t *testing.T) {
+	config := filepath.Join("..", "..", "config")
+	crds, err := filepath.Glob(filepath.Join(config, "crd", "bases", "*.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resources := map[string]string{}
+	for _, file := range crds {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		crd := &apiextensionsv1.CustomResourceDefinition{}
+		if err := yaml.Unmarshal(data, crd); err != nil {
+			t.Fatal(err)
+		}
+		resources[crd.Spec.Names.Kind] = crd.Spec.Names.Plural
+	}
+	var want []string
+	for kind := range importKinds {
+		want = append(want, resources[importAPIKind(kind)])
+	}
+	slices.Sort(want)
+	data, err := os.ReadFile(filepath.Join(config, "rbac", "kubectl_sonic_import_read_role.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := &rbacv1.ClusterRole{}
+	if err := yaml.UnmarshalStrict(data, role); err != nil {
+		t.Fatal(err)
+	}
+	if rules := []rbacv1.PolicyRule{{APIGroups: []string{api.GroupVersion.Group}, Resources: want, Verbs: []string{"list"}}}; !reflect.DeepEqual(role.Rules, rules) {
+		t.Errorf("%s has the rules\n%v, an import needs\n%v", role.Name, role.Rules, rules)
 	}
 }
 

@@ -304,7 +304,7 @@ func TestImportWithoutConfiguration(t *testing.T) {
 	if r := importReport(nil, ImportHost{}); len(r.Objects)+len(r.Gaps) != 0 {
 		t.Fatalf("%+v", r)
 	}
-	r := importReport(vlanChangeDB{"SYSLOG_SERVER|a": {"f": "v"}, "SYSLOG_SERVER|b": {"f": "v"}}, ImportHost{})
+	r := importReport(vlanChangeDB{"LOGGER|a": {"f": "v"}, "LOGGER|b": {"f": "v"}}, ImportHost{})
 	if len(r.Objects) != 0 || len(r.Gaps) != 1 || !slices.Equal(r.Gaps[0].Keys, []string{"a", "b"}) || r.Gaps[0].Reason != importNoTable {
 		t.Fatalf("%+v", r)
 	}
@@ -392,7 +392,7 @@ func TestImportReadsFirst(t *testing.T) {
 		},
 		Read: func() { reads++ },
 	}
-	if _, err := ImportSnapshot(stop, db, h); err != nil || reads != 1 || checks != 3 {
+	if _, err := ImportSnapshot(stop, db, h); err != nil || reads != 1 || checks != 4 {
 		t.Fatalf("%d reads, %d checks, %v", reads, checks, err)
 	}
 }
@@ -551,5 +551,35 @@ func TestImportReasonsHoldNoValue(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The syslog servers, the DNS servers and the time zone are imported each for
+// itself, and the time zone of the image is not taken for a setting.
+func TestImportSystemServices(t *testing.T) {
+	db := vlanChangeDB{
+		"SYSLOG_SERVER|192.0.2.10":  {"port": "1514", "protocol": "tcp", "severity": "warn"},
+		"DNS_NAMESERVER|192.0.2.53": {"NULL": "NULL"},
+		"DEVICE_METADATA|localhost": {"hostname": "leaf", "timezone": "Europe/Berlin"},
+	}
+	r := importReport(db, ImportHost{})
+	want := `"dns":{"servers":["192.0.2.53"]},"syslog":{"servers":[{"address":"192.0.2.10","port":1514,"protocol":"tcp","severity":"warn"}]},"timeZone":"Europe/Berlin"`
+	if got := importObjects(r, "System"); len(got) != 1 || !strings.Contains(got[0], want) {
+		t.Fatalf("%q", got)
+	}
+	if got := importGap(r, "DEVICE_METADATA|localhost", "hostname"); len(got) != 1 || got[0] != importNoTable {
+		t.Errorf("hostname: %q", got)
+	}
+	db["SYSLOG_SERVER|192.0.2.10"]["vrf"] = "mgmt"
+	db["DEVICE_METADATA|localhost"]["timezone"] = "UTC"
+	r = importReport(db, ImportHost{})
+	if got := importObjects(r, "System"); len(got) != 1 || strings.Contains(got[0], "syslog") || strings.Contains(got[0], "timeZone") {
+		t.Errorf("%q", got)
+	}
+	if got := importGap(r, "SYSLOG_SERVER|192.0.2.10", "vrf"); len(got) != 1 || !strings.Contains(got[0], "SwitchSystem (syslog)") {
+		t.Errorf("syslog: %q", got)
+	}
+	if got := importGap(r, "DEVICE_METADATA|localhost", "timezone"); len(got) != 1 || got[0] != importImageZone {
+		t.Errorf("time zone: %q", got)
 	}
 }

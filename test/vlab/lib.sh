@@ -23,7 +23,7 @@ REPO_ROOT="$(cd -- "${VLAB_DIR}/../.." && pwd)"
 # collected artifacts.
 : "${VLAB_WORK_DIR:=${TMPDIR:-/tmp}/sonic-vlab}"
 # Flags for the manager. The default is what the scenarios need.
-: "${VLAB_MANAGER_ARGS:=--observe-only=false --enable-switchconfig-compiler --switchconfig-staged-rollout}"
+: "${VLAB_MANAGER_ARGS:=--observe-only=false --enable-switchconfig-compiler --switchconfig-staged-rollout --enable-intent-compiler}"
 
 : "${VLAB_SSH_USER:=admin}"
 : "${VLAB_SSH_PASSWORD:=admin}"

@@ -129,7 +129,7 @@ func hostNetworkResult(q host.Request, r host.Result) *pb.NetworkResult {
 // Restore runs last and saves the restored configuration when the saved one
 // changed.
 func hostTableGroups(request *pb.ApplySwitchConfigRequest, round *ownershipRound) []string {
-	var management, system bool
+	var management, services, system bool
 	if round != nil {
 		for _, c := range round.hostReleases {
 			management = management || c.Kind == kindManagement
@@ -142,9 +142,17 @@ func hostTableGroups(request *pb.ApplySwitchConfigRequest, round *ownershipRound
 			management = true
 		case swtypes.HostKind(kind):
 			system = true
+			if q, err := hostEntryRequest(e.GetNetwork()); err == nil {
+				services = services || host.WritesServices(q)
+			}
 		}
 	}
 	var out []string
+	// A rollback restores the groups in reverse: whether SONiC takes the DNS
+	// servers from DHCP depends on the restored management addresses.
+	if services {
+		out = append(out, host.ServicesTableGroup)
+	}
 	if management {
 		out = append(out, host.ManagementTableGroup)
 	}
@@ -229,12 +237,13 @@ func (g *lazyHostGroup) Restore(ctx context.Context, data []byte) error {
 	return group.Restore(ctx, data)
 }
 
-// hostTransactionGroups returns the management and system table groups,
+// hostTransactionGroups returns the management, system and system-services table groups,
 // resolved through engine.
 func hostTransactionGroups(engine func(context.Context) (*host.Engine, error)) []txn.Group {
 	return []txn.Group{
 		&lazyHostGroup{name: host.ManagementTableGroup, deadline: host.ManagementDeadline, engine: engine},
 		&lazyHostGroup{name: host.SystemTableGroup, deadline: host.SystemDeadline, engine: engine},
+		&lazyHostGroup{name: host.ServicesTableGroup, deadline: host.SystemDeadline, engine: engine},
 	}
 }
 

@@ -311,7 +311,7 @@ func TestGeneratedScriptReplacesTheWatchdogWithTheSwitchlet(t *testing.T) {
 func TestGeneratedScriptNamesTheImageOfAnOpenWatchdogUpgrade(t *testing.T) {
 	other := strings.Repeat("a", 64)
 	for name, want := range map[string]string{`"imageName":"SONiC-OS-202511.7"`: "(SONiC-OS-202511.7)", `"imageName":"$(reboot)"`: "(unknown)"} {
-		for _, phase := range []string{"Staged", "Proving", "Confirmed"} {
+		for _, phase := range []string{"Installing", "Proving", "RollingBack", "Confirmed", `RolledBack","reason":"ProofFailed`, "Unknown"} {
 			h := newSupervisedHost(t)
 			h.write(testWatchdogJournal, `{"phase":"`+phase+`","image":"`+other+`",`+name+`}`, 0o600)
 			out, err := h.run()
@@ -323,8 +323,14 @@ func TestGeneratedScriptNamesTheImageOfAnOpenWatchdogUpgrade(t *testing.T) {
 			}
 		}
 	}
+	// Without a supervisor nobody ends it here.
+	h := newZTPHost(t)
+	h.write(testWatchdogJournal, `{"phase":"Staged","image":"`+other+`","imageName":"SONiC-OS-one"}`, 0o600)
+	if out, err := h.run(); err == nil || !strings.Contains(out, "(SONiC-OS-one)") || !h.missing(testWatchdogPath) {
+		t.Fatalf("%v: %s", err, out)
+	}
 	// Once it ended, what it confirmed there says nothing about the file here.
-	h := newSupervisedHost(t)
+	h = newSupervisedHost(t)
 	foreign := "#!/bin/sh\necho confirmed elsewhere\n"
 	h.write(testWatchdogPath, foreign, 0o755)
 	h.write(testWatchdogJournal, `{"phase":"Confirmed","released":true,"image":"`+other+`","kept":{"`+other+`":"`+strings.TrimPrefix(digestOf(foreign), "sha256:")+`"}}`, 0o600)
@@ -336,6 +342,22 @@ func TestGeneratedScriptNamesTheImageOfAnOpenWatchdogUpgrade(t *testing.T) {
 	}
 	if out, err := h.run(); err != nil || h.read(testWatchdogPath) != h.watchdog {
 		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+// An upgrade of another image that installed nothing does not stop the script: the
+// supervisor that it installs ends the upgrade.
+func TestGeneratedScriptGoesOnIfTheOtherImageInstalledNothing(t *testing.T) {
+	for _, phase := range []string{"Staged", "Rehearsing", "Rehearsed", "Conflict", `RolledBack","reason":"NotStarted`} {
+		h := newSupervisedHost(t)
+		journal := `{"phase":"` + phase + `","image":"` + strings.Repeat("a", 64) + `"}`
+		h.write(testWatchdogJournal, journal, 0o600)
+		if out, err := h.run(); err != nil || h.read(testWatchdogPath) != h.watchdog || h.read(testSwitchletPath) != h.switchlet {
+			t.Fatalf("%s: %v: %s", phase, err, out)
+		}
+		if h.read(testWatchdogJournal) != journal {
+			t.Errorf("%s: the script changed the journal of the supervisor", phase)
+		}
 	}
 }
 
