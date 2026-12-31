@@ -21,6 +21,7 @@ const (
 	routingBGPConfig routingReadCommand = iota
 	routingBGPDaemons
 	routingBGPSummary
+	routingBFDPeers
 	routingRelayProcesses
 	routingRelayContainer
 	routingRelayGenerated
@@ -132,7 +133,7 @@ func routingShutdownPreflight(ctx context.Context, run routingRead, vrf string, 
 // Read all VRFs and select the validated target locally.
 func runRoutingRead(ctx context.Context, command routingReadCommand) ([]byte, error) {
 	switch command {
-	case routingBGPConfig, routingBGPDaemons, routingBGPSummary:
+	case routingBGPConfig, routingBGPDaemons, routingBGPSummary, routingBFDPeers:
 		return sharedRead(ctx, fmt.Sprintf("routing %d", command), func() ([]byte, error) { return routingReadNow(ctx, command) })
 	}
 	// The relay checks read a container's identity twice to find a restart in
@@ -149,6 +150,8 @@ func routingReadNow(ctx context.Context, command routingReadCommand) ([]byte, er
 		args = []string{"exec", "bgp", "supervisorctl", "status"}
 	case routingBGPSummary:
 		args = []string{"exec", "bgp", "vtysh", "-c", "show bgp vrf all summary json"}
+	case routingBFDPeers:
+		args = []string{"exec", "bgp", "vtysh", "-c", "show bfd peers json"}
 	case routingRelayProcesses:
 		args = []string{"exec", "dhcp_relay", "ps", "-eo", "args="}
 	case routingRelayContainer:
@@ -384,7 +387,7 @@ func observeRoutingBGP(ctx context.Context, run routingRead, vrf string, asn uin
 			}
 		}
 	}
-	peerStates := map[string]string{}
+	peerStates, bfdState := map[string]string{}, ""
 	if peer != nil {
 		nbr := "neighbor " + peer.Address + " "
 		for line := range global {
@@ -421,6 +424,22 @@ func observeRoutingBGP(ctx context.Context, run routingRead, vrf string, asn uin
 				}
 			}
 		}
+		if want := peer.BFD.field(); want != "" {
+			configured := false
+			for line := range global {
+				configured = configured || line == nbr+"bfd" || strings.HasPrefix(line, nbr+"bfd ")
+			}
+			if configured != (want == bgpBFDOn) || (want == bgpBFDOn && !running["bfdd"]) {
+				matched = false
+			}
+			if want == bgpBFDOn {
+				// Like the BGP session, the BFD session is evidence only: it
+				// stays down until the neighbor has BFD too.
+				if bfdState, err = peerBFDState(ctx, run, vrf, peer.Address); err != nil {
+					bfdState = "unknown"
+				}
+			}
+		}
 		// Operational session state is evidence, not a substitute for configured
 		// shutdown, AF selection, limits and policy in FRR running-config.
 		var families map[string]struct {
@@ -437,7 +456,11 @@ func observeRoutingBGP(ctx context.Context, run routingRead, vrf string, asn uin
 		}
 	}
 	verified := matched && running["frrcfgd"] && running["bgpd"]
-	observed, _ := json.Marshal(map[string]any{"vrf": vrf, "consumer": "frrcfgd", "consumerRunning": running["frrcfgd"], "bgpdRunning": running["bgpd"], "runningConfigMatches": matched, "peerStates": peerStates, "forwardingTested": false})
+	observation := map[string]any{"vrf": vrf, "consumer": "frrcfgd", "consumerRunning": running["frrcfgd"], "bgpdRunning": running["bgpd"], "runningConfigMatches": matched, "peerStates": peerStates, "forwardingTested": false}
+	if bfdState != "" {
+		observation["bfdState"], observation["bfddRunning"] = bfdState, running["bfdd"]
+	}
+	observed, _ := json.Marshal(observation)
 	return verified, observed, nil
 }
 

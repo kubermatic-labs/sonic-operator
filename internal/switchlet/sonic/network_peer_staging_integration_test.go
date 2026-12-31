@@ -41,6 +41,10 @@ type simulatedFRR struct {
 	// that a peer was seen shut down again with its policy still there.
 	ups     map[string]bool
 	stopped bool
+	// noBFDD tells that bfdd does not run, and bfd is what FRR prints for the
+	// BFD sessions, "" for none.
+	noBFDD bool
+	bfd    string
 	// onRead, if set, sees CONFIG_DB at every read.
 	onRead func(vlanChangeDB)
 }
@@ -96,7 +100,15 @@ func (f *simulatedFRR) context(ctx context.Context) context.Context {
 		f.commands++
 		switch args := strings.Join(cmd.Args[1:], " "); args {
 		case "exec bgp supervisorctl status":
-			return []byte("frrcfgd RUNNING\nbgpd RUNNING\nzebra RUNNING"), nil
+			if f.noBFDD {
+				return []byte("frrcfgd RUNNING\nbgpd RUNNING\nzebra RUNNING\nbfdd STOPPED"), nil
+			}
+			return []byte("frrcfgd RUNNING\nbgpd RUNNING\nzebra RUNNING\nbfdd RUNNING"), nil
+		case "exec bgp vtysh -c show bfd peers json":
+			if f.bfd == "" {
+				return []byte("[]"), nil
+			}
+			return []byte(f.bfd), nil
 		case "exec bgp vtysh -c show running-config":
 			return []byte(renderFRR(f.read())), nil
 		case "exec bgp vtysh -c show bgp vrf all summary json":
@@ -125,7 +137,10 @@ func renderFRR(db vlanChangeDB) string {
 	}
 	var out strings.Builder
 	line := func(format string, a ...any) { fmt.Fprintf(&out, format+"\n", a...) }
-	line("router bgp %s\n bgp router-id %s\n no bgp default ipv4-unicast", global["local_asn"], global["router_id"])
+	line("frr defaults traditional\nrouter bgp %s\n bgp router-id %s\n no bgp default ipv4-unicast", global["local_asn"], global["router_id"])
+	if k, h := global["keepalive"], global["holdtime"]; k != "" && h != "" && k+" "+h != "60 180" {
+		line(" timers bgp %s %s", k, h)
+	}
 	for _, key := range keys {
 		if p := parts(key, "BGP_NEIGHBOR|default|"); p != nil {
 			line(" neighbor %s remote-as %s", p[0], db[key]["asn"])
@@ -134,6 +149,13 @@ func renderFRR(db vlanChangeDB) string {
 			}
 			if db[key]["admin_status"] == "down" {
 				line(" neighbor %s shutdown", p[0])
+			}
+			// frrcfgd ignores one of the two without the other.
+			if k, h := db[key]["keepalive"], db[key]["holdtime"]; k != "" && h != "" {
+				line(" neighbor %s timers %s %s", p[0], k, h)
+			}
+			if db[key]["bfd"] == "true" {
+				line(" neighbor %s bfd", p[0])
 			}
 		}
 	}
