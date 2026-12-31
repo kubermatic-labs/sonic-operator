@@ -288,6 +288,9 @@ commands on one switch](/usage/switchcommand#turn-on-operator-commands-on-one-sw
 kubectl sonic import leaf-01 > leaf-01-config.yaml
 ```
 
+The command has to list every kind it prints; see [Access for
+imports](/usage/switchcommand#access-for-imports).
+
 1. Read what the command prints on the terminal. It lists the configuration that is
    in no object, by table, key and field. The operator leaves that as it is; if you
    need it under the operator, [the reasons](/usage/switchcommand#importing-the-running-configuration)

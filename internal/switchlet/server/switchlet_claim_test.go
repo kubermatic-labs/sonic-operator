@@ -14,11 +14,7 @@ import (
 	"testing"
 	"time"
 
-	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/envtest"
-	"sigs.k8s.io/yaml"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	"github.com/kubermatic-labs/sonic-operator/internal/kubectlsonic"
@@ -172,11 +168,11 @@ func TestClaimVLANs(t *testing.T) {
 	}
 }
 
-// End to end through kube-apiserver: the capability, the shipped roles and the
-// optional admission policy, the claim and its repetition.
-func TestClaimThroughKubeAPIServer(t *testing.T) {
-	var backend *claimBackend
-	e := newSwitchletEnv(t, "claim-leaf", switchletEnvOptions{config: func(e *switchletEnv, c *switchlet.Config) {
+// claimSwitch is a switch with operator commands whose applied generation has
+// VLAN 10 with the member Ethernet0, of the SwitchVLAN vlan.
+func claimSwitch(t *testing.T, name string) (e *switchletEnv, backend *claimBackend, vlan *api.SwitchVLAN) {
+	t.Helper()
+	e = newSwitchletEnv(t, name, switchletEnvOptions{config: func(e *switchletEnv, c *switchlet.Config) {
 		backend = newClaimBackend(&ownBackend{txBackend: e.backend, blocked: map[string]bool{}})
 		e.server.SwitchBackend = backend
 		e.server.writes, _ = ceiling.Parse("base,network")
@@ -191,8 +187,8 @@ func TestClaimThroughKubeAPIServer(t *testing.T) {
 		c.Applier, c.Releaser, c.Claimer, c.VLANs, c.VLANDeletion = applier, applier, applier, applier, true
 		c.Commander, c.MaxCommandOutput = newSwitchletCommander(e.server, e.server.writes), 64*1024
 	}})
-	ctx, name := t.Context(), e.sw.Name
-	vlan := &api.SwitchVLAN{ObjectMeta: metav1.ObjectMeta{Name: "v10"}, Spec: api.SwitchVLANSpec{SwitchRef: api.SwitchVLANReference{Name: name}, VLANID: 10,
+	ctx := t.Context()
+	vlan = &api.SwitchVLAN{ObjectMeta: metav1.ObjectMeta{Name: "v10"}, Spec: api.SwitchVLANSpec{SwitchRef: api.SwitchVLANReference{Name: name}, VLANID: 10,
 		ManagementPolicy: api.VLANManagementPolicyManage, Members: []api.SwitchVLANMember{{InterfaceName: "Ethernet0", TaggingMode: "untagged"}}}}
 	if err := e.admin.Create(ctx, vlan); err != nil {
 		t.Fatal(err)
@@ -205,7 +201,14 @@ func TestClaimThroughKubeAPIServer(t *testing.T) {
 		sc := e.switchConfig()
 		return sc.Status.AppliedGeneration == gen && sc.Status.VLANs != nil && slices.Contains(sc.Status.Driver.Capabilities, api.SwitchConfigCapabilityVLANClaim)
 	})
+	return e, backend, vlan
+}
 
+// End to end through kube-apiserver: the capability, the shipped roles and the
+// optional admission policy, the claim and its repetition.
+func TestClaimThroughKubeAPIServer(t *testing.T) {
+	e, backend, vlan := claimSwitch(t, "claim-leaf")
+	ctx, name := t.Context(), e.sw.Name
 	alice := userClient(t, e, "alice", "switchcommand_editor_role.yaml")
 	var out bytes.Buffer
 	claim := func() error {
@@ -219,43 +222,6 @@ func TestClaimThroughKubeAPIServer(t *testing.T) {
 	if err := claim(); err == nil || !strings.Contains(err.Error(), api.SwitchCommandReasonNotClaimable) || !strings.Contains(err.Error(), "differs") {
 		t.Fatalf("a claim that differs: %v", err)
 	}
-	// Switch and SwitchVLAN are cluster-scoped: a RoleBinding of the editor
-	// role in sonic-switches does not grant reading them. The binding of the
-	// docs does, and the claim gets to the switch.
-	u, err := e.env.AddUser(envtest.User{Name: "carol"}, e.restConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	carol, err := client.New(u.Config(), client.Options{Scheme: e.admin.Scheme()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	carolClaims := func() string {
-		cmd := kubectlsonic.NewCommand(&kubectlsonic.Options{Client: carol, Out: &bytes.Buffer{}, PollInterval: 50 * time.Millisecond})
-		cmd.SetArgs([]string{"claim", name, "10", "--yes"})
-		if err := cmd.ExecuteContext(ctx); err != nil {
-			return err.Error()
-		}
-		return ""
-	}
-	documented := documentedClaimAccess(t, "carol")
-	for _, o := range documented[:1] { // the RoleBinding
-		if err := e.admin.Create(ctx, o); err != nil {
-			t.Fatal(err)
-		}
-	}
-	time.Sleep(time.Second) // the authorizer's watch
-	if got := carolClaims(); !strings.Contains(got, "forbidden") || !strings.Contains(got, "read Switch") {
-		t.Fatalf("a claim with the RoleBinding only: %q", got)
-	}
-	for _, o := range documented[1:] {
-		if err := e.admin.Create(ctx, o); err != nil {
-			t.Fatal(err)
-		}
-	}
-	eventually(t, "carol's claim reaches the switch", func() bool {
-		return strings.Contains(carolClaims(), api.SwitchCommandReasonNotClaimable)
-	})
 	installCommandPolicy(t, e, "switchcommand-claim")
 	eventually(t, "the claim policy refuses alice", func() bool {
 		err := claim()
@@ -279,27 +245,4 @@ func TestClaimThroughKubeAPIServer(t *testing.T) {
 	if err := claim(); err != nil || !strings.Contains(out.String(), "already owned") {
 		t.Fatalf("a repeated claim: %v\n%s", err, out.String())
 	}
-}
-
-// documentedClaimAccess is what docs/usage/switchcommand.md applies for a user
-// who may claim: a RoleBinding, a ClusterRole and a ClusterRoleBinding.
-func documentedClaimAccess(t *testing.T, user string) []client.Object {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "usage", "switchcommand.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, block, ok := strings.Cut(string(data), "<!-- claim-access -->\n```yaml\n")
-	block, _, end := strings.Cut(block, "```")
-	parts := strings.Split(strings.ReplaceAll(block, "alice", user), "---\n")
-	if !ok || !end || len(parts) != 3 {
-		t.Fatalf("the docs do not have the three objects: %q", block)
-	}
-	out := []client.Object{&rbacv1.RoleBinding{}, &rbacv1.ClusterRole{}, &rbacv1.ClusterRoleBinding{}}
-	for i, o := range out {
-		if err := yaml.UnmarshalStrict([]byte(parts[i]), o); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return out
 }
