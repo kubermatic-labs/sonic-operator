@@ -17,7 +17,7 @@ const (
 	importNoField    = "the kind for this table has no field for it"
 	importNoObject   = "it belongs to no object that could be imported; the row it refers to may be missing"
 	importNotSet     = "the object for this row does not set it, and leaves it as it is"
-	importAdminField = "a SwitchInterface manages the admin state only with the annotation sonic.k8c.io/manage-admin-state, which acts even with managementPolicy Observe; set adminState and the annotation yourself if the operator should manage it"
+	importAdminField = "a SwitchInterface manages the admin state only with managementPolicy Manage and the annotation sonic.k8c.io/manage-admin-state; set adminState and both yourself if the operator should manage it"
 	importImageZone  = "it is the time zone that every SONiC image sets; set timeZone of a SwitchSystem yourself if the operator should manage it"
 	importHidden     = "the reason names a value and is withheld"
 	importUnknown    = "the switchlet does not know this table, so its keys and field names could be secrets; on the switch, sonic-db-cli CONFIG_DB KEYS 'TABLE|*' lists the rows"

@@ -3217,7 +3217,7 @@ _Appears in:_
 | `nativeName` _string_ | NativeName is the native name of the interface on the switch (e.g., "Ethernet0"). |  |  |
 | `switchRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#localobjectreference-v1-core)_ | SwitchRef is a reference to the Switch this interface is connected to. |  |  |
 | `adminState` _[AdminState](#adminstate)_ | AdminState represents the desired administrative state of the interface. |  |  |
-| `managementPolicy` _[NetworkManagementPolicy](#networkmanagementpolicy)_ | ManagementPolicy controls only speed, MTU and FEC ownership. AdminState<br />retains its separate opt-in management annotation. | Observe | Enum: [Observe Manage] <br /> |
+| `managementPolicy` _[NetworkManagementPolicy](#networkmanagementpolicy)_ | ManagementPolicy controls the ownership of speed, MTU, FEC and AdminState.<br />With Observe, nothing of the port is written. With Manage, AdminState is<br />written only if the annotation sonic.k8c.io/manage-admin-state is "true". | Observe | Enum: [Observe Manage] <br /> |
 | `speed` _integer_ | Speed is the existing configured port speed in Mbit/s. Omission is unowned.<br />Adoption and repair are supported; changing an adopted value is not. |  | Enum: [1000 10000 25000 100000] <br /> |
 | `mtu` _integer_ | MTU is the existing configured L3 MTU. Omission preserves native defaults. |  | Maximum: 9216 <br />Minimum: 1280 <br /> |
 | `fec` _string_ | FEC is an existing native FEC setting. Omission does not install a default. |  | Enum: [none rs fc] <br /> |
@@ -3259,7 +3259,7 @@ _Appears in:_
 | `adminState` _[AdminState](#adminstate)_ | AdminState represents the desired administrative state of the interface. |  |  |
 | `operationalState` _[OperationState](#operationstate)_ | OperationalState represents the actual operational state of the interface. |  |  |
 | `state` _[SwitchInterfaceState](#switchinterfacestate)_ | State represents the high-level state of the SwitchInterface. |  |  |
-| `adminStateManaged` _boolean_ | AdminStateManaged reports whether the explicit admin opt-in was set<br />for this reconciliation. It does not prove success;<br />require AdminPersistenceReady=True for the current request and generation.<br />False or absent means observed/read-only, not managed ownership. |  |  |
+| `adminStateManaged` _boolean_ | AdminStateManaged reports whether the admin state was managed in this<br />reconciliation: managementPolicy Manage and the annotation<br />sonic.k8c.io/manage-admin-state: "true". It does not prove success;<br />require AdminPersistenceReady=True for the current request and generation.<br />False or absent means observed/read-only, not managed ownership. |  |  |
 | `adminStateRequest` _string_ | AdminStateRequest is the observed admin-state-request annotation. Use a new<br />unique token for each annotation-only adoption and wait for this exact echo<br />together with AdminPersistenceReady=True. The echo alone is not success. |  |  |
 | `adminStateDigest` _string_ | AdminStateDigest is the SHA-256 fingerprint of the reconciled admin intent,<br />including CR UID, generation, target, desired state, request and write gates.<br />It is not a digest of the complete native configuration or forwarding state. |  |  |
 | `neighbor` _[Neighbor](#neighbor)_ | Neighbor is a reference to the connected neighbor device, if any. |  |  |

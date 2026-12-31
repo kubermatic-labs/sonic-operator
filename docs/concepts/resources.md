@@ -111,7 +111,7 @@ With `--enable-switchconfig-compiler`, the manager compiles the feature resource
 
 The compiler is off by default; the profile `config/install/switchlet` turns it on. It needs `config/switchconfig` (`kubectl apply -k config/switchconfig`), which creates the `sonic-switches` namespace and a Role there that lets the manager write `SwitchConfig`s and per-switch Secrets; the manager gets no cluster-wide write access to Secrets. When enabled, the compiler adds `Compiled` and `Applied` conditions to every source object and a `Compiled` condition to each `Switch`.
 
-- Objects with `managementPolicy: Manage` are compiled into `spec`. `Observe` objects are listed in `spec.ownership.observed`. A `SwitchInterface` owns only the PORT fields it manages, listed in `spec.ownership.shared`.
+- Objects with `managementPolicy: Manage` are compiled into `spec`. `Observe` objects are listed in `spec.ownership.observed`. A `SwitchInterface` owns only the PORT fields it manages (the admin state only with `Manage` and the annotation `sonic.k8c.io/manage-admin-state: "true"`), listed in `spec.ownership.shared`.
 - Each object is validated. An invalid or conflicting object is left out and marked `Compiled=False` with a reason; it does not block other objects. When two objects claim the same target, the older one wins.
 - Every source object gets a `Compiled` and an `Applied` condition. `Applied` is `True` once `status.appliedGeneration` of the `SwitchConfig` reaches its `metadata.generation`.
 - The output is deterministic: unchanged input never produces a new generation.

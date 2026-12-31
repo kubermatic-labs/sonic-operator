@@ -147,9 +147,7 @@ func planNetworkVLANVNI(db vlanChangeDB, r *swtypes.NetworkRequest) (*networkPla
 			return evpnObservation(false, "FRR read failed", nil, err)
 		}
 		_, parsed := evpnFRRParse(config, db)
-		return vlanVNIRuntime(ctx, qosRedisRead{m}, db, config, parsed, v, func(ctx context.Context) (map[string]any, error) {
-			return evpnForwardingObservation(ctx, m, []evpnMapSpec{s})
-		})
+		return vlanVNIRuntime(ctx, &cachedQoSRead{read: qosRedisRead{m}, db: db}, db, config, parsed, v)
 	}
 	return p, nil
 }
@@ -157,7 +155,7 @@ func planNetworkVLANVNI(db vlanChangeDB, r *swtypes.NetworkRequest) (*networkPla
 // vlanVNIRuntime is the runtime observation of one mapping from an FRR
 // configuration that was read without error; parsed is the error of
 // evpnFRRParse(config, db), which many mappings share.
-func vlanVNIRuntime(ctx context.Context, read qosRead, db vlanChangeDB, config []byte, parsed error, v *vlanVNIPlan, forwarding func(context.Context) (map[string]any, error)) (bool, json.RawMessage, error) {
+func vlanVNIRuntime(ctx context.Context, read *cachedQoSRead, db vlanChangeDB, config []byte, parsed error, v *vlanVNIPlan) (bool, json.RawMessage, error) {
 	s := v.spec
 	if parsed != nil {
 		return evpnObservation(false, parsed.Error(), nil, nil)
@@ -169,7 +167,7 @@ func vlanVNIRuntime(ctx context.Context, read qosRead, db vlanChangeDB, config [
 	if err != nil {
 		return evpnObservation(false, "mapping ASIC probe failed", nil, err)
 	}
-	evidence, err := forwarding(ctx)
+	evidence, err := evpnForwardingEvidence(ctx, read, v.source, s)
 	return evpnObservation(ok, "FRR RD/RT plus tunnel-linked ASIC VLAN/VNI mapping", evidence, err)
 }
 
