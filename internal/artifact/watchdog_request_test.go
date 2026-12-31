@@ -70,6 +70,25 @@ func TestWatchdogRequestInAnotherImage(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 
+	// Nothing was installed: this image ends it, and takes the same request once.
+	w, other = newWatchdogSwitch(t), newOtherImage(t)
+	w.stageNew()
+	w.bootImage(other)
+	w.pid = 1
+	if s, err := w.ask(WatchdogRequest{}); err != nil || s.Settled || s.Reason != "" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	w.finish()
+	if s, err := w.ask(WatchdogRequest{}); err != nil || !s.Settled || s.Final || s.Phase != watchdogRolledBack || s.Reason != WatchdogNotStarted {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if s, err := w.ask(w.watchdogRequest()); err != nil || s.Phase != watchdogStaged || s.Settled {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if j := w.finish(); j.Phase != watchdogConfirmed {
+		t.Fatalf("%+v", j)
+	}
+
 	w, other = newWatchdogSwitch(t), newOtherImage(t)
 	w.stageNew()
 	w.finish()
