@@ -15,7 +15,6 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/util/retry"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 	"github.com/kubermatic-labs/sonic-operator/internal/switchlet"
@@ -175,17 +174,7 @@ func TestSwitchletAppliesTheGenerationAfterAnOutage(t *testing.T) {
 		return nil
 	}}
 	e.backend.mu.Unlock()
-	// The switchlet can still write status: a Conflict is retried.
-	var gen2 int64
-	if err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
-		sc := e.switchConfig()
-		sc.Spec = vrfs("Vrf-red", "Vrf-blue")
-		err := e.admin.Update(t.Context(), sc)
-		gen2 = sc.Generation
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	gen2 := e.setSpec(vrfs("Vrf-red", "Vrf-blue"))
 	eventually(t, "the attempt during the outage rolled back", func() bool { return e.backend.attempts(blue) == 1 && !e.backend.has(blue) })
 	time.Sleep(2 * time.Second)
 	st, err := e.server.transactions.Status(t.Context())
