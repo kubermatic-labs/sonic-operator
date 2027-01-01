@@ -14,7 +14,7 @@ name: VLAB
 #   Their client certificates outlive the job, so that no scenario waits for a
 #   renewal;
 # - upgrade: the scenarios from 070, on switches that also run the artifact
-#   supervisor (VLAB_SWITCHLET_UPGRADE=1), which 099 needs, with the short
+#   supervisor (VLAB_SWITCHLET_UPGRADE=1), which 098 and 099 need, with the short
 #   certificates that 070 needs. 099 runs last: it leaves a leaf on another build
 #   of the switchlet.
 #
@@ -198,7 +198,7 @@ jobs:
           case "${LAB}" in
             # The three ranges cover every number, so that a new scenario runs
             # in one of them. Move a boundary if one job takes much longer, but
-            # keep 070 and 099 in "upgrade": they skip themselves elsewhere.
+            # keep 070, 098 and 099 in "upgrade": they skip themselves elsewhere.
             # The certificates outlive the job's timeout-minutes.
             switchlet-1)
               scenarios="000-057"

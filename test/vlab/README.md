@@ -91,14 +91,14 @@ make vlab-down
 | `VLAB_WORK_DIR` | `$TMPDIR/sonic-vlab` or `/tmp/sonic-vlab` | Manager binary, kubeconfig and log, artifacts |
 | `VLAB_MANAGER_ARGS` | `--observe-only=false --enable-switchconfig-compiler --switchconfig-staged-rollout --enable-intent-compiler` | Manager flags; those of enrollment and the provisioning server are added |
 | `VLAB_CONVERGE_TIMEOUT` | `600` | Seconds a scenario waits for a switch to converge |
-| `VLAB_SCENARIO_TIMEOUT` | `1800` | Seconds `run.sh` gives each scenario. A scenario that needs longer says so with a line `# vlab-scenario-timeout: SECONDS` (`047`, `054` and `090` ask for 3600, `059`, `061`, `096` and `099` for 2700). A scenario that times out gets `SIGTERM` and runs its cleanup, with its diagnostics, as for any other failure |
+| `VLAB_SCENARIO_TIMEOUT` | `1800` | Seconds `run.sh` gives each scenario. A scenario that needs longer says so with a line `# vlab-scenario-timeout: SECONDS` (`047`, `054` and `090` ask for 3600, `059`, `061`, `096`, `098` and `099` for 2700). A scenario that times out gets `SIGTERM` and runs its cleanup, with its diagnostics, as for any other failure |
 | `VLAB_SCENARIO_KILL_AFTER` | `600` | Seconds a timed-out scenario has for its cleanup before `run.sh` kills it. A scenario whose cleanup needs longer says so with a line `# vlab-scenario-kill-after: SECONDS` (`042` and `062` ask for 1200, `090` for 900, `047` and `049` for 1800, `061` for 2400, `054` for 3000) |
 | `VLAB_RUN_DEADLINE` | empty | Seconds since the epoch. `run.sh` starts a scenario only if its timeout and kill grace (and its report after a kill) fit before then; otherwise the scenario is not started and counts as failed. A timeout is never shortened. The workflow sets it to its `timeout-minutes` minus 15 minutes |
 | `VLAB_TXN_DIRS` | `/host/sonic-operator-transaction-journal` | Directories (separated by spaces) whose journal a scenario checks and locks on a switch before it saves the running configuration. Set it if the switchlets keep their transaction journal elsewhere |
 | `VLAB_TXN_SETTLE_WAIT` | `180` | Seconds such a save waits for a SwitchConfig transaction in flight to be confirmed or rolled back. If it stays in flight, nothing is saved and the scenario fails with the reason |
 | `VLAB_CERT_LIFETIME` | `10m` | Lifetime of enrolled switch certificates. `070` needs an hour or less and skips itself otherwise. With a longer one, such as `6h`, `056`, `057`, `065` and `066` do not wait for a renewal |
 | `VLAB_PROVISIONING_PORT` | `18090` | Port of the provisioning server |
-| `VLAB_SWITCHLET_UPGRADE` | empty | `1` also builds and installs the artifact supervisor, serves two more releases of the switchlet and starts the manager with `--allow-switchlet-upgrades`, for `099` |
+| `VLAB_SWITCHLET_UPGRADE` | empty | `1` also builds and installs the artifact supervisor, serves two more releases each of the switchlet and the rollback watchdog, and starts the manager with `--allow-switchlet-upgrades` and `--allow-watchdog-upgrades`, for `098` and `099` |
 | `VLAB_ARTIFACT_PORT` | `18091` | Port on which `up.sh` serves the binaries |
 
 The lab cluster is `clos-lab-kind`; `up.sh` and `down.sh` switch the current
@@ -108,7 +108,7 @@ stays.
 
 ### Scenarios that change the switchlet
 
-`049`, `050`, `059`, `095`, `096` and `099` take the leaf's switchlet, watchdog,
+`049`, `050`, `059`, `095`, `096`, `098` and `099` take the leaf's switchlet, watchdog,
 credentials and journals away, as a reinstallation does, and the ZTP script
 installs them again. SONiC-VS is not reinstalled: its configuration stays. A
 scenario that needs other flags restarts the switchlet with a systemd drop-in
@@ -117,14 +117,14 @@ script reports that management and system settings are refused; `057`, `063` and
 profile and add `host` to the write ceiling for their own run. `056` adds only
 `host`: its settings need no profile.
 
-`099` needs one more setting, for `up.sh` and `run.sh`: the switches then get the
-artifact supervisor too, and the leaf stays on the upgraded build, so run it last
+`098` and `099` need one more setting, for `up.sh` and `run.sh`: the switches then get the
+artifact supervisor too, and the leaf stays on the upgraded build, so run them last
 and tear the lab down afterwards. The workflow does that in its `upgrade` lab,
 after the other scenarios from `070`.
 
 ```sh
 export VLAB_TOPOLOGY=clos-small.clab.yml VLAB_SWITCHLET_UPGRADE=1
-test/vlab/up.sh && test/vlab/run.sh 099-switchlet-upgrade; test/vlab/down.sh
+test/vlab/up.sh && test/vlab/run.sh 098-watchdog-upgrade 099-switchlet-upgrade; test/vlab/down.sh
 ```
 
 ## Scenarios
@@ -228,6 +228,7 @@ of a step:
 | `090-staged-rollout` | A leaf (stage `canary`) and a spine join a `Fabric` with `spec.rollout.batchSize: 1`. A change that adds a VRF on both switches is applied batch by batch: the spine's `SwitchConfig` is not written before the leaf applied its generation with `Configured`, `Running` and `Persisted` True, and no batch lists two switches. A second change adds another VRF on both and a leaf port MTU the switchlet refuses: the leaf rolls it back (`status.failedGeneration`), the rollout pauses with reason `Failed` and lists the leaf in `status.rollout.failed`, and the spine keeps its previous `SwitchConfig` generation with the new revision in `status.pendingSwitchConfig`, its CONFIG_DB and saved configuration unchanged. `spec.rollout.abort` holds the leaf's fix as well; `spec.rollout.resume` releases the leaf, then the spine, and the rollout is `Complete`. At the end, also on failure, `spec.rollout` is removed, the scenario's objects, labels and the `Fabric` are deleted, and both `SwitchConfig`s are back on their spec from before the scenario and applied. |
 | `095-ztp-install` | A leaf whose switchlet and watchdog were taken away runs its generated ZTP script. With a changed switchlet digest the script fails and nothing is installed. Unchanged, it installs the rollback watchdog and the switchlet as systemd services, and the switch enrolls and applies a VRF without another step. A second run restarts nothing. |
 | `096-first-boot` | A leaf without `/etc/sonic/config_db.json` runs its generated ZTP script. A run that fails (wrong serial number) saves nothing and leaves no switchlet running; the next one completes, writes the file as its last step without ZTP's table, and the switchlet enrolls and applies a VRF only once ZTP has finished. If the image contains sonic-ztp, its real service runs the script from `/host/ztp/ztp_data_local.json` and repeats it by itself; SONiC images are built without it by default, and then ZTP's state in CONFIG_DB is emulated, and a missing file without that state is shown to be refused. The last line says which one ran. DHCP does not hand out the URL. What a failed run leaves behind is put back or named in a `LEFT ON` line in `first-boot-cleanup.log`. With an image that contains sonic-ztp the leaf loses its fabric configuration: run it alone then |
+| `098-watchdog-upgrade` | A `SwitchArtifact` declares other builds of the rollback watchdog and of the switchlet for a leaf whose ZTP script also installs the artifact supervisor. The watchdog is rehearsed, installed and confirmed, then the switchlet, and a VRF applies. A watchdog that passes its rehearsal and fails every pass is rolled back; the switchlet declared with it is not installed, another VRF applies, and the release is not installed again. Another ZTP run keeps the upgraded watchdog. A power loss during the upgrade, another SONiC image that boots meanwhile, a transaction in flight when it starts, and a rollback of a real transaction by the upgraded watchdog are not covered. Needs `VLAB_SWITCHLET_UPGRADE=1`; skipped otherwise. It has not run in a lab yet |
 | `099-switchlet-upgrade` | A leaf whose ZTP script also installs the artifact supervisor is upgraded through its `SwitchArtifact`. Another build of the switchlet is installed, confirms itself and applies a VRF. A release with a wrong digest is not installed. A release that always exits is rolled back at its deadline, the previous version applies another VRF, and the release is not installed again. Another ZTP run keeps the upgraded version, and the deleted `SwitchArtifact` goes away. A reboot or an outage of kube-apiserver during an upgrade, `SwitchArtifactRollout` and the spine and MLAG gate are not covered. Needs `VLAB_SWITCHLET_UPGRADE=1`; skipped otherwise |
 
 Not covered by any scenario: the FRR mode on a switch at its real first boot

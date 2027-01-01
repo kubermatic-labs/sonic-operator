@@ -35,7 +35,8 @@ REPO_ROOT="$(cd -- "${VLAB_DIR}/../.." && pwd)"
 # watchdog, built from this checkout, for the generated ZTP script.
 : "${VLAB_ARTIFACT_PORT:=18091}"
 # 1 also installs the artifact supervisor and lets the cluster upgrade the
-# switchlet (099-switchlet-upgrade).
+# switchlet (099-switchlet-upgrade) and the rollback watchdog
+# (098-watchdog-upgrade).
 : "${VLAB_SWITCHLET_UPGRADE:=}"
 # Lifetime of enrolled switch certificates, so that the rotation scenario sees a
 # renewal within minutes. The product default is 30 days; 10m is the shortest the
