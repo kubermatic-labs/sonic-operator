@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -38,6 +39,13 @@ func Decode(data []byte, out any) error {
 	return nil
 }
 
+// unsupportedRequest is the answer to a path that the supervisor does not know,
+// also of the supervisors before this one.
+const unsupportedRequest = "unsupported request"
+
+// ErrUnsupportedRequest says that the supervisor is older than the request.
+var ErrUnsupportedRequest = errors.New("the artifact supervisor of this switch does not know this request; run ZTP again to install a newer one")
+
 var supervisorAdmission = make(chan struct{}, 1)
 
 func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -56,13 +64,21 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.serveSwitchletRequest(w, r)
 		return
 	}
-	http.Error(w, "unsupported request", http.StatusBadRequest)
+	if r.Method == http.MethodPost && r.URL.Path == watchdogUpgradePath {
+		e.serveWatchdogRequest(w, r)
+		return
+	}
+	http.Error(w, unsupportedRequest, http.StatusBadRequest)
 }
 
 // supervisorPost sends data to the supervisor's socket and returns its answer.
 func supervisorPost(ctx context.Context, path string, data []byte) ([]byte, error) {
+	return postTo(ctx, SocketPath, path, data)
+}
+
+func postTo(ctx context.Context, socket, path string, data []byte) ([]byte, error) {
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", SocketPath)
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 90 * time.Second}
@@ -77,6 +93,9 @@ func supervisorPost(ctx context.Context, path string, data []byte) ([]byte, erro
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(response.Body, MaxReasonBytes+64))
+		if response.StatusCode == http.StatusBadRequest && strings.TrimSpace(string(body)) == unsupportedRequest {
+			return nil, ErrUnsupportedRequest
+		}
 		reason := SafeText(strings.TrimPrefix(strings.TrimSpace(string(body)), "artifact operation rejected: "))
 		if reason == "" {
 			reason = http.StatusText(response.StatusCode)
