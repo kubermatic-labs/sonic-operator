@@ -262,6 +262,35 @@ func TestWithdrawnReleaseReportsItsWatchdog(t *testing.T) {
 	}
 }
 
+// The watch may deliver a withdrawal late. The end of the watchdog must not be
+// reported as the final failure of the release then.
+func TestLateWithdrawalIsNotReportedAsFailed(t *testing.T) {
+	e, f := watchdogEnv(t)
+	stop := e.startUpgrades(f)
+	e.declareBoth(sha("b"), sha("d"))
+	seen := e.waitWatchdog("staged", func(w *api.ArtifactWatchdogStatus) bool { return w.Phase == "Staged" })
+	stop()
+	s, err := New(Config{Endpoint: e.ep, Credentials: e.creds, Name: "leaf", Username: e.user, Applier: nopApplier{}, Upgrader: f, RequestTimeout: 5 * time.Second, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withdrawn := seen.DeepCopy()
+	withdrawn.Spec.ManagementPolicy = "Observe"
+	if err := e.admin.Update(t.Context(), withdrawn); err != nil {
+		t.Fatal(err)
+	}
+	f.set(func(f *fakeSupervisor) {
+		f.watchdog.Phase, f.watchdog.Reason, f.watchdog.Settled, f.watchdog.Final = "RolledBack", "ProofFailed", true, true
+	})
+	wd, _ := f.WatchdogState(t.Context())
+	if done, after := s.syncWatchdog(t.Context(), seen, wd, nil); done || after <= 0 {
+		t.Errorf("done %t, after %s", done, after)
+	}
+	if r := e.artifact().Status.Switchlet; r.Phase != api.ArtifactSwitchletPreparing || r.Final {
+		t.Errorf("%+v", r)
+	}
+}
+
 func TestWithdrawnWatchdog(t *testing.T) {
 	status := func(phase string, final bool) *api.ArtifactWatchdogStatus {
 		return &api.ArtifactWatchdogStatus{Generation: 2, Phase: phase, Final: final}

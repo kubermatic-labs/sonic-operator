@@ -176,6 +176,14 @@ func (s *Switchlet) syncWatchdog(ctx context.Context, a *api.SwitchArtifact, wd 
 		a.Status.Watchdog = verdict
 		return true, 0
 	case verdict.Phase != "":
+		// Final, so it must not end a release that was withdrawn meanwhile: that
+		// one is reported as withdrawn (withdrawUpgrade).
+		if _, stands, err := s.releaseStands(ctx, a); err != nil {
+			s.noteUpgrade("the end of the rollback watchdog is not reported yet: %v", err)
+			return false, retryBackoff
+		} else if !stands {
+			return false, time.Second
+		}
 		return false, s.reportBoth(ctx, a, api.ArtifactSwitchletStatus{Generation: gen, SHA256: a.Spec.Switchlet.SHA256, Phase: api.ArtifactPhaseRolledBack, Reason: UpgradeReasonWatchdogFailed, Final: true,
 			Message: truncate("the switchlet was not replaced, because the rollback watchdog was not: "+verdict.Message, 1024)}, verdict, 0)
 	case !wd.Enabled:
