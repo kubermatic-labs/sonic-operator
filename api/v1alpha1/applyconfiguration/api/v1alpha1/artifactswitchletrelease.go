@@ -8,7 +8,8 @@ package v1alpha1
 // ArtifactSwitchletReleaseApplyConfiguration represents a declarative configuration of the ArtifactSwitchletRelease type for use
 // with apply.
 //
-// ArtifactSwitchletRelease names one switchlet binary.
+// ArtifactSwitchletRelease names the binary of the switchlet or of the rollback
+// watchdog.
 type ArtifactSwitchletReleaseApplyConfiguration struct {
 	// URL is where the switch downloads the binary (http or https). Every
 	// reader of this object sees it: it must not hold a user name or a

@@ -25,6 +25,10 @@ import (
 // takes it up with a status write that names the resourceVersion it read, so
 // one of the two writes loses. From then on only the switch says when it is
 // settled, and the finalizer keeps the object until then.
+//
+// spec.watchdog needs no state of its own here: while the switch replaces its
+// rollback watchdog, status.switchlet says Preparing for the generation, and when
+// that fails it says RolledBack.
 
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchartifacts,verbs=patch
 // +kubebuilder:rbac:groups=sonic.k8c.io,resources=switchconfigs,verbs=get
@@ -129,6 +133,9 @@ func switchletOutcome(obj *api.SwitchArtifact) (reason, message string) {
 		if report.RunningSHA256 != obj.Spec.Switchlet.SHA256 {
 			return "NotRunning", "the switch confirmed this release before and now runs another switchlet, for example because it was reinstalled. A generation is installed once: declare the release again by setting managementPolicy to Observe and back to Manage"
 		}
+		if want := obj.Spec.Watchdog; want != nil && (st.Watchdog == nil || st.Watchdog.Generation != report.Generation || st.Watchdog.InstalledSHA256 != want.SHA256) {
+			return "WatchdogNotInstalled", "the switch confirmed this release before, and another rollback watchdog is installed now, for example because it was reinstalled. A generation is installed once: declare the release again by setting managementPolicy to Observe and back to Manage"
+		}
 		st.ConfigurationVerified, st.RuntimeVerified, st.PersistenceVerified = true, true, true
 		return "", ""
 	}
@@ -155,6 +162,8 @@ func (r *ArtifactReconciler) releaseSwitchlet(ctx context.Context, obj *api.Swit
 		return errors.New("the manager runs with --observe-only"), nil
 	case !r.AllowSwitchletUpgrades:
 		return errors.New("the manager runs without --allow-switchlet-upgrades"), nil
+	case obj.Spec.Watchdog != nil && !r.AllowWatchdogUpgrades:
+		return errors.New("spec.watchdog is set, and the manager runs without --allow-watchdog-upgrades"), nil
 	case obj.Spec.ManagementPolicy != "Manage":
 		return errors.New("spec.managementPolicy is not Manage"), nil
 	case obj.Namespace != api.SwitchConfigNamespace || obj.Name != obj.Spec.SwitchName:
@@ -173,12 +182,21 @@ func (r *ArtifactReconciler) releaseSwitchlet(ctx context.Context, obj *api.Swit
 	if !meta.IsStatusConditionTrue(sw.Status.Conditions, api.SwitchConditionSwitchletConnected) {
 		return errors.New("the switchlet is not connected"), nil
 	}
-	capable, err := r.switchletUpgradable(ctx, sw)
+	capable, err := r.switchCapable(ctx, sw, api.SwitchConfigCapabilitySwitchletUpgrade)
 	if err != nil {
 		return nil, err
 	}
 	if !capable {
 		return errors.New("the switch does not accept releases: its ZTP run installed no artifact supervisor. Start the manager with --supervisor-artifact-url and --supervisor-artifact-digest and run ZTP on the switch again"), nil
+	}
+	if obj.Spec.Watchdog != nil {
+		// A switchlet without the capability would skip the watchdog.
+		if capable, err = r.switchCapable(ctx, sw, api.SwitchConfigCapabilityWatchdogUpgrade); err != nil {
+			return nil, err
+		}
+		if !capable {
+			return errors.New("the switch cannot replace its rollback watchdog: its switchlet or its artifact supervisor is too old. Upgrade the switchlet without spec.watchdog first; a newer supervisor needs a ZTP run"), nil
+		}
 	}
 	if err := r.checkArtifactClaims(ctx, obj); err != nil {
 		return err, nil
@@ -221,12 +239,12 @@ func (r *ArtifactReconciler) setSwitchletFinalizer(ctx context.Context, obj *api
 	return errArtifactChanged
 }
 
-func (r *ArtifactReconciler) switchletUpgradable(ctx context.Context, sw *api.Switch) (bool, error) {
+func (r *ArtifactReconciler) switchCapable(ctx context.Context, sw *api.Switch, capability string) (bool, error) {
 	sc := &api.SwitchConfig{}
 	if err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: sw.ObjectName()}, sc); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	return switchletCapable(sc, api.SwitchConfigCapabilitySwitchletUpgrade), nil
+	return switchletCapable(sc, capability), nil
 }
 
 // finishSwitchlet removes the finalizer of a deleted SwitchArtifact once its
@@ -272,7 +290,7 @@ func (r *ArtifactReconciler) switchletSettled(ctx context.Context, obj *api.Swit
 	}
 	// Late, but it still reports: it settles by itself.
 	if meta.IsStatusConditionTrue(sw.Status.Conditions, api.SwitchConditionSwitchletConnected) {
-		capable, err := r.switchletUpgradable(ctx, sw)
+		capable, err := r.switchCapable(ctx, sw, api.SwitchConfigCapabilitySwitchletUpgrade)
 		return !capable, err
 	}
 	return true, nil

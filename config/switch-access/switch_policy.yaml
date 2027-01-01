@@ -29,7 +29,7 @@
 #
 # sonic-operator-switch-artifact: a switch reads the SwitchArtifact of its
 # name to learn which switchlet it should run, and reports in
-# status.switchlet what became of it (internal/switchlet/upgrade.go). RBAC
+# status.switchlet and status.watchdog what became of it (internal/switchlet/upgrade.go). RBAC
 # cannot restrict a status write to one field. A compromised switch could
 # otherwise write status.releasedGeneration, the manager's go-ahead, or the
 # conditions and generations with which the manager holds back its spine or
@@ -186,7 +186,7 @@ spec:
       request.operation == 'UPDATE' && request.resource.resource == 'switchartifacts' &&
       has(request.subResource) && request.subResource == 'status'
     message: a switch may not declare, change or delete a release; it may only report on its own
-  # Every field of SwitchArtifactStatus but switchlet; a unit test compares
+  # Every field of SwitchArtifactStatus but switchlet and watchdog; a unit test compares
   # this list with the type.
   - expression: >-
       request.operation != 'UPDATE' || request.resource.resource != 'switchartifacts' || (
@@ -201,7 +201,7 @@ spec:
         object.?status.?confirmedGeneration.orValue(0) == oldObject.?status.?confirmedGeneration.orValue(0) &&
         object.?status.?rolledBackGeneration.orValue(0) == oldObject.?status.?rolledBackGeneration.orValue(0) &&
         object.?status.?conditions.orValue([]) == oldObject.?status.?conditions.orValue([]))
-    message: a switch may change only status.switchlet of its SwitchArtifact
+    message: a switch may change only status.switchlet and status.watchdog of its SwitchArtifact
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

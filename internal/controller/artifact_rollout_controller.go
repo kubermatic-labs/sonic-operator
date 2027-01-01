@@ -42,6 +42,9 @@ type ArtifactRolloutReconciler struct {
 	// AllowSwitchletUpgrades is the manager's: without it a rollout is left
 	// alone, so that it never waits for confirmations that cannot come.
 	AllowSwitchletUpgrades bool
+	// AllowWatchdogUpgrades is the manager's, too: without it a rollout that
+	// declares a watchdog is invalid.
+	AllowWatchdogUpgrades bool
 }
 
 // statusRejected emits an Event when the API server refuses a status write as
@@ -91,7 +94,7 @@ func artifactRolloutRevision(t *api.SwitchArtifactTemplateSpec) string {
 // desiredArtifactSpec renders the template for a switch.
 func desiredArtifactSpec(ro *api.SwitchArtifactRollout, sw string) *api.SwitchArtifactSpec {
 	t := ro.Spec.Template.DeepCopy()
-	return &api.SwitchArtifactSpec{SwitchName: sw, ManagementPolicy: t.ManagementPolicy, Switchlet: t.Switchlet}
+	return &api.SwitchArtifactSpec{SwitchName: sw, ManagementPolicy: t.ManagementPolicy, Switchlet: t.Switchlet, Watchdog: t.Watchdog}
 }
 
 // artifactConfirmed is true when the switch confirmed the child's current
@@ -805,6 +808,9 @@ func (r *ArtifactRolloutReconciler) input(ctx context.Context, ro *api.SwitchArt
 	}
 	if ro.Spec.Template.Switchlet == nil {
 		return nil, reconcile.TerminalError(errors.New("spec.template.switchlet is not set: declare a switchlet release, or delete the rollout"))
+	}
+	if ro.Spec.Template.Watchdog != nil && !r.AllowWatchdogUpgrades {
+		return nil, reconcile.TerminalError(errors.New("spec.template.watchdog is set, and the manager runs without --allow-watchdog-upgrades"))
 	}
 	if ro.Namespace != api.SwitchConfigNamespace {
 		return nil, reconcile.TerminalError(fmt.Errorf("a rollout of a switchlet release must be in the namespace %s, where switches read their SwitchArtifact", api.SwitchConfigNamespace))

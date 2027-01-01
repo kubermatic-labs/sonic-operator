@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -75,7 +76,7 @@ func main() {
 	var intentVLANRange, intentVNIRange string
 	var intentRouteTargetASN uint
 	var intentReleaseGroup string
-	var allowSwitchletUpgrades bool
+	var allowSwitchletUpgrades, allowWatchdogUpgrades bool
 	var artifactConcurrency int
 	var disableProvisionsingServer bool
 	var httpServerAddr, onieImagesDir, onieConfigFile, ztpMode, bootstrapControlKubeconfigFile string
@@ -115,6 +116,8 @@ func main() {
 	flag.IntVar(&artifactConcurrency, "artifact-concurrency", 4, "Number of SwitchArtifacts (switches) reconciled in parallel.")
 	flag.BoolVar(&allowSwitchletUpgrades, "allow-switchlet-upgrades", false,
 		"Release the switchlet versions declared in SwitchArtifacts. Whoever may create SwitchArtifact objects then decides which program runs as root on the switches: the switch checks the declared SHA-256 digest, not a signature. Requires observe-only=false, managementPolicy=Manage, and switches installed by ZTP with --supervisor-artifact-url.")
+	flag.BoolVar(&allowWatchdogUpgrades, "allow-watchdog-upgrades", false,
+		"Also release SwitchArtifacts that declare a version of the rollback watchdog (spec.watchdog). The switch rehearses the new watchdog, keeps it only after three good passes, and otherwise puts the previous one back. Requires allow-switchlet-upgrades=true.")
 	flag.StringVar(&httpServerAddr, "http-server-address", "0", "The address the HTTP server for ZTP and ONIE binds to, e.g. :8082. Leave as 0 to disable it.")
 	flag.StringVar(&ztpMode, "ztp-mode", "generated", "ZTP source. Only generated is supported: the script is rendered from the matching Switch object.")
 	flag.StringVar(&bootstrapControlKubeconfigFile, "bootstrap-control-kubeconfig-file", "", "Optional kubeconfig file injected into generated containers that set injectControlKubeconfig=true.")
@@ -155,6 +158,10 @@ func main() {
 	if !disableProvisionsingServer && (httpServerAddr == "0" || httpServerAddr == "") {
 		disableProvisionsingServer = true
 		setupLog.Info("ZTP and ONIE provisioning server disabled; set --http-server-address to enable it")
+	}
+	if allowWatchdogUpgrades && !allowSwitchletUpgrades {
+		setupLog.Error(errors.New("--allow-watchdog-upgrades needs --allow-switchlet-upgrades"), "invalid artifact configuration")
+		os.Exit(1)
 	}
 	var otherFeatures []string
 	for name, on := range map[string]bool{
@@ -419,7 +426,7 @@ func main() {
 		}
 	}
 	// +kubebuilder:scaffold:builder
-	if err := (&controller.ArtifactReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), ObserveOnly: observeOnly, AllowSwitchletUpgrades: allowSwitchletUpgrades, MaxConcurrentReconciles: artifactConcurrency}).SetupWithManager(mgr); err != nil {
+	if err := (&controller.ArtifactReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), ObserveOnly: observeOnly, AllowSwitchletUpgrades: allowSwitchletUpgrades, AllowWatchdogUpgrades: allowWatchdogUpgrades, MaxConcurrentReconciles: artifactConcurrency}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create artifact controller")
 		os.Exit(1)
 	}
@@ -427,7 +434,7 @@ func main() {
 	// manager acts on them, so that a rollout never waits for confirmations
 	// that cannot come.
 	if allowSwitchletUpgrades && !observeOnly {
-		if err := (&controller.ArtifactRolloutReconciler{AllowSwitchletUpgrades: allowSwitchletUpgrades, Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("sonic-artifact-rollout")}).SetupWithManager(mgr); err != nil {
+		if err := (&controller.ArtifactRolloutReconciler{AllowSwitchletUpgrades: allowSwitchletUpgrades, AllowWatchdogUpgrades: allowWatchdogUpgrades, Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("sonic-artifact-rollout")}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create artifact rollout controller")
 			os.Exit(1)
 		}

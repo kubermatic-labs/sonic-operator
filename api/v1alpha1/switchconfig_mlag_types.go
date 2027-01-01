@@ -24,6 +24,11 @@ const (
 // declared switchlet releases (SwitchArtifact spec.switchlet).
 const SwitchConfigCapabilitySwitchletUpgrade = "switchlet-upgrade"
 
+// SwitchConfigCapabilityWatchdogUpgrade says that the artifact supervisor and the
+// switchlet can also replace the rollback watchdog (SwitchArtifact
+// spec.watchdog).
+const SwitchConfigCapabilityWatchdogUpgrade = "watchdog-upgrade"
+
 // SwitchConfigCapabilityMLAG in status.driver.capabilities says that the
 // switchlet understands spec.mlag. The compiler writes the section only for a
 // pair of switches that both report it.

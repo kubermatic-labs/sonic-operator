@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	api "github.com/kubermatic-labs/sonic-operator/api/v1alpha1"
 )
@@ -165,6 +166,92 @@ func TestSwitchletReleaseLifecycle(t *testing.T) {
 	// A reinstalled switch runs something else again.
 	l.report("leaf-a", api.ArtifactSwitchletStatus{Generation: 1, Phase: "Confirmed", Final: true, RunningSHA256: strings.Repeat("a", 64)})
 	wantReady(t, l.run("leaf-a"), metav1.ConditionFalse, "NotRunning", "reinstalled")
+}
+
+// declareWatchdog adds spec.watchdog to leaf-a, whose manager and switch support
+// it.
+func (l *upgradeLab) declareWatchdog() {
+	l.t.Helper()
+	a := l.get("leaf-a")
+	a.Spec.Watchdog = &api.ArtifactSwitchletRelease{URL: "https://releases.example/w", SHA256: strings.Repeat("d", 64)}
+	if err := l.c.Update(l.t.Context(), a); err != nil {
+		l.t.Fatal(err)
+	}
+	l.r.AllowWatchdogUpgrades = true
+	l.capabilities(api.SwitchConfigCapabilitySwitchletUpgrade, api.SwitchConfigCapabilityWatchdogUpgrade)
+}
+
+func (l *upgradeLab) capabilities(names ...string) {
+	l.t.Helper()
+	sc := &api.SwitchConfig{}
+	if err := l.c.Get(l.t.Context(), l.key("leaf-a"), sc); err != nil {
+		l.t.Fatal(err)
+	}
+	sc.Status.Driver.Capabilities = names
+	if err := l.c.Status().Update(l.t.Context(), sc); err != nil {
+		l.t.Fatal(err)
+	}
+}
+
+func TestWatchdogReleaseGates(t *testing.T) {
+	for name, tc := range map[string]struct {
+		prepare func(*upgradeLab)
+		want    string
+	}{
+		"allowed":    {func(*upgradeLab) {}, ""},
+		"flag off":   {func(l *upgradeLab) { l.r.AllowWatchdogUpgrades = false }, "--allow-watchdog-upgrades"},
+		"old switch": {func(l *upgradeLab) { l.capabilities(api.SwitchConfigCapabilitySwitchletUpgrade) }, "cannot replace its rollback watchdog"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newUpgradeLab(t)
+			l.declareWatchdog()
+			tc.prepare(l)
+			l.run("leaf-a")
+			l.run("leaf-b")
+			a := l.run("leaf-a")
+			if released := a.Status.ReleasedGeneration != 0; released != (tc.want == "") {
+				t.Fatalf("released %t: %+v", released, a.Status)
+			}
+			if tc.want != "" {
+				wantReady(t, a, metav1.ConditionFalse, "Blocked", tc.want)
+			}
+		})
+	}
+}
+
+// The switch is Ready only with both declared programs.
+func TestWatchdogReleaseOutcome(t *testing.T) {
+	want := strings.Repeat("d", 64)
+	for name, tc := range map[string]struct {
+		status *api.ArtifactWatchdogStatus
+		ready  bool
+	}{
+		"installed":        {&api.ArtifactWatchdogStatus{Generation: 1, SHA256: want, Phase: "Confirmed", Final: true, InstalledSHA256: want}, true},
+		"not reported":     {nil, false},
+		"other installed":  {&api.ArtifactWatchdogStatus{Generation: 1, SHA256: want, Phase: "Confirmed", Final: true, InstalledSHA256: strings.Repeat("e", 64)}, false},
+		"other generation": {&api.ArtifactWatchdogStatus{Generation: 7, SHA256: want, Phase: "Confirmed", Final: true, InstalledSHA256: want}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newUpgradeLab(t)
+			l.declareWatchdog()
+			l.release()
+			a := l.get("leaf-a")
+			a.Status.Watchdog = tc.status
+			if err := l.c.Status().Update(t.Context(), a); err != nil {
+				t.Fatal(err)
+			}
+			l.report("leaf-a", api.ArtifactSwitchletStatus{Generation: 1, Phase: "Confirmed", Final: true, RunningSHA256: strings.Repeat("b", 64)})
+			a = l.run("leaf-a")
+			if tc.ready {
+				wantReady(t, a, metav1.ConditionTrue, "Verified", "")
+			} else {
+				wantReady(t, a, metav1.ConditionFalse, "WatchdogNotInstalled", "another rollback watchdog")
+			}
+			if artifactConfirmed(a) != tc.ready {
+				t.Fatalf("a rollout sees the wrong outcome: %+v", a.Status)
+			}
+		})
+	}
 }
 
 func TestSwitchletReleaseGates(t *testing.T) {
@@ -471,6 +558,13 @@ func TestRolloutOfASwitchletRelease(t *testing.T) {
 	if _, err := (&ArtifactRolloutReconciler{}).input(t.Context(), ro); err == nil || !strings.Contains(err.Error(), api.SwitchConfigNamespace) {
 		t.Fatalf("a rollout where no switch reads: %v", err)
 	}
+	ro.Spec.Template.Watchdog = &api.ArtifactSwitchletRelease{SHA256: strings.Repeat("d", 64)}
+	if _, err := (&ArtifactRolloutReconciler{}).input(t.Context(), ro); !errors.Is(err, reconcile.TerminalError(nil)) || !strings.Contains(err.Error(), "--allow-watchdog-upgrades") {
+		t.Fatalf("a rollout of a watchdog without the flag: %v", err)
+	}
+	if got := desiredArtifactSpec(ro, "leaf"); got.Watchdog == nil || got.Watchdog.SHA256 != ro.Spec.Template.Watchdog.SHA256 {
+		t.Fatalf("the rollout drops the watchdog: %+v", got)
+	}
 }
 
 // The admission policy lists every status field a switch may not write.
@@ -482,7 +576,7 @@ func TestSwitchArtifactPolicyCoversTheStatus(t *testing.T) {
 	st := reflect.TypeFor[api.SwitchArtifactStatus]()
 	for i := range st.NumField() {
 		name, _, _ := strings.Cut(st.Field(i).Tag.Get("json"), ",")
-		if listed := strings.Contains(string(policy), "oldObject.?status.?"+name+".orValue("); listed != (name != "switchlet") {
+		if listed := strings.Contains(string(policy), "oldObject.?status.?"+name+".orValue("); listed != (name != "switchlet" && name != "watchdog") {
 			t.Errorf("status.%s: in the policy %t", name, listed)
 		}
 	}

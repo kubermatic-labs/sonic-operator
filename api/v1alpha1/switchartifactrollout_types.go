@@ -71,6 +71,11 @@ type SwitchArtifactTemplateSpec struct {
 	// switch.
 	// +required
 	Switchlet *ArtifactSwitchletRelease `json:"switchlet"`
+	// Watchdog declares a release of the rollback watchdog. Each switch replaces
+	// it before its switchlet. The manager must run with
+	// --allow-watchdog-upgrades.
+	// +optional
+	Watchdog *ArtifactSwitchletRelease `json:"watchdog,omitempty"`
 	// +kubebuilder:default=Observe
 	// +kubebuilder:validation:Enum=Observe;Manage
 	ManagementPolicy string `json:"managementPolicy,omitempty"`

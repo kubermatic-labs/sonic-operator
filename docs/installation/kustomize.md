@@ -40,6 +40,7 @@ Left off on purpose:
 | Flag | Why it is off |
 | --- | --- |
 | `--allow-switchlet-upgrades` | Lets a `SwitchArtifact` replace the switchlet of a switch. Whoever may create one then decides which program runs as root there. See [Switchlet upgrade](/site-artifacts#switchlet-upgrade). |
+| `--allow-watchdog-upgrades` | Lets a `SwitchArtifact` replace the rollback watchdog, too. |
 | `--switchlet-write-ceiling` | The default is `base,network`. Add `traffic-policy`, `redundancy` or `host` in your overlay before you install switches that need ACLs, QoS and buffers, MLAG and EVPN/VXLAN, or management and system settings, or `breakout` for [port breakouts on running switches](../usage/switchlet.md#port-breakouts). It is written at the installation of a switch. |
 | `--switchlet-commands` | Installs switchlets that run the requests of their `SwitchCommand`, which `kubectl sonic show`, `diff`, `run`, `release`, `claim` and `reboot` need. Decide first [who may run commands](/usage/switchcommand#who-may-run-commands). |
 | `--switchconfig-staged-rollout`, `--enable-intent-compiler` | [Fabric-wide rollout](/usage/staged-rollout) and the [tenant intent layer](/usage/intent). |
@@ -221,8 +222,8 @@ Take these out of your manifests and overlays before you apply a new version:
   no change for this.
 - The manager flags `--enable-switchlet-delivery`, `--deliver-switchconfig`,
   `--switchconfig-ownership`, `--switchconfig-recovery-on-switch` and
-  `--allow-*` other than `--allow-switchlet-upgrades`. The manager does not start
-  with a flag it does not know. What the switchlet may write is set with
+  `--allow-*` other than `--allow-switchlet-upgrades` and
+  `--allow-watchdog-upgrades`. The manager does not start with a flag it does not know. What the switchlet may write is set with
   `--switchlet-write-ceiling`.
 
 ### The removed kind SwitchCredentials

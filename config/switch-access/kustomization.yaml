@@ -3,8 +3,8 @@
 # ServiceAccount; the switch group's CSR create for renewal and the
 # admission policies that confine what a switch may write (switch_policy.yaml:
 # only its own renewal request, on its Lease only what the switchlet writes,
-# and on its SwitchArtifact only status.switchlet); and the flow
-# schema and priority level that cap API load from switches. Apply it after
+# and on its SwitchArtifact only status.switchlet and status.watchdog); and the
+# flow schema and priority level that cap API load from switches. Apply it after
 # config/switchconfig, which creates the sonic-switches namespace, and
 # config/enrollment, which creates sonic-enrollment, next to config/default:
 #
