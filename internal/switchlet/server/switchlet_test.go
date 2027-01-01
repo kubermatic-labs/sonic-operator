@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
@@ -218,11 +219,22 @@ func (e *switchletEnv) setSpec(spec api.SwitchConfigSpec) int64 {
 		}
 		return sc.Generation
 	}
-	sc.Spec = spec
-	if err := e.admin.Update(e.t.Context(), sc); err != nil {
+	return e.updateSwitchConfig(func(sc *api.SwitchConfig) { sc.Spec = spec }).Generation
+}
+
+// updateSwitchConfig changes the SwitchConfig. The running switchlet writes its
+// status at any time, so a Conflict is retried on the current object.
+func (e *switchletEnv) updateSwitchConfig(change func(*api.SwitchConfig)) *api.SwitchConfig {
+	e.t.Helper()
+	var sc *api.SwitchConfig
+	if err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		sc = e.switchConfig()
+		change(sc)
+		return e.admin.Update(e.t.Context(), sc)
+	}); err != nil {
 		e.t.Fatal(err)
 	}
-	return sc.Generation
+	return sc
 }
 
 func eventually(t *testing.T, what string, f func() bool) {
@@ -499,11 +511,9 @@ func TestSwitchletOwnershipUnknownUntilConfirmed(t *testing.T) {
 
 	// The operator confirms generation 2. The generation does not change,
 	// yet the confirmation reaches the switchlet, which records the claims.
-	sc := e.switchConfig()
-	sc.Annotations = map[string]string{switchlet.ConfirmOwnershipAnnotation: fmt.Sprint(gen2)}
-	if err := e.admin.Update(ctx, sc); err != nil {
-		t.Fatal(err)
-	}
+	e.updateSwitchConfig(func(sc *api.SwitchConfig) {
+		sc.Annotations = map[string]string{switchlet.ConfirmOwnershipAnnotation: fmt.Sprint(gen2)}
+	})
 	eventually(t, "confirmation recorded", func() bool {
 		r, err := (&ownershipStore{path: path}).load()
 		return err == nil && r != nil && configured(gen2, switchlet.ReasonApplied)
@@ -565,11 +575,9 @@ func TestSwitchletOwnershipConfirmationRolledBack(t *testing.T) {
 	e.backend.mu.Lock()
 	e.backend.failOwn = red
 	e.backend.mu.Unlock()
-	sc := e.switchConfig()
-	sc.Annotations = map[string]string{switchlet.ConfirmOwnershipAnnotation: fmt.Sprint(gen2)}
-	if err := e.admin.Update(ctx, sc); err != nil {
-		t.Fatal(err)
-	}
+	sc := e.updateSwitchConfig(func(sc *api.SwitchConfig) {
+		sc.Annotations = map[string]string{switchlet.ConfirmOwnershipAnnotation: fmt.Sprint(gen2)}
+	})
 	eventually(t, "the confirmation rolled back", func() bool {
 		st, err := e.server.transactions.Status(ctx)
 		return err == nil && st.Entry == nil && st.Failed != nil && st.Failed.Generation.UID == string(sc.UID) && st.Failed.Generation.Number == gen2
