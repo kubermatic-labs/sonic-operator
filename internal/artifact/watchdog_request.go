@@ -24,6 +24,10 @@ const (
 	// is in no journal.
 	WatchdogOtherImage = "OtherImage"
 
+	// WatchdogJournalFile is the journal of the upgrade. The ZTP script reads the
+	// fields "phase", "reason", "released", "image", "imageName" and "kept".
+	WatchdogJournalFile = StateDir + "/" + watchdogDir + "/journal.json"
+
 	watchdogUpgradePath = "/watchdog/upgrade"
 )
 

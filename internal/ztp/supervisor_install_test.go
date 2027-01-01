@@ -205,3 +205,169 @@ func TestGeneratedScriptKeepsAnUpgradedSwitchletWithCommands(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 }
+
+// image is the running SONiC image in the journal of the watchdog, and
+// keptWatchdog a version that an upgrade confirmed in it.
+func (h *ztpHost) image() string { return `"image":"` + h.imageDigest() + `"` }
+func (h *ztpHost) imageDigest() string {
+	return strings.TrimPrefix(digestOf(h.read("etc/sonic/sonic_version.yml")), "sha256:")
+}
+func (h *ztpHost) keptWatchdog(program string) string {
+	return `"kept":{"` + h.imageDigest() + `":"` + strings.TrimPrefix(digestOf(program), "sha256:") + `"}`
+}
+
+const testWatchdogJournal = "host/sonic-operator-artifacts/watchdog/journal.json"
+
+// Another run neither undoes an upgrade of the watchdog nor gets into one.
+func TestGeneratedScriptKeepsAnUpgradedWatchdog(t *testing.T) {
+	h := newSupervisedHost(t)
+	if out, err := h.run(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	upgraded := "#!/bin/sh\necho upgraded watchdog\n"
+	kept := h.keptWatchdog(upgraded)
+	h.write(testWatchdogPath, upgraded, 0o755)
+	h.upgraded("Confirmed")
+	switchlet := h.read(testSwitchletPath)
+	for _, phase := range []string{"Confirmed", "RolledBack"} {
+		h.write(testWatchdogJournal, `{"phase":"`+phase+`","released":true,`+kept+`}`, 0o600)
+		h.setArtifacts("v2")
+		h.addSupervisor()
+		out, err := h.run()
+		if err != nil || !strings.Contains(out, "keeping the rollback watchdog") || h.read(testWatchdogPath) != upgraded {
+			t.Fatalf("%s: the upgraded watchdog was not kept: %v: %s", phase, err, out)
+		}
+		if h.read(testSwitchletPath) != switchlet {
+			t.Error("the upgraded switchlet was not kept")
+		}
+	}
+	// Neither in the middle of an upgrade nor with an unknown state.
+	for journal, want := range map[string]string{
+		`{"phase":"Proving",` + h.image() + `,` + kept + `}`:   "upgrade of the rollback watchdog is still in flight",
+		`{"phase":"Confirmed",` + h.image() + `,` + kept + `}`: "upgrade of the rollback watchdog is still in flight", // It holds the reservation.
+		`{"phase":"Proving",` + kept + `}`:                     "cannot be read",                                      // No image.
+		"not json":                                             "cannot be read",
+	} {
+		h.write(testWatchdogJournal, journal, 0o600)
+		h.setArtifacts("v3")
+		if out, err := h.run(); err == nil || !strings.Contains(out, want) || h.read(testWatchdogPath) != upgraded || h.read(testSwitchletPath) != switchlet {
+			t.Fatalf("%s: %v: %s", journal, err, out)
+		}
+	}
+	// Changed by hand since: neither kept nor overwritten.
+	h.write(testWatchdogJournal, `{"phase":"Confirmed","released":true,`+kept+`}`, 0o600)
+	h.write(testWatchdogPath, "foreign", 0o755)
+	if out, err := h.run(); err == nil || !strings.Contains(out, "was not installed by this script") || h.read(testWatchdogPath) != "foreign" {
+		t.Fatalf("%v: %s", err, out)
+	}
+	// Another SONiC image has the version of its own installation, or none.
+	for _, installed := range []string{h.artifact("sonic-operator-host-recovery", "v1"), ""} {
+		if h.write(testWatchdogPath, installed, 0o755); installed == "" {
+			if err := os.Remove(h.path(testWatchdogPath)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if out, err := h.run(); err != nil || h.read(testWatchdogPath) != h.watchdog {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+}
+
+// A watchdog that an upgrade confirmed may be older than the switchlet of the
+// script and not know its table groups. It stays only if the switchlet does.
+func TestGeneratedScriptReplacesTheWatchdogWithTheSwitchlet(t *testing.T) {
+	h := newSupervisedHost(t)
+	if out, err := h.run(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	upgraded := "#!/bin/sh\necho upgraded watchdog\n"
+	h.write(testWatchdogPath, upgraded, 0o755)
+	h.write(testWatchdogJournal, `{"phase":"Confirmed","released":true,`+h.keptWatchdog(upgraded)+`}`, 0o600)
+	// The switchlet of the script is installed already: neither changes.
+	if out, err := h.run(); err != nil || !strings.Contains(out, "keeping the rollback watchdog") || h.read(testWatchdogPath) != upgraded {
+		t.Fatalf("%v: %s", err, out)
+	}
+	h.setArtifacts("v2")
+	h.addSupervisor()
+	out, err := h.run()
+	if err != nil || h.read(testSwitchletPath) != h.switchlet || h.read(testWatchdogPath) != h.watchdog {
+		t.Fatalf("a new switchlet runs next to the kept watchdog: %v: %s", err, out)
+	}
+	if !strings.Contains(out, "replacing the rollback watchdog") {
+		t.Errorf("the script does not say so: %s", out)
+	}
+	// A file that was changed by hand is still refused.
+	h.write(testWatchdogPath, "foreign", 0o755)
+	h.setArtifacts("v3")
+	h.addSupervisor()
+	switchlet := h.read(testSwitchletPath)
+	if out, err := h.run(); err == nil || !strings.Contains(out, "was not installed by this script") || h.read(testWatchdogPath) != "foreign" || h.read(testSwitchletPath) != switchlet {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+// /host is common to the SONiC images. An upgrade that began in another one is
+// not waited for: the script names the image to boot, and installs nothing.
+func TestGeneratedScriptNamesTheImageOfAnOpenWatchdogUpgrade(t *testing.T) {
+	other := strings.Repeat("a", 64)
+	for name, want := range map[string]string{`"imageName":"SONiC-OS-202511.7"`: "(SONiC-OS-202511.7)", `"imageName":"$(reboot)"`: "(unknown)"} {
+		for _, phase := range []string{"Installing", "Proving", "RollingBack", "Confirmed", `RolledBack","reason":"ProofFailed`, "Unknown"} {
+			h := newSupervisedHost(t)
+			h.write(testWatchdogJournal, `{"phase":"`+phase+`","image":"`+other+`",`+name+`}`, 0o600)
+			out, err := h.run()
+			if err == nil || !strings.Contains(out, want) || !strings.Contains(out, "only that image can end it: boot it") || !strings.Contains(out, "ONIE") {
+				t.Fatalf("%s: %v: %s", phase, err, out)
+			}
+			if !h.missing(testWatchdogPath) || !h.missing(testSwitchletPath) {
+				t.Errorf("%s: something was installed", phase)
+			}
+		}
+	}
+	// Without a supervisor nobody ends it here.
+	h := newZTPHost(t)
+	h.write(testWatchdogJournal, `{"phase":"Staged","image":"`+other+`","imageName":"SONiC-OS-one"}`, 0o600)
+	if out, err := h.run(); err == nil || !strings.Contains(out, "(SONiC-OS-one)") || !h.missing(testWatchdogPath) {
+		t.Fatalf("%v: %s", err, out)
+	}
+	// Once it ended, what it confirmed there says nothing about the file here.
+	h = newSupervisedHost(t)
+	foreign := "#!/bin/sh\necho confirmed elsewhere\n"
+	h.write(testWatchdogPath, foreign, 0o755)
+	h.write(testWatchdogJournal, `{"phase":"Confirmed","released":true,"image":"`+other+`","kept":{"`+other+`":"`+strings.TrimPrefix(digestOf(foreign), "sha256:")+`"}}`, 0o600)
+	if out, err := h.run(); err == nil || !strings.Contains(out, "was not installed by this script") || h.read(testWatchdogPath) != foreign {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if err := os.Remove(h.path(testWatchdogPath)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := h.run(); err != nil || h.read(testWatchdogPath) != h.watchdog {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+// An upgrade of another image that installed nothing does not stop the script: the
+// supervisor that it installs ends the upgrade.
+func TestGeneratedScriptGoesOnIfTheOtherImageInstalledNothing(t *testing.T) {
+	for _, phase := range []string{"Staged", "Rehearsing", "Rehearsed", "Conflict", `RolledBack","reason":"NotStarted`} {
+		h := newSupervisedHost(t)
+		journal := `{"phase":"` + phase + `","image":"` + strings.Repeat("a", 64) + `"}`
+		h.write(testWatchdogJournal, journal, 0o600)
+		if out, err := h.run(); err != nil || h.read(testWatchdogPath) != h.watchdog || h.read(testSwitchletPath) != h.switchlet {
+			t.Fatalf("%s: %v: %s", phase, err, out)
+		}
+		if h.read(testWatchdogJournal) != journal {
+			t.Errorf("%s: the script changed the journal of the supervisor", phase)
+		}
+	}
+}
+
+// An upgrade that starts while the script runs is waited for as well.
+func TestGeneratedScriptWaitsForAWatchdogUpgrade(t *testing.T) {
+	h := newSupervisedHost(t)
+	h.edit = func(script string) string {
+		return strings.Replace(script, "\nso_watchdog so_install\n", "\nmkdir -p "+h.path("host/sonic-operator-artifacts/watchdog")+"\necho '{\"phase\":\"Staged\","+h.image()+"}' >"+h.path(testWatchdogJournal)+"\nso_watchdog so_install\n", 1)
+	}
+	if out, err := h.run(); err == nil || !strings.Contains(out, "an upgrade is still in flight") || !h.missing(testWatchdogPath) {
+		t.Fatalf("%v: %s", err, out)
+	}
+}

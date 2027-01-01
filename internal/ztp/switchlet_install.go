@@ -127,6 +127,8 @@ type generatedInstallData struct {
 	Supervisor *generatedSupervisor
 	// SupervisorJournal is read whether or not this run installs one.
 	SupervisorJournal string
+	// WatchdogUpgradeJournal is the supervisor's, for the watchdog.
+	WatchdogUpgradeJournal string
 }
 
 // generatedSupervisor is the artifact supervisor of the script.
@@ -207,13 +209,14 @@ func switchletInstallData(sw *networkingv1alpha1.Switch, install *SwitchletInsta
 		}
 	}
 	return &generatedInstallData{
-		Supervisor:        supervisor,
-		SupervisorJournal: artifact.StateDir + "/journal.json",
-		Serial:            sw.Spec.SerialNumber,
-		Switchlet:         newGeneratedArtifact(install.Switchlet, switchletBinary, "sonic-operator-switchlet"),
-		Watchdog:          newGeneratedArtifact(install.Watchdog, host.RecoveryBinaryFile, "sonic-operator-host-recovery"),
-		Profiles:          known,
-		NeedsProfile:      c.Allows(ceiling.Host),
+		Supervisor:             supervisor,
+		SupervisorJournal:      artifact.StateDir + "/journal.json",
+		WatchdogUpgradeJournal: artifact.WatchdogJournalFile,
+		Serial:                 sw.Spec.SerialNumber,
+		Switchlet:              newGeneratedArtifact(install.Switchlet, switchletBinary, "sonic-operator-switchlet"),
+		Watchdog:               newGeneratedArtifact(install.Watchdog, host.RecoveryBinaryFile, "sonic-operator-host-recovery"),
+		Profiles:               known,
+		NeedsProfile:           c.Allows(ceiling.Host),
 		JournalDirs: []string{cfg.JournalDir, cfg.NetworkJournalDir,
 			cfg.TransactionJournalDir, artifact.OwnershipDir, switchletHostUnitDir, switchletCredentialsDir},
 		TxnJournal:    cfg.TransactionJournalDir,

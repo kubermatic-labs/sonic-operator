@@ -210,6 +210,7 @@ func (e *Engine) imageName() string {
 // replaced the installed file. Installing is saved, and synced, before the first
 // write to it (installWatchdogLocked), so every phase before it says so. What the
 // journal does not say for certain counts as installed.
+// The ZTP script (so_watchdog_state) decides the same.
 func (j *watchdogJournal) nothingInstalled() bool {
 	switch j.Phase {
 	case watchdogStaged, watchdogRehearsing, watchdogRehearsed, watchdogConflict:
