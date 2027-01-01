@@ -100,7 +100,7 @@ Status fields:
 | Resource | Purpose | Documentation |
 | --- | --- | --- |
 | `SwitchCommand` | One command for one switch, and its result. Written by `kubectl sonic` | [Operator commands](/usage/switchcommand) |
-| `SwitchArtifact` | The switchlet version that one switch runs | [Switchlet upgrade](/site-artifacts#switchlet-upgrade) |
+| `SwitchArtifact` | The switchlet version that one switch runs, and optionally its rollback watchdog | [Switchlet upgrade](/site-artifacts#switchlet-upgrade) |
 | `SwitchArtifactRollout` | The switchlet version of many switches, released in batches | [Fleet rollout](/site-artifacts#fleet-rollout) |
 
 ## Compiled resources

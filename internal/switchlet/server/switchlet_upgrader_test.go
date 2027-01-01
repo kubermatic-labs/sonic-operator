@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -80,5 +81,33 @@ func TestRunningDigestIsTheProcess(t *testing.T) {
 	sum := sha256.Sum256(data)
 	if got, err := runningDigest(); err != nil || got != hex.EncodeToString(sum[:]) {
 		t.Fatalf("%s %v", got, err)
+	}
+}
+
+// An older supervisor is one that cannot replace the watchdog, not a failure.
+func TestSupervisorUpgraderWatchdog(t *testing.T) {
+	var asked artifact.WatchdogRequest
+	var answer error
+	u := &supervisorUpgrader{watchdog: func(_ context.Context, r artifact.WatchdogRequest) (*artifact.WatchdogState, error) {
+		asked = r
+		return &artifact.WatchdogState{Enabled: true, Installed: "i", Owner: "o", Generation: 2, SHA256: "s", Phase: "p", Reason: "r", Detail: "d", Settled: true, Final: true}, answer
+	}}
+	if switchlet.WatchdogOtherImage != artifact.WatchdogOtherImage {
+		t.Error("the switchlet does not know the reason of the supervisor")
+	}
+	want := switchlet.WatchdogState{Enabled: true, Installed: "i", Owner: "o", Generation: 2, SHA256: "s", Phase: "p", Reason: "r", Detail: "d", Settled: true, Final: true}
+	if s, err := u.WatchdogState(t.Context()); err != nil || *s != want || asked != (artifact.WatchdogRequest{}) {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if s, err := u.InstallWatchdog(t.Context(), switchlet.UpgradeRequest{Owner: "o", Target: "t", Generation: 2, SHA256: "s"}); err != nil || *s != want || asked != (artifact.WatchdogRequest{Owner: "o", Target: "t", Generation: 2, SHA256: "s"}) {
+		t.Fatalf("%+v %+v %v", s, asked, err)
+	}
+	answer = artifact.ErrUnsupportedRequest
+	if s, err := u.WatchdogState(t.Context()); err != nil || *s != (switchlet.WatchdogState{Settled: true}) {
+		t.Fatalf("%+v %v", s, err)
+	}
+	answer = errors.New("damaged")
+	if _, err := u.WatchdogState(t.Context()); err == nil {
+		t.Fatal("a refusal was taken for an older supervisor")
 	}
 }

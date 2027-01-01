@@ -31,6 +31,8 @@ import (
 // write is refused when the object was changed or deleted in between, and the
 // manager keeps a deleted object, and with it the spine and MLAG gate, until
 // the report is settled. So no upgrade starts that the manager does not see.
+//
+// A release may declare a rollback watchdog as well: upgrade_watchdog.go.
 
 // Reasons of status.switchlet that the switchlet itself reports.
 const (
@@ -87,6 +89,10 @@ type Upgrader interface {
 	Install(ctx context.Context, r UpgradeRequest) (*UpgradeState, error)
 	// Running is the SHA-256 digest of the executable of this process.
 	Running() (string, error)
+	// WatchdogState and InstallWatchdog are State and Install for the rollback
+	// watchdog. A supervisor that cannot replace it is not Enabled.
+	WatchdogState(ctx context.Context) (*WatchdogState, error)
+	InstallWatchdog(ctx context.Context, r UpgradeRequest) (*WatchdogState, error)
 }
 
 type upgradeRunner struct {
@@ -94,7 +100,9 @@ type upgradeRunner struct {
 	wake     chan struct{}
 	// enabled is what the supervisor said last.
 	enabled atomic.Bool
-	noted   string
+	// watchdog is the same for the rollback watchdog.
+	watchdog atomic.Bool
+	noted    string
 }
 
 func (s *Switchlet) newUpgradeRunner() error {
@@ -204,12 +212,19 @@ func (s *Switchlet) SyncUpgrade(ctx context.Context) time.Duration {
 	if s.upgrades.enabled.Swap(st.Enabled) != st.Enabled {
 		s.poke() // The capability in SwitchConfig status changed.
 	}
+	wd, wdErr := s.syncWatchdogState(ctx)
 	if !s.upgrades.informer.HasSynced() {
 		return time.Second
 	}
 	a := s.currentArtifact()
 	if a == nil || a.Spec.Switchlet == nil || !st.Enabled {
 		return 0
+	}
+	if wdErr == nil {
+		if wd.Owner == string(a.UID) && !wd.Settled {
+			return s.reportWatchdogInFlight(ctx, a, wd)
+		}
+		s.refreshWatchdog(ctx, a, wd)
 	}
 	mine := st.Owner == string(a.UID)
 	if mine && !st.Settled {
@@ -230,19 +245,19 @@ func (s *Switchlet) SyncUpgrade(ctx context.Context) time.Duration {
 		}
 	}
 	if !s.upgradeWanted(a) {
-		return s.withdrawUpgrade(ctx, a)
+		return s.withdrawUpgrade(ctx, a, wd, wdErr)
 	}
 	if cur := a.Status.Switchlet; cur != nil && cur.Generation == a.Generation && cur.Final {
 		// Decided before, by a switch that lost its journal since. A
 		// generation is carried out once, but what runs now is reported.
 		return s.reportUpgrade(ctx, a, *cur, 0)
 	}
-	return s.startUpgrade(ctx, a, st, attempt)
+	return s.startUpgrade(ctx, a, st, attempt, func() (bool, time.Duration) { return s.syncWatchdog(ctx, a, wd, wdErr) })
 }
 
 // withdrawUpgrade reports that a released generation, or one that was being
 // prepared, is not installed.
-func (s *Switchlet) withdrawUpgrade(ctx context.Context, a *api.SwitchArtifact) time.Duration {
+func (s *Switchlet) withdrawUpgrade(ctx context.Context, a *api.SwitchArtifact, wd *WatchdogState, wdErr error) time.Duration {
 	gen, cur := a.Status.ReleasedGeneration, a.Status.Switchlet
 	preparing := cur != nil && cur.Phase == api.ArtifactSwitchletPreparing
 	switch {
@@ -251,8 +266,16 @@ func (s *Switchlet) withdrawUpgrade(ctx context.Context, a *api.SwitchArtifact) 
 	case a.DeletionTimestamp == nil || gen == 0 || (cur != nil && cur.Generation == gen):
 		return 0
 	}
-	return s.reportUpgrade(ctx, a, api.ArtifactSwitchletStatus{Generation: gen, SHA256: reportedSHA(a, gen), Phase: api.ArtifactSwitchletWithdrawn,
-		Message: "the release was withdrawn before anything of it was installed"}, 0)
+	report := api.ArtifactSwitchletStatus{Generation: gen, SHA256: reportedSHA(a, gen), Phase: api.ArtifactSwitchletWithdrawn}
+	watchdog, message, known := withdrawnWatchdog(a, gen, wd, wdErr)
+	if !known {
+		s.noteUpgrade("generation %d is withdrawn; what became of its rollback watchdog is not known yet: %v", gen, wdErr)
+		return retryBackoff
+	}
+	if report.Message = message; watchdog == nil {
+		return s.reportUpgrade(ctx, a, report, 0)
+	}
+	return s.reportBoth(ctx, a, report, watchdog, 0)
 }
 
 func reportedSHA(a *api.SwitchArtifact, gen int64) string {
@@ -262,7 +285,7 @@ func reportedSHA(a *api.SwitchArtifact, gen int64) string {
 	return a.Spec.Switchlet.SHA256
 }
 
-func (s *Switchlet) startUpgrade(ctx context.Context, a *api.SwitchArtifact, st *UpgradeState, attempt int32) time.Duration {
+func (s *Switchlet) startUpgrade(ctx context.Context, a *api.SwitchArtifact, st *UpgradeState, attempt int32, watchdog func() (done bool, after time.Duration)) time.Duration {
 	want := a.Spec.Switchlet
 	report := api.ArtifactSwitchletStatus{Generation: a.Generation, SHA256: want.SHA256, Phase: api.ArtifactSwitchletPreparing, Attempt: attempt}
 	if !st.Settled {
@@ -274,10 +297,8 @@ func (s *Switchlet) startUpgrade(ctx context.Context, a *api.SwitchArtifact, st 
 		s.noteUpgrade("%v", err)
 		return retryBackoff
 	}
-	if running == want.SHA256 {
-		report.Phase, report.Reason, report.Final, report.Attempt = api.ArtifactPhaseConfirmed, UpgradeReasonAlreadyRunning, true, 0
-		report.Message = "the switch already runs this switchlet; nothing was installed"
-		return s.reportUpgrade(ctx, a, report, 0)
+	if running == want.SHA256 && a.Spec.Watchdog == nil {
+		return s.alreadyRunning(ctx, a, report)
 	}
 	// The claim: see the top of this file.
 	if cur := a.Status.Switchlet; cur == nil || cur.Generation != a.Generation || cur.Phase != api.ArtifactSwitchletPreparing || cur.Attempt != attempt {
@@ -294,6 +315,16 @@ func (s *Switchlet) startUpgrade(ctx context.Context, a *api.SwitchArtifact, st 
 			s.noteUpgrade("not started, the report could not be written: %v", err)
 			return retryBackoff
 		}
+		claim := report
+		a.Status.Switchlet = &claim
+	}
+	if a.Spec.Watchdog != nil {
+		if done, after := watchdog(); !done {
+			return after
+		}
+		if running == want.SHA256 {
+			return s.alreadyRunning(ctx, a, report)
+		}
 	}
 	failed := func(reason string, err error) time.Duration {
 		s.noteUpgrade("generation %d is not installed yet: %v", a.Generation, err)
@@ -307,13 +338,12 @@ func (s *Switchlet) startUpgrade(ctx context.Context, a *api.SwitchArtifact, st 
 		}
 		return failed(UpgradeReasonDownloadFailed, err)
 	}
-	// The download takes a while: the release must still stand.
-	cur, err := s.readArtifact(ctx, a.UID)
+	cur, stands, err := s.releaseStands(ctx, a)
 	if err != nil {
 		s.noteUpgrade("not started: %v", err)
 		return retryBackoff
 	}
-	if claim := cur.Status.Switchlet; cur.Generation != a.Generation || !s.upgradeWanted(cur) || claim == nil || claim.Generation != a.Generation || claim.Phase != api.ArtifactSwitchletPreparing {
+	if !stands {
 		return time.Second
 	}
 	next, err := s.cfg.Upgrader.Install(ctx, UpgradeRequest{Owner: string(a.UID), Target: s.cfg.Name, Generation: a.Generation, SHA256: want.SHA256})
@@ -322,6 +352,23 @@ func (s *Switchlet) startUpgrade(ctx context.Context, a *api.SwitchArtifact, st 
 	}
 	s.noteUpgrade("generation %d is staged; the supervisor installs it and restarts the switchlet", a.Generation)
 	return s.reportUpgrade(ctx, cur, stateReport(next), s.cfg.UpgradePoll)
+}
+
+func (s *Switchlet) alreadyRunning(ctx context.Context, a *api.SwitchArtifact, r api.ArtifactSwitchletStatus) time.Duration {
+	r.Phase, r.Reason, r.Final, r.Attempt = api.ArtifactPhaseConfirmed, UpgradeReasonAlreadyRunning, true, 0
+	r.Message = "the switch already runs this switchlet; it was not replaced"
+	return s.reportUpgrade(ctx, a, r, 0)
+}
+
+// releaseStands reads a again: a download takes a while, and the release must
+// still stand and be claimed.
+func (s *Switchlet) releaseStands(ctx context.Context, a *api.SwitchArtifact) (*api.SwitchArtifact, bool, error) {
+	cur, err := s.readArtifact(ctx, a.UID)
+	if err != nil {
+		return nil, false, err
+	}
+	claim := cur.Status.Switchlet
+	return cur, cur.Generation == a.Generation && s.upgradeWanted(cur) && claim != nil && claim.Generation == a.Generation && claim.Phase == api.ArtifactSwitchletPreparing, nil
 }
 
 func stateReport(st *UpgradeState) api.ArtifactSwitchletStatus {
@@ -353,7 +400,7 @@ func (s *Switchlet) reportUpgrade(ctx context.Context, a *api.SwitchArtifact, r 
 	if s.upgradeReported(a, r) {
 		return after
 	}
-	if err := s.writeUpgrade(ctx, a.UID, r, nil); err != nil {
+	if err := s.writeUpgrade(ctx, a.UID, &r, nil, nil); err != nil {
 		s.noteUpgrade("writing the SwitchArtifact status: %v", err)
 		return retryBackoff
 	}
@@ -362,9 +409,12 @@ func (s *Switchlet) reportUpgrade(ctx context.Context, a *api.SwitchArtifact, r 
 
 // patchUpgrade writes the claim of a release: only if it still stands.
 func (s *Switchlet) patchUpgrade(ctx context.Context, a *api.SwitchArtifact, r api.ArtifactSwitchletStatus) error {
-	return s.writeUpgrade(ctx, a.UID, r, func(cur *api.SwitchArtifact) error {
+	return s.writeUpgrade(ctx, a.UID, &r, nil, func(cur *api.SwitchArtifact) error {
 		if cur.Generation != a.Generation || !s.upgradeWanted(cur) {
 			return errors.New("the SwitchArtifact was changed or withdrawn")
+		}
+		if done := cur.Status.Switchlet; done != nil && done.Generation == a.Generation && done.Final {
+			return errors.New("the generation has ended already")
 		}
 		return nil
 	})
@@ -384,13 +434,19 @@ func (s *Switchlet) readArtifact(ctx context.Context, uid types.UID) (*api.Switc
 	return cur, nil
 }
 
-// writeUpgrade writes status.switchlet of the SwitchArtifact with uid. Like
-// patchStatus it reads the object first and names its resourceVersion, so
-// that neither a replaced object nor one that check did not see is written.
-func (s *Switchlet) writeUpgrade(ctx context.Context, uid types.UID, r api.ArtifactSwitchletStatus, check func(*api.SwitchArtifact) error) error {
-	r.RunningSHA256, _ = s.cfg.Upgrader.Running()
+// writeUpgrade writes status.switchlet and status.watchdog, or the one that is
+// not nil, of the SwitchArtifact with uid. Like patchStatus it reads the object
+// first and names its resourceVersion, so that neither a replaced object nor one that check did not see is written.
+func (s *Switchlet) writeUpgrade(ctx context.Context, uid types.UID, r *api.ArtifactSwitchletStatus, w *api.ArtifactWatchdogStatus, check func(*api.SwitchArtifact) error) error {
 	// A merge patch keeps what it does not name: every field is named.
-	report := map[string]any{"generation": r.Generation, "sha256": r.SHA256, "phase": r.Phase, "reason": r.Reason, "message": r.Message, "attempt": r.Attempt, "final": r.Final, "runningSHA256": r.RunningSHA256}
+	status := map[string]any{}
+	if r != nil {
+		running, _ := s.cfg.Upgrader.Running()
+		status["switchlet"] = map[string]any{"generation": r.Generation, "sha256": r.SHA256, "phase": r.Phase, "reason": r.Reason, "message": r.Message, "attempt": r.Attempt, "final": r.Final, "runningSHA256": running}
+	}
+	if w != nil {
+		status["watchdog"] = map[string]any{"generation": w.Generation, "sha256": w.SHA256, "phase": w.Phase, "reason": w.Reason, "message": w.Message, "final": w.Final, "installedSHA256": w.InstalledSHA256}
+	}
 	for attempt := 1; ; attempt++ {
 		cur, err := s.readArtifact(ctx, uid)
 		if err != nil {
@@ -401,7 +457,7 @@ func (s *Switchlet) writeUpgrade(ctx context.Context, uid types.UID, r api.Artif
 				return err
 			}
 		}
-		body, err := json.Marshal(map[string]any{"metadata": map[string]any{"uid": uid, "resourceVersion": cur.ResourceVersion}, "status": map[string]any{"switchlet": report}})
+		body, err := json.Marshal(map[string]any{"metadata": map[string]any{"uid": uid, "resourceVersion": cur.ResourceVersion}, "status": status})
 		if err != nil {
 			return err
 		}

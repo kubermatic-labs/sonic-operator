@@ -183,8 +183,8 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `generation` _integer_ | Generation of the SwitchArtifact this report is about. |  |  |
 | `sha256` _string_ | SHA256 of the declared binary. |  | MaxLength: 64 <br /> |
-| `phase` _string_ | Phase is Preparing or a phase of the switch's supervisor: Staged,<br />Rehearsing, Rehearsed, Installing, Proving, Confirmed, RollingBack,<br />RolledBack or Conflict. |  | MaxLength: 64 <br /> |
-| `reason` _string_ | Reason is why the release is not installed, for example DownloadFailed,<br />RehearsalFailed or ProofFailed. |  | MaxLength: 64 <br /> |
+| `phase` _string_ | Phase is Preparing, Withdrawn or a phase of the switch's supervisor:<br />Staged, Rehearsing, Rehearsed, Installing, Proving, Confirmed,<br />RollingBack, RolledBack or Conflict. |  | MaxLength: 64 <br /> |
+| `reason` _string_ | Reason is why the release is not installed, for example DownloadFailed,<br />RehearsalFailed, ProofFailed or OtherImage. |  | MaxLength: 64 <br /> |
 | `message` _string_ |  |  | MaxLength: 1024 <br /> |
 | `final` _boolean_ | Final says that the switch does nothing more for this generation. |  |  |
 | `installedSHA256` _string_ | InstalledSHA256 is the installed watchdog. |  | MaxLength: 64 <br /> |

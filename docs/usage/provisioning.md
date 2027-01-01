@@ -554,7 +554,7 @@ When the script runs again:
   the manager's flags name another version. The script says so. To change it,
   declare a release in the `SwitchArtifact` of the switch.
 - The same holds for a rollback watchdog that an
-  [upgrade](../design/watchdog-upgrade.md) confirmed, as long as the script does
+  [upgrade](../site-artifacts.md#watchdog-upgrade) confirmed, as long as the script does
   not replace the switchlet. If it does, it installs its own watchdog too and says
   so: the confirmed one may be older and not know every table group of the new
   switchlet. If the installed file was
@@ -1174,7 +1174,8 @@ Enrollment flags:
   upgrade](../site-artifacts.md#switchlet-upgrade).
 - `--allow-watchdog-upgrades`: also release `SwitchArtifact` objects that declare
   a version of the rollback watchdog (`spec.watchdog`). Off by default. Needs
-  `--allow-switchlet-upgrades`.
+  `--allow-switchlet-upgrades`. See [Watchdog
+  upgrade](../site-artifacts.md#watchdog-upgrade).
 - `--enable-csr-approver`: run the process as the CSR approver and nothing
   else; see below. It is a separate Deployment (`config/switch-access`), not
   a flag of the manager that runs enrollment.

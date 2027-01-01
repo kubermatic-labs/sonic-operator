@@ -264,7 +264,7 @@ The switchlet's transaction engine talks to the NOS only through a driver interf
 
 ## Lifecycle, upgrades and operations
 
-Everything on the switch ships as a signed, digest-pinned artifact and upgrades the same way. *Not implemented yet:* release images are signed in CI, but nothing on the switch verifies a signature. The generated ZTP script checks the digests of the switchlet, the watchdog and the artifact supervisor it installs, but not a signature. A `SwitchArtifact` upgrades a switchlet with confirm-or-rollback: the switch reads it, checks the digest, and the new version proves itself (see [Switchlet upgrade](../site-artifacts.md#switchlet-upgrade)). The watchdog and the supervisor are upgraded only by running ZTP again.
+Everything on the switch ships as a signed, digest-pinned artifact and upgrades the same way. *Not implemented yet:* release images are signed in CI, but nothing on the switch verifies a signature. The generated ZTP script checks the digests of the switchlet, the watchdog and the artifact supervisor it installs, but not a signature. A `SwitchArtifact` upgrades a switchlet with confirm-or-rollback: the switch reads it, checks the digest, and the new version proves itself (see [Switchlet upgrade](../site-artifacts.md#switchlet-upgrade)). It can declare the watchdog as well, off by default (see [Upgrading the rollback watchdog](watchdog-upgrade.md)); this was not proven on hardware yet. The supervisor is upgraded only by running ZTP again.
 
 - **Artifacts:** the switchlet, the watchdog, drivers and helper containers. Each is installed A/B with confirm-or-rollback, the fork's artifact supervisor made generic and smaller. The watchdog is upgraded separately from the switchlet, never in the same transaction.
 - **Rollout:** a `SwitchArtifact` (or fleet-level rollout object) selects switches by label, with batch size and pause-on-failure. Config generations use the same batching (see Config delivery).
@@ -380,7 +380,7 @@ When this plan was made, the manager's push delivery already sent ports, managem
 
 **Before the first production switch.** Needed for production, but it does not hold up M1 or M2:
 - The provisioning generation in the object names, so that a revoked switch sees no new configuration, with or without a maximum connection age.
-- Watchdog upgrades without running ZTP again.
+- Watchdog upgrades without running ZTP again: [implemented](watchdog-upgrade.md), not proven on hardware yet.
 - Done: a pause that the switch itself enforces ([Pausing a switch](/usage/switch-pause)).
 - Container identities, and with them the removal of `injectControlKubeconfig`. Until then a captured ZTP script can contain a cluster credential if a container asks for one.
 

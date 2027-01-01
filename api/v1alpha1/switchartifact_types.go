@@ -97,13 +97,13 @@ type ArtifactWatchdogStatus struct {
 	// SHA256 of the declared binary.
 	// +kubebuilder:validation:MaxLength=64
 	SHA256 string `json:"sha256"`
-	// Phase is Preparing or a phase of the switch's supervisor: Staged,
-	// Rehearsing, Rehearsed, Installing, Proving, Confirmed, RollingBack,
-	// RolledBack or Conflict.
+	// Phase is Preparing, Withdrawn or a phase of the switch's supervisor:
+	// Staged, Rehearsing, Rehearsed, Installing, Proving, Confirmed,
+	// RollingBack, RolledBack or Conflict.
 	// +kubebuilder:validation:MaxLength=64
 	Phase string `json:"phase"`
 	// Reason is why the release is not installed, for example DownloadFailed,
-	// RehearsalFailed or ProofFailed.
+	// RehearsalFailed, ProofFailed or OtherImage.
 	// +kubebuilder:validation:MaxLength=64
 	// +optional
 	Reason string `json:"reason,omitempty"`

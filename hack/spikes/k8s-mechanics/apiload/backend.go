@@ -140,4 +140,10 @@ func (b *backend) Fetch(context.Context, string, string) error { return errStub 
 func (b *backend) Install(context.Context, switchlet.UpgradeRequest) (*switchlet.UpgradeState, error) {
 	return nil, errStub
 }
+func (b *backend) WatchdogState(context.Context) (*switchlet.WatchdogState, error) {
+	return &switchlet.WatchdogState{Settled: true}, nil
+}
+func (b *backend) InstallWatchdog(context.Context, switchlet.UpgradeRequest) (*switchlet.WatchdogState, error) {
+	return nil, errStub
+}
 func (b *backend) Running() (string, error) { return "load", nil }
