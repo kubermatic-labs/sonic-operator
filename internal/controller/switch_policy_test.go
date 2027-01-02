@@ -50,6 +50,9 @@ var _ = Describe("Switch identity admission policies", Ordered, func() {
 		userB    = api.SwitchIdentityUsername("policy-b", uidB, 1)
 		clientA  client.Client
 		clientB  client.Client
+		// wide is switch A with every permission: only the policies refuse
+		// its writes.
+		wide client.Client
 	)
 
 	newClient := func(user string, groups ...string) client.Client {
@@ -120,6 +123,76 @@ var _ = Describe("Switch identity admission policies", Ordered, func() {
 		return c.Update(ctx, lease)
 	}
 
+	// probes holds one write per policy that only that policy refuses. They
+	// are dry runs: admission decides on them as on any write, and nothing is
+	// stored.
+	probeLease := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "policy-in-force", Namespace: api.SwitchConfigNamespace}}
+	probes := map[string]func() error{
+		"sonic-operator-switch-lease": func() error {
+			l := probeLease.DeepCopy()
+			l.Finalizers = []string{"example.com/hold"}
+			return wide.Update(ctx, l, client.DryRunAll)
+		},
+		"sonic-operator-switch-csr": func() error {
+			return clientA.Create(ctx, csr(enrollment.RenewalCSRName("policy-b"), userA, certificatesv1.KubeAPIServerClientSignerName), client.DryRunAll)
+		},
+		"sonic-operator-switch-artifact": func() error {
+			return wide.Create(ctx, &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Name: "policy-in-force", Namespace: api.SwitchConfigNamespace},
+				Spec: api.SwitchArtifactSpec{SwitchName: "policy-in-force", ManagementPolicy: "Manage", Switchlet: &api.ArtifactSwitchletRelease{URL: "https://releases.example/s", SHA256: strings.Repeat("b", 64)}}}, client.DryRunAll)
+		},
+	}
+	// applyPolicies applies switch_policy.yaml once and waits until every
+	// policy in it is in force: kube-apiserver picks up each one on its own,
+	// some time after its creation. Every spec that needs the policies calls
+	// it, so that each also runs alone (-ginkgo.focus).
+	applyPolicies := func() {
+		GinkgoHelper()
+		if len(policies) > 0 {
+			return
+		}
+		data, err := os.ReadFile(filepath.Join("..", "..", "config", "switch-access", "switch_policy.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		names := map[string]bool{}
+		for _, part := range strings.Split(string(data), "\n---") {
+			kind := &metav1.TypeMeta{}
+			Expect(yaml.Unmarshal([]byte(part), kind)).To(Succeed())
+			switch kind.Kind {
+			case "ValidatingAdmissionPolicy":
+				p := &admissionregistrationv1.ValidatingAdmissionPolicy{}
+				Expect(yaml.UnmarshalStrict([]byte(part), p)).To(Succeed())
+				Expect(p.Spec.FailurePolicy).To(HaveValue(Equal(admissionregistrationv1.Fail)))
+				Expect(k8sClient.Create(ctx, p)).To(Succeed())
+				policies = append(policies, p)
+				names[p.Name] = true
+			case "ValidatingAdmissionPolicyBinding":
+				b := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
+				Expect(yaml.UnmarshalStrict([]byte(part), b)).To(Succeed())
+				Expect(b.Spec.ValidationActions).To(ConsistOf(admissionregistrationv1.Deny))
+				Expect(b.Spec.MatchResources).To(BeNil(), "the binding applies cluster-wide")
+				Expect(k8sClient.Create(ctx, b)).To(Succeed())
+				policies = append(policies, b)
+			default:
+				Fail("unexpected object in switch_policy.yaml: " + kind.Kind)
+			}
+		}
+		for name := range names {
+			Expect(probes).To(HaveKey(name), "every policy needs a probe, to wait until it is in force")
+		}
+		for name, probe := range probes {
+			Expect(names).To(HaveKey(name))
+			Eventually(func() error {
+				err := probe()
+				if err == nil {
+					return fmt.Errorf("the policy %s is not in force yet", name)
+				}
+				if !refusedBy(name)(err) {
+					return err
+				}
+				return nil
+			}, 30*time.Second).Should(Succeed())
+		}
+	}
+
 	BeforeAll(func() {
 		Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: api.SwitchConfigNamespace}}))).To(Succeed())
 		// The switch group's CSR create as shipped (under another name, so
@@ -146,6 +219,8 @@ var _ = Describe("Switch identity admission policies", Ordered, func() {
 		}
 		clientA = newClient(userA, api.SwitchIdentityGroup)
 		clientB = newClient(userB, api.SwitchIdentityGroup)
+		wide = newClient(userA, api.SwitchIdentityGroup, "system:masters")
+		create(probeLease)
 	})
 
 	AfterAll(func() {
@@ -155,11 +230,9 @@ var _ = Describe("Switch identity admission policies", Ordered, func() {
 		// Wait until the policies are out of force, so that no other
 		// container sees them.
 		if len(policies) > 0 {
-			Eventually(func() error {
-				err := squat()
-				deleteCSR(enrollment.RenewalCSRName("policy-b"))
-				return err
-			}, 30*time.Second).Should(Succeed())
+			for name, probe := range probes {
+				Eventually(probe, 30*time.Second).Should(Succeed(), "%s is still in force", name)
+			}
 		}
 		for _, obj := range cleanup {
 			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed())
@@ -174,55 +247,19 @@ var _ = Describe("Switch identity admission policies", Ordered, func() {
 	})
 
 	It("applies as shipped and fails closed", func() {
-		data, err := os.ReadFile(filepath.Join("..", "..", "config", "switch-access", "switch_policy.yaml"))
-		Expect(err).NotTo(HaveOccurred())
-		names := map[string]bool{}
-		for _, part := range strings.Split(string(data), "\n---") {
-			kind := &metav1.TypeMeta{}
-			Expect(yaml.Unmarshal([]byte(part), kind)).To(Succeed())
-			switch kind.Kind {
-			case "ValidatingAdmissionPolicy":
-				p := &admissionregistrationv1.ValidatingAdmissionPolicy{}
-				Expect(yaml.UnmarshalStrict([]byte(part), p)).To(Succeed())
-				Expect(p.Spec.FailurePolicy).To(HaveValue(Equal(admissionregistrationv1.Fail)))
-				Expect(k8sClient.Create(ctx, p)).To(Succeed())
-				policies = append(policies, p)
-				names[p.Name] = true
-			case "ValidatingAdmissionPolicyBinding":
-				b := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
-				Expect(yaml.UnmarshalStrict([]byte(part), b)).To(Succeed())
-				Expect(b.Spec.ValidationActions).To(ConsistOf(admissionregistrationv1.Deny))
-				Expect(b.Spec.MatchResources).To(BeNil(), "the binding applies cluster-wide")
-				Expect(k8sClient.Create(ctx, b)).To(Succeed())
-				policies = append(policies, b)
-			default:
-				Fail("unexpected object in switch_policy.yaml: " + kind.Kind)
-			}
-		}
-		Expect(names).To(HaveKey("sonic-operator-switch-lease"))
-		Expect(names).To(HaveKey("sonic-operator-switch-csr"))
 		kustomization, err := os.ReadFile(filepath.Join("..", "..", "config", "switch-access", "kustomization.yaml"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(kustomization)).To(ContainSubstring("\n- switch_policy.yaml\n"))
 
 		// A policy that does not compile refuses everything it matches
 		// (failurePolicy Fail); the writes below that must pass show that
-		// both compile. envtest runs no controller that reports type
+		// all compile. envtest runs no controller that reports type
 		// checking in status.
-		Eventually(func() error {
-			err := squat()
-			if err == nil {
-				deleteCSR(enrollment.RenewalCSRName("policy-b"))
-				return fmt.Errorf("the switch CSR policy is not in force yet")
-			}
-			if !refusedBy("sonic-operator-switch-csr")(err) {
-				return err
-			}
-			return nil
-		}, 30*time.Second).Should(Succeed())
+		applyPolicies()
 	})
 
 	It("lets a switch create only its own renewal request, for the kube-apiserver-client signer", func() {
+		applyPolicies()
 		own := enrollment.RenewalCSRName("policy-a")
 		Expect(clientA.Create(ctx, csr(own, userA, certificatesv1.KubeAPIServerClientSignerName))).To(Succeed())
 		deleteCSR(own)
@@ -265,6 +302,7 @@ var _ = Describe("Switch identity admission policies", Ordered, func() {
 	})
 
 	It("lets a switch write only what the switchlet writes to its Lease", func() {
+		applyPolicies()
 		leaseA := leaseOf("policy-a", uidA)
 		create(leaseA)
 		leaseB := leaseOf("policy-b", uidB)
@@ -328,6 +366,7 @@ var _ = Describe("Switch identity admission policies", Ordered, func() {
 	})
 
 	It("lets a switch report on its SwitchArtifact and decide nothing", func() {
+		applyPolicies()
 		key := client.ObjectKey{Namespace: api.SwitchConfigNamespace, Name: "policy-a"}
 		release := func(name string) *api.SwitchArtifact {
 			return &api.SwitchArtifact{ObjectMeta: metav1.ObjectMeta{Namespace: api.SwitchConfigNamespace, Name: name},
@@ -381,7 +420,6 @@ var _ = Describe("Switch identity admission policies", Ordered, func() {
 		a.Spec.Switchlet.SHA256 = strings.Repeat("c", 64)
 		Expect(apierrors.IsForbidden(clientA.Update(ctx, a))).To(BeTrue())
 		// Also where RBAC was granted by mistake.
-		wide := newClient(userA, api.SwitchIdentityGroup, "system:masters")
 		Expect(wide.Update(ctx, a)).To(Satisfy(refused))
 		Expect(wide.Create(ctx, release("policy-c"))).To(Satisfy(refused))
 		Expect(wide.Delete(ctx, a)).To(Satisfy(refused))
