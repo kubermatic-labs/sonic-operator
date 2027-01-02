@@ -572,6 +572,77 @@ func TestServicesThatDoNotTakeEffect(t *testing.T) {
 	}
 }
 
+// A severity that did not take effect is not reported as applied: neither a
+// changed one nor a removed one, after which the switch's own applies.
+func TestServicesSyslogSeverityTakesEffect(t *testing.T) {
+	const a = "192.0.2.10"
+	for name, tt := range map[string]struct{ global, severity, want string }{
+		"changed":                        {"", "warn", "warn"},
+		"removed, every message":         {"", "", "*"},
+		"removed, the switch's severity": {"notice", "", "notice"},
+		"removed, another name of it":    {"warning", "", "warning"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := Database{syslogTable: {a: {"severity": "error"}}}
+			if tt.global != "" {
+				db[syslogConfigTable] = map[string]map[string]string{"GLOBAL": {"severity": tt.global}}
+			}
+			s := newServicesSwitch(t, db)
+			request := func(revision, severity string) Request {
+				q := servicesRequest(System{Syslog: &Syslog{Servers: []SyslogServer{{Address: a, Severity: severity}}}})
+				q.Revision = revision
+				return q
+			}
+			if _, err := s.ensure(t, request("1", "error")); err != nil {
+				t.Fatal(err)
+			}
+			s.hostcfgd = false
+			s.broken = []string{rsyslogConfigService}
+			if out, err := s.ensure(t, request("2", tt.severity)); !errors.Is(err, ErrServices) || out.RuntimeVerified {
+				t.Fatalf("the switch runs %v: %+v %v", s.forwarders, out, err)
+			}
+			s.broken = nil
+			if out, err := s.ensure(t, request("2", tt.severity)); err != nil || !out.RuntimeVerified || s.forwarders[0].Severity != tt.want {
+				t.Fatalf("the switch runs %v: %+v %v", s.forwarders, out, err)
+			}
+		})
+	}
+}
+
+// A restore of only a severity is not done before the switch runs it again. A
+// severity that CONFIG_DB no longer gives the switch is not waited for.
+func TestServicesRestoreASeverity(t *testing.T) {
+	const a = "192.0.2.10"
+	s := newServicesSwitch(t, Database{syslogTable: {a: {"severity": "warn"}}})
+	snapshot, err := s.group(t).Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.db[syslogTable][a]["severity"] = "error"
+	s.render()
+	s.hostcfgd = false
+	s.broken = []string{rsyslogConfigService}
+	if err := s.group(t).Restore(t.Context(), snapshot); !errors.Is(err, txn.ErrRestartOwed) || !strings.Contains(err.Error(), "the syslog servers") {
+		t.Fatalf("the switch runs %v: %v", s.forwarders, err)
+	}
+	s.broken = nil
+	if err := s.group(t).Restore(t.Context(), snapshot); err != nil || s.forwarders[0].Severity != "warn" {
+		t.Fatalf("the switch runs %v: %v", s.forwarders, err)
+	}
+
+	// Set by hand before the generation, and the switch's own changed since.
+	s = newServicesSwitch(t, rows(syslogTable, a))
+	s.forwarders[0].Severity = "crit"
+	if snapshot, err = s.group(t).Snapshot(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.db[syslogConfigTable] = map[string]map[string]string{"GLOBAL": {"severity": "notice"}}
+	s.render()
+	if err := s.group(t).Restore(t.Context(), snapshot); err != nil || s.forwarders[0].Severity != "notice" {
+		t.Fatalf("the switch runs %v: %v", s.forwarders, err)
+	}
+}
+
 // hostcfgd ignores a removed time zone, so the restore sets it.
 func TestServicesRestoreATimeZoneWithoutARow(t *testing.T) {
 	s := newServicesSwitch(t, Database{metadataTable: {}})
