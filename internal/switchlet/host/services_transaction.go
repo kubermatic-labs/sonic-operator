@@ -84,15 +84,34 @@ func (g *servicesGroup) Restore(ctx context.Context, data []byte) error {
 		}
 		// The rows are back. What the switch still has to do holds up no
 		// other table group.
-		if err := g.restoreRunning(locked, &snap, changed); err != nil {
+		if err := g.restoreRunning(locked, &snap, db, changed); err != nil {
 			return fmt.Errorf("%w: %w", txn.ErrRestartOwed, err)
 		}
 		return nil
 	})
 }
 
-// written says that this restore wrote rows, so that hostcfgd may still be busy.
-func (g *servicesGroup) restoreRunning(ctx context.Context, snap *servicesSnapshot, written bool) error {
+// syslogRestored reports whether the switch forwards as it did before the
+// generation. SONiC renders the restored rows in db with the switch's severity
+// of now, and not a severity that somebody had set by hand in the file, so a
+// severity that follows the rows is restored too: waiting for the old one would
+// never end.
+func syslogRestored(was, now []forwarder, db Database) bool {
+	if !sameSet(forwarderKeys(now), forwarderKeys(was)) {
+		return false
+	}
+	known := map[forwarder]bool{}
+	for _, f := range was {
+		known[f.normalized()] = true
+	}
+	for address := range db[syslogTable] {
+		known[renderedRow(address, db)] = true
+	}
+	return !slices.ContainsFunc(now, func(f forwarder) bool { return !known[f.normalized()] })
+}
+
+// db has the restored rows. written says that this restore wrote rows, so that hostcfgd may still be busy.
+func (g *servicesGroup) restoreRunning(ctx context.Context, snap *servicesSnapshot, db Database, written bool) error {
 	was := snap.Running
 	pending := func(ctx context.Context) ([]string, error) {
 		state, err := g.n.probeServices(ctx, was.Zone)
@@ -100,7 +119,7 @@ func (g *servicesGroup) restoreRunning(ctx context.Context, snap *servicesSnapsh
 			return nil, err
 		}
 		var out []string
-		if !sameSet(forwarderKeys(state.Forwarders), forwarderKeys(was.Forwarders)) || (was.Loaded && !state.Loaded) {
+		if !syslogRestored(was.Forwarders, state.Forwarders, db) || (was.Loaded && !state.Loaded) {
 			out = append(out, syslogPart)
 		}
 		if !sameSet(state.Nameservers, was.Nameservers) {

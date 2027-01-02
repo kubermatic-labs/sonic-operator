@@ -380,16 +380,16 @@ func wantedForwarder(v SyslogServer) forwarder {
 	return out
 }
 
-func syslogRuns(want Syslog, state servicesState) bool {
+// syslogRuns compares the severities too: for a server without one, that is the
+// switch's own in db, which another writer can set (SYSLOG_CONFIG|GLOBAL).
+func syslogRuns(want Syslog, db Database, state servicesState) bool {
 	if !state.Loaded || len(want.Servers) != len(state.Forwarders) {
 		return false
 	}
 	for _, v := range want.Servers {
-		w := wantedForwarder(v)
-		// Without a severity the switch's default applies, which another
-		// writer can set (SYSLOG_CONFIG|GLOBAL).
+		w := renderedForwarder(v, db)
 		if !slices.ContainsFunc(state.Forwarders, func(f forwarder) bool {
-			return f.key() == w.key() && (w.Severity == "" || f.Severity == w.Severity)
+			return f.key() == w.key() && f.normalized().Severity == w.Severity
 		}) {
 			return false
 		}
@@ -397,10 +397,11 @@ func syslogRuns(want Syslog, state servicesState) bool {
 	return true
 }
 
-// servicesPending returns the settings of s that the switch does not run.
-func servicesPending(s System, state servicesState) []string {
+// servicesPending returns the settings of s that the switch, with the rows db,
+// does not run.
+func servicesPending(s System, db Database, state servicesState) []string {
 	var out []string
-	if s.Syslog != nil && !syslogRuns(*s.Syslog, state) {
+	if s.Syslog != nil && !syslogRuns(*s.Syslog, db, state) {
 		out = append(out, syslogPart)
 	}
 	if s.DNS != nil && !sameSet(s.DNS.Servers, state.Nameservers) {
@@ -412,12 +413,12 @@ func servicesPending(s System, state servicesState) []string {
 	return out
 }
 
-func (n *Native) servicesInEffect(ctx context.Context, s System) (bool, error) {
+func (n *Native) servicesInEffect(ctx context.Context, s System, db Database) (bool, error) {
 	if !hasServices(s) {
 		return true, nil
 	}
 	state, err := n.probeServices(ctx, s.TimeZone)
-	return err == nil && len(servicesPending(s, state)) == 0, err
+	return err == nil && len(servicesPending(s, db, state)) == 0, err
 }
 
 // admitServices refuses, before anything is written, a time zone that the
@@ -523,6 +524,22 @@ func renderedForwarder(v SyslogServer, db Database) forwarder {
 	return out
 }
 
+// normalized returns f with the one name of its severity. Without a selector it
+// has no severity, and stays so.
+func (f forwarder) normalized() forwarder {
+	if f.Severity != "" {
+		f.Severity = sameSeverity(f.Severity)
+	}
+	return f
+}
+
+// renderedRow is renderedForwarder for the row of address in db.
+func renderedRow(address string, db Database) forwarder {
+	fields := db[syslogTable][address]
+	port, _ := strconv.Atoi(fields["port"])
+	return renderedForwarder(SyslogServer{Address: address, Port: port, Protocol: fields["protocol"], Severity: fields["severity"]}, db)
+}
+
 // sameSeverity gives the names that mean the same to rsyslogd one name.
 func sameSeverity(v string) string {
 	switch v = strings.ToLower(v); v {
@@ -549,9 +566,7 @@ func foreignForwarders(want Syslog, db Database, state servicesState) (found []s
 	}
 	running := map[forwarder]bool{}
 	for _, f := range state.Forwarders {
-		if f.Severity != "" { // Without a selector it is no severity.
-			f.Severity = sameSeverity(f.Severity)
-		}
+		f = f.normalized()
 		if !known[f] && !running[f] {
 			found = append(found, "the syslog server in /etc/rsyslog.conf "+f.describe())
 			stale = stale || db[syslogTable][f.Target] != nil
@@ -559,9 +574,7 @@ func foreignForwarders(want Syslog, db Database, state servicesState) (found []s
 		running[f] = true
 	}
 	for _, address := range slices.Sorted(maps.Keys(db[syslogTable])) {
-		fields := db[syslogTable][address]
-		port, _ := strconv.Atoi(fields["port"])
-		f := renderedForwarder(SyslogServer{Address: address, Port: port, Protocol: fields["protocol"], Severity: fields["severity"]}, db)
+		f := renderedRow(address, db)
 		if !known[f] && !running[f] {
 			found = append(found, "the syslog server of the row "+syslogTable+"|"+f.describe())
 		}
@@ -710,11 +723,15 @@ func (n *Native) activateServices(ctx context.Context, s System) error {
 		return nil
 	}
 	pending := func(ctx context.Context) ([]string, error) {
+		db, err := n.Load(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("%w: the host tables could not be read", ErrNative)
+		}
 		state, err := n.probeServices(ctx, s.TimeZone)
 		if err != nil {
 			return nil, err
 		}
-		return servicesPending(s, state), nil
+		return servicesPending(s, db, state), nil
 	}
 	left, err := n.awaitServices(ctx, false, pending)
 	if err != nil || len(left) == 0 {

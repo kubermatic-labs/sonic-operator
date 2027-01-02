@@ -298,7 +298,13 @@ func stepArtifactRollout(in *artifactRolloutInput, prev api.SwitchArtifactRollou
 		}
 	}
 
-	// Operator actions. A resume ends an abort.
+	// Operator actions. A resume ends an abort. Every step records a revision
+	// (recordInvalid does not), so without one the rollout is new or its status
+	// was lost. Which of an abort and a resume value came last is then unknown,
+	// so the abort holds until the resume value changes.
+	if prev.Revision == "" && spec.Abort != "" {
+		st.ObservedResume = spec.Resume
+	}
 	if spec.Abort != "" && spec.Abort != st.ObservedAbort {
 		st.ObservedAbort = spec.Abort
 		st.Aborted = true
@@ -533,7 +539,10 @@ func stepArtifactRollout(in *artifactRolloutInput, prev api.SwitchArtifactRollou
 	switch {
 	case st.Aborted:
 		st.Phase, st.Reason = api.ArtifactRolloutAborted, api.ArtifactRolloutReasonAborted
-		st.Message = "aborted; set spec.resume to continue"
+		st.Message = "aborted; set spec.resume to a new value to continue"
+		if spec.Resume != "" {
+			st.Message += fmt.Sprintf("; the present value %q does not end this abort", spec.Resume)
+		}
 		return st, writes, requeue
 	case sticky:
 		return st, writes, requeue

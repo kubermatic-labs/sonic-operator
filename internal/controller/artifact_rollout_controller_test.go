@@ -479,6 +479,37 @@ func TestArtifactRolloutAbortStopsReleases(t *testing.T) {
 	}
 }
 
+// Without the status of an earlier step nobody knows whether the abort or the
+// resume came last, so nothing is released until the resume value changes. A
+// report of an invalid spec in between is not such a status.
+func TestArtifactRolloutAbortHoldsWhenTheStatusIsLost(t *testing.T) {
+	for name, status := range map[string]api.SwitchArtifactRolloutStatus{
+		"no status":            {},
+		"only an invalid spec": {Phase: api.ArtifactRolloutDegraded, Reason: api.ArtifactRolloutReasonInvalidSpec, Message: "fix it", ObservedGeneration: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ro := newRollout(rolloutTemplate(binA))
+			ro.Spec.Abort, ro.Spec.Resume = "stop", "old"
+			ro.Status = status
+			l := newRolloutLab(t, ro, rolloutSwitch("sw-1", nil))
+			for range 3 {
+				got := l.step()
+				expectPhase(t, got, api.ArtifactRolloutAborted, api.ArtifactRolloutReasonAborted)
+				if len(l.children()) != 0 {
+					t.Fatal("an old resume value ended the abort")
+				}
+				if !strings.Contains(got.Status.Message, `the present value "old" does not end this abort`) {
+					t.Fatalf("the message does not say what to do: %q", got.Status.Message)
+				}
+			}
+			l.editRollout(func(ro *api.SwitchArtifactRollout) { ro.Spec.Resume = "new" })
+			if b := batchSwitches(l.step()); !reflect.DeepEqual(b, []string{"sw-1"}) {
+				t.Fatalf("batch after a new resume value %v", b)
+			}
+		})
+	}
+}
+
 func TestArtifactRolloutManualPauseKeepsBatch(t *testing.T) {
 	ro := newRollout(rolloutTemplate(binA))
 	ro.Spec.Paused = true

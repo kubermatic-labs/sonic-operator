@@ -366,7 +366,7 @@ func stepRollout(in rolloutInput, prev *api.FabricRolloutStatus) (*api.FabricRol
 	for _, f := range in.prune(st) {
 		prevFailures.listed[failure(f)] = true
 	}
-	in.operatorActions(st)
+	in.operatorActions(st, prev == nil || prev.Phase == "")
 	waiting := in.evaluateBatch(st)
 	failedNow, unlisted, unknown := in.recordFailures(st, names, prevFailures)
 	in.pauseForFailures(st, failedNow, unlisted, unknown)
@@ -897,8 +897,14 @@ func (in *rolloutInput) trackUnconverged(st *api.FabricRolloutStatus, names []st
 	}
 }
 
-// operatorActions acts on a new spec.rollout.abort or resume value.
-func (in *rolloutInput) operatorActions(st *api.FabricRolloutStatus) {
+// operatorActions acts on a new spec.rollout.abort or resume value. first says
+// that there is no status of an earlier step: the Fabric is new, or its status
+// was lost. Which of an abort and a resume value came last is then unknown, so
+// the abort holds until the resume value changes.
+func (in *rolloutInput) operatorActions(st *api.FabricRolloutStatus, first bool) {
+	if first && in.spec.Abort != "" {
+		st.ObservedResume = in.spec.Resume
+	}
 	if in.spec.Abort != st.ObservedAbort {
 		st.ObservedAbort = in.spec.Abort
 		if in.spec.Abort != "" {
@@ -1001,6 +1007,9 @@ func (in *rolloutInput) setPhase(st *api.FabricRolloutStatus, candidates, pendin
 	case st.Aborted:
 		st.Phase, st.Reason = api.FabricRolloutAborted, api.FabricRolloutReasonAborted
 		st.Message = fmt.Sprintf("Aborted by spec.rollout.abort; no revision is released until spec.rollout.resume is set to a new value; %d switches wait for a newer revision", pending)
+		if in.spec.Resume != "" {
+			st.Message += fmt.Sprintf("; the present resume value %q does not end this abort", in.spec.Resume)
+		}
 	case in.spec.Paused && (candidates > 0 || len(st.Batch) > 0):
 		st.Phase, st.Reason = api.FabricRolloutPaused, api.FabricRolloutReasonManual
 		st.Message = fmt.Sprintf("Paused by spec.rollout.paused; %d switches wait for a newer revision", pending)

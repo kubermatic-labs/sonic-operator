@@ -98,7 +98,7 @@ func (n *Native) observeSystem(ctx context.Context, q Request, db, saved Databas
 	}
 	out.ConfigurationVerified = scopedEqual(db, after, systemTables(s)...)
 	out.PersistenceVerified = scopedEqual(saved, after, systemTables(s)...)
-	if out.RuntimeVerified, e = n.servicesInEffect(ctx, s); e != nil || !needsProfile(s) {
+	if out.RuntimeVerified, e = n.servicesInEffect(ctx, s, db); e != nil || !needsProfile(s) {
 		return out, e
 	}
 	p, e := n.profile(ctx, "System")

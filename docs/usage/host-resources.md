@@ -478,7 +478,7 @@ confirmed only when the switch runs the declared settings.
 
 | Part | CONFIG_DB | What the switchlet verifies on the switch |
 | --- | --- | --- |
-| `syslog` | `SYSLOG_SERVER` | `/etc/rsyslog.conf` forwards to exactly these servers, and `rsyslogd` was started after the file was written. Whether a server receives the messages is not checked. |
+| `syslog` | `SYSLOG_SERVER` | `/etc/rsyslog.conf` forwards to exactly these servers with their severities (the switch's global severity for a server without one), and `rsyslogd` was started after the file was written. Whether a server receives the messages is not checked. |
 | `dns` | `DNS_NAMESERVER` | `/etc/resolv.conf` has exactly these servers. Whether they answer is not checked. |
 | `timeZone` | `timezone` of `DEVICE_METADATA\|localhost`; no other field of this row is written | `/etc/localtime` is the declared zone |
 
