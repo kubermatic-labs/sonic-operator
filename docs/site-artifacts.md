@@ -179,8 +179,10 @@ spec:
     sha256: <64 hex digits>
 ```
 
-It has been tested without a switch only: neither on hardware nor in the virtual
-lab yet.
+It has been tested in the virtual lab on SONiC 202511 and 202611, not on hardware
+yet. The lab covers an upgrade that is confirmed and one that is rolled back. A power
+loss, a boot into another SONiC image and a transaction in flight during the upgrade
+were only simulated in tests.
 
 **Turning it on.** Start the manager with `--allow-watchdog-upgrades` in addition
 to `--allow-switchlet-upgrades`. The switch must list `watchdog-upgrade` in
