@@ -22,6 +22,49 @@ import (
 // holds a foreign value. The foreign value is left untouched.
 const ConflictingFieldMessage = "conflicting network field"
 
+// conflictingField is the refusal to change field of key from old to value. ours
+// tells that the operator wrote the field.
+func conflictingField(kind, key, field, old, value string, ours bool) string {
+	what := fmt.Sprintf("%s: %s has %s=%q, and the resource declares %q. ", ConflictingFieldMessage, key, field, old, value)
+	switch {
+	case ours:
+		return what + fmt.Sprintf("The operator wrote it, but cannot change it once it is set. Set the resource back to %q", old)
+	case peerAdminField(kind, key, field):
+		return what + "The operator did not write it. It can change the admin state of an adopted peer only after a generation that declared the state the switch has: " +
+			"first set adminState to the state on the switch, and once that generation is applied, to the one you want"
+	}
+	return what + "The operator did not write it and does not overwrite it. Set the resource to the value on the switch, or change the field on the switch"
+}
+
+// peerAdminField reports whether field of key is the admin state of a BGP peer.
+func peerAdminField(kind, key, field string) bool {
+	return kind == "BGPPeer" && strings.HasPrefix(key, bgpNeighborTable) && field == bgpAdminStatus
+}
+
+// peerAdminTakeover reports whether a write may change the admin state of a
+// peer that was adopted, and so make it the operator's: only if the record of
+// the peer has the state that the switch still has. Then the resource
+// declared that state before, and declares another one now. A state that
+// somebody changed since is not overwritten. The caller excludes a state that
+// the same transaction adopted (peerAdminAdopted): a peer declared Up is staged
+// Down first if it is down on the switch, and would otherwise enable a peer
+// that somebody else shut down.
+func peerAdminTakeover(kind, key, field, old, value string, record *networkRecord) bool {
+	return peerAdminField(kind, key, field) && record != nil && record.Fields[key][field] == old &&
+		(old == "up" || old == "down") && (value == "up" || value == "down")
+}
+
+// peerAdminAdopted reports whether the write of p records an admin state of a
+// BGP peer that the record does not have yet and the operator does not own.
+func peerAdminAdopted(p *networkPlan, owned vlanChangeDB, record *networkRecord) bool {
+	peer, ok := strings.CutPrefix(p.Identity, "BGPPeer|")
+	key := bgpNeighborTable + peer
+	if _, ours := owned[key][bgpAdminStatus]; !ok || ours {
+		return false
+	}
+	return record == nil || record.Fields[key][bgpAdminStatus] != p.Desired[key][bgpAdminStatus]
+}
+
 // TrackedFieldMessage starts the refusal of a network write whose field is
 // recorded for another object.
 const TrackedFieldMessage = "network field already tracked by another identity"

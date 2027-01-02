@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -104,6 +106,81 @@ func bfdPreflight(ctx context.Context, run routingRead, vrf, address, current, d
 		}
 		if state != "down" && state != "shutdown" && state != bfdNoSession {
 			return fmt.Errorf("BFD for %s cannot be turned off while the peer is Up, because its BFD session is %s: FRR would report BFD down to the neighbor, which then ends the BGP session. Set the peer to Down, and once that generation is applied turn BFD off and set it to Up again", address, state)
+		}
+	}
+	return nil
+}
+
+// SONiC's own firewall drops packets to some addresses of the switch: caclmgrd
+// (sonic-host-services 202511 and 202611, scripts/caclmgrd,
+// generate_block_ip2me_traffic_iptables_commands) adds "-A INPUT -d ADDRESS -j
+// DROP", in every VRF, for the network address of each address of an
+// INTERFACE, PORTCHANNEL_INTERFACE and LOOPBACK_INTERFACE, and for the first
+// host address of each subnet of a VLAN_INTERFACE. BGP is accepted before
+// that, BFD is not: caclmgrd accepts it once BFD_SESSION_TABLE of STATE_DB has
+// a session, and those of bfdd are not there.
+//
+// In a /31 or /127 the network address belongs to one of the two switches, in a
+// /32 or /128 it is the address itself.
+
+// firewalledAddress returns the address that caclmgrd drops packets to because
+// of an interface row with prefix in table.
+func firewalledAddress(table string, prefix netip.Prefix) netip.Addr {
+	first := prefix.Masked().Addr()
+	if table == "VLAN_INTERFACE" && prefix.Bits() < prefix.Addr().BitLen()-1 {
+		return first.Next()
+	}
+	return first
+}
+
+// bfdFirewalled refuses BFD for a peer whose packets the firewall of this
+// switch drops. Without a local address, those of the most specific subnets
+// with the neighbor count. If there is none, the local address is not known
+// and nothing is refused.
+func bfdFirewalled(db vlanChangeDB, vrf, local, address string) error {
+	neighbor, err := netip.ParseAddr(address)
+	if err != nil {
+		return err
+	}
+	blocked := map[netip.Addr]string{}
+	locals, bits := []netip.Addr{}, -1
+	for _, key := range slices.Sorted(maps.Keys(db)) {
+		parts := strings.Split(key, "|")
+		if len(parts) != 3 {
+			continue
+		}
+		switch parts[0] {
+		case "INTERFACE", "PORTCHANNEL_INTERFACE", "VLAN_INTERFACE", "LOOPBACK_INTERFACE":
+		default:
+			continue
+		}
+		prefix, err := netip.ParsePrefix(parts[2])
+		if err != nil {
+			continue
+		}
+		blocked[firewalledAddress(parts[0], prefix)] = key
+		rowVRF := db[parts[0]+"|"+parts[1]]["vrf_name"]
+		if rowVRF == "" {
+			rowVRF = "default"
+		}
+		if rowVRF != vrf || !prefix.Contains(neighbor) || prefix.Bits() < bits {
+			continue
+		}
+		if prefix.Bits() > bits {
+			locals, bits = nil, prefix.Bits()
+		}
+		locals = append(locals, prefix.Addr())
+	}
+	if local != "" {
+		a, err := netip.ParseAddr(local)
+		if err != nil {
+			return err
+		}
+		locals = []netip.Addr{a}
+	}
+	for _, a := range locals {
+		if key := blocked[a]; key != "" {
+			return fmt.Errorf("BFD for %s cannot come up: the firewall of SONiC (caclmgrd) drops all BFD packets to the local address %s, because of %s. It does so for the network address of a subnet, such as the lower address of a /31, for a loopback address with /32 or /128, and for the first host address of a VLAN subnet. Use another local address for the session, or remove bfd from the peer", address, a, key)
 		}
 	}
 	return nil

@@ -22,6 +22,9 @@ import (
 	swtypes "github.com/kubermatic-labs/sonic-operator/internal/switchlet/types"
 )
 
+// bfdLocalAddress is the address of Ethernet0 in evpnTestDB.
+const bfdLocalAddress = "198.51.100.1"
+
 type bfdFixture struct {
 	t      *testing.T
 	k      *kindTransaction
@@ -41,6 +44,8 @@ func newBFDFixture(t *testing.T) *bfdFixture {
 func (f *bfdFixture) entries(state string, bfd *api.BGPPeerBFD) []*swtypes.NetworkRequest {
 	return firstBootEntries(f.t, state, func(s *api.SwitchConfigSpec) {
 		s.VLANs, s.VXLAN, s.EVPNPeers = nil, nil, nil
+		// Not the /32 of the loopback: the firewall of SONiC drops its BFD.
+		s.BGPPeers[0].LocalAddress = bfdLocalAddress
 		s.BGPPeers[0].BFD = bfd
 	})
 }
@@ -203,6 +208,138 @@ func TestBGPPeerBFDForeign(t *testing.T) {
 	if f.field() != "true" {
 		t.Fatalf("bfd %s", f.field())
 	}
+}
+
+// adopt makes the switch forget that the operator wrote its network
+// configuration, and adopts it again, as for an existing configuration.
+func (f *bfdFixture) adopt(state string) {
+	f.t.Helper()
+	journal, unlock, err := f.k.m.lockNetworkWriters(f.t.Context())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	err = storeNetworkJournal(journal, &networkJournalState{Version: 1, Records: map[string]*networkRecord{}})
+	unlock()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.applied(state, nil)
+	if owned := f.peerRecord().Owned[bfdPeerKey]; len(owned) != 0 {
+		f.t.Fatalf("not adopted: %v", owned)
+	}
+}
+
+func (f *bfdFixture) peerRecord() *networkRecord {
+	f.t.Helper()
+	journal, unlock, err := f.k.m.lockNetworkWriters(f.t.Context())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer unlock()
+	state, err := loadNetworkJournal(journal)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return state.Records["BGPPeer|default|192.0.2.2"]
+}
+
+// The documented way to turn BFD off works for an adopted peer, too (#412).
+func TestBGPPeerBFDOffOnAdoptedPeer(t *testing.T) {
+	f := newBFDFixture(t)
+	f.adopt("Up")
+	on, off := &api.BGPPeerBFD{Enabled: true}, &api.BGPPeerBFD{}
+	f.applied("Up", on)
+	f.frr.bfd = `[{"peer":"192.0.2.2","vrf":"default","status":"up"}]`
+	f.refused("Up", off, "its BFD session is up")
+
+	// Not confirmed: the peer is enabled again, and the field is not the
+	// operator's.
+	before := f.k.config(t)
+	if r, _ := f.start("Down", on); r.Outcome != txn.OutcomeAwaitingConfirmation {
+		t.Fatalf("%+v", r)
+	}
+	f.k.clock.seconds += txn.DefaultDeadline.Seconds()
+	if done, err := f.k.engine.Expire(f.ctx); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	if after := f.k.config(t); !reflect.DeepEqual(before, after) {
+		t.Fatalf("not rolled back:\n%v\n%v", before, after)
+	}
+	if _, ours := f.peerRecord().Owned[bfdPeerKey][bgpAdminStatus]; ours {
+		t.Fatal("the rollback kept the ownership of admin_status")
+	}
+
+	f.applied("Down", on)
+	f.applied("Down", off)
+	f.applied("Up", off)
+	f.hasTimers("/")
+	if row := f.k.config(t)[bfdPeerKey]; row["bfd"] != "false" || row[bgpAdminStatus] != bgpAdminUp {
+		t.Fatalf("%v", row)
+	}
+}
+
+// An admin state that the operator did not write is replaced only if the
+// resource declared it before, and nobody changed it since.
+func TestBGPPeerForeignAdminState(t *testing.T) {
+	t.Run("up on the switch, first declared Down", func(t *testing.T) {
+		f := newBFDFixture(t)
+		f.adopt("Up")
+		f.forget("BGPPeer|default|192.0.2.2")
+		f.refused("Down", nil, bfdPeerKey+" has admin_status=\"up\"")
+	})
+	t.Run("down on the switch, first declared Up", func(t *testing.T) {
+		f := newBFDFixture(t)
+		f.applied("Down", nil)
+		f.forget("BGPPeer|default|192.0.2.2")
+		f.refused("Up", nil, "first set adminState to the state on the switch")
+		f.applied("Down", nil)
+		f.applied("Up", nil)
+	})
+	t.Run("changed by hand", func(t *testing.T) {
+		f := newBFDFixture(t)
+		f.adopt("Up")
+		f.set(bfdPeerKey, map[string]string{bgpAdminStatus: bgpAdminDown})
+		f.refused("Up", nil, bfdPeerKey+" has admin_status=\"down\"")
+		f.applied("Down", nil)
+		f.applied("Up", nil)
+	})
+}
+
+// forget drops one record of the network journal.
+func (f *bfdFixture) forget(identity string) {
+	f.t.Helper()
+	journal, unlock, err := f.k.m.lockNetworkWriters(f.t.Context())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer unlock()
+	state, err := loadNetworkJournal(journal)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	delete(state.Records, identity)
+	if err := storeNetworkJournal(journal, state); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// BFD on a local address whose packets SONiC's firewall drops is refused, and
+// nothing is written. BFD that an older switchlet turned on there stays
+// applicable, and can be turned off (#411).
+func TestBGPPeerBFDFirewalled(t *testing.T) {
+	f := newBFDFixture(t)
+	on := &api.BGPPeerBFD{Enabled: true}
+	f.applied("Up", on)
+	f.applied("Up", nil)
+	// The network address of a second subnet: caclmgrd drops it everywhere.
+	const blocked = "LOOPBACK_INTERFACE|Loopback9|" + bfdLocalAddress + "/32"
+	f.set(blocked, map[string]string{"NULL": "NULL"})
+	f.refused("Up", on, "because of "+blocked)
+	f.set(blocked, map[string]string{"NULL": ""})
+	f.applied("Up", on)
+	f.set(blocked, map[string]string{"NULL": "NULL"})
+	f.applied("Up", on)
+	f.applied("Up", nil)
 }
 
 // BFD needs a hold time of the peer itself, or FRR 10.4.1 acts on it 30 s late.

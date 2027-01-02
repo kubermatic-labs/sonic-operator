@@ -526,6 +526,14 @@ func planNetworkBGPPeer(db vlanChangeDB, r *swtypes.NetworkRequest) (*networkPla
 	if bfd != "" {
 		desired[key][bgpBFDField] = bfd
 	}
+	// BFD that is on already, with the same local address, is not refused: an
+	// older switchlet may have applied it, and its generation must stay
+	// applicable.
+	if bfd == bgpBFDOn && (db[key][bgpBFDField] != bgpBFDOn || db[key]["local_addr"] != s.LocalAddress) {
+		if err := bfdFirewalled(db, s.VRF, s.LocalAddress, s.Address); err != nil {
+			return nil, err
+		}
+	}
 	// On an enabled peer only BFD may change (see bfdPreflight).
 	enabled := s.AdminState == "Up" && db[key]["admin_status"] == "up"
 	liveBFD := enabled && bfd != "" && db[key][bgpBFDField] != bfd

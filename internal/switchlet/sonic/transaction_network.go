@@ -202,6 +202,7 @@ func (g *networkGroup) Snapshot(ctx context.Context) ([]byte, error) {
 	}
 	g.m.txnPersistChecks = nil
 	g.m.txnPreflightWait = networkPreflightWait
+	g.m.txnAdminAdopted = map[string]bool{}
 	g.m.txnNotReady = nil
 	return json.Marshal(networkSnapshot{Version: networkSnapshotVersion, DB: db, Journal: state, Saved: saved})
 }
