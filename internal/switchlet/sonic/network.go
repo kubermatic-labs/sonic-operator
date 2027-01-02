@@ -819,8 +819,9 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 				relayServers := r.Kind == "DHCPRelay" && routingRelayMutableField(key, field)
 				// The managed admin state of a port is set, not adopted.
 				portAdmin := portAdminField(r.Kind, field) && (old == "up" || old == "down") && (value == "up" || value == "down")
-				if !portRepair && !portAdmin && !traditionalRepair && !(bufferRepair && ours && previous == value) && (!ours || previous != old || (!peerAdmin && !peerBFD && !evpnAdmin && !evpnMembers && !globalEVPNAdmin && !relayServers && !bgpDefaultShutdown)) {
-					return fail(ConflictingFieldMessage + "; only qualified owned-field updates, recorded Port/Traditional BGP repairs or qualified buffer restoration are allowed")
+				adminTakeover := !ours && !m.txnAdminAdopted[identity] && peerAdminTakeover(r.Kind, key, field, old, value, record)
+				if !portRepair && !portAdmin && !adminTakeover && !traditionalRepair && !(bufferRepair && ours && previous == value) && (!ours || previous != old || (!peerAdmin && !peerBFD && !evpnAdmin && !evpnMembers && !globalEVPNAdmin && !relayServers && !bgpDefaultShutdown)) {
+					return fail(conflictingField(r.Kind, key, field, old, value, ours))
 				}
 			}
 			if !exists || (exists && old != value) {
@@ -898,6 +899,9 @@ func (m *SonicBackend) networkResource(ctx context.Context, r *swtypes.NetworkRe
 		// Equal existing values become real UID-owned values after native proof,
 		// so future reconciliation may restore them through the ordinary CAS.
 		owned = networkTarget(p.Desired, p.Desired)
+	}
+	if txn.IsWithin(ctx) && m.txnAdminAdopted != nil && peerAdminAdopted(p, owned, record) {
+		m.txnAdminAdopted[identity] = true
 	}
 	if record == nil {
 		record = &networkRecord{Kind: r.Kind, OwnerID: r.OwnerID}

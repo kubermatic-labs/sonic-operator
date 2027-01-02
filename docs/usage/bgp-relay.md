@@ -48,6 +48,17 @@ Rules for policy changes:
 - You cannot shut down an Up peer and edit its policy in the same request.
 - A change to the policy of a peer that is already enabled is refused: set it to `Down` in a generation of its own first. The only exception is [`bfd`](#bfd).
 
+### Admin state of an adopted peer
+
+A peer that was on the switch before its `SwitchBGPPeer` is adopted with the admin state it has. You can change `adminState` once a generation that declared the state on the switch is applied. From then on the admin state belongs to the operator.
+
+The switchlet refuses the generation with reason `ForeignConflict`, and the peer stays as it is, if:
+
+- the first generation with the peer declares another state than the switch has;
+- somebody changed the state on the switch after the peer was adopted.
+
+In both cases, first set `adminState` to the state on the switch and wait until the generation is applied. Then set it to the state you want.
+
 ```yaml
 # SwitchBGP spec (switchRef and managementPolicy omitted)
 vrf: default
@@ -91,6 +102,23 @@ BFD needs unified FRR mode, as every `SwitchBGPPeer` does, and a running `bfdd` 
 
 **Upgrade the switchlet first.** An older one does not report the capability `bgp-peer-bfd` in `SwitchConfig.status.driver.capabilities`. The operator then leaves `bfd` out of the `SwitchConfig`. The peer itself stays, and its `SwitchBGPPeer` reports `Ready=False` with reason `BFDNotSupportedBySwitchlet`. Do not downgrade the switchlet once it applied `bfd`: the older version does not know the field in its network journal, refuses the journal and applies no network configuration. Removing `bfd` first does not help, because the record keeps the field until the peer is deleted.
 
+### Addresses that the firewall of SONiC blocks
+
+SONiC's own firewall (`caclmgrd`) drops all BFD packets to some addresses of the switch. BGP still works there, so without BFD the session looks healthy. The switchlet refuses to turn BFD on if the local address of the session is one of them, and names the interface address that causes it:
+
+| Interface | Blocked address | Example |
+| --- | --- | --- |
+| Port, port channel | The network address of the subnet | The lower address of a /31 or /127 |
+| Loopback | The network address of the subnet | The address itself, with /32 or /128 |
+| VLAN | The first host address of the subnet | `.1` of a /24 |
+
+The addresses of all VRFs count. Without `localAddress`, the switchlet checks the switch's address in the subnet of the neighbor. If there is no such subnet, it cannot check.
+
+- **The neighbor has the same problem.** In a /31, one of the two switches always has the lower address, so BFD cannot come up between two SONiC switches. Use a /30, or a /126 for IPv6, with its two host addresses. Only the side with the blocked address refuses; on the other side, BFD stays down.
+- **BFD that is on already stays on.** The switchlet does not refuse it after an upgrade, so that the generation still applies, but BFD stays down. Check it with `show bfd peers` (see [Seeing the state](#seeing-the-state)).
+- **Control-plane ACLs** (`ACL_TABLE` with type `CTRLPLANE`) make SONiC drop everything that they do not accept, BFD included, on every address. The switchlet does not check this.
+- The switchlet does not change the firewall, and does not take rules into account that somebody added by hand: `caclmgrd` removes them when it builds its rules again.
+
 ### The hold time of the peer
 
 The FRR of SONiC 202511 (10.4.1) ends the BGP session only 30 s after BFD failed, unless the peer has a hold time of its own. The default hold time does not count. With BFD on, the switchlet therefore also writes `keepalive` and `holdtime` to `BGP_NEIGHBOR|<vrf>|<IP>`: those of the BGP instance (`BGP_GLOBALS|<vrf>`), or 60 and 180, the defaults. These are the timers the peer uses anyway, so the running session is neither reset nor changed. If FRR uses others, the switchlet refuses and names them.
@@ -124,6 +152,10 @@ The switchlet therefore refuses `enabled: false`, and leaving `bfd` out, for an 
 2. Set `bfd.enabled: false` and wait again.
 3. Set the peer to `adminState: Up`.
 4. Turn BFD off on the other side. That needs no interruption any more.
+
+This also works for a peer that was on the switch before its `SwitchBGPPeer`, see [Admin state of an adopted peer](#admin-state-of-an-adopted-peer). BFD that was on before the operator managed the peer is not turned off: change `bfd` of `BGP_NEIGHBOR|<vrf>|<IP>` on the switch.
+
+After BFD was turned off, `bfd: "false"` stays in `BGP_NEIGHBOR|<vrf>|<IP>`, also if the peer had no such field before. It means the same as no field.
 
 If BFD is down on an enabled peer, for example because the neighbor never had it, `enabled: false` is applied to the running session.
 

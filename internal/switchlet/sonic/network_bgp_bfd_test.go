@@ -26,6 +26,9 @@ func bfdPeerRequest(state, bfd string) *swtypes.NetworkRequest {
 func bfdPeerDB(t *testing.T, state string) vlanChangeDB {
 	t.Helper()
 	db := routingDB()
+	// The firewall of SONiC drops BFD to the first address of a VLAN subnet.
+	delete(db, "VLAN_INTERFACE|Vlan100|192.0.2.1/24")
+	db["VLAN_INTERFACE|Vlan100|192.0.2.3/24"] = map[string]string{}
 	bgp, err := planNetworkBGP(db, routingRequest("BGP", `{"localASN":65000,"routerID":"192.0.2.1"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -244,5 +247,73 @@ func TestBFDTimersPreflight(t *testing.T) {
 				t.Fatalf("got %v, want %q", err, tc.refused)
 			}
 		})
+	}
+}
+
+// The addresses that caclmgrd of SONiC 202511 and 202611 drops BFD packets to.
+func TestBFDFirewalled(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, key, vrf, local, peer string
+		refused                     bool
+	}{
+		{name: "lower address of a /31", key: "INTERFACE|Ethernet0|192.0.2.8/31", local: "192.0.2.8", peer: "192.0.2.9", refused: true},
+		{name: "higher address of a /31", key: "INTERFACE|Ethernet0|192.0.2.9/31", local: "192.0.2.9", peer: "192.0.2.8"},
+		{name: "without localAddress", key: "INTERFACE|Ethernet0|192.0.2.8/31", peer: "192.0.2.9", refused: true},
+		{name: "without localAddress, higher", key: "INTERFACE|Ethernet0|192.0.2.9/31", peer: "192.0.2.8"},
+		{name: "without localAddress, other VRF", key: "INTERFACE|Ethernet0|192.0.2.8/31", vrf: "VrfBlue", peer: "192.0.2.9"},
+		{name: "without localAddress or subnet", key: "INTERFACE|Ethernet0|192.0.2.8/31", peer: "203.0.113.1"},
+		{name: "port channel", key: "PORTCHANNEL_INTERFACE|PortChannel1|192.0.2.8/31", local: "192.0.2.8", peer: "192.0.2.9", refused: true},
+		{name: "first host of a /30", key: "INTERFACE|Ethernet0|192.0.2.1/30", local: "192.0.2.1", peer: "192.0.2.2"},
+		{name: "IPv6 /127", key: "INTERFACE|Ethernet0|2001:db8::/127", local: "2001:db8::", peer: "2001:db8::1", refused: true},
+		{name: "IPv6 /64", key: "INTERFACE|Ethernet0|2001:db8::1/64", local: "2001:db8::1", peer: "2001:db8::2"},
+		{name: "loopback", key: "LOOPBACK_INTERFACE|Loopback0|192.0.2.1/32", local: "192.0.2.1", peer: "192.0.2.2", refused: true},
+		{name: "IPv6 loopback", key: "LOOPBACK_INTERFACE|Loopback0|2001:db8::5/128", local: "2001:db8::5", peer: "2001:db8::6", refused: true},
+		{name: "first host of a VLAN", key: "VLAN_INTERFACE|Vlan10|192.0.2.1/24", local: "192.0.2.1", peer: "192.0.2.2", refused: true},
+		{name: "another host of a VLAN", key: "VLAN_INTERFACE|Vlan10|192.0.2.3/24", local: "192.0.2.3", peer: "192.0.2.2"},
+		{name: "VLAN with a /31", key: "VLAN_INTERFACE|Vlan10|192.0.2.8/31", local: "192.0.2.8", peer: "192.0.2.9", refused: true},
+		{name: "management interface", key: "MGMT_INTERFACE|eth0|192.0.2.8/31", local: "192.0.2.8", peer: "192.0.2.9"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vrf := tc.vrf
+			if vrf == "" {
+				vrf = "default"
+			}
+			err := bfdFirewalled(vlanChangeDB{tc.key: {"NULL": "NULL"}}, vrf, tc.local, tc.peer)
+			if (err != nil) != tc.refused || (err != nil && !strings.Contains(err.Error(), tc.key)) {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+	// The most specific subnet has the local address, whatever VRF the drop rule is of.
+	db := vlanChangeDB{"INTERFACE|Ethernet0|192.0.2.0/24": {}, "INTERFACE|Ethernet4|192.0.2.9/31": {}}
+	if err := bfdFirewalled(db, "default", "", "192.0.2.8"); err != nil {
+		t.Fatal(err)
+	}
+	db["INTERFACE|Ethernet8"] = map[string]string{"vrf_name": "VrfBlue"}
+	db["INTERFACE|Ethernet8|192.0.2.9/32"] = map[string]string{}
+	if err := bfdFirewalled(db, "default", "", "192.0.2.8"); err == nil {
+		t.Fatal("the drop rules hold for every VRF")
+	}
+}
+
+// BFD is refused where the firewall drops it, unless it is on there already.
+func TestBGPPeerBFDPlanFirewalled(t *testing.T) {
+	t.Parallel()
+	db := bfdPeerDB(t, "up")
+	delete(db, "VLAN_INTERFACE|Vlan100|192.0.2.3/24")
+	db["VLAN_INTERFACE|Vlan100|192.0.2.1/24"] = map[string]string{}
+	on := bfdPeerRequest("Up", `{"enabled":true}`)
+	if _, err := planNetworkBGPPeer(db, on); err == nil || !strings.Contains(err.Error(), "caclmgrd") {
+		t.Fatalf("got %v", err)
+	}
+	for _, bfd := range []string{"", `{"enabled":false}`} {
+		if _, err := planNetworkBGPPeer(db, bfdPeerRequest("Up", bfd)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db[bfdPeerKey]["bfd"] = "true"
+	if _, err := planNetworkBGPPeer(db, on); err != nil {
+		t.Fatal(err)
 	}
 }
