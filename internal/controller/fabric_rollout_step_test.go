@@ -352,6 +352,28 @@ func TestRolloutAbortHoldsEverythingUntilResume(t *testing.T) {
 	}
 }
 
+// Without the status of an earlier step nobody knows whether the abort or the
+// resume came last, so nothing is released until the resume value changes.
+func TestRolloutAbortHoldsWhenTheStatusIsLost(t *testing.T) {
+	f := newStepFixture(t, api.FabricRollout{Abort: "stop", Resume: "old"})
+	f.converged("a", nil)
+	f.pending("a", "New")
+	var st *api.FabricRolloutStatus
+	for range 3 {
+		st = f.step(st)
+		if !st.Aborted || st.Phase != api.FabricRolloutAborted || len(st.Batch) != 0 {
+			t.Fatalf("an old resume value ended the abort: %s %v (%s)", st.Phase, releaseNames(st.Batch), st.Message)
+		}
+		if !strings.Contains(st.Message, `resume value "old" does not end this abort`) {
+			t.Fatalf("the message does not say what to do: %s", st.Message)
+		}
+	}
+	f.in.spec.Resume = "new"
+	if st = f.step(st); st.Aborted || !slices.Equal(releaseNames(st.Batch), []string{"a"}) {
+		t.Fatalf("want batch [a] after a new resume value, got %s %v (%s)", st.Phase, releaseNames(st.Batch), st.Message)
+	}
+}
+
 func TestRolloutAbortWithNothingPendingIsVisible(t *testing.T) {
 	f := newStepFixture(t, api.FabricRollout{Abort: "stop"})
 	f.converged("a", nil)
